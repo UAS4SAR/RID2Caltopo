@@ -29,9 +29,19 @@ object SettingsBackupPolicy {
     private fun copySettings(target: AppConfig.Builder, source: AppConfig): AppConfig.Builder = target
         .setSchemaVersion(AppConfigStore.SCHEMA_VERSION).setLegacyImportComplete(true)
         .setMinDistanceFeet(source.minDistanceFeet).setNewTrackDelaySeconds(source.newTrackDelaySeconds)
-        .setMaxIdleTimeMinutes(source.maxIdleTimeMinutes).setMaxFlatlineToneDurationSeconds(source.maxFlatlineToneDurationSeconds)
+        .setMaxFlatlineToneDurationSeconds(source.maxFlatlineToneDurationSeconds)
         .setDebugLevel(source.debugLevel).setCoordinateDisplayFormat(source.coordinateDisplayFormat)
-        .apply { if (source.hasCaptureVideoStreams()) setCaptureVideoStreams(source.captureVideoStreams) else clearCaptureVideoStreams() }
+        .apply {
+            if (source.hasMaxIdleTimeMinutes()) {
+                val resolved = AppConfigStore.resolveMaximumIdleMinutes(source)
+                setMaxIdleTimeMinutes(resolved)
+                setMaxIdleNeverConfirmed(resolved == 0L && source.maxIdleNeverConfirmed)
+            } else {
+                clearMaxIdleTimeMinutes()
+                setMaxIdleNeverConfirmed(false)
+            }
+            if (source.hasCaptureVideoStreams()) setCaptureVideoStreams(source.captureVideoStreams) else clearCaptureVideoStreams()
+        }
         .setProximityAlertSpacingFeet(source.proximityAlertSpacingFeet).setProximityAlertSpacingConfigured(source.proximityAlertSpacingConfigured)
         .setBridgeCheckDistanceFeet(source.bridgeCheckDistanceFeet)
         .setAlarmVolumePercent(source.alarmVolumePercent).setAlarmVolumeConfigured(source.alarmVolumeConfigured)

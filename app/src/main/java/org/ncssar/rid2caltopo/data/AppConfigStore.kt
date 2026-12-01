@@ -21,15 +21,29 @@ private val Context.appConfigDataStore: DataStore<AppConfig> by dataStore(
 )
 
 object AppConfigStore {
-    const val SCHEMA_VERSION = 19
+    const val SCHEMA_VERSION = 20
     private const val LEGACY_MAX_IDLE_TIME_MINUTES = 120L
 
-    internal fun resolveMaximumIdleMinutes(config: AppConfig): Long = when {
-        config.schemaVersion < SCHEMA_VERSION &&
-            config.maxIdleTimeMinutes == LEGACY_MAX_IDLE_TIME_MINUTES ->
-            CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
-        config.maxIdleTimeMinutes >= 0L -> config.maxIdleTimeMinutes
-        else -> CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
+    /**
+     * Resolve Max Idle Time for load/migration.
+     * Missing, negative, legacy-120 (schema &lt; 20), and unconfirmed 0 all become 30.
+     * Confirmed 0 ("never auto-close") is preserved.
+     */
+    internal fun resolveMaximumIdleMinutes(config: AppConfig): Long {
+        if (!config.hasMaxIdleTimeMinutes()) {
+            return CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
+        }
+        val value = config.maxIdleTimeMinutes
+        if (value < 0L) {
+            return CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
+        }
+        if (config.schemaVersion < SCHEMA_VERSION && value == LEGACY_MAX_IDLE_TIME_MINUTES) {
+            return CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
+        }
+        if (value == 0L && !config.maxIdleNeverConfirmed) {
+            return CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES
+        }
+        return value
     }
 
     internal data class LandRestrictionDefaults(
@@ -339,7 +353,7 @@ object AppConfigStore {
         if (config.bridgeCheckDistanceFeet != 0L) return true
         if (config.alarmVolumeConfigured) return true
         if (config.alarmVolumePercent != 0) return true
-        if (config.maxIdleTimeMinutes != 0L) return true
+        if (config.hasMaxIdleTimeMinutes()) return true
         if (config.debugLevel != 0) return true
         if (config.coordinateDisplayFormat.isNotBlank()) return true
         if (config.captureVideoStreams) return true
@@ -437,6 +451,8 @@ object AppConfigStore {
         }
         state.debugLevel = config.debugLevel
         state.maxIdleTimeInMinutes = resolveMaximumIdleMinutes(config)
+        state.maxIdleNeverConfirmed =
+            state.maxIdleTimeInMinutes == 0L && config.maxIdleNeverConfirmed
         state.incident = activeProfile?.incident?.ifBlank { "Training" } ?: config.incident.ifBlank { "Training" }
         state.opPeriod = activeProfile?.opPeriod?.ifBlank { "1" } ?: config.opPeriod.ifBlank { "1" }
         state.trackerApiKey = activeProfile?.trackerApiKey ?: config.trackerApiKey
@@ -546,6 +562,9 @@ object AppConfigStore {
             .setAlarmVolumePercent(state.alarmVolumePercent.coerceIn(0, 100))
             .setAlarmVolumeConfigured(state.alarmVolumeConfigured)
             .setMaxIdleTimeMinutes(state.maxIdleTimeInMinutes)
+            .setMaxIdleNeverConfirmed(
+                state.maxIdleTimeInMinutes == 0L && state.maxIdleNeverConfirmed
+            )
             .setDebugLevel(state.debugLevel)
             .setCoordinateDisplayFormat(state.coordinateDisplayFormat ?: "decimal")
             .setCaptureVideoStreams(state.captureVideoStreamsFlag)

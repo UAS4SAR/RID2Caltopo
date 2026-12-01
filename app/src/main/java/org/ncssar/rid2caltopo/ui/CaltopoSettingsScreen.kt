@@ -99,6 +99,8 @@ fun CaltopoSettingsScreen(
     val bridgeCheckDistanceFeet by settingsViewModel.bridgeCheckDistanceFeet.collectAsState()
     val alarmVolumePercent by settingsViewModel.alarmVolumePercent.collectAsState()
     val maxIdleTimeInMinutes by settingsViewModel.maxIdleTimeInMinutes.collectAsState()
+    val awaitingMaxIdleNeverConfirm by settingsViewModel.awaitingMaxIdleNeverConfirm.collectAsState()
+    var pendingAfterMaxIdleConfirm by remember { mutableStateOf<(() -> Unit)?>(null) }
     val captureIncomingVideo by settingsViewModel.captureIncomingVideo.collectAsState()
     val mediaServerRestricted by settingsViewModel.mediaServerRestricted.collectAsState()
     val wifiRidScanningEnabled by settingsViewModel.wifiRidScanningEnabled.collectAsState()
@@ -135,9 +137,15 @@ fun CaltopoSettingsScreen(
     var pendingExit by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun dirty() = units != initialUnits || settingsViewModel.hasUnsavedChanges() || bridgeWarningsMuted != initialBridgeMuted ||
         proximityConsent.enabled != initialProximityEnabled || alertAllAircraft != initialAlertAll
-    fun saveAndContinue(action: () -> Unit) {
+    fun saveAndContinue(action: () -> Unit, maxIdleNeverConfirmedByUser: Boolean = false) {
         pendingExit = null
-        if (!settingsViewModel.saveSettings()) return
+        if (!settingsViewModel.saveSettings(maxIdleNeverConfirmedByUser)) {
+            if (settingsViewModel.awaitingMaxIdleNeverConfirm.value) {
+                pendingAfterMaxIdleConfirm = action
+            }
+            return
+        }
+        pendingAfterMaxIdleConfirm = null
         Units.save(units)
         if (bridgeWarningsMuted != initialBridgeMuted) DroneScoutBridgeMonitor.setAudioMuted(bridgeWarningsMuted)
         if (alertAllAircraft != initialAlertAll) ProximityAlertCenter.setAlertAllAircraft(alertAllAircraft)
@@ -452,7 +460,9 @@ fun CaltopoSettingsScreen(
                     onValueChange = { settingsViewModel.onMaxIdleTimeInMinutesChanged(it) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
 
-                    supportingText = { Text("RID messages and user interaction reset this timer. Set to 0 to disable automatic closing.") },
+                    supportingText = {
+                        Text("RID messages and user interaction reset this timer. Default 30 minutes. Enter 0 to never close automatically (asks for confirmation).")
+                    },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Max Idle Time (minutes)" }
                 )
                 Text("Standalone flights stay independent. Live aircraft coordination requires an incident map. Organization access and archive uploads remain available.")
@@ -762,6 +772,31 @@ fun CaltopoSettingsScreen(
                 TextButton(onClick = { settingsViewModel.discardEdits(); pendingExit = null; action() }) { Text("Discard Changes") }
                 TextButton(onClick = { pendingExit = null }) { Text("Keep Editing") }
             })
+    }
+    if (awaitingMaxIdleNeverConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                settingsViewModel.cancelMaxIdleNeverConfirm()
+                pendingAfterMaxIdleConfirm = null
+            },
+            title = { Text("Never auto-close?") },
+            text = {
+                Text("The app will keep running until you quit. It will keep the radio scanner and video relay running and drain the battery.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cont = pendingAfterMaxIdleConfirm ?: onDismiss
+                    pendingAfterMaxIdleConfirm = null
+                    saveAndContinue(cont, maxIdleNeverConfirmedByUser = true)
+                }) { Text("Never auto-close") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    settingsViewModel.cancelMaxIdleNeverConfirm()
+                    pendingAfterMaxIdleConfirm = null
+                }) { Text("Cancel") }
+            },
+        )
     }
     if (showRidMappingAdmin) {
         RidMappingAdminDialog(onDismiss = { showRidMappingAdmin = false })

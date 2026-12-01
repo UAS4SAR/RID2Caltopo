@@ -62,6 +62,7 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
     fun discardEdits() {
         editing = false
         trackerManuallyEdited = false
+        _awaitingMaxIdleNeverConfirm.value = false
         settingsChanged()
         originalDraft = draftValues()
     }
@@ -179,6 +180,8 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
 
     private val _maxIdleTimeInMinutes = MutableStateFlow(CaltopoClient.GetMaxIdleTimeInMinutes().toString())
     val maxIdleTimeInMinutes = _maxIdleTimeInMinutes.asStateFlow()
+    private val _awaitingMaxIdleNeverConfirm = MutableStateFlow(false)
+    val awaitingMaxIdleNeverConfirm = _awaitingMaxIdleNeverConfirm.asStateFlow()
 
     private val _incident = MutableStateFlow( CaltopoClient.GetIncident())
     val incident = _incident.asStateFlow()
@@ -393,6 +396,14 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
 
     fun onMaxIdleTimeInMinutesChanged(newVal: String) {
         _maxIdleTimeInMinutes.value = newVal
+        if (_awaitingMaxIdleNeverConfirm.value) {
+            _awaitingMaxIdleNeverConfirm.value = false
+        }
+    }
+
+    fun cancelMaxIdleNeverConfirm() {
+        _awaitingMaxIdleNeverConfirm.value = false
+        _maxIdleTimeInMinutes.value = CaltopoClient.GetMaxIdleTimeInMinutes().toString()
     }
 
     fun onUsePeersChanged(usePeers: Boolean) {
@@ -484,12 +495,20 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
         _externalDisplayAlertRouting.value = routing
     }
 
-    fun saveSettings(): Boolean {
+    fun saveSettings(maxIdleNeverConfirmedByUser: Boolean = false): Boolean {
+        val idleText = _maxIdleTimeInMinutes.value.trim()
+        if (idleText.isEmpty() || idleText.toLongOrNull() == null) {
+            _awaitingMaxIdleNeverConfirm.value = false
+            _caltopoCredentialError.value =
+                "Max Idle Time must be a whole number of minutes, or 0 to never auto-close"
+            return false
+        }
         val numbers = listOf(_minDistance.value, _newTrackDelay.value, _bridgeCheckDistanceFeet.value,
-            _maxIdleTimeInMinutes.value, _proximityAlertSpacingFeet.value, _notamRadiusNm.value,
+            idleText, _proximityAlertSpacingFeet.value, _notamRadiusNm.value,
             _notamRefreshIntervalSeconds.value, _landRestrictionsRadiusNm.value)
         if (numbers.any { it.toLongOrNull() == null || it.toLong() < 0 } ||
             _thumbnailRefreshSeconds.value.toDoubleOrNull()?.let { it.isFinite() && it > 0 } != true) {
+            _awaitingMaxIdleNeverConfirm.value = false
             _caltopoCredentialError.value = "Enter valid nonnegative distances, whole numbers for times, and a positive thumbnail interval."
             return false
         }
@@ -502,10 +521,20 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
             trimmedCaltopoCredentialSecret,
         )
         if (credentialFieldState == CaltopoCredentialFieldState.PARTIAL) {
+            _awaitingMaxIdleNeverConfirm.value = false
             _caltopoCredentialError.value =
                 "Enter Team ID, Credential ID, and Credential secret together, or leave all three blank."
             return false
         }
+        val idleMinutes = idleText.toLong()
+        val alreadyConfirmedNever =
+            CaltopoClient.GetMaxIdleTimeInMinutes() == 0L && CaltopoClient.GetMaxIdleNeverConfirmed()
+        if (idleMinutes == 0L && !maxIdleNeverConfirmedByUser && !alreadyConfirmedNever) {
+            _caltopoCredentialError.value = null
+            _awaitingMaxIdleNeverConfirm.value = true
+            return false
+        }
+        _awaitingMaxIdleNeverConfirm.value = false
         _caltopoCredentialError.value = null
         isSaving = true
         try {
@@ -553,7 +582,10 @@ class CaltopoSettingsViewModel : ViewModel(), CaltopoClient.ClientSettingsListen
         if (_alarmVolumePercent.value != CaltopoClient.GetAlarmVolumePercent()) {
             CaltopoClient.SetAlarmVolumePercent(_alarmVolumePercent.value)
         }
-        _maxIdleTimeInMinutes.value.toLongOrNull()?.let { CaltopoClient.SetMaxIdleTimeInMinutes(it) }
+        CaltopoClient.SetMaxIdleTimeInMinutes(
+            idleMinutes,
+            idleMinutes == 0L && (maxIdleNeverConfirmedByUser || alreadyConfirmedNever),
+        )
         CaltopoClient.SetUsePeers(_usePeers.value)
         CaltopoClient.SetStandaloneR2cCoordinationEnabled(false)
         CaltopoClient.SetCaptureVideoStreamsFlag(_captureIncomingVideo.value, CaltopoClient.CAPTURE_SOURCE_SETTINGS)

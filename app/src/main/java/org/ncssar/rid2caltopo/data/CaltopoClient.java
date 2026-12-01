@@ -226,6 +226,8 @@ class ClientClassState {
     public boolean alarmVolumeConfigured;
     public int debugLevel;
     public long maxIdleTimeInMinutes;
+    /** True only when maxIdleTimeInMinutes == 0 was deliberately confirmed by the operator. */
+    public boolean maxIdleNeverConfirmed;
     public String incident;
     public String opPeriod;
     public String trackerApiKey;
@@ -284,6 +286,7 @@ class ClientClassState {
         alarmVolumePercent = CaltopoClient.DEFAULT_ALARM_VOLUME_PERCENT;
         alarmVolumeConfigured = false;
         maxIdleTimeInMinutes = CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES;
+        maxIdleNeverConfirmed = false;
         debugLevel = -1; // undefined.
         incident = "Training";
         opPeriod = "1";
@@ -353,7 +356,7 @@ class ClientClassState {
         return String.format(Locale.US,
                 """
                         vers:'%d', minDist:'%d' ft, usePeersFlag:'%s', captureVideoStreamsFlag:'%s'
-                        newTrackDelayInSec:%d, maxFlatlineToneDurationInSec:%d, bridgeCheckDistanceFeet:%d, alarmVolumePercent:%d, alarmVolumeConfigured:%s, debugLevel:%s, maxIdleTimeInMinutes:%d, incident:%s, opPeriod:%s, coordinateDisplayFormat:%s
+                        newTrackDelayInSec:%d, maxFlatlineToneDurationInSec:%d, bridgeCheckDistanceFeet:%d, alarmVolumePercent:%d, alarmVolumeConfigured:%s, debugLevel:%s, maxIdleTimeInMinutes:%d, maxIdleNeverConfirmed:%s, incident:%s, opPeriod:%s, coordinateDisplayFormat:%s
                         predictiveHeadEnabled:%s, proximityAlertSpacingFeet:%d
                         notamEnabled:%s, notamRadiusNm:%d, notamAutoRefresh:%s, notamRefreshIntervalSeconds:%d, notamWarnInsideOneNm:%s
                         notamApiBaseUrl:'%s', notamTokenUrl:'%s', notamClientId:'%s', notamClientSecret:'%s', notamScope:'%s', notamLastUpdatedEpochMs:%d
@@ -365,7 +368,7 @@ class ClientClassState {
                 AppConfigStore.SCHEMA_VERSION, minDistanceInFeet, usePeersFlag, captureVideoStreamsFlag,
                 newTrackDelayInSeconds, maxFlatlineToneDurationInSeconds, bridgeCheckDistanceFeet,
                 alarmVolumePercent, alarmVolumeConfigured, LoggingLevelName(debugLevel), maxIdleTimeInMinutes,
-                incident, opPeriod, coordinateDisplayFormat, predictiveHeadEnabled, proximityAlertSpacingFeet,
+                maxIdleNeverConfirmed, incident, opPeriod, coordinateDisplayFormat, predictiveHeadEnabled, proximityAlertSpacingFeet,
                 notamEnabled, notamRadiusNm, notamAutoRefresh, notamRefreshIntervalSeconds, notamWarnInsideOneNm,
                 notamApiBaseUrl, notamTokenUrl, notamClientId.isEmpty() ? "" : "######",
                 notamClientSecret.isEmpty() ? "" : "###########", notamScope, notamLastUpdatedEpochMs,
@@ -4709,14 +4712,44 @@ public class CaltopoClient implements CtDroneSpec.CtDroneSpecListener {
     }
 
     /**
-     * This is the maximum app idle time.
-     *
+     * Normalize Max Idle Time. Negatives and unconfirmed 0 become the 30-minute default.
+     * Confirmed 0 ("never auto-close") is preserved only when neverConfirmed is true.
+     */
+    public static long normalizeMaxIdleMinutes(long value, boolean neverConfirmed) {
+        if (value < 0L) {
+            return DEFAULT_MAX_IDLE_TIME_MINUTES;
+        }
+        if (value == 0L && !neverConfirmed) {
+            return DEFAULT_MAX_IDLE_TIME_MINUTES;
+        }
+        return value;
+    }
+
+    /**
+     * This is the maximum app idle time. A bare 0 is treated as unconfirmed and becomes 30.
      */
     public static void SetMaxIdleTimeInMinutes(long timeval) {
+        SetMaxIdleTimeInMinutes(timeval, false);
+    }
+
+    /**
+     * Set Max Idle Time. 0 is accepted only when neverConfirmed is true (operator confirmed
+     * "never auto-close"); otherwise 0 and negatives become {@link #DEFAULT_MAX_IDLE_TIME_MINUTES}.
+     */
+    public static void SetMaxIdleTimeInMinutes(long timeval, boolean neverConfirmed) {
         ClientClassState ccs = GetState();
-        if (timeval < 0) timeval = 0;
-        if (timeval != ccs.maxIdleTimeInMinutes) {
-            ccs.maxIdleTimeInMinutes = timeval;
+        long normalized = normalizeMaxIdleMinutes(timeval, neverConfirmed);
+        if (timeval == 0L && !neverConfirmed) {
+            CTWarn(TAG, "SetMaxIdleTimeInMinutes(0) without confirmation; using "
+                    + DEFAULT_MAX_IDLE_TIME_MINUTES + " minutes");
+        } else if (timeval < 0L) {
+            CTWarn(TAG, "SetMaxIdleTimeInMinutes(" + timeval + ") rejected; using "
+                    + DEFAULT_MAX_IDLE_TIME_MINUTES + " minutes");
+        }
+        boolean confirmed = normalized == 0L && neverConfirmed;
+        if (normalized != ccs.maxIdleTimeInMinutes || confirmed != ccs.maxIdleNeverConfirmed) {
+            ccs.maxIdleTimeInMinutes = normalized;
+            ccs.maxIdleNeverConfirmed = confirmed;
             ArchiveState("maxIdleTimeInMinutes changed");
             CheckIdle();
         }
@@ -4791,6 +4824,11 @@ public class CaltopoClient implements CtDroneSpec.CtDroneSpecListener {
     public static long GetMaxIdleTimeInMinutes() {
         ClientClassState ccs = GetState();
         return ccs.maxIdleTimeInMinutes;
+    }
+
+    public static boolean GetMaxIdleNeverConfirmed() {
+        ClientClassState ccs = GetState();
+        return ccs.maxIdleNeverConfirmed;
     }
 
     public static String TimeDatestampString(long epochMsec) {

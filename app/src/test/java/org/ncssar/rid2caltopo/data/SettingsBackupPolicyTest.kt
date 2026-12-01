@@ -50,4 +50,50 @@ class SettingsBackupPolicyTest {
         assertEquals("", restored.caltopoCredentials.credentialSecret)
         assertEquals("", restored.notam.clientSecret)
     }
+
+    @Test fun maxIdleMissingFieldRestoresAsThirtyMinutes() {
+        val source = AppConfig.newBuilder()
+            .setSchemaVersion(AppConfigStore.SCHEMA_VERSION)
+            .setMinDistanceFeet(12)
+            .build()
+        assertFalse(source.hasMaxIdleTimeMinutes())
+        val restored = SettingsBackupPolicy.restore(AppConfig.getDefaultInstance(), source)
+        assertFalse(restored.hasMaxIdleTimeMinutes())
+        assertEquals(
+            CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES,
+            AppConfigStore.resolveMaximumIdleMinutes(restored),
+        )
+        assertFalse(restored.maxIdleNeverConfirmed)
+    }
+
+    @Test fun maxIdleConfirmedZeroRoundTripsThroughBackup() {
+        val source = AppConfig.newBuilder()
+            .setSchemaVersion(AppConfigStore.SCHEMA_VERSION)
+            .setMaxIdleTimeMinutes(0)
+            .setMaxIdleNeverConfirmed(true)
+            .setMinDistanceFeet(12)
+            .build()
+        val safe = SettingsBackupPolicy.settingsOnly(source)
+        assertTrue(safe.hasMaxIdleTimeMinutes())
+        assertEquals(0L, safe.maxIdleTimeMinutes)
+        assertTrue(safe.maxIdleNeverConfirmed)
+        val restored = SettingsBackupPolicy.restore(AppConfig.getDefaultInstance(), safe)
+        assertEquals(0L, AppConfigStore.resolveMaximumIdleMinutes(restored))
+        assertTrue(restored.maxIdleNeverConfirmed)
+    }
+
+    @Test fun maxIdleUnconfirmedZeroDoesNotSurviveBackup() {
+        val source = AppConfig.newBuilder()
+            .setSchemaVersion(19)
+            .setMaxIdleTimeMinutes(0)
+            .setMaxIdleNeverConfirmed(false)
+            .setMinDistanceFeet(12)
+            .build()
+        val safe = SettingsBackupPolicy.settingsOnly(source)
+        assertEquals(
+            CaltopoClient.DEFAULT_MAX_IDLE_TIME_MINUTES,
+            AppConfigStore.resolveMaximumIdleMinutes(safe),
+        )
+        assertFalse(safe.maxIdleNeverConfirmed)
+    }
 }

@@ -58,6 +58,7 @@ struct CaltopoSettingsView: View {
     @State private var showOwnershipChoices = false
     @State private var ownershipBusy = false
     @State private var ownershipMessage = ""
+    @State private var confirmMaxIdleNever = false
 
     @MainActor private func openDroneOwnership() async {
         guard !ownershipBusy else { return }
@@ -95,11 +96,16 @@ struct CaltopoSettingsView: View {
         if hasChanges { showUnsavedSettings = true } else { dismissSettings() }
     }
     private func saveAndClose() {
-        Task { await saveAndCloseOnWorker() }
+        let draftIdle = draft.value("orgSettings.maximumIdleMinutes", orgSettings.maximumIdleMinutes)
+        if draftIdle == 0 && !orgSettings.isConfirmedNeverAutoClose {
+            confirmMaxIdleNever = true
+            return
+        }
+        Task { await saveAndCloseOnWorker(maxIdleNeverConfirmed: draftIdle == 0) }
     }
 
     @State private var savingCredentials = false
-    private func saveAndCloseOnWorker() async {
+    private func saveAndCloseOnWorker(maxIdleNeverConfirmed: Bool) async {
         guard !savingCredentials else { return }
         savingCredentials = true
         defer { savingCredentials = false }
@@ -108,6 +114,13 @@ struct CaltopoSettingsView: View {
             if teamsDraft.normalized != initialTeamsDraft.normalized { try await settings.saveTeamsCredentials(teamsDraft) }
             if trackerURLDraft != initialTrackerURL || trackerKeyDraft != initialTrackerKey {
                 try await orgSettings.applyManualTrackerConfiguration(trackerURLPrefix: trackerURLDraft, trackerAPIKey: trackerKeyDraft)
+            }
+            let idleKey = "orgSettings.maximumIdleMinutes"
+            let draftIdle = draft.value(idleKey, orgSettings.maximumIdleMinutes)
+            let confirmNever = draftIdle == 0 && maxIdleNeverConfirmed
+            if draftIdle != orgSettings.maximumIdleMinutes || confirmNever {
+                draft.edits.discard(idleKey)
+                orgSettings.setMaximumIdleMinutes(draftIdle, neverConfirmed: confirmNever)
             }
             draft.edits.commit()
             if localConsent.enabled != consentAtOpen {
@@ -464,7 +477,7 @@ struct CaltopoSettingsView: View {
                     )),
                     in: 0 ... 1_440
                 )
-                Text("RID messages and user interaction reset the idle timer. Set Max Idle Time to 0 to disable automatic closing.")
+                Text("RID messages and user interaction reset this timer. Default 30 minutes. Enter 0 to never close automatically (asks for confirmation).")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading) {
@@ -616,6 +629,20 @@ struct CaltopoSettingsView: View {
             Button("Discard Changes", role: .destructive) { draft.edits.discard(); dismissSettings() }
             Button("Keep Editing", role: .cancel) {}
         } message: { Text("Save your changes, discard them, or keep editing?") }
+        .alert("Never auto-close?", isPresented: $confirmMaxIdleNever) {
+            Button("Never auto-close") {
+                Task { await saveAndCloseOnWorker(maxIdleNeverConfirmed: true) }
+            }
+            Button("Cancel", role: .cancel) {
+                let previous = orgSettings.maximumIdleMinutes
+                draft.binding("orgSettings.maximumIdleMinutes", Binding(
+                    get: { orgSettings.maximumIdleMinutes },
+                    set: { orgSettings.setMaximumIdleMinutes($0) }
+                )).wrappedValue = previous > 0 ? previous : MaximumIdlePolicy.defaultMinutes
+            }
+        } message: {
+            Text("The app will keep running until you quit.")
+        }
         .sheet(isPresented: Binding(get: { localConsent.noticePending }, set: { if !$0 { localConsent.cancel() } })) {
             SettingsDraftProximityConsent(consent: $localConsent)
         }

@@ -427,7 +427,12 @@ final class AppleOrgConfigSettings: ObservableObject {
     @Published private(set) var newTrackDelaySeconds: Int
     @Published private(set) var bridgeCheckDistanceFeet: Int
     @Published private(set) var maximumIdleMinutes: Int
+    @Published private(set) var maximumIdleNeverConfirmed: Bool
     @Published private(set) var sourceDescription: String
+
+    var isConfirmedNeverAutoClose: Bool {
+        maximumIdleMinutes == 0 && maximumIdleNeverConfirmed
+    }
 
     private var credentialRevision = 0
     private func beginCredentialEdit() -> Int { credentialRevision += 1; return credentialRevision }
@@ -441,8 +446,10 @@ final class AppleOrgConfigSettings: ObservableObject {
     private static let managedStandaloneMigrationKey =
         "org.managedTrackerStandaloneMigration.v1"
     private static let idleTimeoutMigrationKey = "app.maximumIdleMinutesMigration.v1"
-    private static let defaultMaximumIdleMinutes = 30
-    private static let legacyDefaultMaximumIdleMinutes = 120
+    private static let idleNeverMigrationKey = "app.maximumIdleNeverMigration.v1"
+    private static let idleNeverConfirmedKey = "app.maximumIdleNeverConfirmed"
+    private static let defaultMaximumIdleMinutes = MaximumIdlePolicy.defaultMinutes
+    private static let legacyDefaultMaximumIdleMinutes = MaximumIdlePolicy.legacyDefaultMinutes
     private static let faaClientIDAccount = "faa-client-id"
     private static let faaClientSecretAccount = "faa-client-secret"
     private static let mutualAidCredentialIDAccount = "mutual-aid-credential-id"
@@ -475,22 +482,29 @@ final class AppleOrgConfigSettings: ObservableObject {
         newTrackDelaySeconds = max(1, defaults.object(forKey: "track.newTrackDelaySeconds") as? Int ?? 30)
         bridgeCheckDistanceFeet = max(1, defaults.object(forKey: "track.bridgeCheckDistanceFeet") as? Int ?? 20)
         let storedMaximumIdleMinutes = defaults.object(forKey: "app.maximumIdleMinutes") as? Int
+        let storedNeverConfirmed = defaults.bool(forKey: Self.idleNeverConfirmedKey)
         let shouldMigrateIdleTimeout =
             !defaults.bool(forKey: Self.idleTimeoutMigrationKey) &&
             storedMaximumIdleMinutes == Self.legacyDefaultMaximumIdleMinutes
-        if shouldMigrateIdleTimeout {
-            maximumIdleMinutes = Self.defaultMaximumIdleMinutes
-        } else {
-            maximumIdleMinutes = max(
-                0,
-                storedMaximumIdleMinutes ?? Self.defaultMaximumIdleMinutes
-            )
-        }
+        let shouldMigrateUnconfirmedZero =
+            !defaults.bool(forKey: Self.idleNeverMigrationKey) &&
+            storedMaximumIdleMinutes == 0 &&
+            !storedNeverConfirmed
+        let resolvedIdleMinutes = MaximumIdlePolicy.resolve(
+            stored: storedMaximumIdleMinutes,
+            neverConfirmed: storedNeverConfirmed,
+            legacyMigrationPending: shouldMigrateIdleTimeout
+        )
+        maximumIdleMinutes = resolvedIdleMinutes
+        maximumIdleNeverConfirmed = resolvedIdleMinutes == 0 && storedNeverConfirmed
         sourceDescription = defaults.string(forKey: "org.sourceDescription") ?? "Not loaded"
-        if shouldMigrateIdleTimeout {
-            defaults.set(Self.defaultMaximumIdleMinutes, forKey: "app.maximumIdleMinutes")
+        if shouldMigrateIdleTimeout || shouldMigrateUnconfirmedZero ||
+            resolvedIdleMinutes != (storedMaximumIdleMinutes ?? -1) {
+            defaults.set(resolvedIdleMinutes, forKey: "app.maximumIdleMinutes")
         }
+        defaults.set(maximumIdleNeverConfirmed, forKey: Self.idleNeverConfirmedKey)
         defaults.set(true, forKey: Self.idleTimeoutMigrationKey)
+        defaults.set(true, forKey: Self.idleNeverMigrationKey)
         if sourceDescription == "Managed r2c-tracker enrollment" {
             let scopedPrefix = TrackerCoordinationEndpoint.organizationScopedPrefix(
                 from: trackerURLPrefix,
@@ -855,9 +869,15 @@ final class AppleOrgConfigSettings: ObservableObject {
         defaults.set(bridgeCheckDistanceFeet, forKey: "track.bridgeCheckDistanceFeet")
     }
 
-    func setMaximumIdleMinutes(_ value: Int) {
-        maximumIdleMinutes = max(0, value)
+    func setMaximumIdleMinutes(_ value: Int, neverConfirmed: Bool = false) {
+        let normalized = MaximumIdlePolicy.normalizeForStore(
+            value: value,
+            neverConfirmed: neverConfirmed
+        )
+        maximumIdleMinutes = normalized.minutes
+        maximumIdleNeverConfirmed = normalized.neverConfirmed
         defaults.set(maximumIdleMinutes, forKey: "app.maximumIdleMinutes")
+        defaults.set(maximumIdleNeverConfirmed, forKey: Self.idleNeverConfirmedKey)
     }
 
     func resetPersistedState() async {
@@ -882,7 +902,9 @@ final class AppleOrgConfigSettings: ObservableObject {
             newTrackDelaySeconds = 30
             bridgeCheckDistanceFeet = 20
             maximumIdleMinutes = Self.defaultMaximumIdleMinutes
+            maximumIdleNeverConfirmed = false
             defaults.set(maximumIdleMinutes, forKey: "app.maximumIdleMinutes")
+            defaults.set(false, forKey: Self.idleNeverConfirmedKey)
             sourceDescription = "Not loaded"
             trackerEnrollmentURL = ""
             for key in [
@@ -937,7 +959,8 @@ final class AppleOrgConfigSettings: ObservableObject {
     func transferSnapshot() -> [String: Any] {
         ["proximity_feet": proximityAlertSpacingFeet, "minimum_track_distance_feet": minimumTrackDistanceFeet,
          "new_track_delay_seconds": newTrackDelaySeconds, "bridge_check_distance_feet": bridgeCheckDistanceFeet,
-         "maximum_idle_minutes": maximumIdleMinutes]
+         "maximum_idle_minutes": maximumIdleMinutes,
+         "maximum_idle_never_confirmed": maximumIdleNeverConfirmed]
     }
 
     func applyTransferSnapshot(_ object: [String: Any]) throws {
@@ -946,12 +969,19 @@ final class AppleOrgConfigSettings: ObservableObject {
         minimumTrackDistanceFeet = max(2, (object["minimum_track_distance_feet"] as? NSNumber)?.intValue ?? 2)
         newTrackDelaySeconds = max(1, (object["new_track_delay_seconds"] as? NSNumber)?.intValue ?? 30)
         bridgeCheckDistanceFeet = max(1, (object["bridge_check_distance_feet"] as? NSNumber)?.intValue ?? 20)
-        maximumIdleMinutes = max(0, (object["maximum_idle_minutes"] as? NSNumber)?.intValue ?? Self.defaultMaximumIdleMinutes)
+        let snapshotIdle = (object["maximum_idle_minutes"] as? NSNumber)?.intValue
+        let snapshotConfirmed = (object["maximum_idle_never_confirmed"] as? NSNumber)?.boolValue ?? false
+        maximumIdleMinutes = MaximumIdlePolicy.resolveTransferSnapshot(
+            minutes: snapshotIdle,
+            neverConfirmed: snapshotConfirmed
+        )
+        maximumIdleNeverConfirmed = maximumIdleMinutes == 0 && snapshotConfirmed
         defaults.set(proximityAlertSpacingFeet, forKey: "org.proximityFeet")
         defaults.set(minimumTrackDistanceFeet, forKey: "track.minimumDistanceFeet")
         defaults.set(newTrackDelaySeconds, forKey: "track.newTrackDelaySeconds")
         defaults.set(bridgeCheckDistanceFeet, forKey: "track.bridgeCheckDistanceFeet")
         defaults.set(maximumIdleMinutes, forKey: "app.maximumIdleMinutes")
+        defaults.set(maximumIdleNeverConfirmed, forKey: Self.idleNeverConfirmedKey)
     }
 
     func apply(faa config: FaaSharedConfig, normalizedToken: String) async throws {

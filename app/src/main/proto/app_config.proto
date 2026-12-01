@@ -118,7 +118,11 @@ message AppConfig {
 
   int64 min_distance_feet = 20;
   int64 new_track_delay_seconds = 21;
-  int64 max_idle_time_minutes = 22;
+  // optional: a value missing from the saved file loads as the 30-minute default
+  // (proto3 scalar 0 was previously indistinguishable from "never auto-close").
+  optional int64 max_idle_time_minutes = 22;
+  // True only after the operator confirms Max Idle Time = 0 (never auto-close).
+  bool max_idle_never_confirmed = 26;
   int64 max_flatline_tone_duration_seconds = 25;
   int32 debug_level = 23;
   bool go_live_flag = 24;

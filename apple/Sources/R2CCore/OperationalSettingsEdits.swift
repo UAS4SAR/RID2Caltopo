@@ -18,6 +18,7 @@ public final class OperationalSettingsEdits {
         else { entries[key] = Entry(value: value, original: baseline, apply: { apply(value) }) }
     }
     public func discard() { entries.removeAll() }
+    public func discard(_ key: String) { entries.removeValue(forKey: key) }
     public func commit() {
         let pending = entries.sorted { $0.key < $1.key }.map { $0.value }
         entries.removeAll()
