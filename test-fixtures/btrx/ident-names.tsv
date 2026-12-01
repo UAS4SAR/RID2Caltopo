@@ -1,0 +1,7 @@
+make_id	make_name	model_kind	model	instance	tentative	reports	rssi	plus2s_m	expected_name	expected_label
+0x004C	Apple	2	0x10	1	0	42	-61	18	Apple/0x10-1	Apple/0x10-1 · 42 · -61 dBm · ±18 m
+0x004C	Apple	2	0x10	1	1	12	-58	0	Apple/0x10-1~	Apple/0x10-1~ · 12 · -58 dBm
+0x0000		1	0xFCF1	2	0	7	-70	0	?/0xFCF1-2	?/0xFCF1-2 · 7 · -70 dBm
+0x1234		0	0	1	0	3	-80	25	0x1234/?-1	0x1234/?-1 · 3 · -80 dBm · ±25 m
+0x0000		0	0	0	0	1		0	?/?	?/? · 1
+0x0075	Samsung	2	0x01	3	0	20	-55	12	Samsung/0x01-3	Samsung/0x01-3 · 20 · -55 dBm · ±12 m

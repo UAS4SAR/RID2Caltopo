@@ -731,7 +731,9 @@ extension BtrxBleCentral: BtrxClientListener {
         model.onFrame(frame, meta: meta)
         // The overlay follows each STEER (about every second), not only the 1 s tick.
         if frame.type == BtrxProtocol.STEER && !meta.backlog { publish() }
-        if bearing.isRunning, frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH {
+        if bearing.isRunning,
+           frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT
+            || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH {
             if origin != Model.bearingFromOther {
                 bearing.onFrame(frame, meta: meta, fromPairedPod: origin == Model.bearingFromPod, fromDeskPod: origin == Model.bearingFromDesk)
             }

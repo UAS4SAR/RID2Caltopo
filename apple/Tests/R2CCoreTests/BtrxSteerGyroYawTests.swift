@@ -69,5 +69,6 @@ final class BtrxSteerGyroYawTests: XCTestCase {
         XCTAssertTrue(BtrxYawLog.steerFields(unknown).contains("sample_ms=-"))
         let f1 = try BtrxFrameLog.describe(BtrxProtocol.STEER, BtrxProtocol.fromHex(rows.first { $0[0] == "fmt1_2extra" }![1]))
         XCTAssertTrue(f1.contains("ext_format=1") && !f1.contains("yaw_x10="), f1)
+        XCTAssertTrue(f1.contains("x0=src:") && f1.contains("hits=") && f1.contains("cls="), f1)
     }
 }

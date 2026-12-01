@@ -127,9 +127,12 @@ final class BtrxWatchFixesTests: XCTestCase {
                                       ambiguous: false, secondLat: 0, secondLon: 0, secondMass: 0)
         let s = BtrxBearingSource(index: 0, key: 1, shortID: "Q3x9Kd", provisional: false, devClass: 2, rgb: 0x2196F3, flags: 0,
                                   firstHeardUs: 0, lastHeardUs: 5_000_000, reportsIn: 40, reportsUsed: 30, reportsInWindow: 25,
-                                  peakAlpha: 0.6, estimate: est, latestRay: nil, srcId: 50703, lastRssiDbm: -61, maxRssiDbm: -52, pinned: true)
+                                  peakAlpha: 0.6, estimate: est, latestRay: nil, srcId: 50703, lastRssiDbm: -61, maxRssiDbm: -52, pinned: true,
+                                  make: 0x004C, modelKind: BtrxIdentText.modelMfgType, model: 0x10, addrType: 2, instance: 1,
+                                  logicalId: 12, logicalReportsInWindow: 25, makeName: "Apple")
         XCTAssertEqual(BtrxBearingText.inspectLines(s, nowUs: 65_000_000), [
-            "Source Q3x9Kd (id 50703) · watch",
+            "Source Apple/0x10-1 (id 50703) · watch",
+            "Make 0x004C (Apple) · model mfg 0x10 · addr random (2) · logical #12",
             "Estimate 39.001235, -121.000679",
             "Uncertainty ±12 m (2σ)",
             "Reports 25 in the fade window (30 used of 40)",

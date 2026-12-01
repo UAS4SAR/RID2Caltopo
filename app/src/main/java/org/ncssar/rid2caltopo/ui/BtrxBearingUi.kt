@@ -115,8 +115,9 @@ fun BtrxBearingSection() {
         Text(BtrxBearingText.countsLine(s.stats), style = MaterialTheme.typography.bodySmall)
         Text(BtrxBearingText.clockLine(s.stats), style = MaterialTheme.typography.bodySmall)
         Text(BtrxBearingText.SOURCES, fontWeight = FontWeight.SemiBold)
-        if (s.sources.isEmpty()) Text(BtrxBearingText.NO_SOURCES, style = MaterialTheme.typography.bodySmall)
-        s.sources.forEach { src ->
+        val listed = s.sources.filter { !it.superseded }
+        if (listed.isEmpty()) Text(BtrxBearingText.NO_SOURCES, style = MaterialTheme.typography.bodySmall)
+        listed.forEach { src ->
             BtrxBearingSourceRow(src, s.tUs, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
             if (pod.savedIgnoreSupported && src.srcId != 0) {
                 // Drone Pod 0x0106+: saved on the pod by src_id (STEER_MUTE op 3 / 4).
@@ -252,7 +253,7 @@ fun BtrxBearingStatusChip(line: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** One panel row: swatch, checkbox (checked = shown), short ID, "new", class, last heard, reports in the fade window, RSSI. */
+/** One panel row: swatch, checkbox (checked = shown), display name, "new", class, last heard, reports, RSSI. */
 @Composable
 fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, onShownChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,7 +262,7 @@ fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, onShownChange: (Bo
                 .border(1.dp, Color.Black.copy(alpha = 0.4f), RoundedCornerShape(3.dp)),
         )
         Checkbox(checked = !src.muted, onCheckedChange = onShownChange)
-        Text(src.shortId, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(src.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
         // Nov 23: a source first heard in the last 10 s is tagged "new".
         if (BtrxStaleness.isNew(src, nowUs)) {
             Text(
@@ -296,7 +297,7 @@ fun BtrxBearingPanel(
 ) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val s = snap ?: return
-    val byKey = s.sources.associateBy { it.key }
+    val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
     val here = rows.mapNotNull { byKey[it] }
     // Nov 23 (Ken): strongest and freshest first, stale ones sink and leave; re-sorted at most
     // every 12 s and never under a finger, so a row does not move as it is tapped.
@@ -465,7 +466,7 @@ fun BtrxPinnedInspectCard(
 fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val s = snap ?: return
-    val src = if (s.focusKey == 0L) null else s.sources.firstOrNull { it.key == s.focusKey }
+    val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     val byAll by BtrxManager.bearing.ignoredByAll.collectAsState()
     var menu by remember { mutableStateOf(false) }
     val filterText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.filterText(s.focusFilter)
@@ -477,7 +478,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (src != null) {
                 Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
-                Text(" ${src.shortId}", style = MaterialTheme.typography.bodySmall)
+                Text(" ${src.displayName}", style = MaterialTheme.typography.bodySmall)
                 BtrxIgnoreAllExceptButton(src, color = Color.White)
             }
             filterText?.let { Text((if (src != null) " · " else "") + it, style = MaterialTheme.typography.bodySmall) }

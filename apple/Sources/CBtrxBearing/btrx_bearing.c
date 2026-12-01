@@ -48,6 +48,18 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->gate_on_attitude_flag = false; c->roll_correct = true;
     c->roll_full_weight_deg = 10; c->roll_max_deg = 45;
     c->avg_windows = 3; c->avg_span_ms = 2600;
+    /* ABI 4: logical devices / address-rotation links */
+    c->link_enabled = true;
+    c->link_gap_s = 3;
+    c->link_gap_intervals = 2.5f;
+    c->link_gap_max_s = 10;
+    c->link_open_s = 20;
+    c->link_min_score = 0.45f;
+    c->link_confirm_conf = 0.80f;
+    c->link_confirm_reports = 5;
+    c->link_confirm_s = 20;
+    c->link_rssi_conflict_db = 12;
+    c->ident_wait_s = 6;
 }
 
 int32_t btrx_bearing_fine_cells(const btrx_bearing_config_t *c) {
@@ -97,6 +109,10 @@ static bool config_ok(const btrx_bearing_config_t *c) {
     if (!(c->cover_free_m >= 0) || !(c->cover_nats_per_100m >= 0)) return false;
     if (!fin(c->launch_rssi_dbm) || !(c->launch_radius_m >= 0) || !fin(c->launch_max_agl_m) || !(c->launch_window_s >= 0)
             || !fin(c->launch_zone_max_agl_m)) return false;
+    if (!(c->link_gap_s >= 0) || !(c->link_gap_intervals >= 0) || !(c->link_gap_max_s >= c->link_gap_s)) return false;
+    if (!(c->link_open_s >= 0) || !(c->link_min_score >= 0 && c->link_min_score <= 1)) return false;
+    if (!(c->link_confirm_conf >= 0 && c->link_confirm_conf <= 1) || c->link_confirm_reports < 1) return false;
+    if (!(c->link_confirm_s >= 0) || !(c->link_rssi_conflict_db > 0) || !(c->ident_wait_s >= 0)) return false;
     return true;
 }
 
@@ -266,6 +282,14 @@ btrx_bearing_status_t btrx_bearing_push_report(btrx_bearing_t *h, const btrx_bea
     return finish_push(h, dropped);
 }
 
+btrx_bearing_status_t btrx_bearing_push_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a) {
+    if (!h || !a || a->mfg_len > 8 || a->addr_type > 3) return BTRX_BEARING_E_INVALID;
+    bool dropped = false;
+    pthread_mutex_lock(&h->in_mu);
+    RING_PUSH(h->inbox[h->inbox_active]->adverts, BB_IN_ADVERTS, *a, dropped);
+    return finish_push(h, dropped);
+}
+
 btrx_bearing_status_t btrx_bearing_push_time_sync(btrx_bearing_t *h, int64_t t1, uint32_t t2, uint32_t t3, int64_t t4) {
     if (!h || t4 < t1) return BTRX_BEARING_E_INVALID;
     bb_sync_in_t s = { t1, t4, t2, t3 };
@@ -375,6 +399,19 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
                 bb_source_free_buckets(h, s);
                 s->ray.valid = false;
             }
+            /* ABI 4: mute/ignore the logical partner (tentative predecessor / successor) too */
+            int32_t partner = bb_ident_partner(h, slot);
+            if (partner != BB_NONE) {
+                bb_source_t *p = &h->sources[partner];
+                uint32_t pb = p->flags;
+                p->flags = (p->flags & ~c->a) | (c->b & c->a);
+                if (p->flags & (BTRX_BEARING_SRC_OWN_CLEARED | BTRX_BEARING_SRC_IGNORED)) p->flags &= ~BTRX_BEARING_SRC_OWN_SUSPECT;
+                if (p->flags & BTRX_BEARING_SRC_OWN_CLEARED) p->own_t0 = 0;
+                if ((p->flags & BTRX_BEARING_SRC_IGNORED) && !(pb & BTRX_BEARING_SRC_IGNORED)) {
+                    bb_source_free_buckets(h, p);
+                    p->ray.valid = false;
+                }
+            }
         }
         int32_t i;
         for (i = 0; i < h->pend_flags_n; i++) if (h->pend_flags[i].key == c->key) break;
@@ -431,6 +468,10 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
             h->focus_key = 0;
             h->focus_class_mask = 0; h->focus_company = -1; h->focus_hide = false;
             h->cover_n_pts = 0; h->cover_dist_pts = -1;
+            memset(h->adv, 0, sizeof h->adv);
+            memset(h->groups, 0, sizeof h->groups);
+            h->groups_n = 0;
+            h->next_logical = 0;
         } else if (c->a == BTRX_BEARING_RESET_SOURCE) {
             int32_t slot = bb_find_source(h, c->key);
             if (slot != BB_NONE) bb_source_evict(h, slot);
@@ -613,6 +654,14 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
         }
         bb_source_t *s = &h->sources[slot];
         s->reports_in++;
+        {
+            bool hp0i = rs->rssi_port != BTRX_BEARING_RSSI_NOT_HEARD && rs->hits_port > 0;
+            bool hs0i = rs->rssi_stbd != BTRX_BEARING_RSSI_NOT_HEARD && rs->hits_stbd > 0;
+            int8_t best_i = BTRX_BEARING_RSSI_NOT_HEARD;
+            if (hp0i) best_i = rs->rssi_port;
+            if (hs0i && rs->rssi_stbd > best_i) best_i = rs->rssi_stbd;
+            bb_ident_report(h, s, rs, t_rep, best_i);
+        }
         if (t_rep > s->last_us) s->last_us = t_rep;
         btrx_bearing_short_id(s->key, rec->sid[rec->n]);
         rec->n++;
@@ -798,6 +847,8 @@ btrx_bearing_status_t btrx_bearing_tick(btrx_bearing_t *h, int64_t now, bool *pu
 
     h->stats.ring_dropped += in->dropped;
     for (int32_t i = 0; i < in->cmds.count; i++) apply_cmd(h, &in->cmds.item[(in->cmds.head + i) % BB_IN_CMDS]);
+    for (int32_t i = 0; i < in->adverts.count; i++)
+        bb_ident_advert(h, &in->adverts.item[(in->adverts.head + i) % BB_IN_ADVERTS]);
     for (int32_t i = 0; i < in->syncs.count; i++)
         bb_clock_add_pong(&h->clock, &in->syncs.item[(in->syncs.head + i) % BB_IN_SYNCS], h->cfg.sync_window_ms);
     for (int32_t i = 0; i < in->health.count; i++) apply_health(h, &in->health.item[(in->health.head + i) % BB_IN_HEALTH]);
@@ -831,12 +882,14 @@ btrx_bearing_status_t btrx_bearing_tick(btrx_bearing_t *h, int64_t now, bool *pu
     in->syncs.count = in->syncs.head = 0;
     in->health.count = in->health.head = 0;
     in->cmds.count = in->cmds.head = 0;
+    in->adverts.count = in->adverts.head = 0;
     in->dropped = 0;
 
     bb_clock_update(&h->clock, now, h->cfg.sync_window_ms);
     process_pending(h, now);
     if (bb_expire(h, now)) h->dirty = true;
     if (h->fine && bb_expire(h->fine, now)) h->dirty = true;
+    bb_ident_tick(h, now);
     /* Nov 23: a focused source not heard for stale_hide_s loses focus (it no longer holds its
      * slot against newcomers either: the eviction rule keeps focused sources). */
     if (h->focus_key && h->cfg.stale_hide_s > 0) {

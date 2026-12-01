@@ -16,11 +16,17 @@ class BtrxBearingViewTest {
     private fun src(
         key: Long, devClass: Int = 2, companyId: Int = 0, flags: Int = 0, reports: Int = 25,
         pm: Float? = 18f, pinned: Boolean = false, focusMatch: Boolean = false,
+        make: Int = companyId, modelKind: Int = if (companyId != 0) BtrxIdentText.MODEL_MFG_TYPE else 0,
+        model: Int = if (companyId != 0) 0x10 else 0, instance: Int = 1,
+        makeName: String? = BtrxMakers.NAMES[companyId], lastRssi: Int? = -61,
+        linkState: Int = BtrxIdentText.LINK_NONE,
     ) = BtrxBearingSource(
         index = 0, key = key, shortId = "Q3x9Kd", provisional = false, devClass = devClass, rgb = 0x2196F3, flags = flags,
         firstHeardUs = 0L, lastHeardUs = 5_000_000L, reportsIn = 40, reportsUsed = 30, reportsInWindow = reports, peakAlpha = 0.6f,
         estimate = pm?.let { BtrxBearingEstimate(39.0, -121.0, it / 2f, it / 4f, 30f, false, 0.0, 0.0, 0f) },
-        latestRay = null, pinned = pinned, companyId = companyId, focusMatch = focusMatch,
+        latestRay = null, lastRssiDbm = lastRssi, pinned = pinned, companyId = companyId, focusMatch = focusMatch,
+        make = make, modelKind = modelKind, model = model, instance = instance, linkState = linkState,
+        logicalId = key.toInt(), logicalReportsInWindow = reports, makeName = makeName,
     )
 
     @Test
@@ -75,6 +81,7 @@ class BtrxBearingViewTest {
         assertFalse(BtrxBearingView.labelShown(src(1, reports = 4), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pinned = true), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1), d, 1L))
+        assertTrue(BtrxBearingView.labelShown(src(2, reports = 1, focusMatch = true), d, 1L)) // tentative successor
         assertEquals(BtrxBearingDisplay(0, 1, false), BtrxBearingDisplay(-3, 0, false).clamped())
         assertEquals(BtrxBearingDisplay(100, 30), BtrxBearingDisplay(400, 99).clamped())
         assertEquals(BtrxBearingDisplay(10, 5), BtrxBearingDisplay(4, 5).clamped())
@@ -92,7 +99,10 @@ class BtrxBearingViewTest {
         val pinned = BtrxBearingView.labelPriority(src(3, reports = 3, pinned = true), 1L, true)
         val est = BtrxBearingView.labelPriority(src(4, reports = 90), 1L, true)
         val none = BtrxBearingView.labelPriority(src(5, reports = 900, pm = null), 1L, true)
-        assertTrue(focused > match && match > pinned && pinned > est && est > none)
+        // Key focus and focusMatch (logical continuation) share the top tier.
+        assertTrue(focused == match && match > pinned && pinned > est && est > none)
+        val classMatch = BtrxBearingView.labelPriority(src(7, reports = 3, focusMatch = true), 0L, true)
+        assertTrue(classMatch > pinned && classMatch < focused)
         assertTrue(BtrxBearingView.labelPriority(src(6, reports = 91), 0L, false) > est)
     }
 
@@ -121,16 +131,51 @@ class BtrxBearingViewTest {
     }
 
     @Test
-    fun labelsNameTheMakerAndComputerClass() {
-        assertEquals("watch · Garmin · Q3x9Kd · 25 rpt · ±18 m", BtrxBearingText.label(src(1, companyId = 0x0087)))
-        assertEquals("computer · Microsoft · Q3x9Kd · 25 rpt · ±18 m", BtrxBearingText.label(src(1, devClass = 6, companyId = 0x0006)))
-        assertEquals("watch · Q3x9Kd · 25 rpt · ±18 m", BtrxBearingText.label(src(1)))
+    fun labelsUseMakeModelNotAddressHash() {
+        assertEquals("Garmin/0x10-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, companyId = 0x0087)))
+        assertEquals("Microsoft/0x10-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, devClass = 6, companyId = 0x0006)))
+        assertEquals("?/?-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, make = 0, modelKind = 0, model = 0, makeName = null)))
         assertEquals("computer", BtrxBearingText.className(6))
+        assertFalse(BtrxBearingView.labelShown(src(1, linkState = BtrxIdentText.LINK_SUPERSEDED), BtrxBearingDisplay(), 0L))
         val launch = src(1, companyId = 0x0087, flags = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED)
         val lines = BtrxBearingText.inspectLines(launch, 5_000_000L)
-        assertEquals("Source Q3x9Kd · watch · Garmin", lines[0])
-        assertEquals("Heard strongly near the takeoff spot (muted)", lines[1])
+        assertEquals("Source Garmin/0x10-1 · watch", lines[0])
+        assertTrue(lines[1].startsWith("Make 0x0087 (Garmin)"))
+        assertEquals("Heard strongly near the takeoff spot (muted)", lines[2])
         assertTrue(launch.launch)
+    }
+
+    @Test
+    fun identNamesFixtureMatchesCAndIos() {
+        val fixture = sequenceOf(File("test-fixtures/btrx/ident-names.tsv"), File("../test-fixtures/btrx/ident-names.tsv")).first { it.isFile }
+        val rows = fixture.readLines().drop(1).filter { it.isNotBlank() && !it.startsWith("#") }
+        assertTrue(rows.isNotEmpty())
+        for (line in rows) {
+            val c = line.split('\t')
+            val make = c[0].removePrefix("0x").toInt(16)
+            val makeName = c[1].ifEmpty { null }
+            val kind = c[2].toInt()
+            val model = c[3].removePrefix("0x").toInt(16)
+            val instance = c[4].toInt()
+            val tent = c[5].toInt() != 0
+            val reports = c[6].toInt()
+            val rssi = c[7].ifEmpty { null }?.toInt()
+            val pm = c[8].toFloat().takeIf { it > 0f }
+            val expectedName = c[9]
+            val expectedLabel = c[10]
+            assertEquals(expectedName, BtrxIdentText.formatName(make, kind, model, instance, tent, makeName))
+            val s = BtrxBearingSource(
+                index = 0, key = 1L, shortId = "xxxxxx", provisional = false, devClass = 1, rgb = 0, flags = 0,
+                firstHeardUs = 0, lastHeardUs = 0, reportsIn = reports, reportsUsed = reports, reportsInWindow = reports,
+                peakAlpha = 0f,
+                estimate = pm?.let { BtrxBearingEstimate(0.0, 0.0, it / 2f, it / 4f, 0f, false, 0.0, 0.0, 0f) },
+                latestRay = null, lastRssiDbm = rssi,
+                make = make, modelKind = kind, model = model, instance = instance,
+                linkState = if (tent) BtrxIdentText.LINK_TENTATIVE else BtrxIdentText.LINK_NONE,
+                logicalReportsInWindow = reports, makeName = makeName,
+            )
+            assertEquals(expectedLabel, BtrxBearingText.label(s))
+        }
     }
 
     @Test
@@ -139,5 +184,16 @@ class BtrxBearingViewTest {
         assertEquals("Dismiss", BtrxBearingText.DISMISS)
         assertEquals("Done", BtrxBearingText.DONE)
         assertEquals("Close", BtrxBearingText.CLOSE)
+    }
+
+    @Test
+    fun focusOnSupersededPredecessorResolvesToLiveSuccessor() {
+        val p = src(1, linkState = BtrxIdentText.LINK_SUPERSEDED).copy(logicalId = 7)
+        val n = src(2, linkState = BtrxIdentText.LINK_TENTATIVE).copy(logicalId = 7)
+        val q = src(3).copy(logicalId = 9)
+        assertEquals(2L, BtrxBearingView.focusedSource(listOf(p, n, q), 1L)?.key)
+        assertEquals(2L, BtrxBearingView.focusedSource(listOf(p, n, q), 2L)?.key)
+        assertEquals(3L, BtrxBearingView.focusedSource(listOf(p, n, q), 3L)?.key)
+        assertNull(BtrxBearingView.focusedSource(listOf(p, n, q), 0L))
     }
 }

@@ -106,10 +106,28 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     public var companyId: Int = 0
     /// A focus (source, class or maker) is active and this source is in it.
     public var focusMatch: Bool = false
+    /// ABI 4: company id used for the display name (0 unknown).
+    public var make: Int = 0
+    public var modelKind: Int = 0
+    public var model: Int = 0
+    public var addrType: Int = 0xFF
+    public var instance: Int = 0
+    public var linkState: Int = BtrxIdentText.linkNone
+    public var linkConfidence: Float = 0
+    public var logicalId: Int = 0
+    public var logicalReportsInWindow: Int = 0
+    /// Resolved company short name from the bundled table, or nil.
+    public var makeName: String? = nil
     /// Strong at the launch point before takeoff (Nov 20); muted by the layer while launch auto mute is on.
     public var launch: Bool { flags & UInt32(BTRX_BEARING_SRC_LAUNCH) != 0 }
     /// Short maker name, "0x1234" when not in ``BtrxMakers``, nil when unknown.
     public var maker: String? { BtrxMakers.maker(companyId) }
+    /// Map / panel name: make/model-instance, never from the address.
+    public var displayName: String {
+        BtrxIdentText.formatName(make: make, modelKind: modelKind, model: model, instance: instance,
+                                 tentative: linkState == BtrxIdentText.linkTentative, makeName: makeName)
+    }
+    public var superseded: Bool { linkState == BtrxIdentText.linkSuperseded }
     public var muted: Bool { flags & UInt32(BTRX_BEARING_SRC_MUTED) != 0 }
     /// Looks like it rides on the drone (a suggestion; Ken decides).
     public var ownSuspect: Bool { flags & UInt32(BTRX_BEARING_SRC_OWN_SUSPECT) != 0 }
@@ -385,7 +403,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     // MARK: inputs
 
-    /// BTRX queue (BtrxClientListener.onFrame). STEER, TIME_PONG and HEALTH only.
+    /// BTRX queue (BtrxClientListener.onFrame). STEER, DETECT, TIME_PONG and HEALTH.
     public func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta, fromPairedPod: Bool, fromDeskPod: Bool) {
         guard isRunning else { return }
         let now = monoUs()
@@ -404,6 +422,32 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 let pushed = btrx_bearing_push_report(h, &r)
                 if pushed.rawValue < 0 && pushed != BTRX_BEARING_E_LATE { log("bearing: STEER not used (status \(pushed.rawValue))") }
             }
+        case BtrxProtocol.DETECT where fromPairedPod:
+            guard let d = try? BtrxProtocol.parseDetect(frame.payload) else { return }
+            withHandle(()) { h in
+                for rec in d.records {
+                    var a = btrx_bearing_advert_t()
+                    a.arrival_us = arrival
+                    a.window_end_ms = d.windowEndMs
+                    a.age_ms = UInt16(clamping: rec.ageMs)
+                    withUnsafeMutableBytes(of: &a.addr_lsb_first) { dst in
+                        for i in 0..<min(6, rec.macLsbFirst.count) { dst[i] = rec.macLsbFirst[i] }
+                    }
+                    a.addr_type = UInt8(clamping: rec.addressType)
+                    a.pod_dev_class = UInt8(clamping: rec.deviceClass)
+                    a.company_id = UInt16(clamping: rec.companyId)
+                    a.uuid16 = UInt16(clamping: rec.uuid16)
+                    let mfgN = min(8, rec.mfg.count)
+                    a.mfg_len = UInt8(mfgN)
+                    withUnsafeMutableBytes(of: &a.mfg) { dst in
+                        for i in 0..<mfgN { dst[i] = rec.mfg[i] }
+                    }
+                    a.fp_hash = UInt8(clamping: rec.fpHash)
+                    a.rssi_port = Int8(clamping: rec.rssiPort)
+                    a.rssi_stbd = Int8(clamping: rec.rssiStbd)
+                    _ = btrx_bearing_push_advert(h, &a)
+                }
+            }
         case BtrxProtocol.TIME_PONG where fromPairedPod:
             onPong(frame.payload, t4Us: arrival)
         case BtrxProtocol.HEALTH where fromPairedPod || fromDeskPod:
@@ -420,6 +464,18 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    // Company short names from the C table (ABI 4); process-wide cache (table is fixed).
+    private static let companyNameLock = NSLock()
+    nonisolated(unsafe) private static var companyNameCache: [Int: String?] = [:]
+    private static func companyName(_ id: Int) -> String? {
+        if id == 0 { return nil }
+        companyNameLock.lock(); defer { companyNameLock.unlock() }
+        if let hit = companyNameCache[id] { return hit }
+        let name = btrx_bearing_company_name(UInt16(clamping: id)).map { String(cString: $0) }
+        companyNameCache[id] = name
+        return name
     }
 
     /// The BBv1 R line of a parsed report (spec 9.2); keys only, no addresses.
@@ -631,7 +687,12 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     strongestLon: src.strongest_valid ? src.strongest_lon_deg : nil,
                     labelLat: src.label_valid ? src.label_lat_deg : nil,
                     labelLon: src.label_valid ? src.label_lon_deg : nil,
-                    pinned: src.pinned, companyId: Int(src.company_id), focusMatch: src.focus_match)
+                    pinned: src.pinned, companyId: Int(src.company_id), focusMatch: src.focus_match,
+                    make: Int(src.make), modelKind: Int(src.model_kind), model: Int(src.model),
+                    addrType: Int(src.addr_type), instance: Int(src.instance), linkState: Int(src.link_state),
+                    linkConfidence: src.link_confidence, logicalId: Int(src.logical_id),
+                    logicalReportsInWindow: Int(src.logical_reports_in_window),
+                    makeName: Self.companyName(Int(src.make)))
             }
         }
         var fine: BtrxBearingFine?
@@ -855,7 +916,9 @@ public enum BtrxIgnoreAllExcept {
                             podStored: Int?, podSupported: Bool) -> BtrxIgnoreAllPlan {
         let saved = Set(savedSrcIds)
         let others = sources.filter { s in
-            s.key != keep.key && !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect
+            s.key != keep.key
+                && !(keep.logicalId != 0 && s.logicalId == keep.logicalId)
+                && !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect
                 && !(s.srcId != 0 && saved.contains(s.srcId))
         }.enumerated().sorted { a, b in
             let ra = a.element.maxRssiDbm ?? Int.min, rb = b.element.maxRssiDbm ?? Int.min
@@ -869,7 +932,7 @@ public enum BtrxIgnoreAllExcept {
         }
         let room = max(0, podListMax - (podStored ?? saved.count))
         let pod = Array(eligible.prefix(room))
-        return BtrxIgnoreAllPlan(keepKey: keep.key, keepId: keep.shortID, localKeys: others.map(\.key), podSrcIds: pod,
+        return BtrxIgnoreAllPlan(keepKey: keep.key, keepId: keep.displayName, localKeys: others.map(\.key), podSrcIds: pod,
                                  podRoom: room, overLimit: eligible.count - pod.count)
     }
 }
@@ -930,23 +993,29 @@ public enum BtrxBearingText {
     public static let dismiss = "Dismiss"
 
     /// Own-aircraft suggestion banner (Nov 17: one line; it was a three-line card over the map).
-    public static func ownSuggestion(_ s: BtrxBearingSource) -> String { "\(s.shortID) (\(s.className)) on the drone?" }
+    public static func ownSuggestion(_ s: BtrxBearingSource) -> String { "\(s.displayName) (\(s.className)) on the drone?" }
 
     /// The banner collapsed to a chip.
-    public static func ownSuggestionCollapsed(_ s: BtrxBearingSource) -> String { "\(s.shortID) on drone?" }
+    public static func ownSuggestionCollapsed(_ s: BtrxBearingSource) -> String { "\(s.displayName) on drone?" }
 
     /// Why it is suggested (the banner's accessibility description).
     public static let ownSuggestWhy = "Stronger than -40 dBm for a minute while the drone moved. No estimate is drawn for it until you decide."
 
     /// Inspect card of a pinned source: one line per field. Same as Android.
     public static func inspectLines(_ s: BtrxBearingSource, nowUs: Int64) -> [String] {
-        var out = ["Source \(s.shortID)" + (s.srcId != 0 ? " (id \(s.srcId))" : "") + " · \(s.className)" + (s.maker.map { " · \($0)" } ?? "")]
+        let makeHex = String(format: "0x%04X", s.make & 0xFFFF)
+        let makePart = s.make == 0 ? "Make ?" : "Make \(makeHex)" + (s.makeName.map { " (\($0))" } ?? "")
+        let ident = "\(makePart) · model \(BtrxIdentText.modelDesc(modelKind: s.modelKind, model: s.model)) · addr \(BtrxIdentText.addrTypeName(s.addrType)) · logical #\(s.logicalId)"
+        var out = ["Source \(s.displayName)" + (s.srcId != 0 ? " (id \(s.srcId))" : "") + " · \(s.className)", ident]
+        if s.linkState == BtrxIdentText.linkTentative {
+            out.append(String(format: "continues an earlier address (confidence %.2f)", s.linkConfidence))
+        }
         if s.launch { out.append("Heard strongly near the takeoff spot" + (s.muted ? " (muted)" : "")) }
         if let e = s.estimate {
             out.append(String(format: "Estimate %.6f, %.6f", e.lat, e.lon))
             out.append("Uncertainty ±\(Int(e.plusMinus2sM.rounded())) m (2σ)" + (e.ambiguous ? " · ambiguous" : ""))
         }
-        out.append("Reports \(s.reportsInWindow) in the fade window (\(s.reportsUsed) used of \(s.reportsIn))")
+        out.append("Reports \(s.logicalReportsInWindow) in the fade window (\(s.reportsUsed) used of \(s.reportsIn))")
         out.append("Last heard \(lastHeard(nowUs: nowUs, lastUs: s.lastHeardUs))")
         if let peak = s.maxRssiDbm {
             out.append("Peak RSSI \(peak) dBm" + (s.lastRssiDbm.map { " (latest \($0) dBm)" } ?? ""))
@@ -984,9 +1053,12 @@ public enum BtrxBearingText {
 
     public static func reports(_ n: Int) -> String { n == 1 ? "1 rpt" : "\(n) rpt" }
 
-    /// Map label (spec 5; maker Nov 20): `watch · Garmin · Q3x9Kd · 23 rpt · ±18 m`, plus "ambiguous".
+    /// Map label (ABI 4): `Apple/0x10-1 · 42 · -61 dBm · ±18 m`. No class word, no address hash.
+    /// Superseded sources should not be labelled (``BtrxBearingView/labelShown``).
     public static func label(_ s: BtrxBearingSource) -> String {
-        let base = "\(s.className)\(s.maker.map { " · \($0)" } ?? "") · \(s.shortID) · \(reports(s.reportsInWindow))" + (s.ownSuspect ? " · \(ownSuspectTag)" : "")
+        let rssi = s.lastRssiDbm.map { " · \($0) dBm" } ?? ""
+        var base = "\(s.displayName) · \(s.logicalReportsInWindow)\(rssi)"
+        if s.ownSuspect { base += " · \(ownSuspectTag)" }
         guard let est = s.estimate else { return base }
         return base + " · ±\(Int(est.plusMinus2sM.rounded())) m" + (est.ambiguous ? " · ambiguous" : "")
     }

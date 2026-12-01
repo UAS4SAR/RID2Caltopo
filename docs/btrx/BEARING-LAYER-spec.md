@@ -76,9 +76,15 @@ Ken (November 13):
   × 1e7: **true north = raw − 90**, normalized
   (`R2CDJIAircraftYawTrueNorthDegrees` in `native/R2CDJICameraTelemetry.h`).
   Geometry never uses the RID ground track.
-- **Sources:** keyed by the full address in memory only; shown as a **short
-  base64 ID** plus a **device class** (phone / watch / hearing aid / tag /
-  unknown) when known (r3 section 7).
+- **Sources:** keyed by the full address in memory only. On the map and in
+  panels they are shown as a **logical device name** `make/model-instance`
+  (ABI 4, Dec 1): make from the Bluetooth company id (bundled Nordic
+  bluetooth-numbers-database short names, BSD-3-Clause; BtrxMakers short names
+  win for selected ids), model from the first service UUID or manufacturer
+  type byte, numbered per make/model for the session. Random-address rotations
+  are linked under the covers (`BBLINK` / `BBIDENT` session-log lines); a
+  tentative continuation shares the logical id and shows `~` until confirmed
+  or broken. No part of the address or its hash appears in labels.
 - **Fade:** total fade time N = 10 min by default and linear by default
   (Ken): a report counts in full when new, half at 5 min and not at all at
   10 min. N and the fade shape are user settings (section 2.4). All sources
@@ -818,10 +824,10 @@ thousand cells), and runs on the UI thread in microseconds.
 - One row per source, in `sources_at` order:
   - colour swatch (the source's colour);
   - checkbox: **checked = shown, unchecked = muted (hidden)**;
-  - short ID, for example `Q3x9Kd`;
+  - display name, for example `Apple/0x10-1` (superseded address rows hidden);
   - device class: phone / watch / hearing aid / tag / unknown;
   - last heard, for example "12 s ago";
-  - report count in the fade window.
+  - report count in the fade window (logical count while tentatively linked).
 - Footer: **"Mute all"** and **"Unmute all"**, applied to the rows listed.
 - Changing a checkbox applies at once (`set_source_flags`, shown within
   about 200 ms) and leaves the panel open. Nothing is deleted: muted sources

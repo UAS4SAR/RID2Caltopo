@@ -129,6 +129,11 @@ bool bb_focus_active(const btrx_bearing_t *h) {
 /* Focused: the focus key, or the focus filter's class or company. False with no focus. */
 bool bb_focus_match(const btrx_bearing_t *h, const bb_source_t *s) {
     if (h->focus_key && s->key == h->focus_key) return true;
+    /* ABI 4: focus is by logical device, so a tentative continuation stays focused */
+    if (h->focus_key && s->logical) {
+        uint32_t fl = bb_ident_logical_of_key(h, h->focus_key);
+        if (fl && fl == s->logical) return true;
+    }
     if (s->cls < 32 && (h->focus_class_mask & (1u << s->cls))) return true;
     return h->focus_company >= 0 && s->company_id == (uint16_t)h->focus_company;
 }
@@ -348,6 +353,7 @@ static int32_t new_source(btrx_bearing_t *h, uint64_t key, bool provisional, int
     for (int32_t i = 0; i < h->cfg.buckets_per_source; i++) { memset(&s->buckets[i], 0, sizeof s->buckets[i]); s->buckets[i].tile_head = BB_NONE; }
     s->ray.mirror_true_deg = NAN;
     s->company_id = 0;
+    bb_ident_new_source(h, s);
     /* flagged at the launch point before an eviction: flagged (and muted) again; the app's
        own flags (pending) come after, so an unmute stays */
     if (bb_launch_key(h, key)) s->flags |= BTRX_BEARING_SRC_LAUNCH | (h->launch_auto_mute ? BTRX_BEARING_SRC_MUTED : 0u);
@@ -364,6 +370,21 @@ static void merge_into(btrx_bearing_t *h, int32_t dst, int32_t src) {
     if (s->last_us > d->last_us) { d->last_us = s->last_us; d->ray = s->ray; d->heard_order = s->heard_order; }
     merge_class(d, s->cls);
     if (!d->company_id) d->company_id = s->company_id;
+    /* ABI 4: identity learned on either side carries over; dst keeps its logical id and number */
+    if (!d->make) d->make = s->make;
+    if (!d->model_kind) { d->model_kind = s->model_kind; d->model = s->model; }
+    if (d->addr_type == 0xFF) d->addr_type = s->addr_type;
+    if (!d->fp_known && s->fp_known) { d->fp_known = true; d->fp_hash = s->fp_hash; }
+    if (s->adv_first_us != BB_T_NONE && (d->adv_first_us == BB_T_NONE || s->adv_first_us < d->adv_first_us)) d->adv_first_us = s->adv_first_us;
+    if (s->adv_last_us != BB_T_NONE && (d->adv_last_us == BB_T_NONE || s->adv_last_us > d->adv_last_us)) d->adv_last_us = s->adv_last_us;
+    if (s->rssi_n > 0 && s->last_us >= d->last_us) { d->rssi_avg = s->rssi_avg; d->rssi_n = s->rssi_n; d->last_rssi = s->last_rssi; }
+    if (s->iv_n > d->iv_n) { d->iv_avg = s->iv_avg; d->iv_n = s->iv_n; }
+    if (s->iv_last > d->iv_last) d->iv_last = s->iv_last;
+    if (!d->instance && s->instance) { d->instance = s->instance; d->inst_make = s->inst_make; d->inst_kind = s->inst_kind; d->inst_model = s->inst_model; }
+    if (s->src_id && s->last_us >= d->last_us) d->src_id = s->src_id;
+    if (h->focus_key && h->focus_key == s->key) h->focus_key = d->key;
+    bb_add_alias(d, s->key);
+    for (int32_t a = 0; a < s->alias_count; a++) bb_add_alias(d, s->aliases[a]);
     if (s->near_valid && (!d->near_valid || s->near_rssi > d->near_rssi)) {
         d->near_valid = true; d->near_e = s->near_e; d->near_n = s->near_n; d->near_rssi = s->near_rssi; d->near_t = s->near_t;
     }
@@ -475,3 +496,13 @@ int32_t bb_resolve_entry(btrx_bearing_t *h, const btrx_bearing_report_source_t *
     merge_class(&h->sources[slot], bb_class_from_pod(rs->pod_dev_class));
     return slot;
 }
+
+/* ABI 4: for bb_ident.c */
+void bb_merge_into(btrx_bearing_t *h, int32_t dst, int32_t src) { merge_into(h, dst, src); }
+void bb_add_alias(bb_source_t *s, uint64_t key) { add_alias(s, key); }
+uint64_t bb_src_key(const btrx_bearing_t *h, uint16_t id) { return src_key(h, id); }
+int32_t bb_srcid_lookup(const btrx_bearing_t *h, uint16_t id) {
+    int32_t slot = srcid_lookup(h, id);
+    return slot != BB_NONE && h->sources[slot].used ? slot : BB_NONE;
+}
+uint8_t bb_pick_colour(const btrx_bearing_t *h, int32_t slot, uint64_t key) { return pick_colour(h, slot, key); }

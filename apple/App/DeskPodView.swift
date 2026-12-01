@@ -516,8 +516,9 @@ struct BtrxBearingSection: View {
                 Text(BtrxBearingText.countsLine(snap.stats)).font(.footnote)
                 Text(BtrxBearingText.clockLine(snap.stats)).font(.footnote)
                 Text(BtrxBearingText.sources).fontWeight(.semibold)
-                if snap.sources.isEmpty { Text(BtrxBearingText.noSources).font(.footnote) }
-                ForEach(snap.sources) { src in
+                let listed = snap.sources.filter { !$0.superseded }
+                if listed.isEmpty { Text(BtrxBearingText.noSources).font(.footnote) }
+                ForEach(listed) { src in
                     BtrxBearingSourceRow(source: src, nowUs: snap.tUs) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                     ownAircraftControl(src)
                 }
@@ -580,7 +581,7 @@ struct BtrxBearingStatusLines: View {
     }
 }
 
-/// One row: swatch, checkbox (checked = shown), short ID, class, last heard, reports in the fade window.
+/// One row: swatch, checkbox (checked = shown), display name, class, last heard, reports in the fade window.
 struct BtrxBearingSourceRow: View {
     let source: BtrxBearingSource
     let nowUs: Int64
@@ -596,8 +597,8 @@ struct BtrxBearingSourceRow: View {
                 Image(systemName: source.muted ? "square" : "checkmark.square.fill").imageScale(.large)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(source.muted ? "Show \(source.shortID)" : "Hide \(source.shortID)")
-            Text(source.shortID).fontWeight(.semibold).lineLimit(1)
+            .accessibilityLabel(source.muted ? "Show \(source.displayName)" : "Hide \(source.displayName)")
+            Text(source.displayName).fontWeight(.semibold).lineLimit(1)
             // Nov 23: a source first heard in the last 10 s is tagged "new". Same as Android.
             if BtrxStaleness.isNew(source, nowUs: nowUs) {
                 Text(BtrxStaleness.newTag).font(.caption2.weight(.semibold)).foregroundStyle(.white)
@@ -702,7 +703,7 @@ struct BtrxBearingPanel: View {
 
     var body: some View {
         if let snap = center.bearingSnapshot {
-            let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            let byKey = Dictionary(snap.sources.filter { !$0.superseded }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             let here = rows.compactMap { byKey[$0] }
             let listed = order.arrange(here, nowUs: snap.tUs, holding: holding, showOlder: showOlder)
             let older = order.olderCount(here, nowUs: snap.tUs)
@@ -820,7 +821,7 @@ struct BtrxPinnedInspectCard: View {
     }
 }
 
-/// The focus chip at the top of the map. While a source is focused: its short ID, "Ignore all
+/// The focus chip at the top of the map. While a source is focused: its display name, "Ignore all
 /// except this" and "Clear focus"; while a class/maker focus is on: what it shows. Always (with
 /// sources on the map) "Focus…": the kinds and makers on the map, and "Hide the others"
 /// (Nov 20). Also "n muted at takeoff · Show" for sources the layer muted at the launch point,
@@ -830,7 +831,7 @@ struct BtrxFocusChip: View {
     @State private var menu = false
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
-        let src = snap.flatMap { s in s.focusKey == 0 ? nil : s.sources.first(where: { $0.key == s.focusKey }) }
+        let src = snap.flatMap { BtrxBearingView.focusedSource($0.sources, focusKey: $0.focusKey) }
         let restore = !center.ignoredByAll.isEmpty || (center.snapshot.ignoreAll?.saved.isEmpty == false)
         let launch = (snap?.sources ?? []).filter { $0.launch && !$0.ignored }
         let launchMuted = launch.filter(\.muted).count
@@ -838,7 +839,7 @@ struct BtrxFocusChip: View {
             HStack(spacing: 6) {
                 if let src {
                     RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-                    Text(src.shortID).font(.footnote)
+                    Text(src.displayName).font(.footnote)
                     BtrxIgnoreAllExceptButton(center: center, source: src).font(.footnote)
                 }
                 if let text = BtrxBearingView.filterText(snap.focusFilter) {

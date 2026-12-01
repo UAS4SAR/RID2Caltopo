@@ -106,6 +106,18 @@ data class BtrxBearingSource(
     val companyId: Int = 0,
     /** A focus (source, class or maker) is active and this source is in it. */
     val focusMatch: Boolean = false,
+    /** ABI 4: company id used for the display name (0 unknown). */
+    val make: Int = 0,
+    val modelKind: Int = 0,
+    val model: Int = 0,
+    val addrType: Int = 0xFF,
+    val instance: Int = 0,
+    val linkState: Int = BtrxIdentText.LINK_NONE,
+    val linkConfidence: Float = 0f,
+    val logicalId: Int = 0,
+    val logicalReportsInWindow: Int = 0,
+    /** Resolved company short name from the bundled table, or null. */
+    val makeName: String? = null,
 ) {
     val muted: Boolean get() = flags and BtrxBearingNative.SRC_MUTED != 0
     val ignored: Boolean get() = flags and BtrxBearingNative.SRC_IGNORED != 0
@@ -116,6 +128,11 @@ data class BtrxBearingSource(
     val launch: Boolean get() = flags and BtrxBearingNative.SRC_LAUNCH != 0
     /** Short maker name, "0x1234" when not in [BtrxMakers], null when unknown. */
     val maker: String? get() = BtrxMakers.maker(companyId)
+    /** Map / panel name: make/model-instance, never from the address. */
+    val displayName: String get() = BtrxIdentText.formatName(
+        make, modelKind, model, instance, linkState == BtrxIdentText.LINK_TENTATIVE, makeName,
+    )
+    val superseded: Boolean get() = linkState == BtrxIdentText.LINK_SUPERSEDED
 }
 
 data class BtrxBearingLag(val count: Int, val p50Ms: Int, val p90Ms: Int, val p99Ms: Int, val maxMs: Int, val lateDrops: Int)
@@ -326,6 +343,16 @@ class BtrxBearingLayer(
                 val st = engine.pushSteer(h, frame.payload, arrivalUs, now, meta.backlog, lagTrace)
                 if (st < 0 && st != E_LATE) log("bearing: STEER not used (status $st)")
             }
+            P.DETECT -> if (fromPairedPod) withHandle(Unit) { h ->
+                val d = runCatching { P.parseDetect(frame.payload) }.getOrNull() ?: return@withHandle
+                for (r in d.records) {
+                    engine.pushAdvert(
+                        h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
+                        r.addressType, r.deviceClass, r.companyId, r.uuid16, r.mfg, r.fpHash,
+                        r.rssiPort, r.rssiStbd,
+                    )
+                }
+            }
             P.TIME_PONG -> if (fromPairedPod) onPong(frame.payload, arrivalUs)
             P.HEALTH -> if (fromPairedPod || fromDeskPod) withHandle(Unit) { h ->
                 if (fromPairedPod && frame.payload.size >= 6) applyStableIds(h, P.savedIgnoreSupported(P.u16(frame.payload, 4)))
@@ -336,6 +363,12 @@ class BtrxBearingLayer(
                 }
             }
         }
+    }
+
+    private val companyNameCache = HashMap<Int, String?>()
+    private fun cachedCompanyName(id: Int): String? {
+        if (id == 0) return null
+        return companyNameCache.getOrPut(id) { engine.companyName(id) }
     }
 
     /** The paired Drone Pod's build decides how extras are keyed (stable src_id from 0x0106). */
@@ -524,6 +557,16 @@ class BtrxBearingLayer(
                 labelLat = if (v(41) != 0.0) v(42) else null, labelLon = if (v(41) != 0.0) v(43) else null,
                 pinned = v(44) != 0.0,
                 companyId = v(45).toInt(), focusMatch = v(46) != 0.0,
+                make = v(BtrxBearingNative.META_SRC_MAKE).toInt(),
+                modelKind = v(BtrxBearingNative.META_SRC_MODEL_KIND).toInt(),
+                model = v(BtrxBearingNative.META_SRC_MODEL).toInt(),
+                addrType = v(BtrxBearingNative.META_SRC_ADDR_TYPE).toInt(),
+                instance = v(BtrxBearingNative.META_SRC_INSTANCE).toInt(),
+                linkState = v(BtrxBearingNative.META_SRC_LINK_STATE).toInt(),
+                linkConfidence = v(BtrxBearingNative.META_SRC_LINK_CONF).toFloat(),
+                logicalId = v(BtrxBearingNative.META_SRC_LOGICAL_ID).toInt(),
+                logicalReportsInWindow = v(BtrxBearingNative.META_SRC_LOGICAL_REPORTS).toInt(),
+                makeName = cachedCompanyName(v(BtrxBearingNative.META_SRC_MAKE).toInt()),
             )
         }
         val focusIdx = m[BtrxBearingNative.META_FOCUS_INDEX].toInt()
@@ -758,14 +801,16 @@ object BtrxIgnoreAllExcept {
     ): BtrxIgnoreAllPlan {
         val saved = savedSrcIds.toSet()
         val others = sources.filter { s ->
-            s.key != keep.key && !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect &&
+            s.key != keep.key &&
+                !(keep.logicalId != 0 && s.logicalId == keep.logicalId) &&
+                !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect &&
                 !(s.srcId != 0 && s.srcId in saved)
         }.sortedWith(compareByDescending<BtrxBearingSource> { it.maxRssiDbm ?: Int.MIN_VALUE }.thenByDescending { it.reportsIn })
         val eligible = if (!podSupported) emptyList() else
             others.filter { it.srcId != 0 && nowUs - it.lastHeardUs <= POD_HEARD_US }.map { it.srcId }.distinct()
         val room = (POD_LIST_MAX - (podStored ?: saved.size)).coerceAtLeast(0)
         val pod = eligible.take(room)
-        return BtrxIgnoreAllPlan(keep.key, keep.shortId, others.map { it.key }, pod, room, eligible.size - pod.size)
+        return BtrxIgnoreAllPlan(keep.key, keep.displayName, others.map { it.key }, pod, room, eligible.size - pod.size)
     }
 }
 
@@ -822,10 +867,10 @@ object BtrxBearingText {
     const val DISMISS = "Dismiss"
 
     /** Own-aircraft suggestion banner (Nov 17: one line; it was a three-line card over the map). */
-    fun ownSuggestion(s: BtrxBearingSource): String = "${s.shortId} (${s.className}) on the drone?"
+    fun ownSuggestion(s: BtrxBearingSource): String = "${s.displayName} (${s.className}) on the drone?"
 
     /** The banner collapsed to a chip. */
-    fun ownSuggestionCollapsed(s: BtrxBearingSource): String = "${s.shortId} on drone?"
+    fun ownSuggestionCollapsed(s: BtrxBearingSource): String = "${s.displayName} on drone?"
 
     /** Why it is suggested (the banner's accessibility description). */
     const val OWN_SUGGEST_WHY = "Stronger than -40 dBm for a minute while the drone moved. No estimate is drawn for it until you decide."
@@ -833,12 +878,19 @@ object BtrxBearingText {
     /** Inspect card of a pinned source: one line per field. */
     fun inspectLines(s: BtrxBearingSource, nowUs: Long): List<String> {
         val est = s.estimate
+        val makeHex = "0x%04X".format(java.util.Locale.US, s.make and 0xFFFF)
+        val makePart = if (s.make == 0) "Make ?" else "Make $makeHex" + (s.makeName?.let { " ($it)" } ?: "")
+        val ident = "$makePart · model ${BtrxIdentText.modelDesc(s.modelKind, s.model)} · addr ${BtrxIdentText.addrTypeName(s.addrType)} · logical #${s.logicalId}"
         return listOfNotNull(
-            "Source ${s.shortId}" + (if (s.srcId != 0) " (id ${s.srcId})" else "") + " · ${s.className}" + (s.maker?.let { " · $it" } ?: ""),
+            "Source ${s.displayName}" + (if (s.srcId != 0) " (id ${s.srcId})" else "") + " · ${s.className}",
+            ident,
+            if (s.linkState == BtrxIdentText.LINK_TENTATIVE)
+                "continues an earlier address (confidence %.2f)".format(java.util.Locale.US, s.linkConfidence)
+            else null,
             if (s.launch) "Heard strongly near the takeoff spot" + if (s.muted) " (muted)" else "" else null,
             est?.let { "Estimate %.6f, %.6f".format(java.util.Locale.US, it.lat, it.lon) },
             est?.let { "Uncertainty ±${it.plusMinus2sM.roundToInt()} m (2σ)" + if (it.ambiguous) " · ambiguous" else "" },
-            "Reports ${s.reportsInWindow} in the fade window (${s.reportsUsed} used of ${s.reportsIn})",
+            "Reports ${s.logicalReportsInWindow} in the fade window (${s.reportsUsed} used of ${s.reportsIn})",
             "Last heard ${lastHeard(nowUs, s.lastHeardUs)}",
             s.maxRssiDbm?.let { "Peak RSSI $it dBm" + (s.lastRssiDbm?.let { l -> " (latest $l dBm)" } ?: "") },
         )
@@ -873,13 +925,16 @@ object BtrxBearingText {
 
     fun reports(n: Int): String = if (n == 1) "1 rpt" else "$n rpt"
 
-    /** Map label (spec 5; maker Nov 20): `watch · Garmin · Q3x9Kd · 23 rpt · ±18 m`, plus "ambiguous". */
+    /**
+     * Map label (ABI 4): `Apple/0x10-1 · 42 · -61 dBm · ±18 m`. No class word, no address hash.
+     * Superseded sources should not be labelled ([BtrxBearingView.labelShown]).
+     */
     fun label(s: BtrxBearingSource): String {
-        val maker = s.maker?.let { " · $it" } ?: ""
-        val base = "${s.className}$maker · ${s.shortId} · ${reports(s.reportsInWindow)}" + if (s.ownSuspect) " · $OWN_SUSPECT_TAG" else ""
+        val rssi = s.lastRssiDbm?.let { " · $it dBm" } ?: ""
+        var base = "${s.displayName} · ${s.logicalReportsInWindow}$rssi"
+        if (s.ownSuspect) base += " · $OWN_SUSPECT_TAG"
         val est = s.estimate ?: return base
-        val pm = " · ±${est.plusMinus2sM.roundToInt()} m"
-        return base + pm + if (est.ambiguous) " · ambiguous" else ""
+        return base + " · ±${est.plusMinus2sM.roundToInt()} m" + if (est.ambiguous) " · ambiguous" else ""
     }
 
     /** Status screen (spec 3.4): "Reports lost while no app: N ...". */

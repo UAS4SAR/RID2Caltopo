@@ -14,6 +14,14 @@ interface BtrxBearingEngine {
     fun destroy(handle: Long)
     fun pushPose(handle: Long, tUs: Long, pushUs: Long, mask: Int, lat: Double, lon: Double, aglM: Float, yawTrueDeg: Float): Int
     fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int
+    /** DETECT record → btrx_bearing_push_advert (ABI 4). Default 0 so JVM fakes still compile. */
+    fun pushAdvert(
+        handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
+        addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
+        rssiPort: Int, rssiStbd: Int,
+    ): Int = 0
+    /** Bundled company short name, or null. Default null for JVM fakes. */
+    fun companyName(id: Int): String? = null
     fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long): Int
     /** [out]: role, uptime_s, lost_known (0/1), phone_lost. */
     fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
@@ -56,7 +64,7 @@ interface BtrxBearingEngine {
 }
 
 object BtrxBearingNative : BtrxBearingEngine {
-    const val ABI_VERSION = 3
+    const val ABI_VERSION = 4
     const val MAX_SOURCES = 32
     const val TRAIL_MAX = 600
     /** Fine layer raster side (btrx_bearing_config_t.fine_grid_cells default). */
@@ -76,6 +84,16 @@ object BtrxBearingNative : BtrxBearingEngine {
     const val META_SIZE = META_SOURCES + META_PER_SOURCE * MAX_SOURCES
     const val STATS_SIZE = META_SOURCES - META_STATS
     const val STAGE_COUNT = 10
+    /* Per-source meta offsets inside each META_PER_SOURCE block (ABI 4 identity). */
+    const val META_SRC_MAKE = 47
+    const val META_SRC_MODEL_KIND = 48
+    const val META_SRC_MODEL = 49
+    const val META_SRC_ADDR_TYPE = 50
+    const val META_SRC_INSTANCE = 51
+    const val META_SRC_LINK_STATE = 52
+    const val META_SRC_LINK_CONF = 53
+    const val META_SRC_LOGICAL_ID = 54
+    const val META_SRC_LOGICAL_REPORTS = 55
 
     const val POSE_POSITION = 1
     const val POSE_AGL = 2
@@ -107,6 +125,15 @@ object BtrxBearingNative : BtrxBearingEngine {
         nativePushPose(handle, tUs, pushUs, mask, lat, lon, aglM, yawTrueDeg)
     override fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean) =
         nativePushSteer(handle, payload, arrivalUs, pushUs, backlog, logInput)
+    override fun pushAdvert(
+        handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
+        addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
+        rssiPort: Int, rssiStbd: Int,
+    ) = nativePushAdvert(
+        handle, arrivalUs, windowEndMs, ageMs, macLsbFirst, addrType, podClass, companyId, uuid16,
+        mfg, fpHash, rssiPort, rssiStbd,
+    )
+    override fun companyName(id: Int): String? = if (available) nativeCompanyName(id) else null
     override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long) =
         nativePushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
     override fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray) = nativePushHealth(handle, hostUs, payload, out)
@@ -135,6 +162,12 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativeDestroy(handle: Long)
     private external fun nativePushPose(handle: Long, tUs: Long, pushUs: Long, mask: Int, lat: Double, lon: Double, agl: Float, yaw: Float): Int
     private external fun nativePushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int
+    private external fun nativePushAdvert(
+        handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
+        addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
+        rssiPort: Int, rssiStbd: Int,
+    ): Int
+    private external fun nativeCompanyName(id: Int): String?
     private external fun nativePushTimeSync(handle: Long, t1: Long, t2: Long, t3: Long, t4: Long): Int
     private external fun nativePushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
     private external fun nativeNoteConnected(handle: Long, hostUs: Long): Int

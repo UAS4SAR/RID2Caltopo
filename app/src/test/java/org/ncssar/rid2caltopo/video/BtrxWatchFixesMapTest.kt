@@ -12,6 +12,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSource
 import org.ncssar.rid2caltopo.btrx.BtrxBearingStats
 import org.ncssar.rid2caltopo.btrx.BtrxBearingText
+import org.ncssar.rid2caltopo.btrx.BtrxIdentText
 
 /** Nov 16 watch test: camera centre crosshair, crosshair target, focus zoom box, inspect card text. */
 class BtrxWatchFixesMapTest {
@@ -58,11 +59,13 @@ class BtrxWatchFixesMapTest {
         assertEquals("12 m · 0°", BtrxBearingText.crosshairToTarget(12.0, 359.7))
     }
 
-    private fun src(key: Long, est: BtrxBearingEstimate?, strongest: Pair<Double, Double>? = null, pinned: Boolean = false) = BtrxBearingSource(
+    private fun src(key: Long, est: BtrxBearingEstimate?, strongest: Pair<Double, Double>? = null, pinned: Boolean = false, logicalId: Int = key.toInt()) = BtrxBearingSource(
         index = 0, key = key, shortId = "Q3x9Kd", provisional = false, devClass = 2, rgb = 0x2196F3, flags = 0,
         firstHeardUs = 0L, lastHeardUs = 5_000_000L, reportsIn = 40, reportsUsed = 30, reportsInWindow = 25, peakAlpha = 0.6f,
         estimate = est, latestRay = null, srcId = 50703, lastRssiDbm = -61, maxRssiDbm = -52,
         strongestLat = strongest?.first, strongestLon = strongest?.second, pinned = pinned,
+        make = 0x004C, modelKind = BtrxIdentText.MODEL_MFG_TYPE, model = 0x10, instance = 1,
+        logicalId = logicalId, logicalReportsInWindow = 25, makeName = "Apple",
     )
 
     private fun snap(focus: Long, vararg s: BtrxBearingSource) = BtrxBearingSnapshot(
@@ -93,12 +96,13 @@ class BtrxWatchFixesMapTest {
 
     @Test fun inspectCardLines() {
         val est = BtrxBearingEstimate(39.0012345, -121.0006789, 6f, 4f, 30f, false, 0.0, 0.0, 0f)
-        val lines = BtrxBearingText.inspectLines(src(1L, est, pinned = true), 65_000_000L)
-        assertEquals("Source Q3x9Kd (id 50703) · watch", lines[0])
-        assertEquals("Estimate 39.001235, -121.000679", lines[1])
-        assertEquals("Uncertainty ±12 m (2σ)", lines[2])
-        assertEquals("Reports 25 in the fade window (30 used of 40)", lines[3])
-        assertEquals("Last heard 1 min ago", lines[4])
-        assertEquals("Peak RSSI -52 dBm (latest -61 dBm)", lines[5])
+        val lines = BtrxBearingText.inspectLines(src(1L, est, pinned = true, logicalId = 12), 65_000_000L)
+        assertEquals("Source Apple/0x10-1 (id 50703) · watch", lines[0])
+        assertEquals("Make 0x004C (Apple) · model mfg 0x10 · addr ? · logical #12", lines[1])
+        assertEquals("Estimate 39.001235, -121.000679", lines[2])
+        assertEquals("Uncertainty ±12 m (2σ)", lines[3])
+        assertEquals("Reports 25 in the fade window (30 used of 40)", lines[4])
+        assertEquals("Last heard 1 min ago", lines[5])
+        assertEquals("Peak RSSI -52 dBm (latest -61 dBm)", lines[6])
     }
 }

@@ -1190,6 +1190,12 @@
       "file": "usb-serial-for-android-MIT.txt",
       "sha256": "6f467d3d79c5d31734881fb83e082e84512bde05d3f7893e0e8373fd0d2b5d2c",
       "origin": "Maven com.github.mik3y:usb-serial-for-android:3.11.0 (JitPack); upstream tag 3.11.0 LICENSE.txt"
+    },
+    {
+      "component": "Nordic Semiconductor bluetooth-numbers-database company identifiers",
+      "file": "Nordic-bluetooth-numbers-database-BSD-3.txt",
+      "sha256": "1aa0bd572f4e3aa4d958687f5e114e888614e651c476d1657dd814f2f743f9ca",
+      "origin": "https://github.com/NordicSemiconductor/bluetooth-numbers-database commit 5c795f597125b7be0d5033fb648e9b6f5e09d9c9 LICENSE"
     }
   ]
 }

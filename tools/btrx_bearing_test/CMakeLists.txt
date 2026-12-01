@@ -19,7 +19,9 @@ set(BB_SOURCES
     ${BB_ROOT}/bb_estimate.c
     ${BB_ROOT}/bb_render.c
     ${BB_ROOT}/bb_siphash.c
-    ${BB_ROOT}/bb_steer.c)
+    ${BB_ROOT}/bb_steer.c
+    ${BB_ROOT}/bb_ident.c
+    ${BB_ROOT}/bb_company.c)
 set(BB_FLAGS -O2 -ffp-contract=off -Wall -Wextra -Werror)
 find_package(Threads REQUIRED)
 

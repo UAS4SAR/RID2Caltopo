@@ -152,6 +152,17 @@ void bb_publish(btrx_bearing_t *h, int64_t now_us) {
             int32_t t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
         }
     const float vis = h->cfg.alpha_visible;
+    /* ABI 4: reports still in the fade window, for logical_reports_in_window */
+    uint32_t win_reports[BTRX_BEARING_MAX_SOURCES];
+    memset(win_reports, 0, sizeof win_reports);
+    for (int32_t i = 0; i < h->cfg.max_sources; i++) {
+        if (!h->sources[i].used) continue;
+        uint32_t in_window = 0;
+        for (int32_t b = 0; b < h->cfg.buckets_per_source; b++)
+            if (h->sources[i].buckets[b].used && bb_fade_weight(h, &h->sources[i].buckets[b], now_us) > 0)
+                in_window += (uint32_t)h->sources[i].buckets[b].n;
+        win_reports[i] = in_window;
+    }
     for (int32_t k = 0; k < n_src; k++) {
         bb_source_t *s = &h->sources[order[k]];
         btrx_bearing_source_t *o = &pub->sources[k];
@@ -181,9 +192,7 @@ void bb_publish(btrx_bearing_t *h, int64_t now_us) {
                 bb_latlon(h, west + sx / sw * cell, south + sy / sw * cell, &o->label_lat_deg, &o->label_lon_deg);
             }
         }
-        uint32_t in_window = 0;
-        for (int32_t i = 0; i < h->cfg.buckets_per_source; i++)
-            if (s->buckets[i].used && bb_fade_weight(h, &s->buckets[i], now_us) > 0) in_window += (uint32_t)s->buckets[i].n;
+        uint32_t in_window = win_reports[order[k]];
         o->key = s->key;
         o->provisional = s->provisional;
         o->src_keyed = s->src_keyed;
@@ -208,11 +217,36 @@ void bb_publish(btrx_bearing_t *h, int64_t now_us) {
         /* suggested own aircraft: no estimate until the user decides (Nov 16) */
         if (s->flags & BTRX_BEARING_SRC_OWN_SUSPECT) o->estimate.valid = false;
         s->est_valid = o->estimate.valid;
+        /* ABI 4: store published estimate on the source for link conflict checks */
+        if (o->estimate.valid) {
+            s->est_have = true;
+            s->est_lat = o->estimate.lat_deg;
+            s->est_lon = o->estimate.lon_deg;
+            s->est_2s_m = 2.0f * o->estimate.axis_major_1s_m;
+        } else {
+            s->est_have = false;
+        }
         o->company_id = s->company_id;
         o->focus_match = bb_focus_active(h) && bb_focus_match(h, s);
         o->pinned = o->estimate.valid && 2.0f * o->estimate.axis_major_1s_m <= h->cfg.pin_max_axis_2s_m;
         o->latest_ray = s->ray;
         o->last_rssi_dbm = s->last_rssi;
+        bb_ident_name(s, o->name, sizeof o->name);
+        o->logical_id = s->logical;
+        o->make = s->make;
+        o->model_kind = s->model_kind;
+        o->model = s->model;
+        o->addr_type = s->addr_type;
+        o->instance = s->instance;
+        if (s->link == BTRX_BEARING_LINK_TENTATIVE) o->link_state = BTRX_BEARING_LINK_TENTATIVE;
+        else if (s->superseded) o->link_state = BTRX_BEARING_LINK_SUPERSEDED;
+        else o->link_state = BTRX_BEARING_LINK_NONE;
+        o->link_confidence = s->link == BTRX_BEARING_LINK_TENTATIVE ? s->link_conf : 0.0f;
+        o->logical_reports_in_window = in_window;
+        if (s->link == BTRX_BEARING_LINK_TENTATIVE) {
+            int32_t ps = bb_ident_partner(h, order[k]);
+            if (ps != BB_NONE) o->logical_reports_in_window += win_reports[ps];
+        }
         strongest_here(h, s, now_us, o);
         if (h->focus_key && s->key == h->focus_key) {
             int64_t oldest = now_us - (int64_t)((double)h->fade_total_s * 1e6);

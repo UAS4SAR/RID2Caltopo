@@ -163,8 +163,10 @@ internal fun CameraFootprintHudWithBtrxTarget(
 
 internal fun btrxCrosshairTarget(snap: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot?, inspectKey: Long?): Pair<Double, Double>? {
     snap ?: return null
-    val key = inspectKey ?: snap.focusKey.takeIf { it != 0L } ?: return null
-    val src = snap.sources.firstOrNull { it.key == key } ?: return null
+    val src = when {
+        inspectKey != null -> snap.sources.firstOrNull { it.key == inspectKey }
+        else -> org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(snap.sources, snap.focusKey)
+    } ?: return null
     src.estimate?.let { return it.lat to it.lon }
     val lat = src.strongestLat ?: return null
     val lon = src.strongestLon ?: return null

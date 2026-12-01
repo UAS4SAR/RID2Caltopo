@@ -13,10 +13,13 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  */
 class BtrxOwnSuggestionTest {
     companion object {
-        fun src(key: Long, shortId: String, srcId: Int = 0, flags: Int = 0) = BtrxBearingSource(
+        fun src(key: Long, shortId: String, srcId: Int = 0, flags: Int = 0, make: Int = 0x004C, makeName: String? = "Apple") =
+            BtrxBearingSource(
             index = 0, key = key, shortId = shortId, provisional = false, devClass = 0, rgb = 0x2196F3, flags = flags,
             firstHeardUs = 0L, lastHeardUs = 5_000_000L, reportsIn = 40, reportsUsed = 30, reportsInWindow = 25, peakAlpha = 0.6f,
             estimate = null, latestRay = null, srcId = srcId,
+            make = make, modelKind = BtrxIdentText.MODEL_MFG_TYPE, model = 0x10, instance = 1,
+            logicalReportsInWindow = 25, makeName = makeName,
         )
     }
 
@@ -38,12 +41,12 @@ class BtrxOwnSuggestionTest {
 
     @Test fun bannerIsOneShortLine() {
         val q = src(3L, "QBXFvg", flags = suspect)
-        assertEquals("QBXFvg (unknown) on the drone?", BtrxBearingText.ownSuggestion(q))
-        assertEquals("QBXFvg on drone?", BtrxBearingText.ownSuggestionCollapsed(q))
+        assertEquals("Apple/0x10-1 (unknown) on the drone?", BtrxBearingText.ownSuggestion(q))
+        assertEquals("Apple/0x10-1 on drone?", BtrxBearingText.ownSuggestionCollapsed(q))
         assertEquals("Own aircraft", BtrxBearingText.OWN_SUGGEST_SAVE)
         assertEquals("Not mine", BtrxBearingText.OWN_SUGGEST_KEEP)
         assertFalse(BtrxBearingText.ownSuggestion(q).contains("\n"))
-        assertTrue(BtrxBearingText.ownSuggestion(q).length < 40)
+        assertTrue(BtrxBearingText.ownSuggestion(q).length < 50)
     }
 
     /** A 59-byte 0x010B Desk Pod HEALTH, as from the bench capture: 3301 / 3290 / 4180 / 4012 mV, no battery, vbus+usb_ready, soft-reset. */
@@ -96,7 +99,7 @@ class BtrxOwnSuggestionTest {
 
     @Test fun ignoreAllPlanKeepsSkipsAndOrdersByStrength() {
         val now = 100_000_000L
-        val keep = s2(1, "Garmin", 50703, -60, now)
+        val keep = s2(1, "Garmin", 50703, -60, now).copy(make = 0x0087, makeName = "Garmin")
         val rotatedKeep = s2(2, "Garmn2", 50703, -58, now)                  // same src_id as the kept one
         val own = s2(3, "QBXFvg", 50203, -30, now, flags = BtrxBearingNative.SRC_IGNORED)
         val suspect = s2(4, "Susp44", 4444, -35, now, flags = BtrxBearingNative.SRC_OWN_SUSPECT)
@@ -114,7 +117,7 @@ class BtrxOwnSuggestionTest {
         assertEquals(31, p.podRoom); assertEquals(0, p.overLimit)
         assertEquals("Ignore 5 other sources?", BtrxBearingText.ignoreAllTitle(p.count))
         assertEquals("Ignore 1 other source?", BtrxBearingText.ignoreAllTitle(1))
-        assertEquals("Keeps Garmin. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. " +
+        assertEquals("Keeps Garmin/0x10-1. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. " +
             "\"Restore ignored\" undoes only these.", BtrxBearingText.ignoreAllDetail(p, true))
         // Little room on the pod: strongest first, the rest counted.
         val tight = BtrxIgnoreAllExcept.plan(listOf(keep, weak, strong, tie), now, keep, emptyList(), podStored = 31, podSupported = true)

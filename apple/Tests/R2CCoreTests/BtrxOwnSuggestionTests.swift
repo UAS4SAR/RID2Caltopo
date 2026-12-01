@@ -9,10 +9,14 @@ final class BtrxOwnSuggestionTests: XCTestCase {
     typealias P = BtrxProtocol
     let suspect = UInt32(BTRX_BEARING_SRC_OWN_SUSPECT)
 
-    private func src(_ key: UInt64, _ id: String, srcId: Int = 0, flags: UInt32 = 0) -> BtrxBearingSource {
+    private func src(_ key: UInt64, _ id: String, srcId: Int = 0, flags: UInt32 = 0,
+                     make: Int = 0x004C, modelKind: Int = BtrxIdentText.modelMfgType, model: Int = 0x10,
+                     instance: Int = 1, makeName: String? = "Apple") -> BtrxBearingSource {
         BtrxBearingSource(index: 0, key: key, shortID: id, provisional: false, devClass: 0, rgb: 0x2196F3, flags: flags,
                           firstHeardUs: 0, lastHeardUs: 5_000_000, reportsIn: 40, reportsUsed: 30, reportsInWindow: 25,
-                          peakAlpha: 0.6, estimate: nil, latestRay: nil, srcId: srcId)
+                          peakAlpha: 0.6, estimate: nil, latestRay: nil, srcId: srcId,
+                          make: make, modelKind: modelKind, model: model, instance: instance,
+                          logicalReportsInWindow: 25, makeName: makeName)
     }
 
     func testPickSkipsIgnoredAnsweredAndPlain() {
@@ -32,11 +36,11 @@ final class BtrxOwnSuggestionTests: XCTestCase {
 
     func testBannerIsOneShortLine() {
         let q = src(3, "QBXFvg", flags: suspect)
-        XCTAssertEqual(BtrxBearingText.ownSuggestion(q), "QBXFvg (unknown) on the drone?")
-        XCTAssertEqual(BtrxBearingText.ownSuggestionCollapsed(q), "QBXFvg on drone?")
+        XCTAssertEqual(BtrxBearingText.ownSuggestion(q), "Apple/0x10-1 (unknown) on the drone?")
+        XCTAssertEqual(BtrxBearingText.ownSuggestionCollapsed(q), "Apple/0x10-1 on drone?")
         XCTAssertEqual(BtrxBearingText.ownSuggestSave, "Own aircraft")
         XCTAssertEqual(BtrxBearingText.ownSuggestKeep, "Not mine")
-        XCTAssertLessThan(BtrxBearingText.ownSuggestion(q).count, 40)
+        XCTAssertLessThan(BtrxBearingText.ownSuggestion(q).count, 50)
     }
 
     /// Either answer closes the suggestion at once and it never comes back for that source,
@@ -137,17 +141,19 @@ final class BtrxOwnSuggestionTests: XCTestCase {
 
     // MARK: "Ignore all except this" planner and layer. Same cases as Android.
 
-    private func s2(_ key: UInt64, _ id: String, _ srcId: Int, _ rssi: Int?, _ heardUs: Int64, reports: Int = 10, flags: UInt32 = 0) -> BtrxBearingSource {
-        var s = BtrxBearingSource(index: 0, key: key, shortID: id, provisional: false, devClass: 0, rgb: 0x2196F3, flags: flags,
-                                  firstHeardUs: 0, lastHeardUs: heardUs, reportsIn: reports, reportsUsed: 1, reportsInWindow: 1,
-                                  peakAlpha: 0.6, estimate: nil, latestRay: nil, srcId: srcId)
-        s.maxRssiDbm = rssi
-        return s
+    private func s2(_ key: UInt64, _ id: String, _ srcId: Int, _ rssi: Int?, _ heardUs: Int64, reports: Int = 10, flags: UInt32 = 0,
+                    make: Int = 0x004C, makeName: String? = "Apple") -> BtrxBearingSource {
+        let s = src(key, id, srcId: srcId, flags: flags, make: make, makeName: makeName)
+        return BtrxBearingSource(index: 0, key: key, shortID: id, provisional: false, devClass: 0, rgb: 0x2196F3, flags: flags,
+                                 firstHeardUs: 0, lastHeardUs: heardUs, reportsIn: reports, reportsUsed: 1, reportsInWindow: 1,
+                                 peakAlpha: 0.6, estimate: nil, latestRay: nil, srcId: srcId, maxRssiDbm: rssi,
+                                 make: s.make, modelKind: s.modelKind, model: s.model, instance: s.instance,
+                                 logicalReportsInWindow: s.logicalReportsInWindow, makeName: s.makeName)
     }
 
     func testIgnoreAllPlanKeepsSkipsAndOrdersByStrength() {
         let now: Int64 = 100_000_000
-        let keep = s2(1, "Garmin", 50703, -60, now)
+        let keep = s2(1, "Garmin", 50703, -60, now, make: 0x0087, makeName: "Garmin")
         let list = [keep, s2(2, "Garmn2", 50703, -58, now), s2(3, "QBXFvg", 50203, -30, now, flags: UInt32(BTRX_BEARING_SRC_IGNORED)),
                     s2(4, "Susp44", 4444, -35, now, flags: suspect), s2(5, "Saved5", 5555, -50, now), s2(6, "Weak66", 6666, -90, now),
                     s2(7, "Strng7", 7777, -55, now), s2(8, "Stale8", 8888, -40, now - 55_000_000), s2(9, "NoId99", 0, -45, now),
@@ -159,7 +165,7 @@ final class BtrxOwnSuggestionTests: XCTestCase {
         XCTAssertEqual(BtrxBearingText.ignoreAllTitle(p.count), "Ignore 5 other sources?")
         XCTAssertEqual(BtrxBearingText.ignoreAllTitle(1), "Ignore 1 other source?")
         XCTAssertEqual(BtrxBearingText.ignoreAllDetail(p, podSupported: true),
-                       "Keeps Garmin. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. \"Restore ignored\" undoes only these.")
+                       "Keeps Garmin/0x10-1. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. \"Restore ignored\" undoes only these.")
         let tight = BtrxIgnoreAllExcept.plan([keep, list[5], list[6], list[9]], nowUs: now, keep: keep, savedSrcIds: [], podStored: 31, podSupported: true)
         XCTAssertEqual(tight.podSrcIds, [1000]); XCTAssertEqual(tight.overLimit, 2)
         let old = BtrxIgnoreAllExcept.plan([keep, list[5]], nowUs: now, keep: keep, savedSrcIds: [], podStored: nil, podSupported: false)

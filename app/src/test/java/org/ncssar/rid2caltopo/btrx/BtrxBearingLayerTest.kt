@@ -93,6 +93,17 @@ class BtrxBearingLayerTest {
                     meta[o + 46] = if (i == 0) 1.0 else 0.0
                     if (i == 1) meta[o + 5] = (BtrxBearingNative.SRC_MUTED or BtrxBearingNative.SRC_LAUNCH).toDouble()
                 }
+                // ABI 4 identity fields
+                val make = if (focusFilterMeta && i == 0) 0x0087 else 0
+                meta[o + BtrxBearingNative.META_SRC_MAKE] = make.toDouble()
+                meta[o + BtrxBearingNative.META_SRC_MODEL_KIND] = if (make != 0) BtrxIdentText.MODEL_MFG_TYPE.toDouble() else 0.0
+                meta[o + BtrxBearingNative.META_SRC_MODEL] = if (make != 0) 0x10.toDouble() else 0.0
+                meta[o + BtrxBearingNative.META_SRC_ADDR_TYPE] = 2.0
+                meta[o + BtrxBearingNative.META_SRC_INSTANCE] = 1.0
+                meta[o + BtrxBearingNative.META_SRC_LINK_STATE] = 0.0
+                meta[o + BtrxBearingNative.META_SRC_LINK_CONF] = 0.0
+                meta[o + BtrxBearingNative.META_SRC_LOGICAL_ID] = (10 + i).toDouble()
+                meta[o + BtrxBearingNative.META_SRC_LOGICAL_REPORTS] = 23.0
             }
             if (focusFilterMeta) {
                 meta[BtrxBearingNative.META_FOCUS_BITS] = 3.0
@@ -103,6 +114,7 @@ class BtrxBearingLayerTest {
             }
             return 2
         }
+        override fun companyName(id: Int): String? = BtrxMakers.NAMES[id]
         var stats: DoubleArray? = null
         override fun copyStats(handle: Long, out: DoubleArray): Int {
             val st = stats ?: return BtrxBearingNative.E_NO_SNAPSHOT
@@ -268,7 +280,7 @@ class BtrxBearingLayerTest {
         assertTrue(s.sources[1].srcKeyed)
         assertEquals(18f, s.sources[0].estimate!!.plusMinus2sM, 1e-3f)
         assertNull(s.sources[1].estimate)
-        assertEquals("phone · ID0000 · 23 rpt · ±18 m", BtrxBearingText.label(s.sources[0]))
+        assertEquals("?/?-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
         assertEquals("Reports lost while no app: 3 since connect (40 since the Desk Pod started)", BtrxBearingText.lostLine(s.stats))
         assertEquals(800, s.stats.lag[7].p50Ms)
         e.sourcesAtResult = intArrayOf(1, 0)
@@ -304,7 +316,7 @@ class BtrxBearingLayerTest {
         assertTrue(s.sources[0].focusMatch)
         assertFalse(s.sources[1].focusMatch)
         assertTrue(s.sources[1].launch)
-        assertEquals("phone · Garmin · ID0000 · 23 rpt · ±18 m", BtrxBearingText.label(s.sources[0]))
+        assertEquals("Garmin/0x10-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
         l.setFocusFilter(BtrxBearingFocusFilter.NONE.withClass(2).copy(hideOthers = true))
         assertEquals("filter 4 -1 true", e.calls.last())
         l.clearFocus()

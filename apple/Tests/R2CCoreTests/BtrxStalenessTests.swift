@@ -20,7 +20,7 @@ final class BtrxStalenessTests: XCTestCase {
                                           ambiguous: false, secondLat: 0, secondLon: 0, secondMass: 0) : nil
         var s = BtrxBearingSource(index: 0, key: key, shortID: "S\(key)", provisional: false, devClass: 1, rgb: 0x2196F3, flags: 0,
                                   firstHeardUs: firstUs, lastHeardUs: lastUs, reportsIn: 10, reportsUsed: 10, reportsInWindow: 10,
-                                  peakAlpha: 0.5, estimate: e, latestRay: nil)
+                                  peakAlpha: 0.5, estimate: e, latestRay: nil, logicalReportsInWindow: 10)
         s.lastRssiDbm = rssi
         return s
     }

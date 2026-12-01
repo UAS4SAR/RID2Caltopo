@@ -78,6 +78,7 @@ Notable source projects include:
 - osmdroid: <https://github.com/osmdroid/osmdroid>
 - ZXing: <https://github.com/zxing/zxing>
 - usb-serial-for-android (MIT): <https://github.com/mik3y/usb-serial-for-android>
+- Nordic Semiconductor bluetooth-numbers-database company identifiers (BSD-3-Clause): <https://github.com/NordicSemiconductor/bluetooth-numbers-database> (commit 5c795f597125b7be0d5033fb648e9b6f5e09d9c9)
 
 ## LiteRT and EfficientDet Lite0
 

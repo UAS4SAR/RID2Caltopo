@@ -12,7 +12,9 @@
  *   [12] fine north [13] fine south [14] fine east [15] fine west
  *   [16..] stats (BBN_STATS_* below, 87 used), [112] trail point count (focused source),
  *   [113] focus bits (1 = active, 2 = hide others) [114] focus class mask [115] focus company id (-1 none),
- *   [116 + 56*i ..] source i (bbn_meta below).
+ *   [116 + 56*i ..] source i (bbn_meta below). Per source (ABI 4 indices 47..55):
+ *   47 make, 48 model_kind, 49 model, 50 addr_type, 51 instance, 52 link_state,
+ *   53 link_confidence, 54 logical_id, 55 logical_reports_in_window.
  */
 #include <jni.h>
 #include <pthread.h>
@@ -165,6 +167,41 @@ JNIEXPORT jint JNICALL JFN(nativePushSteer)(JNIEnv *env, jobject self, jlong han
     r.push_us = push_us;
     if (log_input == JNI_TRUE) bbn_log_report(w, &r);
     return btrx_bearing_push_report(w->h, &r);
+}
+
+/* DETECT record: address hashed in the library; never logged here. */
+JNIEXPORT jint JNICALL JFN(nativePushAdvert)(JNIEnv *env, jobject self, jlong handle, jlong arrival_us,
+        jint window_end_ms, jint age_ms, jbyteArray mac_lsb_first, jint addr_type, jint pod_class,
+        jint company_id, jint uuid16, jbyteArray mfg, jint fp_hash, jint rssi_port, jint rssi_stbd) {
+    (void)self;
+    bbn_t *w = bbn(handle);
+    if (!w || !mac_lsb_first || (*env)->GetArrayLength(env, mac_lsb_first) < 6) return BTRX_BEARING_E_INVALID;
+    btrx_bearing_advert_t a;
+    memset(&a, 0, sizeof a);
+    a.arrival_us = arrival_us;
+    a.window_end_ms = (uint32_t)window_end_ms;
+    a.age_ms = (uint16_t)age_ms;
+    (*env)->GetByteArrayRegion(env, mac_lsb_first, 0, 6, (jbyte *)a.addr_lsb_first);
+    a.addr_type = (uint8_t)addr_type;
+    a.pod_dev_class = (uint8_t)pod_class;
+    a.company_id = (uint16_t)company_id;
+    a.uuid16 = (uint16_t)uuid16;
+    if (mfg) {
+        jsize n = (*env)->GetArrayLength(env, mfg);
+        if (n > 8) n = 8;
+        a.mfg_len = (uint8_t)n;
+        if (n > 0) (*env)->GetByteArrayRegion(env, mfg, 0, n, (jbyte *)a.mfg);
+    }
+    a.fp_hash = (uint8_t)fp_hash;
+    a.rssi_port = (int8_t)rssi_port;
+    a.rssi_stbd = (int8_t)rssi_stbd;
+    return btrx_bearing_push_advert(w->h, &a);
+}
+
+JNIEXPORT jstring JNICALL JFN(nativeCompanyName)(JNIEnv *env, jobject self, jint company_id) {
+    (void)self;
+    const char *n = btrx_bearing_company_name((uint16_t)company_id);
+    return n ? (*env)->NewStringUTF(env, n) : NULL;
 }
 
 JNIEXPORT jint JNICALL JFN(nativePushTimeSync)(JNIEnv *env, jobject self, jlong handle, jlong t1, jlong t2,
@@ -326,6 +363,9 @@ static void bbn_meta(const btrx_bearing_snapshot_t *s, double *m) {
         o[j++] = src->label_valid ? 1 : 0; o[j++] = src->label_lat_deg; o[j++] = src->label_lon_deg; /* 41-43 */
         o[j++] = src->pinned ? 1 : 0;                            /* 44 */
         o[j++] = src->company_id; o[j++] = src->focus_match ? 1 : 0; /* 45, 46 (ABI 3) */
+        o[j++] = src->make; o[j++] = src->model_kind; o[j++] = src->model; /* 47-49 (ABI 4) */
+        o[j++] = src->addr_type; o[j++] = src->instance; o[j++] = src->link_state; /* 50-52 */
+        o[j++] = src->link_confidence; o[j++] = src->logical_id; o[j++] = src->logical_reports_in_window; /* 53-55 */
     }
 }
 

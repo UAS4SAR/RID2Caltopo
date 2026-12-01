@@ -7,12 +7,17 @@ import CBtrxBearing
 /// in labels, the "computer" class.
 final class BtrxBearingViewTests: XCTestCase {
     private func src(_ key: UInt64, devClass: Int = 2, companyId: Int = 0, flags: UInt32 = 0, reports: Int = 25,
-                     pm: Float? = 18, pinned: Bool = false, focusMatch: Bool = false) -> BtrxBearingSource {
+                     pm: Float? = 18, pinned: Bool = false, focusMatch: Bool = false,
+                     make: Int = 0, modelKind: Int = 0, model: Int = 0, instance: Int = 0,
+                     makeName: String? = nil, lastRssi: Int? = nil, linkState: Int = BtrxIdentText.linkNone,
+                     logicalId: Int = 0) -> BtrxBearingSource {
         let est = pm.map { BtrxBearingEstimate(lat: 39, lon: -121, axisMajor1sM: $0 / 2, axisMinor1sM: $0 / 4, axisMajorDeg: 30,
                                                ambiguous: false, secondLat: 0, secondLon: 0, secondMass: 0) }
         return BtrxBearingSource(index: 0, key: key, shortID: "Q3x9Kd", provisional: false, devClass: devClass, rgb: 0x2196F3, flags: flags,
                                  firstHeardUs: 0, lastHeardUs: 5_000_000, reportsIn: 40, reportsUsed: 30, reportsInWindow: reports,
-                                 peakAlpha: 0.6, estimate: est, latestRay: nil, pinned: pinned, companyId: companyId, focusMatch: focusMatch)
+                                 peakAlpha: 0.6, estimate: est, latestRay: nil, lastRssiDbm: lastRssi, pinned: pinned,
+                                 companyId: companyId, focusMatch: focusMatch, make: make, modelKind: modelKind, model: model,
+                                 instance: instance, linkState: linkState, logicalId: logicalId, logicalReportsInWindow: reports, makeName: makeName)
     }
 
     private let muted = UInt32(BTRX_BEARING_SRC_MUTED), ignored = UInt32(BTRX_BEARING_SRC_IGNORED), launch = UInt32(BTRX_BEARING_SRC_LAUNCH)
@@ -68,6 +73,7 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertFalse(BtrxBearingView.labelShown(src(1, reports: 4), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pinned: true), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1), d, focusKey: 1))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(2, reports: 1, focusMatch: true), d, focusKey: 1)) // tentative successor
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: -3, minReports: 0, launchAutoMute: false).clamped(),
                        BtrxBearingDisplay(maxPlusMinusM: 0, minReports: 1, launchAutoMute: false))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: 400, minReports: 99).clamped(), BtrxBearingDisplay(maxPlusMinusM: 100, minReports: 30))
@@ -83,7 +89,10 @@ final class BtrxBearingViewTests: XCTestCase {
         let p = { (s: BtrxBearingSource) in BtrxBearingView.labelPriority(s, focusKey: 1, focusActive: true) }
         let focused = p(src(1, reports: 3)), match = p(src(2, reports: 3, focusMatch: true)), pinned = p(src(3, reports: 3, pinned: true))
         let est = p(src(4, reports: 90)), none = p(src(5, reports: 900, pm: nil))
-        XCTAssertTrue(focused > match && match > pinned && pinned > est && est > none)
+        // Key focus and focusMatch (logical continuation) share the top tier.
+        XCTAssertTrue(focused == match && match > pinned && pinned > est && est > none)
+        let classMatch = BtrxBearingView.labelPriority(src(7, reports: 3, focusMatch: true), focusKey: 0, focusActive: true)
+        XCTAssertTrue(classMatch > pinned && classMatch < focused)
         XCTAssertGreaterThan(BtrxBearingView.labelPriority(src(6, reports: 91), focusKey: 0, focusActive: false), est)
     }
 
@@ -111,16 +120,50 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertNil(BtrxBearingView.launchChipText(mutedCount: 0, flaggedCount: 0))
     }
 
-    func testLabelsNameTheMakerAndComputerClass() {
-        XCTAssertEqual(BtrxBearingText.label(src(1, companyId: 0x0087)), "watch · Garmin · Q3x9Kd · 25 rpt · ±18 m")
-        XCTAssertEqual(BtrxBearingText.label(src(1, devClass: 6, companyId: 0x0006)), "computer · Microsoft · Q3x9Kd · 25 rpt · ±18 m")
-        XCTAssertEqual(BtrxBearingText.label(src(1)), "watch · Q3x9Kd · 25 rpt · ±18 m")
+    func testLabelsUseLogicalIdentityNotAddressHash() {
+        let apple = src(1, make: 0x004C, modelKind: BtrxIdentText.modelMfgType, model: 0x10, instance: 1,
+                        makeName: "Apple", lastRssi: -61)
+        XCTAssertEqual(BtrxBearingText.label(apple), "Apple/0x10-1 · 25 · -61 dBm · ±18 m")
+        XCTAssertEqual(BtrxBearingText.label(src(1, pm: nil, lastRssi: nil)), "?/? · 25")
         XCTAssertEqual(BtrxBearingText.className(6), "computer")
-        let l = src(1, companyId: 0x0087, flags: launch | muted)
+        let l = src(1, companyId: 0x0087, flags: launch | muted, make: 0x0087, modelKind: BtrxIdentText.modelMfgType,
+                    model: 0x01, instance: 2, makeName: "Garmin")
         let lines = BtrxBearingText.inspectLines(l, nowUs: 5_000_000)
-        XCTAssertEqual(lines[0], "Source Q3x9Kd · watch · Garmin")
-        XCTAssertEqual(lines[1], "Heard strongly near the takeoff spot (muted)")
+        XCTAssertEqual(lines[0], "Source Garmin/0x01-2 · watch")
+        XCTAssertTrue(lines[1].contains("Make 0x0087 (Garmin)"))
+        XCTAssertEqual(lines[2], "Heard strongly near the takeoff spot (muted)")
         XCTAssertTrue(l.launch)
+        XCTAssertFalse(BtrxBearingView.labelShown(src(9, reports: 99, linkState: BtrxIdentText.linkSuperseded),
+                                                  BtrxBearingDisplay(), focusKey: 0))
+    }
+
+    func testIdentNamesFixtureMatchesAndroid() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("test-fixtures/btrx/ident-names.tsv")
+        let rows = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map(String.init)
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        XCTAssertGreaterThanOrEqual(rows.count, 2)
+        let header = rows[0].components(separatedBy: "\t")
+        func col(_ name: String) -> Int { header.firstIndex(of: name)! }
+        for line in rows.dropFirst() {
+            let c = line.components(separatedBy: "\t")
+            let make = Int(c[col("make_id")].dropFirst(2), radix: 16)!
+            let makeName = c[col("make_name")].isEmpty ? nil : c[col("make_name")]
+            let kind = Int(c[col("model_kind")])!
+            let model = Int(c[col("model")].dropFirst(2), radix: 16) ?? Int(c[col("model")])!
+            let instance = Int(c[col("instance")])!
+            let tentative = c[col("tentative")] == "1"
+            let reports = Int(c[col("reports")])!
+            let rssi = c[col("rssi")].isEmpty ? nil : Int(c[col("rssi")])
+            let plus = Float(c[col("plus2s_m")])!
+            let name = BtrxIdentText.formatName(make: make, modelKind: kind, model: model, instance: instance,
+                                                tentative: tentative, makeName: makeName)
+            XCTAssertEqual(name, c[col("expected_name")], line)
+            let s = src(1, reports: reports, pm: plus > 0 ? plus : nil, make: make, modelKind: kind, model: model,
+                        instance: instance, makeName: makeName, lastRssi: rssi,
+                        linkState: tentative ? BtrxIdentText.linkTentative : BtrxIdentText.linkNone)
+            XCTAssertEqual(BtrxBearingText.label(s), c[col("expected_label")], line)
+        }
     }
 
     func testPopupDismissWordingMatchesAndroid() {
@@ -128,5 +171,15 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertEqual(BtrxBearingText.dismiss, "Dismiss")
         XCTAssertEqual(BtrxBearingText.done, "Done")
         XCTAssertEqual(BtrxBearingText.close, "Close")
+    }
+
+    func testFocusOnSupersededPredecessorResolvesToLiveSuccessor() {
+        let p = src(1, linkState: BtrxIdentText.linkSuperseded, logicalId: 7)
+        let n = src(2, linkState: BtrxIdentText.linkTentative, logicalId: 7)
+        let q = src(3, logicalId: 9)
+        XCTAssertEqual(BtrxBearingView.focusedSource([p, n, q], focusKey: 1)?.key, 2)
+        XCTAssertEqual(BtrxBearingView.focusedSource([p, n, q], focusKey: 2)?.key, 2)
+        XCTAssertEqual(BtrxBearingView.focusedSource([p, n, q], focusKey: 3)?.key, 3)
+        XCTAssertNil(BtrxBearingView.focusedSource([p, n, q], focusKey: 0))
     }
 }

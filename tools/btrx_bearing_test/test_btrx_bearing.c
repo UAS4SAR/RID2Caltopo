@@ -47,7 +47,10 @@ static double urand(void) { return ((rnd() >> 11) + 0.5) / 9007199254740992.0; }
 static double gauss(void) { return sqrt(-2 * log(urand())) * cos(2 * BB_PI * urand()); }
 
 /* ---------- simulator ---------- */
-typedef struct { double e, n; uint64_t key; uint16_t src_id; int hits; bool as_extra; } sim_src_t;
+typedef struct {
+    double e, n; uint64_t key; uint16_t src_id; int hits; bool as_extra;
+    uint16_t company_id; uint8_t addr_type; /* ABI 4: 0 = public = never linked */
+} sim_src_t;
 typedef struct { double e, n, agl, yaw; } sim_pose_t;
 typedef sim_pose_t (*traj_fn)(double t, void *ctx);
 
@@ -100,6 +103,8 @@ static void sim_fill_entry(sim_t *s, const sim_src_t *src, const sim_pose_t *p, 
     o->rank = (uint8_t)rank;
     o->pod_dev_class = 1;
     o->age_ms = src->as_extra ? 0xFFFF : 50;
+    o->company_id = src->company_id;
+    o->addr_type = src->addr_type;
 }
 
 /* Runs the sim from t_from to t_to seconds. Yaw 30 Hz, position 1 Hz, STEER 1 Hz, tick 5 Hz. */
@@ -1047,8 +1052,8 @@ static void test_worker_and_abi(void) {
     sim_t s; sim_init(&s, h);
     hover_ctx_t hc = { 0, 0, 30, 60, 45, 6 };
     s.traj = traj_hover; s.ctx = &hc;
-    s.src[0] = (sim_src_t){ 75, 130, 0xC1, 7, 5, false };
-    s.src[1] = (sim_src_t){ -100, 50, 0, 8, 5, true };
+    s.src[0] = (sim_src_t){ 75, 130, 0xC1, 7, 5, false, 0, 0 };
+    s.src[1] = (sim_src_t){ -100, 50, 0, 8, 5, true, 0, 0 };
     s.n_src = 2;
     sim_run(&s, 0, 60);
     const btrx_bearing_snapshot_t *sn = btrx_bearing_snapshot_acquire(h);
@@ -1133,7 +1138,7 @@ static void scenarios(void) {
         hover_ctx_t hc = { 0, 0, 30, 60, 45, 6 };
         s.traj = traj_hover; s.ctx = &hc;
         double se = 150 * sin(60 * BB_DEG), sn_ = 150 * cos(60 * BB_DEG);
-        s.src[0] = (sim_src_t){ se, sn_, 0x51, 1, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ se, sn_, 0x51, 1, 5, false, 0, 0 }; s.n_src = 1;
         run_until_valid(&s, 180, 0x51);
         double pe, pn;
         grid_argmax(h, 0x51, 0, s.t0_us + 180000000, &pe, &pn);
@@ -1153,7 +1158,7 @@ static void scenarios(void) {
         sim_t s; sim_init(&s, h);
         multi_hover_t m = { 2, { 0, 90 }, { { 0, 0, 30, 45, 45, 6 }, { 200, 0, 30, 315, 45, 6 } } };
         s.traj = traj_multi_hover; s.ctx = &m;
-        s.src[0] = (sim_src_t){ 100, 100, 0x52, 2, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 100, 0x52, 2, 5, false, 0, 0 }; s.n_src = 1;
         run_until_valid(&s, 180, 0x52);
         scenario_report("two-station hover-yaw", h, 0x52, 100, 100, 40, true);
         btrx_bearing_destroy(h);
@@ -1165,7 +1170,7 @@ static void scenarios(void) {
         sim_t s; sim_init(&s, h);
         legs_t L = { 2, { 0, 100 }, { -300, 0 }, { 0, -300 }, { 6, 0 }, { 0, 6 }, 30 };
         s.traj = traj_legs; s.ctx = &L;
-        s.src[0] = (sim_src_t){ 60, 80, 0x53, 3, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 60, 80, 0x53, 3, 5, false, 0, 0 }; s.n_src = 1;
         run_until_valid(&s, 200, 0x53);
         scenario_report("two crossing transects", h, 0x53, 60, 80, 30, true);
         btrx_bearing_destroy(h);
@@ -1177,7 +1182,7 @@ static void scenarios(void) {
         sim_t s; sim_init(&s, h);
         legs_t L = { 3, { 0, 100, 200 }, { -300, 300, -300 }, { -100, 0, 100 }, { 6, -6, 6 }, { 0, 0, 0 }, 30 };
         s.traj = traj_legs; s.ctx = &L;
-        s.src[0] = (sim_src_t){ 40, 40, 0x54, 4, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 40, 40, 0x54, 4, 5, false, 0, 0 }; s.n_src = 1;
         run_until_valid(&s, 300, 0x54);
         scenario_report("lawnmower 3 legs", h, 0x54, 40, 40, 30, true);
         btrx_bearing_destroy(h);
@@ -1188,7 +1193,7 @@ static void scenarios(void) {
         sim_t s; sim_init(&s, h);
         hover_ctx_t hc = { 0, 0, 30, 0, 90, 15 };
         s.traj = traj_hover; s.ctx = &hc;
-        s.src[0] = (sim_src_t){ 100, 0, 0x55, 5, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 0, 0x55, 5, 5, false, 0, 0 }; s.n_src = 1;
         sim_run(&s, 0, 30);
         CHECK(h->stats.gated >= 25 && h->stats.used <= 3, "15 deg/s yaw gated (%u gated, %u used)", h->stats.gated, h->stats.used);
         btrx_bearing_destroy(h);
@@ -1196,7 +1201,7 @@ static void scenarios(void) {
         sim_init(&s, h);
         hover_ctx_t hc2 = { 0, 0, 30, 0, 45, 6 };
         s.traj = traj_hover; s.ctx = &hc2; s.flags = 0x01;   /* IMU not ok */
-        s.src[0] = (sim_src_t){ 100, 0, 0x56, 6, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 0, 0x56, 6, 5, false, 0, 0 }; s.n_src = 1;
         sim_run(&s, 0, 20);
         CHECK(h->stats.used > 0, "bit 4 clear: used at half weight, no roll correction (%u)", h->stats.used);
         btrx_bearing_destroy(h);
@@ -1204,7 +1209,7 @@ static void scenarios(void) {
         h = mk(&cg);
         sim_init(&s, h);
         s.traj = traj_hover; s.ctx = &hc2; s.flags = 0x01;
-        s.src[0] = (sim_src_t){ 100, 0, 0x56, 6, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 0, 0x56, 6, 5, false, 0, 0 }; s.n_src = 1;
         sim_run(&s, 0, 20);
         CHECK(h->stats.used == 0, "gate_on_attitude_flag: bit 4 clear gated");
         btrx_bearing_destroy(h);
@@ -1216,9 +1221,9 @@ static void scenarios(void) {
         sim_t s; sim_init(&s, h);
         legs_t L = { 2, { 0, 100 }, { -300, 0 }, { 0, -300 }, { 6, 0 }, { 0, 6 }, 30 };
         s.traj = traj_legs; s.ctx = &L;
-        s.src[0] = (sim_src_t){ 60, 80, 0x61, 11, 5, false };
-        s.src[1] = (sim_src_t){ -120, -60, 0x62, 12, 5, false };
-        s.src[2] = (sim_src_t){ 150, -100, 0, 13, 5, true };
+        s.src[0] = (sim_src_t){ 60, 80, 0x61, 11, 5, false, 0, 0 };
+        s.src[1] = (sim_src_t){ -120, -60, 0x62, 12, 5, false, 0, 0 };
+        s.src[2] = (sim_src_t){ 150, -100, 0, 13, 5, true, 0, 0 };
         s.n_src = 3;
         run_until_valid(&s, 200, 0x61);
         const btrx_bearing_snapshot_t *sn = btrx_bearing_snapshot_acquire(h);
@@ -1236,7 +1241,7 @@ static void scenarios(void) {
         hover_ctx_t hc = { 0, 0, 30, 0, 45, 6 };
         s.traj = traj_hover; s.ctx = &hc;
         s.delay_s = 0.07; s.delay_jitter_s = 0;
-        s.src[0] = (sim_src_t){ 100, 50, 0x57, 7, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 50, 0x57, 7, 5, false, 0, 0 }; s.n_src = 1;
         sim_run(&s, 0, 10);
         s.delay_s = 12.0; s.delay_jitter_s = 2.0;   /* 12-14 s */
         s.next_arr = s.next_we + 12000000;
@@ -1247,7 +1252,7 @@ static void scenarios(void) {
         h = mk(NULL);
         sim_init(&s, h);
         s.traj = traj_hover; s.ctx = &hc; s.delay_s = 16.0;
-        s.src[0] = (sim_src_t){ 100, 50, 0x58, 8, 5, false }; s.n_src = 1;
+        s.src[0] = (sim_src_t){ 100, 50, 0x58, 8, 5, false, 0, 0 }; s.n_src = 1;
         btrx_bearing_push_time_sync(h, s.t0_us, (uint32_t)((s.t0_us - s.pod_off_us) / 1000), (uint32_t)((s.t0_us - s.pod_off_us) / 1000), s.t0_us);
         sim_run(&s, 0, 60);
         CHECK(h->stats.used == 0 && h->stats.late_dropped >= 40, "16 s delays late (%u)", h->stats.late_dropped);
@@ -1341,7 +1346,7 @@ static void test_watch_fixes(void) {
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
     CHECK(c.max_sources >= 16 && c.max_sources <= BTRX_BEARING_MAX_SOURCES && BTRX_BEARING_MAX_SOURCES == 32, "16-32 sources (%d)", c.max_sources);
-    CHECK(btrx_bearing_abi_version() == 3, "ABI 3");
+    CHECK(btrx_bearing_abi_version() == 4, "ABI 4");
 
     /* 1. eviction by least evidence, not least recent; colour follows the device */
     btrx_bearing_config_t c3 = c; c3.max_sources = 3; c3.extra_min_sightings = 1;
@@ -2076,6 +2081,401 @@ static void test_staleness(void) {
     btrx_bearing_destroy(h); btrx_bearing_destroy(ho);
 }
 
+/* ================= ABI 4: logical identity + address links ================= */
+static btrx_bearing_report_source_t entry_ident(uint64_t key, uint16_t id, int port, int stbd,
+        int hits, uint16_t company, uint8_t addr_type) {
+    btrx_bearing_report_source_t s = entry(key, id, port, stbd, hits);
+    s.company_id = company;
+    s.addr_type = addr_type;
+    return s;
+}
+
+static const btrx_bearing_source_t *snap_by_logical(const btrx_bearing_snapshot_t *sn, uint32_t logical) {
+    for (int i = 0; sn && i < sn->source_count; i++)
+        if (sn->sources[i].logical_id == logical && sn->sources[i].link_state != BTRX_BEARING_LINK_SUPERSEDED)
+            return &sn->sources[i];
+    return NULL;
+}
+
+static void test_ident(void) {
+    printf("logical identity (ABI 4)\n");
+
+    /* ---- pure functions ---- */
+    {
+        btrx_bearing_advert_t a; memset(&a, 0, sizeof a);
+        btrx_bearing_ident_t id;
+        a.company_id = 0x004C; a.mfg_len = 1; a.mfg[0] = 0x10;
+        btrx_bearing_interpret_advert(&a, &id);
+        CHECK(id.make == 0x004C && id.model_kind == BTRX_BEARING_MODEL_MFG_TYPE && id.model == 0x10
+                && id.cls == BTRX_BEARING_CLASS_PHONE, "Apple 0x10 -> phone");
+        a.mfg[0] = 0x12; a.mfg_len = 3; a.mfg[1] = 0; a.mfg[2] = (uint8_t)(3 << 4);
+        btrx_bearing_interpret_advert(&a, &id);
+        CHECK(id.cls == BTRX_BEARING_CLASS_AUDIO, "Apple 0x12 status 3 -> audio");
+        memset(&a, 0, sizeof a); a.uuid16 = 0x1854; a.pod_dev_class = 1; /* pod hint phone */
+        btrx_bearing_interpret_advert(&a, &id);
+        CHECK(id.cls == BTRX_BEARING_CLASS_HEARING_AID && id.model_kind == BTRX_BEARING_MODEL_SERVICE
+                && id.model == 0x1854, "uuid 0x1854 -> hearing aid");
+        memset(&a, 0, sizeof a); a.uuid16 = 0xFE2C;
+        btrx_bearing_interpret_advert(&a, &id);
+        CHECK(id.cls == BTRX_BEARING_CLASS_AUDIO, "0xFE2C -> audio");
+
+        uint8_t mac[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+        uint32_t h = 2166136261u; h ^= 2; h *= 16777619u;
+        for (int i = 0; i < 6; i++) { h ^= mac[i]; h *= 16777619u; }
+        h ^= h >> 16; uint16_t expect = (uint16_t)(h & 0xFFFF); if (!expect) expect = 1;
+        CHECK(btrx_bearing_pod_src_id(mac, 2) == expect, "pod_src_id vector");
+
+        char name[64];
+        btrx_bearing_format_name(0x004C, BTRX_BEARING_MODEL_MFG_TYPE, 0x10, 1, false, name, sizeof name);
+        CHECK(strcmp(name, "Apple/0x10-1") == 0, "format Apple/0x10-1 (%s)", name);
+        btrx_bearing_format_name(0x004C, BTRX_BEARING_MODEL_MFG_TYPE, 0x10, 1, true, name, sizeof name);
+        CHECK(strcmp(name, "Apple/0x10-1~") == 0, "format tentative (%s)", name);
+        btrx_bearing_format_name(0, BTRX_BEARING_MODEL_SERVICE, 0xFCF1, 2, false, name, sizeof name);
+        CHECK(strcmp(name, "?/0xFCF1-2") == 0, "format ?/0xFCF1-2 (%s)", name);
+        btrx_bearing_format_name(0x1234, BTRX_BEARING_MODEL_NONE, 0, 1, false, name, sizeof name);
+        CHECK(strcmp(name, "0x1234/?-1") == 0, "format 0x1234/?-1 (%s)", name);
+        btrx_bearing_format_name(0, BTRX_BEARING_MODEL_NONE, 0, 0, false, name, sizeof name);
+        CHECK(strcmp(name, "?/?") == 0, "format ?/? (%s)", name);
+        CHECK(btrx_bearing_company_name(0x004C) && strcmp(btrx_bearing_company_name(0x004C), "Apple") == 0, "company Apple");
+        CHECK(btrx_bearing_company_name(0x0075) && strcmp(btrx_bearing_company_name(0x0075), "Samsung") == 0, "company Samsung");
+        CHECK(btrx_bearing_company_name(0xFEFE) == NULL, "unknown company NULL");
+
+        /* fixture names */
+        FILE *f = fopen(BTRX_FIXTURE_DIR "/ident-names.tsv", "r");
+        CHECK(f != NULL, "open ident-names.tsv");
+        if (f) {
+            char line[512];
+            CHECK(fgets(line, sizeof line, f) != NULL, "fixture header");
+            while (fgets(line, sizeof line, f)) {
+                if (line[0] == '#' || line[0] == '\n') continue;
+                char *cols[12]; int nc = 0;
+                for (char *p = line; nc < 12; ) {
+                    cols[nc++] = p;
+                    char *tab = strchr(p, '\t');
+                    if (!tab) { char *nl = strchr(p, '\n'); if (nl) *nl = 0; break; }
+                    *tab = 0; p = tab + 1;
+                }
+                if (nc < 10) continue;
+                unsigned make = 0, model = 0; int kind = 0, inst = 0, tent = 0;
+                sscanf(cols[0], "%x", &make);
+                kind = atoi(cols[2]);
+                sscanf(cols[3], "%x", &model);
+                inst = atoi(cols[4]);
+                tent = atoi(cols[5]);
+                btrx_bearing_format_name((uint16_t)make, (uint8_t)kind, (uint16_t)model, inst, tent != 0,
+                        name, sizeof name);
+                CHECK(strcmp(name, cols[9]) == 0, "fixture name %s vs %s", cols[9], name);
+            }
+            fclose(f);
+        }
+    }
+
+    /* ---- 1. coincident address swap ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xA100, k_new = 0xA200;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xA1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 60; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        bb_source_t *so = src_of(h, k_old);
+        CHECK(so && so->instance > 0, "old numbered");
+        uint32_t logical = so->logical;
+        uint8_t colour = so->colour;
+        uint32_t reports_old = so->reports_in;
+        char name0[64]; bb_ident_name(so, name0, sizeof name0);
+        /* stop old, start new ~1 s later */
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xA2, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 6; i++) /* settle 4 s + a couple */
+            inject(h, &s, 70000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        bb_source_t *sn = src_of(h, k_new);
+        so = src_of(h, k_old);
+        CHECK(sn && sn->link == BTRX_BEARING_LINK_TENTATIVE && sn->logical == logical, "tentative same logical");
+        CHECK(so && so->superseded, "old superseded");
+        char namet[64]; bb_ident_name(sn, namet, sizeof namet);
+        CHECK(strstr(namet, "~") != NULL, "tentative name has tilde (%s)", namet);
+        /* confirm: >= 20 s and >= 5 reports after link */
+        for (int i = 6; i < 30; i++)
+            inject(h, &s, 70000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        bb_source_t *surv = src_of(h, k_old);
+        CHECK(surv != NULL && src_of(h, k_new) == surv, "survivor keeps old key; new is alias");
+        /* only one used source for this logical */
+        int n_logical = 0;
+        for (int i = 0; i < h->cfg.max_sources; i++)
+            if (h->sources[i].used && h->sources[i].logical == logical) n_logical++;
+        CHECK(n_logical == 1 && surv->link == BTRX_BEARING_LINK_NONE && !surv->superseded, "confirmed one source");
+        CHECK(surv->colour == colour, "colour kept");
+        CHECK(surv->reports_in >= reports_old + 5, "reports merged (%u)", surv->reports_in);
+        char namec[64]; bb_ident_name(surv, namec, sizeof namec);
+        CHECK(strstr(namec, "~") == NULL, "confirmed name without tilde (%s)", namec);
+        CHECK(h->stats.links_tentative >= 1 && h->stats.links_confirmed >= 1, "link stats");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 2. N-to-N Apple swap ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t okey[3] = { 0xB101, 0xB102, 0xB103 };
+        const uint64_t nkey[3] = { 0xB201, 0xB202, 0xB203 };
+        const int rssi[3] = { -50, -65, -80 };
+        const double pos[3] = { 0, 40, 80 };
+        uint32_t logical[3];
+        for (int i = 0; i < 40; i++) {
+            btrx_bearing_report_source_t e[3];
+            for (int k = 0; k < 3; k++)
+                e[k] = entry_ident(okey[k], (uint16_t)(0xB0 + k), rssi[k], rssi[k] - 2, 5, 0x004C, 2);
+            /* inject one at a time at their positions so RSSI continuity is clear */
+            for (int k = 0; k < 3; k++)
+                inject(h, &s, 10000000 + (int64_t)i * 1000000 + k * 1000, pos[k], 0, 90, 30, &e[k], 1, true);
+        }
+        for (int k = 0; k < 3; k++) {
+            bb_source_t *so = src_of(h, okey[k]);
+            CHECK(so, "old apple %d", k);
+            logical[k] = so->logical;
+        }
+        for (int i = 0; i < 8; i++) {
+            for (int k = 0; k < 3; k++) {
+                btrx_bearing_report_source_t e = entry_ident(nkey[k], (uint16_t)(0xC0 + k),
+                        rssi[k], rssi[k] - 2, 5, 0x004C, 2);
+                inject(h, &s, 51000000 + (int64_t)i * 1000000 + k * 1000, pos[k], 0, 90, 30, &e, 1, true);
+            }
+        }
+        for (int k = 0; k < 3; k++) {
+            bb_source_t *nn = src_of(h, nkey[k]);
+            CHECK(nn && nn->link == BTRX_BEARING_LINK_TENTATIVE && nn->logical == logical[k],
+                    "N-to-N pair %d logical %u vs %u", k, nn ? nn->logical : 0, logical[k]);
+        }
+        for (int i = 8; i < 30; i++) {
+            for (int k = 0; k < 3; k++) {
+                btrx_bearing_report_source_t e = entry_ident(nkey[k], (uint16_t)(0xC0 + k),
+                        rssi[k], rssi[k] - 2, 5, 0x004C, 2);
+                inject(h, &s, 51000000 + (int64_t)i * 1000000 + k * 1000, pos[k], 0, 90, 30, &e, 1, true);
+            }
+        }
+        int confirmed = 0;
+        for (int k = 0; k < 3; k++) {
+            bb_source_t *found = NULL;
+            for (int i = 0; i < h->cfg.max_sources; i++)
+                if (h->sources[i].used && h->sources[i].logical == logical[k]
+                        && h->sources[i].link == BTRX_BEARING_LINK_NONE && !h->sources[i].superseded)
+                    found = &h->sources[i];
+            if (found) confirmed++;
+        }
+        CHECK(confirmed == 3 && h->stats.links_confirmed >= 3, "N-to-N all confirmed (%d)", confirmed);
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 3. old address reappears ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xC100, k_new = 0xC200;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xC1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 30; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        uint32_t old_logical = src_of(h, k_old)->logical;
+        uint8_t old_colour = src_of(h, k_old)->colour;
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xC2, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 6; i++)
+            inject(h, &s, 41000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        CHECK(src_of(h, k_new) && src_of(h, k_new)->link == BTRX_BEARING_LINK_TENTATIVE, "linked before reappear");
+        /* old heard again */
+        inject(h, &s, 48000000, 0, 0, 90, 30, &old, 1, true);
+        bb_source_t *so = src_of(h, k_old), *sn = src_of(h, k_new);
+        CHECK(so && sn && sn->link == BTRX_BEARING_LINK_NONE && !so->superseded, "link broken");
+        CHECK(sn->logical != old_logical && sn->logical == sn->own_logical, "new has own logical");
+        CHECK(so->colour == old_colour, "old colour restored on predecessor");
+        CHECK(h->stats.links_broken >= 1, "links_broken");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 4. distinct devices not merged ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        btrx_bearing_report_source_t a = entry_ident(0xD101, 0xD1, -55, -57, 5, 0x004C, 2);
+        btrx_bearing_report_source_t b = entry_ident(0xD102, 0xD2, -70, -72, 5, 0x004C, 2);
+        for (int i = 0; i < 20; i++) {
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &a, 1, false);
+            inject(h, &s, 10000000 + (int64_t)i * 1000000 + 500000, 50, 0, 90, 30, &b, 1, true);
+        }
+        CHECK(src_of(h, 0xD101) && src_of(h, 0xD102), "both present");
+        CHECK(src_of(h, 0xD101)->link == BTRX_BEARING_LINK_NONE
+                && src_of(h, 0xD102)->link == BTRX_BEARING_LINK_NONE
+                && !src_of(h, 0xD101)->superseded && !src_of(h, 0xD102)->superseded
+                && h->stats.links_tentative == 0, "overlap never links");
+        /* public address never links; different make never links */
+        btrx_bearing_report_source_t pub = entry_ident(0xD201, 0xE1, -60, -62, 5, 0x004C, 0);
+        btrx_bearing_report_source_t oth = entry_ident(0xD202, 0xE2, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 20; i++)
+            inject(h, &s, 40000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &pub, 1, true);
+        for (int i = 0; i < 8; i++)
+            inject(h, &s, 61000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &oth, 1, true);
+        CHECK(src_of(h, 0xD202)->link == BTRX_BEARING_LINK_NONE && h->stats.links_tentative == 0,
+                "public/different-make never link");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 5a. predecessor evicted; its slot reused by an unrelated source ---- */
+    {
+        btrx_bearing_config_t c; btrx_bearing_config_default(&c);
+        c.max_sources = 2; c.extra_min_sightings = 1;
+        btrx_bearing_t *h = mk(&c);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xF100, k_new = 0xF200, k_unrel = 0xF300;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xF1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 20; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        int32_t old_slot = bb_find_source(h, k_old);
+        CHECK(old_slot != BB_NONE, "old slot");
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xF2, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 6; i++)
+            inject(h, &s, 31000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        bb_source_t *sn = src_of(h, k_new);
+        CHECK(sn && sn->link == BTRX_BEARING_LINK_TENTATIVE && sn->link_slot == old_slot,
+                "tentative with link_slot hint");
+        /* Force-evict the predecessor so an unrelated source can reuse its slot index. */
+        bb_source_evict(h, old_slot);
+        CHECK(src_of(h, k_old) == NULL, "predecessor evicted");
+        btrx_bearing_report_source_t un = entry_ident(k_unrel, 0xF3, -80, -82, 2, 0x004C, 2);
+        inject(h, &s, 38000000, 80, 0, 90, 30, &un, 1, true);
+        bb_source_t *su = src_of(h, k_unrel);
+        CHECK(su && bb_find_source(h, k_unrel) == old_slot, "unrelated reused predecessor slot");
+        uint32_t uflags = su->flags;
+        sn = src_of(h, k_new);
+        CHECK(sn, "tentative still present");
+        int32_t n_slot = bb_find_source(h, k_new);
+        CHECK(bb_ident_partner(h, n_slot) == BB_NONE, "partner not the reused slot");
+        CHECK(su->flags == uflags && !su->superseded, "unrelated flags untouched");
+        /* pred_gone: break (conf typically < 0.5 just after open) or keep; never treat unrel as P */
+        CHECK(sn->link == BTRX_BEARING_LINK_NONE || sn->link == BTRX_BEARING_LINK_TENTATIVE,
+                "link kept or broken per rules (%d)", (int)sn->link);
+        if (sn->link == BTRX_BEARING_LINK_TENTATIVE)
+            CHECK(bb_find_source(h, sn->link_key) == BB_NONE, "no live predecessor by key");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 5b. two rotations in a row: one logical device, stable name ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t ka = 0xE100, kb = 0xE200, kc = 0xE300;
+        btrx_bearing_report_source_t a = entry_ident(ka, 0xE1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 40; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &a, 1, true);
+        bb_source_t *sa = src_of(h, ka);
+        CHECK(sa && sa->instance > 0, "A numbered");
+        uint32_t logical = sa->logical;
+        char name0[64]; bb_ident_name(sa, name0, sizeof name0);
+        CHECK(strstr(name0, "~") == NULL, "A name without tilde (%s)", name0);
+        /* A -> B, confirm */
+        btrx_bearing_report_source_t b = entry_ident(kb, 0xE2, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 30; i++)
+            inject(h, &s, 51000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &b, 1, true);
+        bb_source_t *surv = src_of(h, ka);
+        CHECK(surv && src_of(h, kb) == surv && surv->logical == logical
+                && surv->link == BTRX_BEARING_LINK_NONE && !surv->superseded, "B confirmed into A");
+        char name1[64]; bb_ident_name(surv, name1, sizeof name1);
+        CHECK(strcmp(name0, name1) == 0, "name stable after first confirm (%s vs %s)", name0, name1);
+        /* later B (survivor) -> C, confirm */
+        btrx_bearing_report_source_t csrc = entry_ident(kc, 0xE3, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 30; i++)
+            inject(h, &s, 82000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &csrc, 1, true);
+        int n_logical = 0;
+        bb_source_t *one = NULL;
+        for (int i = 0; i < h->cfg.max_sources; i++)
+            if (h->sources[i].used && h->sources[i].logical == logical) {
+                n_logical++;
+                one = &h->sources[i];
+            }
+        CHECK(n_logical == 1 && one && one->link == BTRX_BEARING_LINK_NONE && !one->superseded,
+                "two rotations -> one source");
+        char name2[64]; bb_ident_name(one, name2, sizeof name2);
+        CHECK(strcmp(name0, name2) == 0 && strstr(name2, "~") == NULL,
+                "same name throughout (%s)", name2);
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 5c. muting a tentative also mutes its predecessor; break restores ---- */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xC300, k_new = 0xC400;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xC3, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 30; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xC4, -61, -63, 5, 0x0075, 2);
+        for (int i = 0; i < 6; i++)
+            inject(h, &s, 41000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        CHECK(src_of(h, k_new) && src_of(h, k_new)->link == BTRX_BEARING_LINK_TENTATIVE, "linked for mute");
+        CHECK(!(src_of(h, k_new)->flags & BTRX_BEARING_SRC_MUTED)
+                && !(src_of(h, k_old)->flags & BTRX_BEARING_SRC_MUTED), "neither muted yet");
+        uint64_t kn = k_new;
+        CHECK(btrx_bearing_set_source_flags(h, &kn, 1, BTRX_BEARING_SRC_MUTED, BTRX_BEARING_SRC_MUTED)
+                == BTRX_BEARING_OK, "mute cmd");
+        btrx_bearing_tick(h, 48000000, NULL);
+        CHECK(src_of(h, k_new)->flags & BTRX_BEARING_SRC_MUTED, "tentative muted");
+        CHECK(src_of(h, k_old)->flags & BTRX_BEARING_SRC_MUTED, "predecessor muted via partner");
+        /* old reappears -> break; new restores its own (unmuted) pre_flags */
+        inject(h, &s, 49000000, 0, 0, 90, 30, &old, 1, true);
+        bb_source_t *sn = src_of(h, k_new), *so = src_of(h, k_old);
+        CHECK(sn && sn->link == BTRX_BEARING_LINK_NONE, "link broken");
+        CHECK(!(sn->flags & BTRX_BEARING_SRC_MUTED), "new own flags restored");
+        CHECK(so && (so->flags & BTRX_BEARING_SRC_MUTED), "predecessor still muted");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 6. advert matching ---- */
+    {
+        btrx_bearing_config_t c; btrx_bearing_config_default(&c); c.extra_min_sightings = 1;
+        btrx_bearing_t *h = mk(&c);
+        btrx_bearing_set_stable_src_ids(h, true);
+        /* build a src_id-keyed source via an extra, then match an advert by pod src_id */
+        uint8_t mac[6] = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01 };
+        uint8_t at = 2;
+        uint16_t sid = btrx_bearing_pod_src_id(mac, at);
+        inj_t s = { 0, 0, 0 };
+        /* primary with a different address so we get a normal source, then extra with sid */
+        btrx_bearing_report_source_t prim = entry(0xE100, sid, -60, -62, 5);
+        prim.addr_type = at; prim.company_id = 0;
+        for (int i = 0; i < 3; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &prim, 1, true);
+        /* push advert that hashes to this src_id */
+        btrx_bearing_advert_t adv; memset(&adv, 0, sizeof adv);
+        adv.arrival_us = 14000000; adv.window_end_ms = (uint32_t)((14000000 - s.pod_off) / 1000);
+        adv.age_ms = 50; memcpy(adv.addr_lsb_first, mac, 6); adv.addr_type = at;
+        adv.company_id = 0x004C; adv.mfg_len = 1; adv.mfg[0] = 0x10; adv.fp_hash = 0x42;
+        adv.rssi_port = -60; adv.rssi_stbd = -62;
+        CHECK(btrx_bearing_push_advert(h, &adv) == BTRX_BEARING_OK, "push advert");
+        btrx_bearing_tick(h, 14500000, NULL);
+        bb_source_t *src = src_of(h, 0xE100);
+        CHECK(src && src->make == 0x004C && src->model_kind == BTRX_BEARING_MODEL_MFG_TYPE
+                && src->model == 0x10, "advert matched existing source");
+        CHECK(h->stats.adverts_matched >= 1, "adverts_matched");
+
+        /* advert before source exists: stored, then applied */
+        uint8_t mac2[6] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 };
+        btrx_bearing_advert_t adv2; memset(&adv2, 0, sizeof adv2);
+        adv2.arrival_us = 20000000; adv2.window_end_ms = (uint32_t)((20000000 - s.pod_off) / 1000);
+        adv2.age_ms = 40; memcpy(adv2.addr_lsb_first, mac2, 6); adv2.addr_type = 2;
+        adv2.company_id = 0x0075; adv2.mfg_len = 1; adv2.mfg[0] = 0x01;
+        adv2.rssi_port = -70; adv2.rssi_stbd = -72;
+        uint64_t k2 = 0;
+        uint8_t msb[6]; for (int i = 0; i < 6; i++) msb[i] = mac2[5 - i];
+        btrx_bearing_source_key(h, msb, 2, &k2);
+        CHECK(btrx_bearing_push_advert(h, &adv2) == BTRX_BEARING_OK, "push early advert");
+        btrx_bearing_tick(h, 20500000, NULL);
+        CHECK(src_of(h, k2) == NULL, "no source yet");
+        btrx_bearing_report_source_t later = entry_ident(k2, btrx_bearing_pod_src_id(mac2, 2), -70, -72, 5, 0, 2);
+        inject(h, &s, 21000000, 0, 0, 90, 30, &later, 1, true);
+        bb_source_t *s2 = src_of(h, k2);
+        CHECK(s2 && s2->make == 0x0075 && s2->model == 0x01, "memory advert applied (%u/%u)", s2 ? s2->make : 0, s2 ? s2->model : 0);
+        btrx_bearing_destroy(h);
+    }
+    (void)snap_by_logical;
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -2101,6 +2501,7 @@ int main(int argc, char **argv) {
     test_staleness();
     test_launch_zone();
     test_nov20_fixture();
+    test_ident();
     test_threads();
     test_worker_and_abi();
     scenarios();

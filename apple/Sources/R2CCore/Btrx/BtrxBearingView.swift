@@ -112,27 +112,33 @@ public enum BtrxBearingView {
 
     public static func drawMode(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool, hideOthers: Bool) -> BtrxBearingDrawMode {
         if s.muted || s.ignored { return .hidden }
-        if !focusActive || s.focusMatch || (focusKey != 0 && s.key == focusKey) { return .full }
+        if !focusActive || s.focusMatch || keyFocused(s, focusKey: focusKey) { return .full }
         return hideOthers ? .hidden : .dim
+    }
+
+    /// Key focus hits this source: its own key, or (via ``BtrxBearingSource/focusMatch``) a tentative
+    /// continuation of the same logical device. Class/maker focus alone leaves `focusKey` 0.
+    public static func keyFocused(_ s: BtrxBearingSource, focusKey: UInt64) -> Bool {
+        focusKey != 0 && (s.key == focusKey || s.focusMatch)
     }
 
     /// The estimate (dot, ellipses, pin) is drawn: not wider than the limit, unless this is the focused source.
     public static func estimateShown(_ s: BtrxBearingSource, _ d: BtrxBearingDisplay, focusKey: UInt64) -> Bool {
         guard let e = s.estimate else { return false }
-        if focusKey != 0 && s.key == focusKey { return true }
+        if keyFocused(s, focusKey: focusKey) { return true }
         return d.maxPlusMinusM <= 0 || e.plusMinus2sM <= Float(d.maxPlusMinusM)
     }
 
-    /// The label is drawn: enough reports, or pinned, or the focused source.
+    /// The label is drawn: enough reports, or pinned, or the focused logical device. Superseded: never.
     public static func labelShown(_ s: BtrxBearingSource, _ d: BtrxBearingDisplay, focusKey: UInt64) -> Bool {
-        (focusKey != 0 && s.key == focusKey) || s.pinned || s.reportsInWindow >= d.minReports
+        !s.superseded && (keyFocused(s, focusKey: focusKey) || s.pinned || s.logicalReportsInWindow >= d.minReports)
     }
 
     /// Label placement priority: focused, pinned, valid estimate, then more reports. Nov 23: a
     /// new source ranks with the focus matches (first billing), a fading one last.
     public static func labelPriority(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> Int {
         let base = labelPriority(s, focusKey: snap.focusKey, focusActive: snap.focusActive)
-        if snap.focusKey != 0 && s.key == snap.focusKey { return base }
+        if keyFocused(s, focusKey: snap.focusKey) { return base }
         let reports = min(max(s.reportsInWindow, 0), 99_999)
         switch BtrxStaleness.tier(s, nowUs: snap.tUs) {
         case BtrxStaleness.tierNew: return max(base, 3 * 100_000 + reports)
@@ -148,12 +154,20 @@ public enum BtrxBearingView {
 
     public static func labelPriority(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool) -> Int {
         let tier: Int
-        if focusKey != 0 && s.key == focusKey { tier = 4 }
+        if keyFocused(s, focusKey: focusKey) { tier = 4 }
         else if focusActive && s.focusMatch { tier = 3 }
         else if s.pinned { tier = 2 }
         else if s.estimate != nil { tier = 1 }
         else { tier = 0 }
         return tier * 100_000 + min(max(s.reportsInWindow, 0), 99_999)
+    }
+
+    /// Live (non-superseded) source for a key focus, preferring the tentative successor.
+    public static func focusedSource(_ sources: [BtrxBearingSource], focusKey: UInt64) -> BtrxBearingSource? {
+        guard focusKey != 0, let byKey = sources.first(where: { $0.key == focusKey }) else { return nil }
+        let lid = byKey.logicalId
+        if lid == 0 || !byKey.superseded { return byKey }
+        return sources.first(where: { !$0.superseded && $0.logicalId == lid }) ?? byKey
     }
 
     /// Classes and makers among the sources not ignored, most first (ties by name): the focus menu.

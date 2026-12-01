@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Generate apple/Sources/CBtrxBearing/bb_company.c from Nordic's company_ids.json.
+
+Source: Nordic Semiconductor bluetooth-numbers-database
+  commit 5c795f597125b7be0d5033fb648e9b6f5e09d9c9
+  v1/company_ids.json (BSD-3-Clause)
+BtrxMakers short names win for their ids. Do not edit the generated .c by hand.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_JSON = Path.home() / "agent-tools/btrx-ident/nordic_company_ids.json"
+OUT = ROOT / "apple/Sources/CBtrxBearing/bb_company.c"
+
+# Keep in sync with app/.../btrx/BtrxMakers.kt and apple BtrxMakers.swift.
+BTRX_MAKERS = {
+    0x0006: "Microsoft",
+    0x0008: "Motorola",
+    0x004C: "Apple",
+    0x0055: "Plantronics",
+    0x0057: "Harman",
+    0x0067: "GN Hearing",
+    0x006B: "Polar",
+    0x0075: "Samsung",
+    0x0078: "Nike",
+    0x0087: "Garmin",
+    0x0089: "GN Hearing",
+    0x009E: "Bose",
+    0x009F: "Suunto",
+    0x00BA: "Starkey",
+    0x00C4: "LG",
+    0x00CC: "Beats",
+    0x00E0: "Google",
+    0x0103: "Bang & Olufsen",
+    0x0107: "Demant",
+    0x012D: "Sony",
+    0x0157: "Huami",
+    0x0171: "Amazon",
+    0x018E: "Google",
+    0x01AB: "Meta",
+    0x01DA: "Logitech",
+    0x01E0: "WS Audiology",
+    0x027D: "Huawei",
+    0x0282: "Sonova",
+    0x0295: "Sivantos",
+    0x02B2: "Oura",
+    0x02C5: "Lenovo",
+    0x02F2: "GoPro",
+    0x038F: "Xiaomi",
+    0x03FF: "Withings",
+    0x0494: "Sennheiser",
+    0x058E: "Meta",
+    0x067C: "Tile",
+    0x072F: "OnePlus",
+    0x08AA: "DJI",
+    0x08C3: "Chipolo",
+    0x0BA3: "Sonova",
+    0x0CC2: "Anker",
+    0x0CCB: "Nothing",
+}
+
+# Trailing corporate tokens stripped after comma-split; Technology/Technologies kept.
+_CORP_TOKENS = {
+    "inc", "inc.", "ltd", "ltd.", "llc", "gmbh", "ag", "a/s", "ab", "asa", "as",
+    "co.", "co", "corp.", "corporation", "limited", "s.a.", "sa", "b.v.", "bv",
+    "n.v.", "oy", "s.p.a.", "pty", "kg", "plc", "sas", "s.r.l.",
+}
+
+# "& Co. KG" as a trailing phrase
+_TRAILING_PHRASES = (
+    re.compile(r"\s*&\s*Co\.?\s*KG\s*$", re.I),
+)
+
+# Rough Latin-1 transliteration map for common non-ASCII letters.
+_TRANS = str.maketrans({
+    "Á": "A", "À": "A", "Â": "A", "Ä": "A", "Ã": "A", "Å": "A", "Æ": "AE",
+    "á": "a", "à": "a", "â": "a", "ä": "a", "ã": "a", "å": "a", "æ": "ae",
+    "Ç": "C", "ç": "c",
+    "É": "E", "È": "E", "Ê": "E", "Ë": "E",
+    "é": "e", "è": "e", "ê": "e", "ë": "e",
+    "Í": "I", "Ì": "I", "Î": "I", "Ï": "I",
+    "í": "i", "ì": "i", "î": "i", "ï": "i",
+    "Ñ": "N", "ñ": "n",
+    "Ó": "O", "Ò": "O", "Ô": "O", "Ö": "O", "Õ": "O", "Ø": "O",
+    "ó": "o", "ò": "o", "ô": "o", "ö": "o", "õ": "o", "ø": "o",
+    "Ú": "U", "Ù": "U", "Û": "U", "Ü": "U",
+    "ú": "u", "ù": "u", "û": "u", "ü": "u",
+    "Ý": "Y", "ý": "y", "ÿ": "y",
+    "ß": "ss",
+    "Š": "S", "š": "s", "Ž": "Z", "ž": "z",
+    "Đ": "D", "đ": "d",
+    "Ł": "L", "ł": "l",
+    "–": "-", "—": "-", "′": "'", "’": "'", "“": '"', "”": '"',
+})
+
+
+def to_ascii(s: str) -> str:
+    s = s.translate(_TRANS)
+    return "".join(ch if ord(ch) < 128 else "" for ch in s)
+
+
+def strip_corp(name: str) -> str:
+    # Text after the first comma is dropped (corporate suffixes / locations).
+    name = name.split(",", 1)[0].strip()
+    for pat in _TRAILING_PHRASES:
+        name = pat.sub("", name).strip()
+    parts = name.split()
+    while parts:
+        tok = parts[-1].lower()
+        if tok in _CORP_TOKENS:
+            parts.pop()
+            continue
+        break
+    return " ".join(parts)
+
+
+def shorten(name: str) -> str | None:
+    name = to_ascii(name)
+    name = re.sub(r"\s+", " ", name).strip()
+    name = strip_corp(name)
+    name = re.sub(r"\s+", " ", name).strip()
+    if not name:
+        return None
+    if len(name) <= 24:
+        return name
+    # Cut at a word boundary if possible.
+    cut = name[:24]
+    sp = cut.rfind(" ")
+    if sp >= 12:
+        cut = cut[:sp]
+    return cut.rstrip(" ,.-")
+
+
+def c_string(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--json", type=Path, default=DEFAULT_JSON)
+    ap.add_argument("--out", type=Path, default=OUT)
+    args = ap.parse_args(argv)
+
+    rows = json.loads(args.json.read_text())
+    by_id: dict[int, str] = {}
+    for row in rows:
+        code = int(row["code"])
+        if code in BTRX_MAKERS:
+            short = BTRX_MAKERS[code]
+        else:
+            short = shorten(row["name"])
+            if short is None:
+                continue
+        by_id[code] = short
+
+    # Ensure every BtrxMakers entry is present even if missing from Nordic JSON.
+    for code, name in BTRX_MAKERS.items():
+        by_id[code] = name
+
+    items = sorted(by_id.items())
+    lines = [
+        "/* Generated by tools/btrx_ident/gen_company_names.py; do not edit.",
+        " *",
+        " * Source: Nordic Semiconductor bluetooth-numbers-database",
+        " *   https://github.com/NordicSemiconductor/bluetooth-numbers-database",
+        " *   commit 5c795f597125b7be0d5033fb648e9b6f5e09d9c9",
+        " *   v1/company_ids.json",
+        " * License: BSD-3-Clause (see third_party/licenses/"
+        "Nordic-bluetooth-numbers-database-BSD-3.txt)",
+        " * Short names for selected makers follow BtrxMakers (Android/iOS);",
+        " * other names are shortened from the Nordic database.",
+        " */",
+        '#include "btrx_bearing.h"',
+        "#include <stddef.h>",
+        "",
+        "typedef struct { uint16_t id; const char *name; } bb_company_entry_t;",
+        "",
+        f"static const bb_company_entry_t bb_companies[{len(items)}] = {{",
+    ]
+    for code, name in items:
+        lines.append(f"    {{ 0x{code:04X}u, {c_string(name)} }},")
+    lines += [
+        "};",
+        "",
+        "const char *btrx_bearing_company_name(uint16_t company_id) {",
+        "    /* 0 means no company id in STEER/DETECT; do not map it to Ericsson (SIG id 0). */",
+        "    if (company_id == 0) return NULL;",
+        "    size_t lo = 0, hi = sizeof bb_companies / sizeof bb_companies[0];",
+        "    while (lo < hi) {",
+        "        size_t mid = lo + (hi - lo) / 2;",
+        "        uint16_t id = bb_companies[mid].id;",
+        "        if (id < company_id) lo = mid + 1;",
+        "        else if (id > company_id) hi = mid;",
+        "        else return bb_companies[mid].name;",
+        "    }",
+        "    return NULL;",
+        "}",
+        "",
+    ]
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text("\n".join(lines))
+    print(f"Wrote {args.out} ({len(items)} companies)", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

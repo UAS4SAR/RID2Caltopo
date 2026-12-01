@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BTRX_BEARING_ABI_VERSION 3u
+#define BTRX_BEARING_ABI_VERSION 4u
 /* Nov 23 staleness shared by Android and the iPad (test-fixtures/btrx/staleness.tsv). */
 #define BTRX_BEARING_STALE_FADE_START_S 25
 #define BTRX_BEARING_STALE_HIDE_S 60
@@ -34,6 +34,8 @@ extern "C" {
 #define BTRX_BEARING_MAX_REPORT_SOURCES 3    /* primary + up to 2 extras (build 0x0103) */
 #define BTRX_BEARING_RSSI_NOT_HEARD (-128)
 #define BTRX_BEARING_MAX_ALIASES 4
+/* ABI 4 (Dec 1, Ken): display name "make/model-instance", never derived from the address. */
+#define BTRX_BEARING_NAME_MAX 48
 #define BTRX_BEARING_PATTERN_AZ 360          /* pattern table: azimuth 0..359 (deg from nose, + starboard) */
 #define BTRX_BEARING_PATTERN_DEP 46          /* depression 0..90 in 2 deg steps */
 
@@ -187,6 +189,22 @@ typedef struct {
     btrx_bearing_now_us_fn now_us;   /* own-worker mode only; may be NULL */
     btrx_bearing_log_fn log;         /* may be NULL */
     void *callback_ctx;
+    /* Logical devices (ABI 4, Dec 1, Ken): a random address that stops while another with the
+       same make, model and address type starts is a tentative continuation of the same device,
+       firmed up by later reports (RSSI, report rate, estimate) and broken by contrary evidence
+       (the old address heard again, both heard in one window, RSSI or estimate conflict). */
+    bool link_enabled;               /* true */
+    float link_gap_s;                /* 3: old last heard to new first heard, at least ... */
+    float link_gap_intervals;        /* 2.5: ... or this many of the old one's mean report intervals ... */
+    float link_gap_max_s;            /* 10: ... at most */
+    float link_open_s;               /* 20: a new source can start a link this long after first heard */
+    float link_min_score;            /* 0.45: tentative link needs this score (0..1) */
+    float link_confirm_conf;         /* 0.80: confidence to confirm (merge the history) */
+    int32_t link_confirm_reports;    /* 5: new reports after the link before confirming */
+    float link_confirm_s;            /* 20: link age before confirming */
+    float link_rssi_conflict_db;     /* 12: mean RSSI apart by more than this (4+ reports each) breaks */
+    float ident_wait_s;              /* 6: a source with no make/model waits this long for DETECT
+                                        before it is numbered as "?/?" */
 } btrx_bearing_config_t;
 
 /* Pose: fields valid per mask; position and yaw may arrive separately. */
@@ -322,6 +340,52 @@ enum {
 btrx_bearing_status_t btrx_bearing_set_source_flags(btrx_bearing_t *h, const uint64_t *keys,
         size_t key_count, uint32_t mask, uint32_t value);
 
+/* Raw advertiser fields as the pod passes them (a DETECT record, ABI 4). The pod does no
+ * make/model interpretation the layer relies on; the layer reads these fields itself
+ * (btrx_bearing_interpret_advert) and matches the record to a source by its address key or
+ * the pod's src_id hash of the address. The address is hashed and never stored or logged. */
+typedef struct {
+    int64_t arrival_us;              /* host arrival of the DETECT frame */
+    uint32_t window_end_ms;          /* DETECT window_end_ms (pod A clock) */
+    uint16_t age_ms;                 /* record age: newest sample to window end */
+    uint8_t addr_lsb_first[6];       /* as on the wire */
+    uint8_t addr_type;               /* 0 public, 1 random static, 2 resolvable private, 3 non-resolvable */
+    uint8_t pod_dev_class;           /* pod hint only */
+    uint16_t company_id;             /* manufacturer data company id; 0 none */
+    uint16_t uuid16;                 /* first 16-bit service UUID; 0 none */
+    uint8_t mfg_len;                 /* manufacturer data bytes after the company id that the pod kept */
+    uint8_t mfg[8];
+    uint8_t fp_hash;                 /* pod's 8-bit hash of the advertising content */
+    int8_t rssi_port, rssi_stbd;     /* dBm; -128 not heard */
+} btrx_bearing_advert_t;
+
+enum {
+    BTRX_BEARING_MODEL_NONE = 0,
+    BTRX_BEARING_MODEL_SERVICE = 1,  /* model = first 16-bit service UUID */
+    BTRX_BEARING_MODEL_MFG_TYPE = 2, /* model = first manufacturer data byte after the company id
+                                        (for Apple the Continuity type) */
+};
+typedef struct {
+    uint16_t make;                   /* company id; 0 unknown */
+    uint8_t model_kind;              /* BTRX_BEARING_MODEL_* */
+    uint16_t model;
+    btrx_bearing_class_t cls;        /* from UUIDs and Apple Continuity; pod class only as a fallback */
+} btrx_bearing_ident_t;
+
+/* Pure: make, model and class from the raw fields. */
+void btrx_bearing_interpret_advert(const btrx_bearing_advert_t *a, btrx_bearing_ident_t *out);
+/* The pod's src_id for an address (firmware btrx_steer_id_for: FNV-1a of the type and the
+ * address bytes as on the wire, folded to 16 bits, never 0). */
+uint16_t btrx_bearing_pod_src_id(const uint8_t addr_lsb_first[6], uint8_t addr_type);
+/* Any thread: queue a DETECT record; applied at the next tick. */
+btrx_bearing_status_t btrx_bearing_push_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a);
+/* Short maker name for a Bluetooth SIG company id (bundled table, see bb_company.c), or NULL. */
+const char *btrx_bearing_company_name(uint16_t company_id);
+/* "Apple/0x10-1": make (name, else 0x004C, else ?), model (0x1854 service, 0x10 maker type,
+ * else ?), -instance when > 0, "~" while tentative. Returns the length written. */
+int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
+        bool tentative, char *out, size_t out_size);
+
 /* Class upgrade from boundary evidence, e.g. AUDIO -> HEARING_AID. */
 btrx_bearing_status_t btrx_bearing_set_source_class(btrx_bearing_t *h, uint64_t key,
         btrx_bearing_class_t cls);
@@ -411,7 +475,24 @@ typedef struct {
     bool pinned;                     /* estimate valid and 2 sigma <= pin_max_axis_2s_m */
     uint16_t company_id;             /* Bluetooth SIG company id from the pod; 0 = unknown (ABI 3) */
     bool focus_match;                /* focus active and this source is focused (ABI 3) */
+    /* ABI 4: logical device */
+    char name[BTRX_BEARING_NAME_MAX];/* "Apple/0x10-1", "?/?" while waiting for make/model */
+    uint32_t logical_id;             /* session-unique device id; a tentative link shares it */
+    uint16_t make;                   /* company id the name uses; 0 unknown */
+    uint8_t model_kind;              /* BTRX_BEARING_MODEL_* */
+    uint16_t model;
+    uint8_t addr_type;               /* 0-3, 0xFF unknown */
+    int32_t instance;                /* per make/model, stable for the session; 0 = not numbered yet */
+    uint8_t link_state;              /* BTRX_BEARING_LINK_* */
+    float link_confidence;           /* 0..1 while tentative */
+    uint32_t logical_reports_in_window; /* reports_in_window plus the predecessor's while tentative */
 } btrx_bearing_source_t;
+
+enum {
+    BTRX_BEARING_LINK_NONE = 0,
+    BTRX_BEARING_LINK_TENTATIVE = 1, /* continues another source (same logical_id); revertible */
+    BTRX_BEARING_LINK_SUPERSEDED = 2,/* its device continues in a tentative successor: no label */
+};
 
 typedef enum {
     BTRX_BEARING_STAGE_POD_TO_ARRIVAL = 0,  /* T2 - T0 (LoRa + Desk Pod + BLE) */
@@ -437,6 +518,8 @@ typedef struct {
     uint32_t reports_in, entries_in, used, gated, no_heading, no_position,
              late_dropped, ring_dropped, buckets_expired_early, ignored,
              backlog_history, steer_truncated, extras_unresolved, provisional_merges;
+    uint32_t adverts_in, adverts_matched;      /* ABI 4: DETECT records, matched to a source */
+    uint32_t links_tentative, links_confirmed, links_broken;
     bool desk_queue_lost_known;      /* false until a 34-byte Desk Pod HEALTH arrives */
     uint32_t desk_queue_lost;        /* Desk Pod phone_lost, summed across its restarts */
     uint32_t desk_queue_lost_since_connect;

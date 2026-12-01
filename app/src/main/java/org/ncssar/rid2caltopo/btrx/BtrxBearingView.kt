@@ -93,21 +93,28 @@ object BtrxBearingView {
 
     fun drawMode(s: BtrxBearingSource, focusKey: Long, focusActive: Boolean, hideOthers: Boolean): BtrxBearingDrawMode = when {
         s.muted || s.ignored -> BtrxBearingDrawMode.HIDDEN
-        !focusActive || s.focusMatch || (focusKey != 0L && s.key == focusKey) -> BtrxBearingDrawMode.FULL
+        !focusActive || s.focusMatch || keyFocused(s, focusKey) -> BtrxBearingDrawMode.FULL
         hideOthers -> BtrxBearingDrawMode.HIDDEN
         else -> BtrxBearingDrawMode.DIM
     }
 
+    /**
+     * Key focus hits this source: its own key, or (via [BtrxBearingSource.focusMatch]) a tentative
+     * continuation of the same logical device. Class/maker focus alone leaves [focusKey] 0.
+     */
+    fun keyFocused(s: BtrxBearingSource, focusKey: Long): Boolean =
+        focusKey != 0L && (s.key == focusKey || s.focusMatch)
+
     /** The estimate (dot, ellipses, pin) is drawn: not wider than the limit, unless this is the focused source. */
     fun estimateShown(s: BtrxBearingSource, d: BtrxBearingDisplay, focusKey: Long): Boolean {
         val e = s.estimate ?: return false
-        if (s.key == focusKey && focusKey != 0L) return true
+        if (keyFocused(s, focusKey)) return true
         return d.maxPlusMinusM <= 0 || e.plusMinus2sM <= d.maxPlusMinusM
     }
 
-    /** The label is drawn: enough reports, or pinned, or the focused source. */
+    /** The label is drawn: enough reports, or pinned, or the focused logical device. Superseded: never. */
     fun labelShown(s: BtrxBearingSource, d: BtrxBearingDisplay, focusKey: Long): Boolean =
-        (focusKey != 0L && s.key == focusKey) || s.pinned || s.reportsInWindow >= d.minReports
+        !s.superseded && (keyFocused(s, focusKey) || s.pinned || s.logicalReportsInWindow >= d.minReports)
 
     /**
      * Label placement priority: focused, pinned, valid estimate, then more reports. Nov 23: a
@@ -115,7 +122,7 @@ object BtrxBearingView {
      */
     fun labelPriority(s: BtrxBearingSource, snap: BtrxBearingSnapshot): Int {
         val base = labelPriority(s, snap.focusKey, snap.focusActive)
-        if (snap.focusKey != 0L && s.key == snap.focusKey) return base
+        if (keyFocused(s, snap.focusKey)) return base
         val reports = s.reportsInWindow.coerceIn(0, 99_999)
         return when (BtrxStaleness.tier(s, snap.tUs)) {
             BtrxStaleness.TIER_NEW -> maxOf(base, 3 * 100_000 + reports)
@@ -130,13 +137,22 @@ object BtrxBearingView {
 
     fun labelPriority(s: BtrxBearingSource, focusKey: Long, focusActive: Boolean): Int {
         val tier = when {
-            focusKey != 0L && s.key == focusKey -> 4
+            keyFocused(s, focusKey) -> 4
             focusActive && s.focusMatch -> 3
             s.pinned -> 2
             s.estimate != null -> 1
             else -> 0
         }
         return tier * 100_000 + s.reportsInWindow.coerceIn(0, 99_999)
+    }
+
+    /** Live (non-superseded) source for a key focus, preferring the tentative successor. */
+    fun focusedSource(sources: List<BtrxBearingSource>, focusKey: Long): BtrxBearingSource? {
+        if (focusKey == 0L) return null
+        val byKey = sources.firstOrNull { it.key == focusKey } ?: return null
+        val lid = byKey.logicalId
+        if (lid == 0 || !byKey.superseded) return byKey
+        return sources.firstOrNull { !it.superseded && it.logicalId == lid } ?: byKey
     }
 
     /** Classes and makers among the sources not ignored, most first (ties by name): the focus menu. */

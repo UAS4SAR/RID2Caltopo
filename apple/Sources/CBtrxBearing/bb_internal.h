@@ -26,6 +26,9 @@
 #define BB_IN_SYNCS 16
 #define BB_IN_HEALTH 16
 #define BB_IN_CMDS 128
+#define BB_IN_ADVERTS 64
+#define BB_ADV_MEMORY 96               /* DETECT records not matched to a source yet */
+#define BB_IDENT_GROUPS 128            /* make/model groups numbered this session */
 #define BB_LOG_LINE 256
 #define BB_T_NONE INT64_MIN
 #define BB_PALETTE 12
@@ -89,6 +92,34 @@ typedef struct {
     float near_e, near_n;
     int8_t near_rssi;
     int64_t near_t;
+    /* ABI 4: logical device (bb_ident.c) */
+    uint32_t logical;                /* session-unique device id */
+    uint32_t own_logical;            /* its own id, restored when a tentative link breaks */
+    uint16_t make;                   /* company id; 0 unknown */
+    uint8_t model_kind;              /* BTRX_BEARING_MODEL_* */
+    uint16_t model;
+    uint8_t addr_type;               /* 0xFF unknown */
+    bool ident_logged;
+    int32_t instance;                /* 0 = not numbered */
+    uint16_t inst_make; uint8_t inst_kind; uint16_t inst_model;  /* group of the instance */
+    int64_t adv_first_us, adv_last_us;   /* from DETECT (newest sample times); BB_T_NONE */
+    float rssi_avg; int32_t rssi_n;  /* running mean of the strongest patch, dBm */
+    float iv_avg; int32_t iv_n; int64_t iv_last;  /* mean report interval, s */
+    uint8_t fp_hash; bool fp_known;
+    bool pod_linked;                 /* the pod's own link bit (address change linked) */
+    bool est_have; double est_lat, est_lon; float est_2s_m;   /* last published estimate */
+    /* link to a predecessor (this source continues it) */
+    uint8_t link;                    /* BTRX_BEARING_LINK_NONE / _TENTATIVE */
+    bool superseded;                 /* a tentative successor continues this one */
+    bool link_closed;                /* no (further) link for this source */
+    int32_t link_slot;
+    uint64_t link_key;
+    float link_conf, link_prior;
+    int64_t link_t;
+    uint32_t link_reports0;          /* reports_in when linked */
+    uint32_t pre_flags;              /* MUTED|IGNORED before inheriting the predecessor's */
+    uint8_t pre_colour;
+    int32_t pre_instance;
 } bb_source_t;
 
 /* ---------- inputs ---------- */
@@ -105,6 +136,7 @@ typedef struct {
     BB_RING(bb_sync_in_t, BB_IN_SYNCS) syncs;
     BB_RING(bb_health_in_t, BB_IN_HEALTH) health;
     BB_RING(bb_cmd_t, BB_IN_CMDS) cmds;
+    BB_RING(btrx_bearing_advert_t, BB_IN_ADVERTS) adverts;
     uint32_t dropped;
 } bb_inbox_t;
 
@@ -301,6 +333,12 @@ struct btrx_bearing {
     int32_t colmem_n;
     uint32_t extras_tentative;       /* entries of not-yet-tracked extras (log only) */
     uint32_t evictions;
+    /* ABI 4: logical devices (bb_ident.c) */
+    uint32_t next_logical;
+    struct { bool used; uint64_t key, skey; uint16_t src_id; int64_t t_us, first_us; uint8_t addr_type;
+             btrx_bearing_ident_t id; uint8_t fp_hash; } adv[BB_ADV_MEMORY];
+    struct { uint16_t make; uint8_t kind; uint16_t model; int32_t next; } groups[BB_IDENT_GROUPS];
+    int32_t groups_n;
 };
 
 /* helpers */
@@ -309,6 +347,21 @@ static inline uint16_t bb_sat_add16(uint16_t a, int32_t b) { int32_t v = (int32_
 static inline uint32_t bb_sat_add32(uint32_t a, uint32_t b) { uint32_t v = a + b; return v < a ? 0xFFFFFFFFu : v; }
 float bb_wrap180(float d);
 float bb_wrap360(float d);
+
+/* bb_ident.c */
+void bb_ident_new_source(btrx_bearing_t *h, bb_source_t *s);
+void bb_ident_report(btrx_bearing_t *h, bb_source_t *s, const btrx_bearing_report_source_t *rs, int64_t t, int8_t best);
+void bb_ident_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a);
+void bb_ident_tick(btrx_bearing_t *h, int64_t now_us);
+uint32_t bb_ident_logical_of_key(const btrx_bearing_t *h, uint64_t key);
+int32_t bb_ident_partner(const btrx_bearing_t *h, int32_t slot);
+void bb_ident_name(const bb_source_t *s, char *out, size_t n);
+/* bb_steer.c, for bb_ident.c */
+void bb_merge_into(btrx_bearing_t *h, int32_t dst, int32_t src);
+void bb_add_alias(bb_source_t *s, uint64_t key);
+uint64_t bb_src_key(const btrx_bearing_t *h, uint16_t id);
+int32_t bb_srcid_lookup(const btrx_bearing_t *h, uint16_t id);
+uint8_t bb_pick_colour(const btrx_bearing_t *h, int32_t slot, uint64_t key);
 
 /* bb_siphash.c */
 uint64_t bb_siphash24(const uint8_t key[16], const uint8_t *data, size_t len);

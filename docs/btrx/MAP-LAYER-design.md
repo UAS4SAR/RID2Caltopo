@@ -365,7 +365,8 @@ their wedges stack up and darken on the grid like any others.
 - A local overlay on the in-app map: Android `SplitMapPane`, iPad
   `RIDTrackMapView`. Per source it shows:
   - the heat surface in the source's colour;
-  - the top-cell marker labelled with class, short ID, count and age;
+  - the top-cell marker labelled `make/model-instance · count · dBm` (ABI 4;
+    never an address hash); tentative continuations append `~`;
   - faint per-reading wedges, accumulated and fading over the fade time
     (10 min, linear by default; no separate bearing lines);
   - the latest report's ray as a stroke-only outline on top;

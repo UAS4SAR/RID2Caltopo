@@ -164,7 +164,7 @@ class BtrxBearingMapOverlay(
                 }
             }
             val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
-            val focused = snap.focusKey != 0L && s.key == snap.focusKey
+            val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
             val wantLabel = !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
             val labelText = BtrxBearingView.mapLabel(s, snap.tUs)
             if (est != null) {
@@ -197,7 +197,7 @@ class BtrxBearingMapOverlay(
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
         // "Strongest here" for the focused source, on top.
-        snap.sources.firstOrNull { it.key == snap.focusKey && snap.focusKey != 0L }?.let { f ->
+        BtrxBearingView.focusedSource(snap.sources, snap.focusKey)?.let { f ->
             val lat = f.strongestLat ?: return@let
             val lon = f.strongestLon ?: return@let
             proj.toPixels(GeoPoint(lat, lon), pt)

@@ -7783,7 +7783,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             let dim = mode == .dim
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
-            let focused = snap.focusKey != 0 && s.key == snap.focusKey
+            let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
             let wantLabel = !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
             let labelText = BtrxBearingView.mapLabel(s, nowUs: snap.tUs)
             ctx.saveGState()
@@ -7903,7 +7903,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
             }
         }
-        guard snap.focusKey != 0, let f = snap.sources.first(where: { $0.key == snap.focusKey }),
+        guard let f = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey),
               let lat = f.strongestLat, let lon = f.strongestLon else { return nil }
         let p = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))
         let r = 9 * px
@@ -7990,8 +7990,13 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         guard let snap = snapshot, let center,
               BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow,
                                           deskPodReady: center.mapStatus?.active == true) else { return nil }
-        let key = crosshairKey ?? (snap.focusKey != 0 ? snap.focusKey : nil)
-        guard let key, let s = snap.sources.first(where: { $0.key == key }) else { return nil }
+        let s: BtrxBearingSource?
+        if let key = crosshairKey {
+            s = snap.sources.first(where: { $0.key == key })
+        } else {
+            s = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
+        }
+        guard let s else { return nil }
         if let e = s.estimate { return CLLocationCoordinate2D(latitude: e.lat, longitude: e.lon) }
         if let a = s.strongestLat, let b = s.strongestLon { return CLLocationCoordinate2D(latitude: a, longitude: b) }
         return nil
