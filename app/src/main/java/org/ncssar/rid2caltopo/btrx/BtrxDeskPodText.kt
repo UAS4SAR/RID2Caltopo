@@ -184,6 +184,7 @@ object BtrxDeskPodText {
         P.PAIR_SRC_NONE -> "nothing since it started"
         P.PAIR_SRC_NOD -> "a nod (not paired yet)"
         P.PAIR_SRC_APP -> "this app (Re-pair)"
+        P.PAIR_SRC_APP_NOD -> "this app and a nod (Re-pair)"
         else -> "unknown ($src)"
     }
 
@@ -344,7 +345,9 @@ object BtrxDeskPodText {
         "Last STEER: src ${v.srcId} (${P.devClassName(v.devClass)}), ${v.hint.word}, ${ago(v.ageMs)} (steer_seq ${v.steerSeq})"
 
     /** The four pairing steps with their result, for the per-step display. */
-    fun steps(p: BtrxDeskPodModel.Pairing): List<Step> {
+    const val WAITING_FOR_NOD = "Drone Pod is waiting for a nod."
+
+    fun steps(p: BtrxDeskPodModel.Pairing, waitingForNod: Boolean = false): List<Step> {
         val order = listOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING)
         val current = when (p.step) {
             PairStep.FAILED -> p.failedAt
@@ -367,7 +370,10 @@ object BtrxDeskPodText {
                     if (status == StepStatus.ACTIVE) "Asked over the link. If it does not open, tap the Desk Pod button." else "")
                     else Step("Tap the Desk Pod button", status, if (status == StepStatus.ACTIVE) "Waiting for the tap." else "")
                 PairStep.WAIT_NOD -> Step("Nod the drone pod twice", status, when (status) {
-                    StepStatus.ACTIVE -> "${p.windowSecondsLeft} s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice."
+                    StepStatus.ACTIVE -> buildString {
+                        append("${p.windowSecondsLeft} s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice.")
+                        if (waitingForNod) append(" $WAITING_FOR_NOD")
+                    }
                     else -> ""
                 })
                 PairStep.POD_FOUND -> Step(

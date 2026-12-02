@@ -3,7 +3,10 @@ import Foundation
 /// The Desk Pod's pairing window, tracked from DESK_PAIR frames by arrival order. Same
 /// as Android's BtrxDeskWindow.kt. A tap that lands while the link is being made arrives
 /// in the connect backlog and still counts; the window is open from the latest open=1
-/// until a later open=0 or `seconds_left` (default 60) after the open frame arrived.
+/// until a later open=0 or `seconds_left` after the open frame arrived. `seconds_left`
+/// is taken as sent (0 means 60); it is not assumed to be 60. A later open=1 with a
+/// new seq replaces the expiry, which is how the Desk Pod (build 0x010F) extends the
+/// window so at least 30 s remain after it hears a PAIR_REQ.
 public struct BtrxDeskWindow: Sendable {
     public enum CloseReason: Sendable { case none, closedByDeskPod, expired }
 

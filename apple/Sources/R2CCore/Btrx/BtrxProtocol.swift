@@ -53,6 +53,10 @@ public enum BtrxProtocol {
     /// block. Format 1 (28+6n bytes) is unchanged; the pod falls back to it when the yaw
     /// is more than 1 s old. Parsing is by format and length, not by this constant.
     public static let buildGyroYaw = 0x010C
+    /// Build 0x010F (btrx 15f29bc): after PAIR_OPEN the starboard board waits for a nod
+    /// (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
+    /// The Desk Pod extends its window so at least 30 s remain after it hears a PAIR_REQ.
+    public static let buildPairOpenNod = 0x010F
 
     public static let HELLO = 0x01, HELLO_ACK = 0x02, PAIR_REQ = 0x10, PAIR_CONFIRM = 0x11, PAIR_ACK = 0x12
     public static let B_CFG = 0x13, GESTURE = 0x14, DESK_PAIR = 0x15, PAIR_OPEN = 0x16,
@@ -103,10 +107,12 @@ public enum BtrxProtocol {
 
     public static let FLAG_ROLE_MISMATCH = 0x01, FLAG_B_MISSING = 0x02, FLAG_IMU_MISSING = 0x04
     public static let FLAG_TX_INHIBIT = 0x08, FLAG_PAIRING = 0x10, FLAG_CLOCK_UNSYNCED = 0x20, FLAG_SCANNING = 0x40
+    /// After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F).
+    public static let FLAG_WAIT_NOD = 0x80
     private static let statusFlags: [(Int, String)] = [
         (FLAG_ROLE_MISMATCH, "role-mismatch"), (FLAG_B_MISSING, "port-missing"), (FLAG_IMU_MISSING, "imu-missing"),
         (FLAG_TX_INHIBIT, "tx-held-off"), (FLAG_PAIRING, "pairing"), (FLAG_CLOCK_UNSYNCED, "clock-unsynced"),
-        (FLAG_SCANNING, "listening"),
+        (FLAG_SCANNING, "listening"), (FLAG_WAIT_NOD, "waiting-for-nod"),
     ]
 
     // STEER flags (btrx_types.h BTRX_STEER_F_*; names as protocol.py STEER_FLAGS).
@@ -368,7 +374,7 @@ public enum BtrxProtocol {
     public struct HealthExt: Sendable, Equatable {
         /// nRF52 RESETREAS at boot; 0 = power-on or brown-out.
         public let resetReason: UInt32
-        /// What opened the last pairing window since boot: 0 none, 1 nod, 2 PAIR_OPEN.
+        /// What opened the last pairing window since boot: 0 none, 1 nod, 2 PAIR_OPEN, 3 PAIR_OPEN then a nod (0x010F).
         public let pairSource: Int
         public let nodsIgnored: Int
         public let excludedPerS: Int
@@ -400,11 +406,14 @@ public enum BtrxProtocol {
     public static func bootCauseName(_ v: Int) -> String { v >= 0 && v < bootCauses.count ? bootCauses[v] : String(v) }
 
     public static let pairSrcNone = 0, pairSrcNod = 1, pairSrcApp = 2
+    /// PAIR_OPEN from the app, then a nod (build 0x010F).
+    public static let pairSrcAppNod = 3
     public static func pairSourceName(_ src: Int) -> String {
         switch src {
         case pairSrcNone: return "none"
         case pairSrcNod: return "nod"
         case pairSrcApp: return "app (PAIR_OPEN)"
+        case pairSrcAppNod: return "app and a nod (PAIR_OPEN)"
         default: return String(src)
         }
     }

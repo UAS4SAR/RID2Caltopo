@@ -107,6 +107,34 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(.expired, w.lastClose)
     }
 
+    func testUnexpectedWindowSecondsAreHonoured() {
+        // 0x010F: the Desk Pod may send a length other than 60, and may send a second
+        // DESK_PAIR that extends the remaining time after it hears a PAIR_REQ.
+        model.startPairing()
+        deskPair(1, seconds: 90)
+        XCTAssertEqual(step, .waitNod)
+        advance(65_000)
+        XCTAssertEqual(step, .waitNod)
+        XCTAssertEqual(model.snapshot().pairing.windowSecondsLeft, 25)
+        advance(25_000)
+        XCTAssertEqual(step, .failed)
+        XCTAssertEqual(model.snapshot().pairing.failedAt, .waitNod)
+    }
+
+    func testASecondDeskPairExtendsTheWaitNodWindow() {
+        model.startPairing()
+        deskPair(1, seconds: 60, seq: 10)
+        advance(50_000)
+        XCTAssertEqual(step, .waitNod)
+        deskPair(1, seconds: 30, seq: 11)   // Desk Pod keeps at least 30 s after PAIR_REQ
+        XCTAssertEqual(model.snapshot().windowSecondsLeft, 30)
+        advance(20_000)
+        XCTAssertEqual(step, .waitNod) // past the original 60 s
+        advance(10_000)
+        XCTAssertEqual(step, .failed)
+        XCTAssertEqual(model.snapshot().pairing.failedAt, .waitNod)
+    }
+
     // MARK: the pairing flow
 
     func testFullPairingFlowSendsPairConfirmWithANonZeroPodId() throws {
@@ -1456,5 +1484,46 @@ final class BtrxDeskPodModelTests: XCTestCase {
         advance(60_000)
         XCTAssertTrue(model.snapshot().pairing.message.contains("Nod the drone pod twice within the window."), model.snapshot().pairing.message)
         XCTAssertFalse(model.snapshot().pairing.message.contains("ignores nods"))
+    }
+
+    func testHealthWaitNodFlagIsShownDuringPairingAndDoesNotChangeTheStoredPod() throws {
+        model.restorePairedPod(pod0106)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        model.repairDronePod()
+        deskPair(1, seconds: 60)
+        XCTAssertEqual(step, .waitNod)
+        XCTAssertEqual(model.snapshot().pairing.message, "Nod the drone pod twice.")
+        XCTAssertFalse(model.snapshot().dronePodWaitingForNod)
+        var p = [UInt8](repeating: 0, count: 44)
+        P.putU32(&p, 0, 500); p[4] = 0x0F; p[5] = 0x01; p[6] = UInt8(P.roleStarboard); p[8] = 1
+        p[9] = UInt8(P.FLAG_WAIT_NOD | P.FLAG_SCANNING)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pod0106.podId, payload: p)), meta: meta(pod))
+        XCTAssertTrue(model.snapshot().dronePodWaitingForNod)
+        XCTAssertEqual(model.snapshot().pairing.message, "Nod the drone pod twice. \(BtrxDeskPodText.waitingForNod)")
+        XCTAssertTrue(BtrxDeskPodText.steps(model.snapshot().pairing, waitingForNod: true)[1].detail.contains(BtrxDeskPodText.waitingForNod))
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertEqual(try sender.sent.filter { try P.decodeFrame($0.1).type == P.PAIR_OPEN }.count, 1)
+        p[9] = UInt8(P.FLAG_SCANNING)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pod0106.podId, payload: p)), meta: meta(pod))
+        XCTAssertFalse(model.snapshot().dronePodWaitingForNod)
+        XCTAssertEqual(model.snapshot().pairing.message, "Nod the drone pod twice.")
+    }
+
+    func testWaitNodFlagOnAnotherPodDuringRepairIsShownWithoutAdoptingIt() throws {
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        deskPair(1, seconds: 60)
+        var p = [UInt8](repeating: 0, count: 44)
+        P.putU32(&p, 0, 500); p[4] = 0x0F; p[5] = 0x01; p[6] = UInt8(P.roleStarboard); p[8] = 1
+        p[9] = UInt8(P.FLAG_WAIT_NOD)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: newPodId, payload: p)), meta: meta(newPod))
+        XCTAssertTrue(model.snapshot().dronePodWaitingForNod)
+        XCTAssertEqual(model.snapshot().pairing.message, "Nod the drone pod twice. \(BtrxDeskPodText.waitingForNod)")
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106) // not adopted
+        XCTAssertTrue(paired.isEmpty)
+        XCTAssertEqual(try sender.sent.filter { try P.decodeFrame($0.1).type == P.PAIR_OPEN }.count, 1)
     }
 }

@@ -274,7 +274,7 @@ private fun PairingSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snaps
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PairOrReplaceButton(s, onReplace) }
         return
     }
-    BtrxDeskPodText.steps(p).forEachIndexed { i, step ->
+    BtrxDeskPodText.steps(p, s.dronePodWaitingForNod).forEachIndexed { i, step ->
         val (mark, color) = when (step.status) {
             StepStatus.DONE -> "✓" to Color(0xFF2E7D32)
             StepStatus.FAILED -> "✗" to MaterialTheme.colorScheme.error

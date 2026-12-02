@@ -144,6 +144,8 @@ class BtrxDeskPodModel(
         val windowSecondsLeft: Int,
         val windowFromBacklog: Boolean,
         val pairing: Pairing,
+        /** HEALTH flags bit 7 (build 0x010F): a Drone Pod has an open PAIR_OPEN nod window. */
+        val dronePodWaitingForNod: Boolean = false,
         val pairedPod: PairedPod?,
         /** Live frames from the paired node carrying an unexpected non-zero pod_id (refused). */
         val pairedPodIdMismatches: Int = 0,
@@ -236,6 +238,8 @@ class BtrxDeskPodModel(
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
     private var lastPairedHeardMs = 0L
     private var lastHealth: HealthReading? = null
+    /** HEALTH flags bit 7 seen on a live pod that is not the remembered one, during an active pairing. */
+    private var peekedWaitNod = false
     private var deskPhoneLost: Long? = null
     private var deskHealthExt: P.HealthExt? = null
     private var deskHealthPower: P.HealthPower? = null
@@ -305,6 +309,7 @@ class BtrxDeskPodModel(
         buttonConfirm.newSession()
         quietWatchSinceMs = clock()
         lastPairedHeardMs = 0L
+        peekedWaitNod = false
         power.onSessionStarted()
     }
 
@@ -462,6 +467,7 @@ class BtrxDeskPodModel(
         val paired = pairedPod ?: return true
         if (meta.fromNode != paired.node) {
             otherPods += meta.fromNode
+            if (pairing.step in ACTIVE_STEPS) noteWaitNodFromFrame(frame, meta)
             return false
         }
         // Frames queued before pairing still carry pod_id 0 from the right node; accept by node.
@@ -481,7 +487,10 @@ class BtrxDeskPodModel(
     private fun onPodTraffic(frame: P.Frame, meta: BtrxClient.RadioMeta) {
         lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
         when (frame.type) {
-            P.HEALTH -> lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, P.parseHealth(frame.payload))
+            P.HEALTH -> {
+                lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, P.parseHealth(frame.payload))
+                refreshWaitNodMessageLocked()
+            }
             P.DETECT -> {
                 detectTimes.addLast(meta.arrivalMs)
                 lastDetectMs = meta.arrivalMs
@@ -731,6 +740,8 @@ class BtrxDeskPodModel(
             PairStep.WAIT_BUTTON -> if (now >= stepDeadlineMs) fail(PairStep.WAIT_BUTTON,
                 if (pairing.repair) "The Desk Pod did not open its pairing window. Tap the Desk Pod button, then try Re-pair again."
                 else "The Desk Pod button was not tapped. Tap it, then start again.")
+            // 0x010F: PAIR_REQ comes only after the nod, for up to 60 s. Wait for the whole
+            // Desk Pod window, including a later DESK_PAIR that extends seconds_left.
             PairStep.WAIT_NOD -> if (!open) fail(PairStep.WAIT_NOD, windowEndedMessage("No Drone Pod asked to pair. Nod the drone pod twice within the window."))
             PairStep.POD_FOUND -> pairing.candidate?.let { c ->
                 if (!pairing.podStale && now - c.lastRequestMs > POD_REQUEST_STALE_MS) markStale(c)
@@ -814,6 +825,7 @@ class BtrxDeskPodModel(
             liveCounts = HashMap(liveCounts), backlogCounts = HashMap(backlogCounts),
             windowOpen = window.isOpen(now), windowSecondsLeft = window.secondsLeft(now), windowFromBacklog = window.openedFromBacklog,
             pairing = if (pairing.step in ACTIVE_STEPS) pairing.copy(windowSecondsLeft = window.secondsLeft(now)) else pairing,
+            dronePodWaitingForNod = waitingForNodLocked(),
             pairedPod = pairedPod,
             pairedPodIdMismatches = podIdMismatches, lastMismatchPodId = lastMismatchPodId,
             pairedPodQuiet = pairedQuiet(now),
@@ -1160,8 +1172,32 @@ class BtrxDeskPodModel(
     // ---- internals ----
 
     private fun enterWaitNod(now: Long) {
-        pairing = pairing.copy(step = PairStep.WAIT_NOD, windowSecondsLeft = window.secondsLeft(now), message = "Nod the drone pod twice.")
+        pairing = pairing.copy(step = PairStep.WAIT_NOD, windowSecondsLeft = window.secondsLeft(now), message = waitNodMessageLocked())
         log.debug("pairing: Desk Pod window open, ${window.secondsLeft(now)} s left; waiting for PAIR_REQ")
+    }
+
+    /** HEALTH flags bit 7: the pod heard PAIR_OPEN and is in its nod window (build 0x010F). */
+    private fun waitingForNodLocked(): Boolean {
+        val fromHealth = lastHealth?.health?.flags?.and(P.FLAG_WAIT_NOD) ?: 0
+        return fromHealth != 0 || (pairing.step in ACTIVE_STEPS && peekedWaitNod)
+    }
+
+    private fun waitNodMessageLocked(): String =
+        if (waitingForNodLocked()) "Nod the drone pod twice. ${BtrxDeskPodText.WAITING_FOR_NOD}"
+        else "Nod the drone pod twice."
+
+    private fun refreshWaitNodMessageLocked() {
+        if (pairing.step == PairStep.WAIT_NOD) {
+            pairing = pairing.copy(message = waitNodMessageLocked(), windowSecondsLeft = window.secondsLeft(clock()))
+        }
+    }
+
+    /** During pairing only: notice bit 7 on HEALTH from a node that is not the remembered pod. Does not change the stored pod. */
+    private fun noteWaitNodFromFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (meta.backlog || frame.type != P.HEALTH) return
+        val h = try { P.parseHealth(frame.payload) } catch (_: P.PayloadException) { return }
+        peekedWaitNod = h.flags and P.FLAG_WAIT_NOD != 0
+        refreshWaitNodMessageLocked()
     }
 
     private fun markStale(c: Candidate) {

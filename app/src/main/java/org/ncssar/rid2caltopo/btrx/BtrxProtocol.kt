@@ -63,6 +63,12 @@ object BtrxProtocol {
      * is more than 1 s old. Parsing is by format and length, not by this constant.
      */
     const val BUILD_GYRO_YAW = 0x010C
+    /**
+     * Build 0x010F (btrx 15f29bc): after PAIR_OPEN the starboard board waits for a nod
+     * (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
+     * The Desk Pod extends its window so at least 30 s remain after it hears a PAIR_REQ.
+     */
+    const val BUILD_PAIR_OPEN_NOD = 0x010F
 
     // Message types (section 5 of the R2C integration brief).
     const val HELLO = 0x01
@@ -153,11 +159,13 @@ object BtrxProtocol {
     const val FLAG_PAIRING = 0x10
     const val FLAG_CLOCK_UNSYNCED = 0x20
     const val FLAG_SCANNING = 0x40
+    /** After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F). */
+    const val FLAG_WAIT_NOD = 0x80
     private val STATUS_FLAGS = listOf(
         FLAG_ROLE_MISMATCH to "role-mismatch", FLAG_B_MISSING to "port-missing",
         FLAG_IMU_MISSING to "imu-missing", FLAG_TX_INHIBIT to "tx-held-off",
         FLAG_PAIRING to "pairing", FLAG_CLOCK_UNSYNCED to "clock-unsynced",
-        FLAG_SCANNING to "listening",
+        FLAG_SCANNING to "listening", FLAG_WAIT_NOD to "waiting-for-nod",
     )
 
     // STEER flags (btrx_types.h BTRX_STEER_F_*; names as protocol.py STEER_FLAGS).
@@ -466,10 +474,13 @@ object BtrxProtocol {
     const val PAIR_SRC_NONE = 0
     const val PAIR_SRC_NOD = 1
     const val PAIR_SRC_APP = 2
+    /** PAIR_OPEN from the app, then a nod (build 0x010F). */
+    const val PAIR_SRC_APP_NOD = 3
     fun pairSourceName(src: Int): String = when (src) {
         PAIR_SRC_NONE -> "none"
         PAIR_SRC_NOD -> "nod"
         PAIR_SRC_APP -> "app (PAIR_OPEN)"
+        PAIR_SRC_APP_NOD -> "app and a nod (PAIR_OPEN)"
         else -> src.toString()
     }
 

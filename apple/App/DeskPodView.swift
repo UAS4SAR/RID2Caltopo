@@ -183,7 +183,7 @@ struct DeskPodView: View {
         if p.step == .idle {
             HStack { pairOrReplaceButton(retry: false) }
         } else {
-            ForEach(Array(Text_.steps(p).enumerated()), id: \.offset) { i, step in
+            ForEach(Array(Text_.steps(p, waitingForNod: center.snapshot.dronePodWaitingForNod).enumerated()), id: \.offset) { i, step in
                 HStack(alignment: .top, spacing: 8) {
                     Text(mark(step.status)).bold().foregroundStyle(color(step.status)).frame(width: 20, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {

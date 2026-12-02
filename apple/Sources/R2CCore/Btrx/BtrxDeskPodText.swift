@@ -300,6 +300,7 @@ public enum BtrxDeskPodText {
         case BtrxProtocol.pairSrcNone: return "nothing since it started"
         case BtrxProtocol.pairSrcNod: return "a nod (not paired yet)"
         case BtrxProtocol.pairSrcApp: return "this app (Re-pair)"
+        case BtrxProtocol.pairSrcAppNod: return "this app and a nod (Re-pair)"
         default: return "unknown (\(src))"
         }
     }
@@ -351,7 +352,9 @@ public enum BtrxDeskPodText {
         return w
     }
 
-    public static func steps(_ p: Model.Pairing) -> [Step] {
+    public static let waitingForNod = "Drone Pod is waiting for a nod."
+
+    public static func steps(_ p: Model.Pairing, waitingForNod: Bool = false) -> [Step] {
         let order: [Model.PairStep] = [.waitButton, .waitNod, .podFound, .confirming]
         let current: Model.PairStep?
         switch p.step {
@@ -376,8 +379,12 @@ public enum BtrxDeskPodText {
                 }
                 return Step(title: "Tap the Desk Pod button", status: status, detail: status == .active ? "Waiting for the tap." : "")
             case .waitNod:
-                return Step(title: "Nod the drone pod twice", status: status,
-                            detail: status == .active ? "\(p.windowSecondsLeft) s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice." : "")
+                var detail = ""
+                if status == .active {
+                    detail = "\(p.windowSecondsLeft) s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice."
+                    if waitingForNod { detail += " \(Self.waitingForNod)" }
+                }
+                return Step(title: "Nod the drone pod twice", status: status, detail: detail)
             case .podFound:
                 return Step(title: "Confirm the Drone Pod", status: status,
                             detail: (c.map(candidateLine) ?? "") + (p.podStale && status == .active ? "\n\(podStaleHint)" : ""))

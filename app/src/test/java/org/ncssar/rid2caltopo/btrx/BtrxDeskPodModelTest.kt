@@ -112,6 +112,36 @@ class BtrxDeskPodModelTest {
         assertEquals(BtrxDeskWindow.CloseReason.EXPIRED, w.lastClose)
     }
 
+    @Test
+    fun unexpectedWindowSecondsAreHonoured() {
+        // 0x010F: the Desk Pod may send a length other than 60, and may send a second
+        // DESK_PAIR that extends the remaining time after it hears a PAIR_REQ.
+        model.startPairing()
+        deskPair(1, seconds = 90)
+        assertEquals(PairStep.WAIT_NOD, step)
+        advance(65_000)
+        assertEquals(PairStep.WAIT_NOD, step)
+        assertEquals(25, model.snapshot().pairing.windowSecondsLeft)
+        advance(25_000)
+        assertEquals(PairStep.FAILED, step)
+        assertEquals(PairStep.WAIT_NOD, model.snapshot().pairing.failedAt)
+    }
+
+    @Test
+    fun aSecondDeskPairExtendsTheWaitNodWindow() {
+        model.startPairing()
+        deskPair(1, seconds = 60, seq = 10)
+        advance(50_000)
+        assertEquals(PairStep.WAIT_NOD, step)
+        deskPair(1, seconds = 30, seq = 11)   // Desk Pod keeps at least 30 s after PAIR_REQ
+        assertEquals(30, model.snapshot().windowSecondsLeft)
+        advance(20_000)
+        assertEquals(PairStep.WAIT_NOD, step) // past the original 60 s
+        advance(10_000)
+        assertEquals(PairStep.FAILED, step)
+        assertEquals(PairStep.WAIT_NOD, model.snapshot().pairing.failedAt)
+    }
+
     // ---- the pairing flow ----
 
     @Test
@@ -1523,5 +1553,49 @@ class BtrxDeskPodModelTest {
         advance(60_000)
         assertTrue(model.snapshot().pairing.message, model.snapshot().pairing.message.contains("Nod the drone pod twice within the window."))
         assertFalse(model.snapshot().pairing.message.contains("ignores nods"))
+    }
+
+    @Test
+    fun healthWaitNodFlagIsShownDuringPairingAndDoesNotChangeTheStoredPod() {
+        model.restorePairedPod(pod0106)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        model.repairDronePod()
+        deskPair(1, seconds = 60)
+        assertEquals(PairStep.WAIT_NOD, step)
+        assertEquals("Nod the drone pod twice.", model.snapshot().pairing.message)
+        assertFalse(model.snapshot().dronePodWaitingForNod)
+        // Remembered pod: HEALTH with flags bit 7 (waiting for a nod).
+        val p = ByteArray(44).also {
+            P.putU32(it, 0, 500); it[4] = 0x0F; it[5] = 0x01; it[6] = P.ROLE_STARBOARD.toByte(); it[8] = 1
+            it[9] = (P.FLAG_WAIT_NOD or P.FLAG_SCANNING).toByte()
+        }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)), meta(pod))
+        assertTrue(model.snapshot().dronePodWaitingForNod)
+        assertEquals("Nod the drone pod twice. ${BtrxDeskPodText.WAITING_FOR_NOD}", model.snapshot().pairing.message)
+        assertTrue(BtrxDeskPodText.steps(model.snapshot().pairing, waitingForNod = true)[1].detail.contains(BtrxDeskPodText.WAITING_FOR_NOD))
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertEquals(1, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_OPEN })
+        // A later HEALTH without the bit clears it.
+        p[9] = P.FLAG_SCANNING.toByte()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)), meta(pod))
+        assertFalse(model.snapshot().dronePodWaitingForNod)
+        assertEquals("Nod the drone pod twice.", model.snapshot().pairing.message)
+    }
+
+    @Test
+    fun waitNodFlagOnAnotherPodDuringRepairIsShownWithoutAdoptingIt() {
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        deskPair(1, seconds = 60)
+        val p = ByteArray(44).also {
+            P.putU32(it, 0, 500); it[4] = 0x0F; it[5] = 0x01; it[6] = P.ROLE_STARBOARD.toByte(); it[8] = 1
+            it[9] = P.FLAG_WAIT_NOD.toByte()
+        }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = newPodId, payload = p)), meta(newPod))
+        assertTrue(model.snapshot().dronePodWaitingForNod)
+        assertEquals("Nod the drone pod twice. ${BtrxDeskPodText.WAITING_FOR_NOD}", model.snapshot().pairing.message)
+        assertEquals(pod0106, model.snapshot().pairedPod) // not adopted
+        assertTrue(paired.isEmpty())
+        assertEquals(1, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_OPEN })
     }
 }
