@@ -16,6 +16,9 @@ import java.util.concurrent.TimeUnit
  * library's own I/O threads; timers run on a private scheduler. Nothing here runs
  * on, or waits for, the main thread. While this link is open the Desk Pod firmware
  * keeps Bluetooth off, so [BtrxManager] stops the Bluetooth link first.
+ *
+ * A role-3 board with pairing held is a faulted Drone Pod (cable or IMU), not a new
+ * Desk Pod. That link stays open. Only a role other than 3 is closed.
  */
 class BtrxUsbLink(
     private val usbManager: UsbManager,
@@ -39,8 +42,13 @@ class BtrxUsbLink(
             override fun onConfigured(localNode: Long) = forward.onConfigured(localNode)
             override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) {
                 forward.onLocalRoleReport(report)
+                if (BtrxProtocol.isFaultedDronePodAppearingAsDesk(report)) {
+                    // Role 3 with pairing held: a faulted Drone Pod, not a new Desk Pod.
+                    // Do not close and do not reject it.
+                    return
+                }
                 if (report.role != BtrxProtocol.ROLE_DESK_POD) {
-                    // All three boards share VID/PID; only the Desk Pod may be used.
+                    // All three boards share VID/PID; only a real Desk Pod may be used.
                     timers.execute { close("not a Desk Pod (role=${report.role})") }
                 }
             }

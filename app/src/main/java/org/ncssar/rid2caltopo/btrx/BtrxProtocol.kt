@@ -67,8 +67,8 @@ object BtrxProtocol {
      * Build 0x010F (btrx 15f29bc, key commit at 48bcd40): after PAIR_OPEN the starboard board waits
      * for a nod (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
      * The Desk Pod extends its window so at least 30 s remain after it hears a PAIR_REQ.
-     * PAIR_ACK only stages the new pairing; it is committed by KEY_ACK status 0 after the Desk Pod's KEY_SET.
-     * KEY_RESET waits for a nod (HEALTH key_state bit 3, and flags bit 7) before either side drops its key.
+     * PAIR_ACK only stages the new pairing; it is committed by KEY_ACK status 0, which the pod sends
+     * only after the key is saved. KEY_RESET is retired: decode old logs, never send it.
      */
     const val BUILD_PAIR_OPEN_NOD = 0x010F
 
@@ -78,6 +78,10 @@ object BtrxProtocol {
     const val PAIR_REQ = 0x10
     const val PAIR_CONFIRM = 0x11
     const val PAIR_ACK = 0x12
+    /**
+     * Retired in build 0x010F: reserved, do not reuse, and do not send. Kept so frame logs of
+     * older builds still name 0x13. Decode only.
+     */
     const val B_CFG = 0x13
     const val GESTURE = 0x14
     const val DESK_PAIR = 0x15
@@ -89,9 +93,12 @@ object BtrxProtocol {
     const val CONFIRM_RSP = 0x18
     /** Desk Pod to pod A over LoRa: the pairing channel key (build 0x010E). The Desk Pod sends this; the app never does. */
     const val KEY_SET = 0x19
-    /** Pod A (relayed) or the Desk Pod to its app: key installed or reset (build 0x010E). */
+    /** Pod A (relayed) or the Desk Pod to its app: key saved, or a refusal (build 0x010E). Status 0 is sent only after the save. */
     const val KEY_ACK = 0x1A
-    /** App, broadcast: back to the compiled-in btrx key. From build 0x010F the pod waits for a nod. */
+    /**
+     * Retired: the firmware will retire KEY_RESET. Reserved, do not reuse, and do not send.
+     * Kept so old logs still decode (empty payload "request, default 60 s"; one byte "seconds=N").
+     */
     const val KEY_RESET = 0x1B
     const val ROLE_GET = 0x20
     const val ROLE_REPORT = 0x21
@@ -122,10 +129,10 @@ object BtrxProtocol {
 
     private val MSG_NAME = mapOf(
         HELLO to "HELLO", HELLO_ACK to "HELLO_ACK", PAIR_REQ to "PAIR_REQ",
-        PAIR_CONFIRM to "PAIR_CONFIRM", PAIR_ACK to "PAIR_ACK", B_CFG to "B_CFG",
+        PAIR_CONFIRM to "PAIR_CONFIRM", PAIR_ACK to "PAIR_ACK", B_CFG to "B_CFG (retired)",
         GESTURE to "GESTURE", DESK_PAIR to "DESK_PAIR", PAIR_OPEN to "PAIR_OPEN",
         CONFIRM_REQ to "CONFIRM_REQ", CONFIRM_RSP to "CONFIRM_RSP",
-        KEY_SET to "KEY_SET", KEY_ACK to "KEY_ACK", KEY_RESET to "KEY_RESET", ROLE_GET to "ROLE_GET",
+        KEY_SET to "KEY_SET", KEY_ACK to "KEY_ACK", KEY_RESET to "KEY_RESET (retired)", ROLE_GET to "ROLE_GET",
         ROLE_REPORT to "ROLE_REPORT", ROLE_SET to "ROLE_SET", TIME_PING to "TIME_PING",
         TIME_PONG to "TIME_PONG", START to "START", STOP to "STOP", CTRL_ACK to "CTRL_ACK",
         SCAN_CFG to "SCAN_CFG", SCAN_CFG_ACK to "SCAN_CFG_ACK", FILTER_LIST to "FILTER_LIST",
@@ -141,6 +148,29 @@ object BtrxProtocol {
     const val ROLE_PORT = 1
     const val ROLE_STARBOARD = 2
     const val ROLE_DESK_POD = 3
+
+    // HEALTH / ROLE_REPORT source. 5 ("stored") is retired in 0x010F and never sent.
+    const val ROLE_SRC_I2C = 1
+    const val ROLE_SRC_UART = 2
+    const val ROLE_SRC_DEFAULT = 3
+    /** Retired in 0x010F, never sent. */
+    const val ROLE_SRC_STORED = 5
+
+    fun roleSourceName(source: Int): String = when (source) {
+        ROLE_SRC_I2C -> "imu (I2C)"
+        ROLE_SRC_UART -> "cable"
+        ROLE_SRC_DEFAULT -> "default (Desk Pod)"
+        ROLE_SRC_STORED -> "stored (retired)"
+        else -> source.toString()
+    }
+
+    /**
+     * A starboard board with a cable or IMU fault boots as a Desk Pod (role 3) with pod_id 0,
+     * LoRa on, and [FLAG_PAIRING_HELD]. It is not a new Desk Pod: keep the link, do not reject it,
+     * do not remember it as the saved Desk Pod, and do not start pairing.
+     */
+    fun isFaultedDronePodAppearingAsDesk(report: RoleReport): Boolean =
+        report.role == ROLE_DESK_POD && report.flags and FLAG_PAIRING_HELD != 0
 
     fun roleName(role: Int): String = when (role) {
         ROLE_UNKNOWN -> "unknown"
@@ -165,7 +195,8 @@ object BtrxProtocol {
     private val FRAME_FLAGS = listOf(F_ACK_REQ to "ack-req", F_IS_ACK to "is-ack", F_TO_B to "to-b", F_ERROR to "error")
 
     // Status flags (HEALTH, ROLE_REPORT, PAIR_ACK).
-    const val FLAG_ROLE_MISMATCH = 0x01
+    /** The board detected a role its saved pairing does not apply to. The pairing is held, not cleared (build 0x010F). */
+    const val FLAG_PAIRING_HELD = 0x01
     const val FLAG_B_MISSING = 0x02
     const val FLAG_IMU_MISSING = 0x04
     const val FLAG_TX_INHIBIT = 0x08
@@ -176,7 +207,7 @@ object BtrxProtocol {
     /** After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F). */
     const val FLAG_WAIT_NOD = 0x80
     private val STATUS_FLAGS = listOf(
-        FLAG_ROLE_MISMATCH to "role-mismatch", FLAG_B_MISSING to "port-missing",
+        FLAG_PAIRING_HELD to "pairing-held", FLAG_B_MISSING to "port-missing",
         FLAG_IMU_MISSING to "imu-missing", FLAG_TX_INHIBIT to "tx-held-off",
         FLAG_PAIRING to "pairing", FLAG_CLOCK_UNSYNCED to "clock-unsynced",
         FLAG_SCANNING to "listening", FLAG_WAIT_NOD to "waiting-for-nod",
@@ -442,7 +473,7 @@ object BtrxProtocol {
         val scanLostPerS: Int? = null,
         /** Offsets 46-58 (build 0x010B, btrx 9d8928f): supply fields. Parsed by length: null for shorter HEALTH. */
         val power: HealthPower? = null,
-        /** Offset 59, u8 (build 0x010E; bit 3 is a KEY_RESET nod wait from 0x010F). Null when the payload is shorter than 60. */
+        /** Offset 59, u8 (build 0x010E). Bit 3 remains in the log for old KEY_RESET waits; the app does not show it. */
         val keyState: Int? = null,
     )
 
@@ -472,7 +503,7 @@ object BtrxProtocol {
     const val KEY_STATE_BTRX_KEY = 0x01
     const val KEY_STATE_PAIRING_KEY = 0x02
     const val KEY_STATE_SCANNING = 0x04
-    /** A KEY_RESET is waiting for a nod (build 0x010F). HEALTH flags bit 7 is set too. */
+    /** Kept so old logs still name a KEY_RESET nod wait. The app does not show a nod prompt from this bit. */
     const val KEY_STATE_RESET_WAIT = 0x08
     private val KEY_STATES = listOf(
         KEY_STATE_BTRX_KEY to "btrx-key", KEY_STATE_PAIRING_KEY to "pairing-key",
@@ -549,7 +580,8 @@ object BtrxProtocol {
         )
     }
 
-    // KEY_ACK status (build 0x010E; 3 and 4 from 0x010F).
+    // KEY_ACK status (build 0x010E). Status 0 is sent only after the key is saved.
+    // Status 2 is refused or the save failed. 3 and 4 are retired key-reset answers: log only.
     const val KEY_ACK_INSTALLED = 0
     const val KEY_ACK_RESET = 1
     const val KEY_ACK_REFUSED = 2
@@ -566,9 +598,9 @@ object BtrxProtocol {
     }
 
     fun keyAckStatusName(status: Int): String = when (status) {
-        KEY_ACK_INSTALLED -> "installed"
+        KEY_ACK_INSTALLED -> "installed (saved)"
         KEY_ACK_RESET -> "reset to btrx key"
-        KEY_ACK_REFUSED -> "refused/busy"
+        KEY_ACK_REFUSED -> "refused or save failed"
         KEY_ACK_WAIT_NOD -> "waiting for nod"
         KEY_ACK_KEPT -> "kept"
         else -> status.toString()
@@ -989,8 +1021,6 @@ object BtrxProtocol {
 
     /** PAIR_OPEN seconds outside 10..120 (or none) mean 60 on the pod. */
     const val PAIR_OPEN_DEFAULT_S = 60
-    /** KEY_RESET seconds outside 10..120 (or none) mean 60 on the pod. The app then sends no seconds byte. */
-    const val KEY_RESET_DEFAULT_S = 60
 
     /** PAIR_OPEN (0x16) payload: 0 bytes, or seconds u8 (10..120; anything else means 60). */
     fun pairOpenPayload(seconds: Int? = null): ByteArray = seconds?.let { byteArrayOf(it.coerceIn(0, 255).toByte()) } ?: ByteArray(0)
@@ -1004,17 +1034,6 @@ object BtrxProtocol {
      * opens the Desk Pod window as if its button were tapped (answered by DESK_PAIR open=1 source 2).
      */
     fun deskPairOpenFrame(seq: Int): ByteArray = encodeFrame(DESK_PAIR, seq = seq)
-
-    /**
-     * KEY_RESET (0x1B) payload: no byte (default 60 s), or one byte when [seconds] is 10..120.
-     * Anything else is the default and sends no byte, same as a missing byte.
-     */
-    fun keyResetPayload(seconds: Int? = null): ByteArray =
-        if (seconds != null && seconds in 10..120) byteArrayOf(seconds.toByte()) else ByteArray(0)
-
-    /** KEY_RESET broadcast (header pod_id 0). [seconds] outside 10..120, or null, sends no payload byte. */
-    fun keyResetFrame(seq: Int, podId: Long, seconds: Int? = null): ByteArray =
-        encodeFrame(KEY_RESET, seq = seq, podId = podId, payload = keyResetPayload(seconds))
 
     const val PAIR_CONFIRM_LEN = 61
     const val PSK_MAX = 32

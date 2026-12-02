@@ -65,13 +65,11 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
             title = { Text(when (r) {
                 Replacing.DRONE_POD -> BtrxDeskPodText.REPLACE_POD_TITLE
                 Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.REPAIR_POD_TITLE
-                Replacing.RESET_KEY -> BtrxDeskPodText.RESET_KEY_TITLE
                 Replacing.DESK_POD -> BtrxDeskPodText.REPLACE_DESK_TITLE
             }) },
             text = { Text(when (r) {
                 Replacing.DRONE_POD -> BtrxDeskPodText.replacePodMessage(s)
                 Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.repairPodMessage(s)
-                Replacing.RESET_KEY -> BtrxDeskPodText.RESET_KEY_BODY
                 Replacing.DESK_POD -> BtrxDeskPodText.replaceDeskMessage(s)
             }) },
             confirmButton = {
@@ -80,13 +78,11 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                     when (r) {
                         Replacing.DRONE_POD -> BtrxManager.replacePairedPod()
                         Replacing.REPAIR_DRONE_POD -> BtrxManager.repairDronePod()
-                        Replacing.RESET_KEY -> BtrxManager.resetPairingKey()
                         Replacing.DESK_POD -> BtrxManager.forgetDeskPod()
                     }
                 }) { Text(when (r) {
                     Replacing.DRONE_POD -> BtrxDeskPodText.REPLACE_POD_OK
                     Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.REPAIR_POD_OK
-                    Replacing.RESET_KEY -> BtrxDeskPodText.RESET_KEY_OK
                     Replacing.DESK_POD -> BtrxDeskPodText.REPLACE_DESK_OK
                 }) }
             },
@@ -256,7 +252,7 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
 }
 
-private enum class Replacing { DESK_POD, DRONE_POD, REPAIR_DRONE_POD, RESET_KEY }
+private enum class Replacing { DESK_POD, DRONE_POD, REPAIR_DRONE_POD }
 
 /**
  * "Pair drone pod" with none paired; "Re-pair Drone Pod" and "Replace Drone Pod" (both ask
@@ -266,7 +262,6 @@ private enum class Replacing { DESK_POD, DRONE_POD, REPAIR_DRONE_POD, RESET_KEY 
 private fun PairOrReplaceButton(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot, onReplace: (Replacing) -> Unit, retry: Boolean = false) {
     if (s.pairedPod != null) {
         OutlinedButton(onClick = { onReplace(Replacing.REPAIR_DRONE_POD) }) { Text(BtrxDeskPodText.REPAIR_POD) }
-        OutlinedButton(onClick = { onReplace(Replacing.RESET_KEY) }) { Text(BtrxDeskPodText.RESET_KEY) }
         Button(onClick = { onReplace(Replacing.DRONE_POD) }) { Text(BtrxDeskPodText.REPLACE_POD) }
     } else Button(onClick = { BtrxManager.startPairing() }) { Text(if (retry) "Try again" else BtrxDeskPodText.PAIR_POD) }
 }
@@ -277,7 +272,6 @@ private fun PairingSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snaps
     val active = p.step in org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.ACTIVE_STEPS
     if (p.step == PairStep.IDLE) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PairOrReplaceButton(s, onReplace) }
-        KeyResetStatus(s)
         return
     }
     BtrxDeskPodText.steps(p, s.dronePodWaitingForNod, s.dronePodStaged).forEachIndexed { i, step ->
@@ -304,7 +298,6 @@ private fun PairingSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snaps
         }
         Text(p.message, color = color, fontWeight = FontWeight.SemiBold)
     }
-    KeyResetStatus(s)
     Spacer(Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (p.step == PairStep.POD_FOUND && !p.podStale) Button(onClick = { BtrxManager.confirmPod() }) { Text("Confirm pod") }
@@ -315,20 +308,6 @@ private fun PairingSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snaps
         }
     }
     Spacer(Modifier.fillMaxWidth().height(8.dp))
-}
-
-@Composable
-private fun KeyResetStatus(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot) {
-    val k = s.keyReset
-    if (k.state == org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.KeyReset.State.IDLE || k.message.isEmpty()) return
-    val color = when (k.state) {
-        org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.KeyReset.State.REFUSED,
-        org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.KeyReset.State.NO_ANSWER,
-        -> MaterialTheme.colorScheme.error
-        org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.KeyReset.State.RESET -> Color(0xFF2E7D32)
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Text(k.message, color = color, fontWeight = FontWeight.SemiBold)
 }
 
 /** Top link of the BTRX pane (Developer Tools > BTRX): the BTRX page in the system browser (matches the iPad's Link). */

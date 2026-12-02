@@ -459,7 +459,9 @@ class BtrxClient(
             try {
                 val report = P.parseRoleReport(frame.payload)
                 localRole = report
-                if (report.role == P.ROLE_DESK_POD) {
+                if (P.isFaultedDronePodAppearingAsDesk(report)) {
+                    log.warn("this board answered role=3 with pairing held (pod_id=%08x): a faulted Drone Pod, not a new Desk Pod".format(report.podId))
+                } else if (report.role == P.ROLE_DESK_POD) {
                     val build = P.buildSupportText(report.buildHash)
                     val since = " %.1f s after connect".format(Locale.US, (clock() - startedMs) / 1000.0)
                     log.info("Desk Pod confirmed: role=3 build_hash=0x%04x (%s)%s".format(report.buildHash, build, since))

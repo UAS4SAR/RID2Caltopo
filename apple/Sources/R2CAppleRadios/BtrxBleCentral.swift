@@ -21,6 +21,9 @@ final class BtrxAppleLogger: BtrxLogger, @unchecked Sendable {
 /// messages as Android's BtrxBleLink.kt + BtrxManager.kt. The iPad has no USB link, so
 /// there is no USB/Bluetooth arbiter here.
 ///
+/// A role-3 board with pairing held is a faulted Drone Pod (cable or IMU), not a new
+/// Desk Pod. That link stays open. Only a role other than 3 is closed.
+///
 /// Everything (CoreBluetooth delegate, client, model) is confined to ``queue``; the
 /// main actor only receives ``BtrxDeskPodModel/Snapshot`` values. Runs while the iPad is
 /// locked through the `bluetooth-central` background mode. Nothing here makes a clue.
@@ -30,6 +33,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     struct Events: Sendable {
         var snapshot: @Sendable (Model.Snapshot) -> Void
         var rememberPeripheral: @Sendable (UUID, String?) -> Void
+        /// The Desk Pod saved before this session, so a faulted board can be un-saved.
+        var rememberedPeripheral: @Sendable () -> UUID? = { nil }
+        var rememberedName: @Sendable () -> String? = { nil }
+        /// A role-3 board with pairing held is not a Desk Pod. If `id` was just saved,
+        /// put the previous Desk Pod back, or forget it when there was none.
+        var forgetFaultedPeripheral: @Sendable (UUID, UUID?, String?) -> Void = { _, _, _ in }
         var paired: @Sendable (Model.PairedPod) -> Void
         /// The saved-ignore src ids changed (build 0x0106; persisted with the paired pod).
         var savedIgnores: @Sendable ([Int]) -> Void = { _ in }
@@ -71,6 +80,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var rejected = Set<UUID>()
     private var backoff = BtrxReconnectBackoff()
     private var directTriesUsed = 0
+    /// Saved Desk Pod before this session's onReady, so a faulted board can be un-saved.
+    private var savedIdBeforeSession: UUID?
+    private var savedNameBeforeSession: String?
+    private var capturedPriorRemember = false
+    /// ROLE_REPORT role 3 with pairing held: do not save this board as the Desk Pod.
+    private var faultedAppearingAsDesk = false
     /// A patient connect (no timeout) to the remembered Desk Pod is pending (Nov 16 field test:
     /// after a drop the Desk Pod stopped advertising for minutes). Same as Android.
     private var patient = false
@@ -224,7 +239,6 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func startPairing() { queue.async { [self] in model.startPairing(); publish() } }
     func confirmPod() { queue.async { [self] in model.confirmPod(); publish() } }
     func repairDronePod() { queue.async { [self] in model.repairDronePod(); publish() } }
-    func resetPairingKey(seconds: Int? = nil) { queue.async { [self] in model.resetPairingKey(seconds: seconds); publish() } }
     func answerButtonConfirm(_ confirm: Bool) { queue.async { [self] in model.answerButtonConfirm(confirm); publish() } }
     func setButtonPanelAvailable(_ available: Bool) { queue.async { [self] in model.setButtonPanelAvailable(available); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
@@ -460,9 +474,28 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         directTriesUsed = 0
         guard let p = peripheral else { return }
         completedSessions.insert(p.identifier)
+        if faultedAppearingAsDesk {
+            dropFaultedRemember()
+            status(.ready, "Connected over Bluetooth.")
+            return
+        }
+        if !capturedPriorRemember {
+            savedIdBeforeSession = events.rememberedPeripheral()
+            savedNameBeforeSession = events.rememberedName()
+            capturedPriorRemember = true
+        }
         remembered = p.identifier
         events.rememberPeripheral(p.identifier, p.name)
         status(.ready, "Connected over Bluetooth.")
+    }
+
+    /// Do not keep a faulted Drone Pod (role 3, pairing held) as the saved Desk Pod.
+    private func dropFaultedRemember() {
+        guard let id = peripheral?.identifier else { return }
+        let restore = savedIdBeforeSession.flatMap { $0 != id ? $0 : nil }
+        let restoreName = restore != nil ? savedNameBeforeSession : nil
+        if remembered == id { remembered = restore }
+        events.forgetFaultedPeripheral(id, restore, restoreName)
     }
 
     /// The ROLE_REPORT wait (timing in ``BtrxClient/roleCheck(retried:)``: from ROLE_GET, after the connect backlog).
@@ -563,6 +596,10 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         gattQueue?.clear(); gattQueue = nil
         drain?.reset(); drain = nil
         sessionSerial += 1
+        faultedAppearingAsDesk = false
+        capturedPriorRemember = false
+        savedIdBeforeSession = nil
+        savedNameBeforeSession = nil
         if let c = client {
             log.info("ble close (\(reason)); \(c.summary())")
             c.close()
@@ -716,6 +753,14 @@ extension BtrxBleCentral: BtrxClientListener {
 
     func onLocalRoleReport(_ report: BtrxProtocol.RoleReport) {
         model.onLocalRoleReport(report)
+        if BtrxProtocol.isFaultedDronePodAppearingAsDesk(report) {
+            // Role 3 with pairing held: a faulted Drone Pod, not a new Desk Pod.
+            // Keep the link. Do not reject it and do not remember it.
+            faultedAppearingAsDesk = true
+            dropFaultedRemember()
+            publish()
+            return
+        }
         if report.role != BtrxProtocol.roleDeskPod {
             if let id = peripheral?.identifier { rejected.insert(id) }
             // Leave the client's call stack before tearing the session down.
@@ -745,6 +790,39 @@ extension BtrxBleCentral: BtrxClientListener {
 
     func onPacketDropped(encrypted: Bool) { model.onPacketDropped(encrypted: encrypted) }
     func onDeskDeviceMetrics(_ metrics: MeshtasticPhoneAPI.DeviceMetrics, source: String) { model.onDeskDeviceMetrics(metrics, source: source) }
+}
+
+/// UserDefaults is safe to touch from the Bluetooth queue. This wrapper is what the
+/// link's sendable callbacks capture, so a faulted board can be un-saved before the
+/// next read of the saved Desk Pod.
+private struct DeskPodMemory: @unchecked Sendable {
+    let defaults: UserDefaults
+    let keyPeripheral: String
+    let keyName: String
+
+    func id() -> UUID? { defaults.string(forKey: keyPeripheral).flatMap(UUID.init(uuidString:)) }
+    func name() -> String? { defaults.string(forKey: keyName) }
+
+    /// True when the saved Desk Pod changed.
+    func remember(_ id: UUID, _ name: String?) -> Bool {
+        let newPod = defaults.string(forKey: keyPeripheral) != id.uuidString
+        defaults.set(id.uuidString, forKey: keyPeripheral)
+        if let name { defaults.set(name, forKey: keyName) }
+        return newPod
+    }
+
+    /// True when `id` was the saved Desk Pod and was replaced or cleared.
+    func forgetFaulted(_ id: UUID, restore: UUID?, name: String?) -> Bool {
+        guard defaults.string(forKey: keyPeripheral) == id.uuidString else { return false }
+        if let restore {
+            defaults.set(restore.uuidString, forKey: keyPeripheral)
+            if let name { defaults.set(name, forKey: keyName) } else { defaults.removeObject(forKey: keyName) }
+        } else {
+            defaults.removeObject(forKey: keyPeripheral)
+            defaults.removeObject(forKey: keyName)
+        }
+        return true
+    }
 }
 
 /// Main-actor face of the Desk Pod link for SwiftUI: the published snapshot, the
@@ -786,9 +864,23 @@ public final class BtrxDeskPodCenter: ObservableObject {
         bearingLagTrace = defaults.bool(forKey: Self.keyBearingLagTrace)
         bearingDisplay = (defaults.data(forKey: Self.keyBearingDisplay).flatMap { try? JSONDecoder().decode(BtrxBearingDisplay.self, from: $0) } ?? BtrxBearingDisplay()).clamped()
         let paired = defaults.data(forKey: Self.keyPaired).flatMap { try? JSONDecoder().decode(Model.PairedPod.self, from: $0) }
+        let memory = DeskPodMemory(defaults: defaults, keyPeripheral: Self.keyPeripheral, keyName: Self.keyName)
         let events = BtrxBleCentral.Events(
             snapshot: { [weak self] s in Task { @MainActor in self?.apply(s) } },
-            rememberPeripheral: { [weak self] id, name in Task { @MainActor in self?.remember(id, name) } },
+            rememberPeripheral: { [weak self] id, name in
+                let newPod = memory.remember(id, name)
+                if newPod { Task { @MainActor in self?.requestChipConnect() } }
+            },
+            rememberedPeripheral: { memory.id() },
+            rememberedName: { memory.name() },
+            forgetFaultedPeripheral: { id, restore, name in
+                guard memory.forgetFaulted(id, restore: restore, name: name) else { return }
+                if restore != nil {
+                    OperationalBridgePacketLog.write?("INFO", "Btrx", "pairing held: not saving this board as the Desk Pod; restored the previous one")
+                } else {
+                    OperationalBridgePacketLog.write?("INFO", "Btrx", "pairing held: not saving this board as the Desk Pod")
+                }
+            },
             paired: { [weak self] pod in Task { @MainActor in self?.savePaired(pod) } },
             savedIgnores: { [weak self] ids in Task { @MainActor in self?.saveSavedIgnores(ids) } }
         )
@@ -899,8 +991,6 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func confirmPod() { requestChipConnect(); central.confirmPod() }
     /// "Re-pair Drone Pod" after its confirmation: PAIR_OPEN plus the Desk Pod window (build 0x0106).
     public func repairDronePod() { requestChipConnect(); central.repairDronePod() }
-    /// "Reset pairing key" after its confirmation: KEY_RESET broadcast. The Drone Pod drops the key only after a nod.
-    public func resetPairingKey(seconds: Int? = nil) { requestChipConnect(); central.resetPairingKey(seconds: seconds) }
     /// Desk Pod button panel (firmware 0x0108): Confirm / Cancel. Same as Android.
     public func answerButtonConfirm(_ confirm: Bool) { central.answerButtonConfirm(confirm) }
     /// The button panel can be seen (app active): keepalive and "shown" go out only then.
@@ -1065,13 +1155,6 @@ public final class BtrxDeskPodCenter: ObservableObject {
             steeringStreamID = nil
         }
         central.setBearingSteering(bearingSteeringStreamID, liveStreams: live.count)
-    }
-
-    private func remember(_ id: UUID, _ name: String?) {
-        let newPod = rememberedPeripheral != id
-        defaults.set(id.uuidString, forKey: Self.keyPeripheral)
-        if let name { defaults.set(name, forKey: Self.keyName) }
-        if newPod { requestChipConnect() }
     }
 
     private func savePaired(_ pod: Model.PairedPod) {

@@ -76,7 +76,13 @@ class BtrxBleLink(
         fun onSessionStarted(client: BtrxClient)
         fun onSessionEnded(client: BtrxClient, reason: String)
         fun rememberedAddress(): String?
+        fun rememberedName(): String?
         fun rememberDevice(address: String, name: String?)
+        /**
+         * A role-3 board with pairing held is not a Desk Pod. If [address] was just saved,
+         * put the previous Desk Pod back, or forget it when there was none.
+         */
+        fun forgetFaultedDevice(address: String, restoreAddress: String?, restoreName: String?)
     }
 
     private sealed class Op {
@@ -107,6 +113,12 @@ class BtrxBleLink(
     private var scanRound = 0
     private var directTries = 0
     /** A background (autoConnect) connect to the remembered Desk Pod is pending. */
+    /** Saved Desk Pod before this session's [onReady], so a faulted board can be un-saved. */
+    private var savedAddressBeforeSession: String? = null
+    private var savedNameBeforeSession: String? = null
+    private var capturedPriorRemember = false
+    /** ROLE_REPORT role 3 with pairing held: do not save this board as the Desk Pod. */
+    private var faultedAppearingAsDesk = false
     private var patient = false
     /** The running scan is a patient-wait scan (no status change, one round). */
     private var patientScanning = false
@@ -531,6 +543,15 @@ class BtrxBleLink(
                 }
                 override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) {
                     forward.onLocalRoleReport(report)
+                    if (BtrxProtocol.isFaultedDronePodAppearingAsDesk(report)) {
+                        // Role 3 with pairing held: a faulted Drone Pod, not a new Desk Pod.
+                        // Keep the link. Do not reject it and do not remember it.
+                        handler.post {
+                            faultedAppearingAsDesk = true
+                            dropFaultedRemember()
+                        }
+                        return
+                    }
                     if (report.role != BtrxProtocol.ROLE_DESK_POD) handler.post {
                         device?.address?.let { rejected += it }
                         sessionLost("not a Desk Pod (role=${report.role})")
@@ -554,8 +575,26 @@ class BtrxBleLink(
         backoff.reset()
         directTries = 0
         val dev = device ?: return
+        if (faultedAppearingAsDesk) {
+            dropFaultedRemember()
+            status(LinkPhase.READY, "Connected over Bluetooth.", dev.name)
+            return
+        }
+        if (!capturedPriorRemember) {
+            savedAddressBeforeSession = events.rememberedAddress()
+            savedNameBeforeSession = events.rememberedName()
+            capturedPriorRemember = true
+        }
         events.rememberDevice(dev.address, dev.name)
         status(LinkPhase.READY, "Connected over Bluetooth.", dev.name)
+    }
+
+    /** Do not keep a faulted Drone Pod (role 3, pairing held) as the saved Desk Pod. */
+    private fun dropFaultedRemember() {
+        val addr = device?.address ?: return
+        val restore = savedAddressBeforeSession?.takeIf { it != addr }
+        val restoreName = if (restore != null) savedNameBeforeSession else null
+        events.forgetFaultedDevice(addr, restore, restoreName)
     }
 
     /** The ROLE_REPORT wait (timing in [BtrxClient.roleCheck]: from ROLE_GET, after the connect backlog). */
@@ -652,6 +691,10 @@ class BtrxBleLink(
         queue?.clear(); queue = null
         drain?.reset(); drain = null
         sessionSerial++
+        faultedAppearingAsDesk = false
+        capturedPriorRemember = false
+        savedAddressBeforeSession = null
+        savedNameBeforeSession = null
         client?.let { c ->
             log.info("ble close ($reason); ${c.summary()}")
             c.close()

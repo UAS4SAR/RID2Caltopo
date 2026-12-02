@@ -75,30 +75,15 @@ public enum BtrxDeskPodText {
     public static let repairPod = "Re-pair Drone Pod"
     public static let repairPodTitle = "Re-pair Drone Pod?"
     public static let repairPodOK = "Open pairing"
-    public static let resetKey = "Reset pairing key"
-    public static let resetKeyTitle = "Reset pairing key?"
-    public static let resetKeyBody = "The Desk Pod asks the Drone Pod to drop the pairing key. You then nod the Drone Pod twice. Without the nod nothing changes. The next pairing makes a new key."
-    public static let resetKeyOK = "Reset key"
-    public static let keyResetNod = "Nod the drone pod twice to reset the pairing key."
-    public static let keyResetPodRefused = "The Drone Pod refused: pairing is in progress or the request did not come from the paired Desk Pod."
-    public static let keyResetPodKept = "No nod: the Drone Pod kept its key."
-    public static let keyResetPodDropped = "Drone Pod dropped its key; waiting for the Desk Pod."
-    public static let keyResetDone = "Pairing key reset. The next pairing makes a new key."
-    public static let keyResetDeskKept = "The Drone Pod kept its key: no nod in time. The Desk Pod kept its key too."
-    public static let keyResetDeskRefused = "The Desk Pod refused the key reset."
-    public static let keyResetNoAnswer = "No answer from the Desk Pod. The key was not confirmed reset; check the Drone Pod and try again."
-    public static let keyResetLinkLost = "The link to the Desk Pod was lost."
-    public static let keyResetNotPaired = "No Drone Pod is paired."
-    public static let keyResetNoLink = "The Desk Pod is not connected."
-    public static let keyResetBusy = "Pairing is in progress."
-    public static let keyResetAlready = "A pairing-key reset is already waiting."
-    public static let keyResetSent = "Waiting for the Drone Pod."
+    public static let pairingHeld = "Pairing held (hardware fault). The saved pairing is not in use; it is not cleared. Repair the cable or IMU, or factory-reset only if you intend to clear it."
     public static let waitKey = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s)."
     public static let waitKeyRepair = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s). The previous pairing stays in use until then."
-    public static let keyRetry = "The Drone Pod refused a key attempt; waiting for the Desk Pod to retry."
+    public static let keyRetry = "The Drone Pod could not take the key (refused or the save failed); waiting for the Desk Pod to retry."
     public static let pairedOK = "Drone Pod paired."
     public static let repaired = "Drone Pod re-paired."
-    public static let pairedPortQuiet = "Drone Pod paired, but its port board was not heard on the cable in the last 5 s. Check the cable between the boards."
+    public static let pairedPortQuiet = "Drone Pod paired, but its port board was not heard on the cable in the last 3 s. Check the cable between the boards."
+    public static let keyNoSetHeld = "The Desk Pod is holding an unusable pairing, so it will not send a key. The previous Drone Pod pairing is unchanged. Repair the hardware or factory-reset the Desk Pod, then try again."
+    public static let keyNoSetHeldNone = "The Desk Pod is holding an unusable pairing, so it will not send a key. No Drone Pod was paired."
     public static let keyTimeoutKept = "The Drone Pod did not finish pairing in 60 s, so it kept its previous pairing and key. This app still uses the previous Drone Pod."
     public static let keyTimeoutNone = "The Drone Pod did not finish pairing in 60 s. It is not paired. Try again."
     public static let staged = "Drone Pod reports the pairing is staged."
@@ -213,6 +198,13 @@ public enum BtrxDeskPodText {
 
     public static func roleLine(_ s: Model.Snapshot) -> String {
         guard let r = s.role else { return "Role: not reported yet" }
+        let held = r.flags & BtrxProtocol.FLAG_PAIRING_HELD != 0
+        if r.role == BtrxProtocol.roleDeskPod && held {
+            return "Role: Desk Pod (pairing held: this board has a pairing for a different role, a hardware fault). It is not a new Desk Pod."
+        }
+        if held {
+            return "Role: \(BtrxProtocol.roleName(r.role)) (pairing held: this board has a pairing for a different role, a hardware fault)."
+        }
         return r.role == BtrxProtocol.roleDeskPod ? "Role: Desk Pod" : "Role: \(BtrxProtocol.roleName(r.role)) (not a Desk Pod)"
     }
 
@@ -238,6 +230,9 @@ public enum BtrxDeskPodText {
         out.append("Detections: \(s.detectsLastMinute) in the last minute\(last)")
         if s.otherPodNodes > 0 { out.append("Other Drone Pods heard on the channel: \(s.otherPodNodes)") }
         if let lost = s.deskPhoneLost { out.append(deskPhoneLostLine(lost)) }
+        let droneHeld = (s.dronePodHealth?.health.flags ?? 0) & BtrxProtocol.FLAG_PAIRING_HELD != 0
+        let deskHeld = (s.deskHealthFlags ?? 0) & BtrxProtocol.FLAG_PAIRING_HELD != 0
+        if droneHeld || deskHeld { out.append(pairingHeld) }
         // Desk Pod HEALTH from byte 30: only phone_lost and reset_reason mean anything (38-43 are always 0).
         if let e = s.deskHealthExt { out.append("Desk Pod last reset: \(resetReasonText(e.resetReason))") }
         out.append(contentsOf: deskPowerLines(s))
@@ -441,8 +436,8 @@ public enum BtrxDeskPodText {
         if aOk == 1 {
             let port: String
             switch p.bOk {
-            case 1: port = " Port board heard on the cable in the last 5 s: yes."
-            case 0: port = " Port board heard on the cable in the last 5 s: no."
+            case 1: port = " Port board heard on the cable in the last 3 s: yes."
+            case 0: port = " Port board heard on the cable in the last 3 s: no."
             default: port = ""
             }
             return "The Drone Pod accepted the pairing.\(port)"

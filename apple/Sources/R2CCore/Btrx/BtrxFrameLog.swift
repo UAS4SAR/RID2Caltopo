@@ -47,15 +47,15 @@ public enum BtrxFrameLog {
             return p.isEmpty ? "request, default 60 s" : "seconds=\(p[0])"
         case P.ROLE_REPORT:
             let r = try P.parseRoleReport(p)
-            return String(format: "role=%d(%@) source=%d confirmed=%d flags=%@ build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%@",
-                          r.role, P.roleName(r.role), r.source, r.confirmed, P.statusFlagNames(r.flags), r.buildHash, r.devId, r.peerId, r.podId,
+            return String(format: "role=%d(%@) source=%@ confirmed=%d flags=%@ build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%@",
+                          r.role, P.roleName(r.role), P.roleSourceName(r.source), r.confirmed, P.statusFlagNames(r.flags), r.buildHash, r.devId, r.peerId, r.podId,
                           r.imuWhoami, P.txName(r.txPolicy))
         case P.TIME_PING, P.TIME_PONG:
             let t = try P.parseTime(p)
             return "ping_seq=\(t.pingSeq) t1=\(t.t1) t2=\(t.t2) t3=\(t.t3)"
         case P.HEALTH:
             let h = try P.parseHealth(p)
-            return "uptime_s=\(h.uptimeS) build_hash=\(String(format: "0x%04x", h.buildHash)) role=\(P.roleName(h.role)) source=\(h.source) confirmed=\(h.confirmed) flags=\(P.statusFlagNames(h.flags)) b_link_age_s=\(h.bLinkAgeS == 0xFFFF ? "never" : String(h.bLinkAgeS)) imu_ok=\(h.imuOk) die_temp_c=\(h.dieTempC) adv_port=\(h.advPerSPort) adv_stbd=\(h.advPerSStbd) lora_rssi=\(h.loraRssi) lora_snr=\(h.loraSnr) clock_offset_ms=\(h.clockOffsetMs) cfg_v=\(h.cfgVersion) filter_v=\(h.filterVersion) tx=\(P.txName(h.txPolicy)) error_flags=\(String(format: "0x%02x", h.errorFlags)) scanning=\(h.scanning)"
+            return "uptime_s=\(h.uptimeS) build_hash=\(String(format: "0x%04x", h.buildHash)) role=\(P.roleName(h.role)) source=\(P.roleSourceName(h.source)) confirmed=\(h.confirmed) flags=\(P.statusFlagNames(h.flags)) b_link_age_s=\(h.bLinkAgeS == 0xFFFF ? "never" : String(h.bLinkAgeS)) imu_ok=\(h.imuOk) die_temp_c=\(h.dieTempC) adv_port=\(h.advPerSPort) adv_stbd=\(h.advPerSStbd) lora_rssi=\(h.loraRssi) lora_snr=\(h.loraSnr) clock_offset_ms=\(h.clockOffsetMs) cfg_v=\(h.cfgVersion) filter_v=\(h.filterVersion) tx=\(P.txName(h.txPolicy)) error_flags=\(String(format: "0x%02x", h.errorFlags)) scanning=\(h.scanning)"
                 + (h.phoneLost.map { " phone_lost=\($0)" } ?? "")
                 + (h.ext.map { e in
                     // The Desk Pod's bytes 38-43 are always 0 (PROTOCOL.md 0x0107): only reset_reason means anything there.

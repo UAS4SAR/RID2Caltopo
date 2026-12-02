@@ -37,8 +37,8 @@ object BtrxFrameLog {
         P.KEY_SET -> P.parseKeySet(p).let { "ver=${it.ver} index=${it.index} key_id=%08x".format(it.keyId) }
         P.KEY_RESET -> if (p.isEmpty()) "request, default 60 s" else "seconds=${p[0].toInt() and 0xFF}"
         P.ROLE_REPORT -> P.parseRoleReport(p).let {
-            "role=%d(%s) source=%d confirmed=%d flags=%s build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%s".format(
-                it.role, P.roleName(it.role), it.source, it.confirmed, P.statusFlagNames(it.flags), it.buildHash,
+            "role=%d(%s) source=%s confirmed=%d flags=%s build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%s".format(
+                it.role, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags), it.buildHash,
                 it.devId, it.peerId, it.podId, it.imuWhoami, P.txName(it.txPolicy))
         }
         P.TIME_PING, P.TIME_PONG -> P.parseTime(p).let { "ping_seq=${it.pingSeq} t1=${it.t1} t2=${it.t2} t3=${it.t3}" }
@@ -55,8 +55,8 @@ object BtrxFrameLog {
                 (it.srcId?.let { id -> " src_id=0x%04x".format(id) } ?: "")
         }
         P.HEALTH -> P.parseHealth(p).let {
-            "uptime_s=%d build_hash=0x%04x role=%s source=%d confirmed=%d flags=%s b_link_age_s=%s imu_ok=%d die_temp_c=%d adv_port=%d adv_stbd=%d lora_rssi=%d lora_snr=%d clock_offset_ms=%d cfg_v=%d filter_v=%d tx=%s error_flags=0x%02x scanning=%d".format(
-                it.uptimeS, it.buildHash, P.roleName(it.role), it.source, it.confirmed, P.statusFlagNames(it.flags),
+            "uptime_s=%d build_hash=0x%04x role=%s source=%s confirmed=%d flags=%s b_link_age_s=%s imu_ok=%d die_temp_c=%d adv_port=%d adv_stbd=%d lora_rssi=%d lora_snr=%d clock_offset_ms=%d cfg_v=%d filter_v=%d tx=%s error_flags=0x%02x scanning=%d".format(
+                it.uptimeS, it.buildHash, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags),
                 if (it.bLinkAgeS == 0xFFFF) "never" else it.bLinkAgeS.toString(), it.imuOk, it.dieTempC,
                 it.advPerSPort, it.advPerSStbd, it.loraRssi, it.loraSnr, it.clockOffsetMs, it.cfgVersion,
                 it.filterVersion, P.txName(it.txPolicy), it.errorFlags, it.scanning) +

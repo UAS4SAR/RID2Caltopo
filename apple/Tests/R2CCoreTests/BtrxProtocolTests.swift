@@ -459,14 +459,15 @@ final class BtrxProtocolTests: XCTestCase {
         P.putU32(&p, 1, 0xA1B2_C3D4)
         p[5] = 1
         XCTAssertEqual(try P.parseKeyAck(p), P.KeyAck(status: P.KEY_ACK_WAIT_NOD, keyId: 0xA1B2_C3D4, channel: 1))
-        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_INSTALLED), "installed")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_INSTALLED), "installed (saved)")
         XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_RESET), "reset to btrx key")
-        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_REFUSED), "refused/busy")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_REFUSED), "refused or save failed")
         XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_WAIT_NOD), "waiting for nod")
         XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_KEPT), "kept")
         XCTAssertEqual(P.typeName(P.KEY_SET), "KEY_SET")
         XCTAssertEqual(P.typeName(P.KEY_ACK), "KEY_ACK")
-        XCTAssertEqual(P.typeName(P.KEY_RESET), "KEY_RESET")
+        XCTAssertEqual(P.typeName(P.KEY_RESET), "KEY_RESET (retired)")
+        XCTAssertEqual(P.typeName(P.B_CFG), "B_CFG (retired)")
         XCTAssertEqual(P.typeName(P.ROLE_SET), "ROLE_SET")
         XCTAssertEqual(P.buildPairOpenNod, 0x010F)
         XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_ACK, p), "status=waiting for nod key_id=a1b2c3d4 channel=1")
@@ -481,17 +482,39 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertFalse(set.contains("ee"))
     }
 
-    func testKeyResetFramePayload() throws {
-        func payload(_ seconds: Int?) throws -> [UInt8] { try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: seconds)).payload }
-        XCTAssertTrue(try payload(nil).isEmpty)
-        XCTAssertEqual(try payload(10), [10])
-        XCTAssertEqual(try payload(120), [120])
-        XCTAssertTrue(try payload(5).isEmpty)
-        XCTAssertTrue(try payload(200).isEmpty)
-        XCTAssertEqual(try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: nil)).type, P.KEY_RESET)
-        XCTAssertEqual(try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: 10)).podId, 0)
+    func testRetiredTypesDecodeAndAreNotBuilt() throws {
         XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_RESET, []), "request, default 60 s")
         XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_RESET, [45]), "seconds=45")
+        XCTAssertEqual(P.statusFlagNames(P.FLAG_PAIRING_HELD), "pairing-held")
+        XCTAssertFalse(P.statusFlagNames(P.FLAG_PAIRING_HELD).contains("role-mismatch"))
+        XCTAssertEqual(P.roleSourceName(P.roleSrcI2C), "imu (I2C)")
+        XCTAssertEqual(P.roleSourceName(P.roleSrcUart), "cable")
+        XCTAssertEqual(P.roleSourceName(P.roleSrcDefault), "default (Desk Pod)")
+        XCTAssertEqual(P.roleSourceName(P.roleSrcStored), "stored (retired)")
+        XCTAssertEqual(P.roleSourceName(9), "9")
+        let role = P.RoleReport(role: P.roleDeskPod, source: P.roleSrcDefault, confirmed: 0, flags: P.FLAG_PAIRING_HELD,
+                                buildHash: 0x010F, devId: 1, peerId: 0, podId: 0, imuWhoami: 0, txPolicy: 2)
+        let roleLine = try BtrxFrameLog.describe(P.ROLE_REPORT, rolePayload(role))
+        XCTAssertTrue(roleLine.contains("source=default (Desk Pod)") && roleLine.contains("pairing-held"), roleLine)
+        var health = [UInt8](repeating: 0, count: 30)
+        health[7] = UInt8(P.roleSrcUart)
+        XCTAssertTrue(try BtrxFrameLog.describe(P.HEALTH, health).contains("source=cable"))
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { root.deleteLastPathComponent() }
+        let src = try String(contentsOf: root.appendingPathComponent("Sources/R2CCore/Btrx/BtrxProtocol.swift"), encoding: .utf8)
+        XCTAssertFalse(src.contains("func keyReset"))
+        XCTAssertFalse(src.contains("func bCfg"))
+        XCTAssertFalse(src.contains("keyResetFrame"))
+    }
+
+    private func rolePayload(_ r: P.RoleReport) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 21)
+        p[0] = UInt8(r.role); p[1] = UInt8(r.source); p[2] = UInt8(r.confirmed)
+        p[3] = UInt8(r.flags & 0xFF); p[4] = UInt8((r.flags >> 8) & 0xFF)
+        p[5] = UInt8(r.buildHash & 0xFF); p[6] = UInt8((r.buildHash >> 8) & 0xFF)
+        P.putU32(&p, 7, r.devId); P.putU32(&p, 11, r.peerId); P.putU32(&p, 15, r.podId)
+        p[19] = UInt8(r.imuWhoami); p[20] = UInt8(r.txPolicy)
+        return p
     }
 
     func testHealthKeyStateParsedByLength() throws {

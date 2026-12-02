@@ -461,8 +461,6 @@ object BtrxManager {
     }
     /** "Re-pair Drone Pod" after its confirmation: PAIR_OPEN plus the Desk Pod window (build 0x0106). */
     fun repairDronePod() = worker.execute { requestChipConnect(); model.repairDronePod(); publish() }
-    /** "Reset pairing key" after its confirmation: KEY_RESET broadcast. The Drone Pod drops the key only after a nod. */
-    fun resetPairingKey(seconds: Int? = null) = worker.execute { requestChipConnect(); model.resetPairingKey(seconds); publish() }
     /** Desk Pod button panel (firmware 0x0108): Confirm / Cancel. */
     fun answerButtonConfirm(confirm: Boolean) = worker.execute { model.answerButtonConfirm(confirm); publish() }
     /** The button panel host is on screen (app in front): keepalive and "shown" go out only then. */
@@ -558,9 +556,20 @@ object BtrxManager {
         override fun onSessionStarted(client: BtrxClient) = model.attach(client)
         override fun onSessionEnded(client: BtrxClient, reason: String) = model.detach(client, reason)
         override fun rememberedAddress(): String? = prefs().getString(KEY_ADDRESS, null)
+        override fun rememberedName(): String? = prefs().getString(KEY_NAME, null)
         override fun rememberDevice(address: String, name: String?) {
             if (prefs().getString(KEY_ADDRESS, null) != address) requestChipConnect()
             prefs().edit().putString(KEY_ADDRESS, address).putString(KEY_NAME, name).apply()
+        }
+        override fun forgetFaultedDevice(address: String, restoreAddress: String?, restoreName: String?) {
+            if (prefs().getString(KEY_ADDRESS, null) != address) return
+            if (restoreAddress != null) {
+                prefs().edit().putString(KEY_ADDRESS, restoreAddress).putString(KEY_NAME, restoreName).apply()
+                logger.info("pairing held: not saving this board as the Desk Pod; restored the previous one")
+            } else {
+                prefs().edit().remove(KEY_ADDRESS).remove(KEY_NAME).apply()
+                logger.info("pairing held: not saving this board as the Desk Pod")
+            }
         }
     }).also { ble = it }
 

@@ -1543,7 +1543,23 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(try sender.sent.filter { try P.decodeFrame($0.1).type == P.PAIR_OPEN }.count, 1)
     }
 
-    // MARK: build 0x010F at 48bcd40: nod before KEY_RESET, pairing commits on KEY_ACK
+    // MARK: build 0x010F at 24daaf2: key wait from confirm; pairing held; no key reset
+
+    private func elapse(_ ms: Int64) { now += ms }
+
+    private func heldDesk(podId: UInt32 = 0) -> P.RoleReport {
+        P.RoleReport(role: P.roleDeskPod, source: P.roleSrcDefault, confirmed: 0, flags: P.FLAG_PAIRING_HELD,
+                     buildHash: 0x010F, devId: 1, peerId: 0, podId: podId, imuWhoami: 0, txPolicy: 2)
+    }
+
+    private func deskHealthFlags(_ flags: Int) {
+        var payload = [UInt8](repeating: 0, count: 30)
+        payload[6] = UInt8(P.roleDeskPod)
+        payload[9] = UInt8(flags & 0xFF)
+        payload[10] = UInt8((flags >> 8) & 0xFF)
+        deskSeq += 1
+        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: deskSeq, payload: payload)), meta: meta(desk))
+    }
 
     private func stageFirstPod() {
         model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck()
@@ -1560,150 +1576,167 @@ final class BtrxDeskPodModelTests: XCTestCase {
 
     private func sentTypes() throws -> [Int] { try sender.sent.map { try P.decodeFrame($0.1).type } }
 
-    func testKeyResetBroadcastsAndWaitsForNod() throws {
-        model.restorePairedPod(pod0106)
-        sender.sent.removeAll()
-        model.resetPairingKey()
-        XCTAssertEqual(sender.sent.count, 1)
-        XCTAssertEqual(sender.sent[0].0, MeshtasticPhoneAPI.broadcast)
-        let f = try P.decodeFrame(sender.sent[0].1)
-        XCTAssertEqual(f.type, P.KEY_RESET)
-        XCTAssertEqual(f.podId, 0)
-        XCTAssertTrue(f.payload.isEmpty)
-        let waiting = model.snapshot().keyReset
-        XCTAssertEqual(waiting.state, .waitingNod)
-        XCTAssertEqual(waiting.seconds, 60)
-        XCTAssertEqual(waiting.deadlineMs, waiting.startedMs + 80_000)
-        keyAck(status: P.KEY_ACK_WAIT_NOD, from: pod)
-        let nodded = model.snapshot().keyReset
-        XCTAssertEqual(nodded.state, .waitingNod)
-        XCTAssertEqual(nodded.message, BtrxDeskPodText.keyResetNod)
-        model.repairDronePod()
-        XCTAssertEqual(model.snapshot().keyReset.state, .idle)
-        XCTAssertTrue(log.infos.contains { $0.contains("a pairing window replaces the key-reset window") })
-    }
-
-    func testKeyResetWaitsPast75sForTheDeskPodAnswer() {
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        advance(74_000)
-        XCTAssertEqual(model.snapshot().keyReset.state, .waitingNod)
-        keyAck(status: P.KEY_ACK_RESET, from: desk)
-        let done = model.snapshot().keyReset
-        XCTAssertEqual(done.state, .reset)
-        XCTAssertEqual(done.message, BtrxDeskPodText.keyResetDone)
-    }
-
-    func testKeyResetFinalKeptFromDeskPod() {
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        keyAck(status: P.KEY_ACK_KEPT, from: desk)
-        let kept = model.snapshot().keyReset
-        XCTAssertEqual(kept.state, .kept)
-        XCTAssertEqual(kept.message, BtrxDeskPodText.keyResetDeskKept)
-    }
-
-    func testKeyResetRefusedWhenPairingIsGoing() throws {
-        model.restorePairedPod(pod0106)
-        model.repairDronePod()
-        sender.sent.removeAll()
-        model.resetPairingKey()
-        XCTAssertFalse(try sentTypes().contains(P.KEY_RESET))
-        XCTAssertEqual(model.snapshot().keyReset.state, .refused)
-        XCTAssertEqual(model.snapshot().keyReset.message, BtrxDeskPodText.keyResetBusy)
-        model.cancelPairing()
-        model.forgetPairedPod()
-        sender.sent.removeAll()
-        model.resetPairingKey()
-        XCTAssertTrue(sender.sent.isEmpty)
-        XCTAssertEqual(model.snapshot().keyReset.message, BtrxDeskPodText.keyResetNotPaired)
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        keyAck(status: P.KEY_ACK_REFUSED, from: pod)
-        XCTAssertEqual(model.snapshot().keyReset.state, .refused)
-        XCTAssertEqual(model.snapshot().keyReset.message, BtrxDeskPodText.keyResetPodRefused)
-    }
-
-    func testKeyResetTimesOutWithNoAnswerAfterWindowPlus20s() {
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        advance(79_000)
-        XCTAssertEqual(model.snapshot().keyReset.state, .waitingNod)
-        advance(1_000)
-        let timed = model.snapshot().keyReset
-        XCTAssertEqual(timed.state, .noAnswer)
-        XCTAssertEqual(timed.message, BtrxDeskPodText.keyResetNoAnswer)
-    }
-
-    func testKeyResetLinkLossWhileWaitingIsNotAReset() {
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        model.detach(sender, reason: "disconnected")
-        XCTAssertEqual(model.snapshot().keyReset.state, .noAnswer)
-        XCTAssertEqual(model.snapshot().keyReset.message, BtrxDeskPodText.keyResetLinkLost)
-        model.attach(sender)
-        model.onConfigured(localNode: desk)
-        XCTAssertEqual(model.snapshot().keyReset.state, .noAnswer)
-    }
-
-    func testKeyResetShowsPodWaitingFromHealthKeyStateBit3() {
-        model.restorePairedPod(pod0106)
-        model.resetPairingKey()
-        keyAck(status: P.KEY_ACK_WAIT_NOD, from: pod)
-        var p = [UInt8](repeating: 0, count: 60)
-        P.putU32(&p, 0, 500); p[4] = 0x0F; p[5] = 0x01; p[6] = UInt8(P.roleStarboard); p[8] = 1
-        p[59] = UInt8(P.KEY_STATE_RESET_WAIT)
-        podSeq += 1
-        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pod0106.podId, payload: p)), meta: meta(pod))
-        let shown = model.snapshot().keyReset
-        XCTAssertTrue(shown.podWaiting)
-        XCTAssertTrue(shown.message.contains(BtrxDeskPodText.waitingForNod))
-        XCTAssertEqual(shown.state, .waitingNod)
-        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
-        p[59] = 0
-        p[9] = UInt8(P.FLAG_WAIT_NOD)
-        podSeq += 1
-        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pod0106.podId, payload: p)), meta: meta(pod))
-        XCTAssertTrue(model.snapshot().keyReset.podWaiting)
-        p[9] = 0
-        podSeq += 1
-        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pod0106.podId, payload: p)), meta: meta(pod))
-        XCTAssertFalse(model.snapshot().keyReset.podWaiting)
-        XCTAssertEqual(model.snapshot().keyReset.state, .waitingNod)
-    }
-
-    func testKeyResetWithSecondsSendsTheByte() throws {
-        model.restorePairedPod(pod0106)
-        sender.sent.removeAll()
-        model.resetPairingKey(seconds: 45)
-        let f = try P.decodeFrame(sender.sent[0].1)
-        XCTAssertEqual(f.type, P.KEY_RESET)
-        XCTAssertEqual(f.payload, [45])
-        XCTAssertEqual(model.snapshot().keyReset.seconds, 45)
-        sender.sent.removeAll()
-        model.repairDronePod()
-        model.cancelPairing()
-        model.resetPairingKey(seconds: 5)
-        XCTAssertTrue(try P.decodeFrame(sender.sent.last!.1).payload.isEmpty)
-        XCTAssertEqual(model.snapshot().keyReset.seconds, 60)
-    }
-
-    func testKeyResetNeverStartsOnItsOwn() throws {
+    func testNothingSendsKeyResetOrStartsPairingOnItsOwn() throws {
         model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready))
         model.restorePairedPod(pod0106)
         sender.sent.removeAll()
         model.attach(sender)
         model.onConfigured(localNode: desk)
         model.tick()
-        podHealth(0x010F, size: 60) { $0[59] = UInt8(P.KEY_STATE_PAIRING_KEY) }
+        podHealth(0x010F, size: 60) { $0[59] = UInt8(P.KEY_STATE_RESET_WAIT) }
         advance(5_000)
         model.onFrame(steerFrame(podId: 0x1111_1111), meta: meta(pod))
         liveHealth(newPod, newPodId)
         advance(1_000)
         let types = try sentTypes()
-        XCTAssertFalse(types.contains(P.KEY_RESET) || types.contains(P.PAIR_OPEN) || types.contains(P.ROLE_SET))
+        XCTAssertFalse(types.contains(P.KEY_RESET) || types.contains(P.B_CFG) || types.contains(P.PAIR_OPEN) || types.contains(P.ROLE_SET))
         XCTAssertEqual(model.snapshot().pairedPod, pod0106)
-        XCTAssertEqual(model.snapshot().keyReset.state, .idle)
+        XCTAssertEqual(step, .idle)
+    }
+
+    func testKeyWaitIsSixtySecondsFromTheFirstConfirm() throws {
+        model.startPairing(); deskPair(1); pairReq()
+        model.confirmPod()
+        let first = try sentTypes().filter { $0 == P.PAIR_CONFIRM }.count
+        elapse(20_000)
+        pairReq()
+        XCTAssertEqual(try sentTypes().filter { $0 == P.PAIR_CONFIRM }.count, first + 1)
+        elapse(30_000)
+        XCTAssertEqual(step, .confirming)
+        pairAck()
+        XCTAssertEqual(step, .waitKey)
+        pairReq()
+        XCTAssertEqual(try sentTypes().filter { $0 == P.PAIR_CONFIRM }.count, first + 1)
+        advance(9_000)
+        XCTAssertEqual(step, .waitKey)
+        advance(1_000)
+        let p = model.snapshot().pairing
+        XCTAssertEqual(p.step, .failed)
+        XCTAssertEqual(p.failedAt, .waitKey)
+        XCTAssertEqual(p.message, BtrxDeskPodText.keyTimeoutNone)
+        XCTAssertNil(model.snapshot().pairedPod)
+    }
+
+    func testPairAckFiftySecondsAfterConfirmLeavesAboutTenSeconds() {
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        deskPair(1)
+        pairReq(from: newPod)
+        model.confirmPod()
+        elapse(50_000)
+        pairAck(from: newPod)
+        XCTAssertEqual(step, .waitKey)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        advance(9_000)
+        XCTAssertEqual(step, .waitKey)
+        advance(1_000)
+        XCTAssertEqual(step, .failed)
+        XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.keyTimeoutKept)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertTrue(paired.isEmpty)
+    }
+
+    func testKeyAck2WhileWaitingShowsTheSaveFailedRetry() {
+        stageReplacement()
+        keyAck(status: P.KEY_ACK_REFUSED, from: newPod)
+        XCTAssertEqual(step, .waitKey)
+        XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.keyRetry)
+        XCTAssertTrue(model.snapshot().pairing.message.contains("refused or the save failed"))
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        keyAck(status: P.KEY_ACK_WAIT_NOD, from: newPod)
+        keyAck(status: P.KEY_ACK_KEPT, from: newPod)
+        XCTAssertEqual(step, .waitKey)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertTrue(paired.isEmpty)
+        keyAck(from: newPod)
+        XCTAssertEqual(step, .paired)
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+    }
+
+    func testRole3WithPairingHeldIsNotANewDeskPod() {
+        let report = heldDesk(podId: 0)
+        XCTAssertTrue(P.isFaultedDronePodAppearingAsDesk(report))
+        model.onLocalRoleReport(report)
+        let s = model.snapshot()
+        XCTAssertEqual(s.role?.podId, 0)
+        XCTAssertEqual(
+            BtrxDeskPodText.roleLine(s),
+            "Role: Desk Pod (pairing held: this board has a pairing for a different role, a hardware fault). It is not a new Desk Pod."
+        )
+        XCTAssertEqual(s.pairing.step, .idle)
+        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertNil(s.pairedPod)
+        let port = P.RoleReport(role: P.rolePort, source: report.source, confirmed: report.confirmed, flags: report.flags,
+                                buildHash: report.buildHash, devId: report.devId, peerId: report.peerId, podId: report.podId,
+                                imuWhoami: report.imuWhoami, txPolicy: report.txPolicy)
+        var shown = s
+        shown.role = port
+        XCTAssertEqual(
+            BtrxDeskPodText.roleLine(shown),
+            "Role: port (pairing held: this board has a pairing for a different role, a hardware fault)."
+        )
+    }
+
+    func testDeskPairingHeldDuringWaitKeyFailsImmediatelyAndKeepsThePod() {
+        stageReplacement()
+        XCTAssertEqual(step, .waitKey)
+        model.onLocalRoleReport(heldDesk())
+        let p = model.snapshot().pairing
+        XCTAssertEqual(p.step, .failed)
+        XCTAssertEqual(p.message, BtrxDeskPodText.keyNoSetHeld)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertTrue(paired.isEmpty)
+    }
+
+    func testDeskHealthPairingHeldDuringWaitKeyFailsImmediately() {
+        stageFirstPod()
+        deskHealthFlags(P.FLAG_PAIRING_HELD)
+        XCTAssertEqual(step, .failed)
+        XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.keyNoSetHeldNone)
+        XCTAssertNil(model.snapshot().pairedPod)
+        XCTAssertTrue(BtrxDeskPodText.healthLines(model.snapshot()).contains(BtrxDeskPodText.pairingHeld))
+    }
+
+    func testConfirmWithPairingHeldDoesNotSendPairConfirm() throws {
+        model.startPairing(); deskPair(1); pairReq()
+        model.onLocalRoleReport(heldDesk())
+        sender.sent.removeAll()
+        model.confirmPod()
+        XCTAssertEqual(step, .failed)
+        XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.keyNoSetHeldNone)
+        let types = try sentTypes()
+        XCTAssertFalse(types.contains(P.PAIR_CONFIRM) || types.contains(P.KEY_RESET))
+        XCTAssertNil(model.snapshot().pairedPod)
+    }
+
+    func testDroneHealthPairingHeldIsShownAndDoesNotStartPairing() {
+        liveHealth(pod, 0x45D3_5AF0, confirmed: 1)
+        var payload = [UInt8](repeating: 0, count: 44)
+        P.putU32(&payload, 0, 500); payload[4] = 0x0E; payload[5] = 0x01; payload[6] = UInt8(P.roleStarboard); payload[8] = 1
+        payload[9] = UInt8(P.FLAG_PAIRING_HELD)
+        podSeq += 1
+        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: 0x45D3_5AF0, payload: payload)), meta: meta(pod))
+        let lines = BtrxDeskPodText.healthLines(model.snapshot())
+        XCTAssertTrue(lines.contains { $0.contains("pairing-held") })
+        XCTAssertTrue(lines.contains(BtrxDeskPodText.pairingHeld))
+        XCTAssertEqual(model.snapshot().pairing.step, .idle)
+    }
+
+    func testPairedPodIdIsAcceptedAndADifferentPodIdIsRefused() {
+        let pairedPod = BtrxDeskPodModel.PairedPod(node: pod, podId: 0x45D3_5AF0, devA: 0x4C8C_125B, devB: 0x351C_2971)
+        model.restorePairedPod(pairedPod)
+        model.onFrame(podFrame("DETECT", podId: pairedPod.podId), meta: meta(pod))
+        XCTAssertEqual(model.snapshot().detectsLastMinute, 1)
+        XCTAssertEqual(model.snapshot().pairedPodIdMismatches, 0)
+        model.onFrame(podFrame("DETECT", podId: 0x1111_1111), meta: meta(pod))
+        XCTAssertEqual(model.snapshot().detectsLastMinute, 1)
+        XCTAssertEqual(model.snapshot().pairedPodIdMismatches, 1)
+        XCTAssertEqual(model.snapshot().lastMismatchPodId, 0x1111_1111)
+    }
+
+    func testSnapshotHasNoKeyReset() {
+        let names = Mirror(reflecting: Model.Snapshot()).children.compactMap(\.label)
+        XCTAssertFalse(names.contains { $0.localizedCaseInsensitiveContains("keyReset") })
     }
 
     func testPairAckDoesNotPersistOrSwitchThePod() throws {
@@ -1796,11 +1829,11 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(step, .waitKey)
         XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.waitKey)
         XCTAssertEqual(
-            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 5 s: no.",
+            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 3 s: no.",
             BtrxDeskPodText.steps(model.snapshot().pairing)[3].detail)
         var yes = Model.Pairing(); yes.aOk = 1; yes.bOk = 1
         XCTAssertEqual(
-            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 5 s: yes.",
+            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 3 s: yes.",
             BtrxDeskPodText.steps(yes)[3].detail)
         var missing = Model.Pairing(); missing.aOk = 1
         XCTAssertEqual("The Drone Pod accepted the pairing.", BtrxDeskPodText.steps(missing)[3].detail)
@@ -1808,7 +1841,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         keyAck()
         XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.pairedPortQuiet)
         XCTAssertFalse(model.snapshot().pairing.message.contains("B_CFG"))
-        XCTAssertTrue(log.debugs.contains { $0.contains("last 5 s") })
+        XCTAssertTrue(log.debugs.contains { $0.contains("last 3 s") })
+        XCTAssertFalse(model.snapshot().pairing.message.contains("5 s"))
     }
 
     func testHealthPairingFlagShownWhileStaged() {
@@ -1860,12 +1894,19 @@ final class BtrxDeskPodModelTests: XCTestCase {
                     let role = code.contains("ROLE_SET") && !code.contains("let ROLE_SET") && !code.contains("ROLE_SET:")
                     let confirm0 = code.range(of: #"confirm\s*=\s*0"#, options: .regularExpression) != nil
                         || code.range(of: #"confirm\s*:\s*0"#, options: .regularExpression) != nil
-                    if role || confirm0 { hits.append("\(url.lastPathComponent):\(i + 1): \(raw)") }
+                    let resetSend = code.contains("keyResetFrame") || code.contains("resetPairingKey")
+                        || code.contains("encodeFrame(P.KEY_RESET") || code.contains("encodeFrame(KEY_RESET")
+                    let bcfgSend = code.contains("encodeFrame(P.B_CFG") || code.contains("encodeFrame(B_CFG") || code.contains("bCfgFrame")
+                    if role || confirm0 || resetSend || bcfgSend { hits.append("\(url.lastPathComponent):\(i + 1): \(raw)") }
                 }
             }
         }
         XCTAssertEqual(hits, [])
         let screen = try String(contentsOf: root.appendingPathComponent("apple/App/DeskPodView.swift"), encoding: .utf8)
-        XCTAssertTrue(screen.contains("Text_.resetKey"))
+        let wording = try String(contentsOf: root.appendingPathComponent("apple/Sources/R2CCore/Btrx/BtrxDeskPodText.swift"), encoding: .utf8)
+        XCTAssertFalse(screen.contains("resetKey"))
+        XCTAssertFalse(screen.contains("Reset pairing key"))
+        XCTAssertFalse(wording.contains("Reset pairing key"))
+        XCTAssertFalse(wording.contains("keyReset"))
     }
 }

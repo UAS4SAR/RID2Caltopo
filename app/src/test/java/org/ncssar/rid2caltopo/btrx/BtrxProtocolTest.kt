@@ -795,14 +795,15 @@ class BtrxProtocolTest {
         P.putU32(p, 1, 0xA1B2C3D4L)
         p[5] = 1
         assertEquals(P.KeyAck(P.KEY_ACK_WAIT_NOD, 0xA1B2C3D4L, 1), P.parseKeyAck(p))
-        assertEquals("installed", P.keyAckStatusName(P.KEY_ACK_INSTALLED))
+        assertEquals("installed (saved)", P.keyAckStatusName(P.KEY_ACK_INSTALLED))
         assertEquals("reset to btrx key", P.keyAckStatusName(P.KEY_ACK_RESET))
-        assertEquals("refused/busy", P.keyAckStatusName(P.KEY_ACK_REFUSED))
+        assertEquals("refused or save failed", P.keyAckStatusName(P.KEY_ACK_REFUSED))
         assertEquals("waiting for nod", P.keyAckStatusName(P.KEY_ACK_WAIT_NOD))
         assertEquals("kept", P.keyAckStatusName(P.KEY_ACK_KEPT))
         assertEquals("KEY_SET", P.typeName(P.KEY_SET))
         assertEquals("KEY_ACK", P.typeName(P.KEY_ACK))
-        assertEquals("KEY_RESET", P.typeName(P.KEY_RESET))
+        assertEquals("KEY_RESET (retired)", P.typeName(P.KEY_RESET))
+        assertEquals("B_CFG (retired)", P.typeName(P.B_CFG))
         assertEquals("ROLE_SET", P.typeName(P.ROLE_SET))
         assertEquals(0x010F, P.BUILD_PAIR_OPEN_NOD)
         assertEquals("status=waiting for nod key_id=a1b2c3d4 channel=1", BtrxFrameLog.describe(P.KEY_ACK, p))
@@ -818,17 +819,34 @@ class BtrxProtocolTest {
     }
 
     @Test
-    fun keyResetFramePayload() {
-        fun payload(seconds: Int?) = P.decodeFrame(P.keyResetFrame(3, 0L, seconds)).payload
-        assertEquals(0, payload(null).size)
-        assertArrayEquals(byteArrayOf(10), payload(10))
-        assertArrayEquals(byteArrayOf(120), payload(120))
-        assertEquals(0, payload(5).size)
-        assertEquals(0, payload(200).size)
-        assertEquals(P.KEY_RESET, P.decodeFrame(P.keyResetFrame(3, 0L, null)).type)
-        assertEquals(0L, P.decodeFrame(P.keyResetFrame(3, 0L, 10)).podId)
+    fun retiredTypesDecodeAndAreNotBuilt() {
         assertEquals("request, default 60 s", BtrxFrameLog.describe(P.KEY_RESET, ByteArray(0)))
         assertEquals("seconds=45", BtrxFrameLog.describe(P.KEY_RESET, byteArrayOf(45)))
+        assertEquals("pairing-held", P.statusFlagNames(P.FLAG_PAIRING_HELD))
+        assertFalse(P.statusFlagNames(P.FLAG_PAIRING_HELD).contains("role-mismatch"))
+        assertEquals("imu (I2C)", P.roleSourceName(P.ROLE_SRC_I2C))
+        assertEquals("cable", P.roleSourceName(P.ROLE_SRC_UART))
+        assertEquals("default (Desk Pod)", P.roleSourceName(P.ROLE_SRC_DEFAULT))
+        assertEquals("stored (retired)", P.roleSourceName(P.ROLE_SRC_STORED))
+        assertEquals("9", P.roleSourceName(9))
+        val role = P.RoleReport(P.ROLE_DESK_POD, P.ROLE_SRC_DEFAULT, 0, P.FLAG_PAIRING_HELD, 0x010F, 1, 0, 0, 0, 2)
+        val roleLine = BtrxFrameLog.describe(P.ROLE_REPORT, rolePayload(role))
+        assertTrue(roleLine, roleLine.contains("source=default (Desk Pod)") && roleLine.contains("pairing-held"))
+        val health = ByteArray(30)
+        health[7] = P.ROLE_SRC_UART.toByte()
+        assertTrue(BtrxFrameLog.describe(P.HEALTH, health).contains("source=cable"))
+        val methods = P::class.java.methods.map { it.name }
+        assertFalse(methods.any { it.contains("keyReset", ignoreCase = true) || it.contains("bCfg", ignoreCase = true) })
+    }
+
+    private fun rolePayload(r: P.RoleReport): ByteArray {
+        val p = ByteArray(21)
+        p[0] = r.role.toByte(); p[1] = r.source.toByte(); p[2] = r.confirmed.toByte()
+        p[3] = (r.flags and 0xFF).toByte(); p[4] = ((r.flags shr 8) and 0xFF).toByte()
+        p[5] = (r.buildHash and 0xFF).toByte(); p[6] = ((r.buildHash shr 8) and 0xFF).toByte()
+        P.putU32(p, 7, r.devId); P.putU32(p, 11, r.peerId); P.putU32(p, 15, r.podId)
+        p[19] = r.imuWhoami.toByte(); p[20] = r.txPolicy.toByte()
+        return p
     }
 
     @Test
