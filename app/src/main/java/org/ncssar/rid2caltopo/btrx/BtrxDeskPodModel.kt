@@ -25,8 +25,10 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  *     (a new DESK_PAIR open=1 goes back to step 2). A stale pod ends the flow once the
  *     Desk Pod window has closed or [POD_FOUND_MAX_MS] after it was found.
  *  4. PAIR_CONFIRM to that node, nonce echoed, non-zero pod_id ([P.podIdFor]);
- *     answered again if the same PAIR_REQ repeats (up to [MAX_CONFIRM_TRIES]); then
- *     wait up to [ACK_TIMEOUT_MS] for PAIR_ACK and show a_ok / b_ok.
+ *     answered again if the same PAIR_REQ repeats during CONFIRMING (up to [MAX_CONFIRM_TRIES];
+ *     not resent while waiting for the key). PAIR_ACK with a_ok 1 only stages the pairing
+ *     ([PairStep.WAIT_KEY]): the stored pod stays until KEY_ACK status 0 from that node.
+ *     b_ok is 1 when the port board was heard on the cable in the last 5 s.
  * DESK_PAIR open=0 or the window running out ends steps 1-2 with a failure.
  *
  * Pod traffic (HEALTH, DETECT, RSSI/SNR) counts only when live: backlog frames can be
@@ -45,10 +47,11 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  * Re-pair is only started by the operator ([repairDronePod]): the app broadcasts PAIR_OPEN
  * (to 0xFFFFFFFF, header pod_id 0) so any pod on the channel may open its window, and
  * DESK_PAIR to the Desk Pod opens the Desk Pod's window. The operator nods the Drone Pod;
- * whichever pod sends PAIR_REQ / PAIR_ACK and is confirmed becomes the remembered pod.
- * No confirm leaves the remembered pod as it was. The app never sends PAIR_OPEN, starts
- * pairing, or changes the stored pod on its own (connect, tick, a silent pod, a different
- * pod's HEALTH, a pod_id mismatch).
+ * whichever pod sends PAIR_REQ and then KEY_ACK status 0 becomes the remembered pod.
+ * Until that KEY_ACK the remembered pod and its key stay as they were. The app never sends
+ * PAIR_OPEN, KEY_RESET, starts pairing, or changes the stored pod on its own (connect, tick,
+ * a silent pod, a different pod's HEALTH, a pod_id mismatch). Reset pairing key is only
+ * [resetPairingKey].
  *
  * Own aircraft (saved) (firmware 0x0106): STEER_MUTE op 3 / 4 by src_id puts the address on
  * (takes it off) the pod's saved ignore list; FILTER_ACK answers. [savedIgnores] is this
@@ -85,7 +88,7 @@ class BtrxDeskPodModel(
 
     data class PairedPod(val node: Long, val podId: Long, val devA: Long, val devB: Long)
 
-    enum class PairStep { IDLE, WAIT_BUTTON, WAIT_NOD, POD_FOUND, CONFIRMING, PAIRED, FAILED, CANCELLED }
+    enum class PairStep { IDLE, WAIT_BUTTON, WAIT_NOD, POD_FOUND, CONFIRMING, WAIT_KEY, PAIRED, FAILED, CANCELLED }
 
     data class Candidate(
         val node: Long, val assignedPodId: Long, val devA: Long, val devB: Long, val buildA: Int, val buildB: Int,
@@ -120,6 +123,20 @@ class BtrxDeskPodModel(
         val repair: Boolean = false,
     )
 
+    /** "Reset pairing key". IDLE hides the status line. WAITING_NOD is the only in-progress state. */
+    data class KeyReset(
+        val state: State = State.IDLE,
+        val message: String = "",
+        /** The nod window asked for, in seconds (10..120, else the firmware default 60). */
+        val seconds: Int = 60,
+        val startedMs: Long = 0,
+        val deadlineMs: Long = 0,
+        /** Paired pod HEALTH says the nod window is open. Not a final result. */
+        val podWaiting: Boolean = false,
+    ) {
+        enum class State { IDLE, WAITING_NOD, RESET, KEPT, REFUSED, NO_ANSWER }
+    }
+
         /** A STEER_MUTE op 3 / 4 waiting for its FILTER_ACK (oldest first in the snapshot). */
     data class PendingFilter(val op: Int, val srcId: Int, val sentMs: Long)
 
@@ -146,6 +163,10 @@ class BtrxDeskPodModel(
         val pairing: Pairing,
         /** HEALTH flags bit 7 (build 0x010F): a Drone Pod has an open PAIR_OPEN nod window. */
         val dronePodWaitingForNod: Boolean = false,
+        /** HEALTH flags bit 4 while [PairStep.WAIT_KEY]: the candidate has staged the pairing. Not adopted. */
+        val dronePodStaged: Boolean = false,
+        /** Reset pairing key. Hidden on the screen while [KeyReset.State.IDLE]. */
+        val keyReset: KeyReset = KeyReset(),
         val pairedPod: PairedPod?,
         /** Live frames from the paired node carrying an unexpected non-zero pod_id (refused). */
         val pairedPodIdMismatches: Int = 0,
@@ -233,6 +254,7 @@ class BtrxDeskPodModel(
     private var role: P.RoleReport? = null
     private val window = BtrxDeskWindow()
     private var pairing = Pairing()
+    private var keyReset = KeyReset()
     private var stepDeadlineMs = 0L
     private var pairedPod: PairedPod? = null
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
@@ -240,6 +262,8 @@ class BtrxDeskPodModel(
     private var lastHealth: HealthReading? = null
     /** HEALTH flags bit 7 seen on a live pod that is not the remembered one, during an active pairing. */
     private var peekedWaitNod = false
+    /** HEALTH flags bit 4 seen on the candidate node while it is not the remembered pod, during WAIT_KEY. */
+    private var peekedStaged = false
     private var deskPhoneLost: Long? = null
     private var deskHealthExt: P.HealthExt? = null
     private var deskHealthPower: P.HealthPower? = null
@@ -310,6 +334,7 @@ class BtrxDeskPodModel(
         quietWatchSinceMs = clock()
         lastPairedHeardMs = 0L
         peekedWaitNod = false
+        peekedStaged = false
         power.onSessionStarted()
     }
 
@@ -326,6 +351,9 @@ class BtrxDeskPodModel(
             )
             power.onDrop(reason, now, powerOk)?.let { log.warn(it) }
             if (pairing.step in ACTIVE_STEPS) fail(pairing.step, "The link to the Desk Pod was lost ($reason).")
+            if (keyReset.state == KeyReset.State.WAITING_NOD) {
+                keyReset = keyReset.copy(state = KeyReset.State.NO_ANSWER, message = BtrxDeskPodText.KEY_RESET_LINK_LOST, podWaiting = false)
+            }
             if (pendingFilters.isNotEmpty()) filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost."
             pendingFilters.clear()
             bulkStopLocked(forget = false, why = "the link to the Desk Pod was lost")
@@ -359,20 +387,20 @@ class BtrxDeskPodModel(
     }
 
     /**
-     * "Replace Drone Pod" (after the operator confirmed): unpair the current pod in this app,
-     * then start pairing. Pod side (firmware 0x0102, btrx af2549e): there is no unpair message.
-     * A pod drops its pairing only on PAIR_CONFIRM with confirm=0, which it takes only inside
-     * its own nod-opened pair window with that window's nonce, or on a factory reset. So the
-     * old pod stays confirmed with its pod_id and keeps sending; this app ignores it from now on,
-     * and pairing the same pod again simply gives it a new pod_id.
+     * "Replace Drone Pod" (after the operator confirmed): forget the current pod in this app,
+     * then start pairing. There is no unpair message. PAIR_CONFIRM with confirm=0 is declined
+     * and the pod keeps its pairing. The pod keeps its previous pairing and key until a new
+     * pairing fully completes (KEY_ACK status 0), or a factory reset. This app ignores the old
+     * pod from now on; it keeps sending until that new pairing completes.
      */
     fun replacePairedPod() {
         synchronized(this) {
+            clearKeyResetForPairing()
             val old = pairedPod
             forgetPairedPod()
             if (old != null) {
                 log.debug("pairing: Drone Pod ${BtrxClient.nodeName(old.node)} pod_id=%08x unpaired in this app to replace it; ".format(old.podId) +
-                    "the pod keeps its own pairing until it is paired again or factory reset")
+                    "the pod keeps its own pairing until a new pairing completes")
             }
         }
         startPairing()
@@ -438,6 +466,7 @@ class BtrxDeskPodModel(
                 // Pairing frames come from whichever pod is being paired, so they are not filtered.
                 P.PAIR_REQ -> onPairReq(P.parsePairReq(frame.payload), meta)
                 P.PAIR_ACK -> onPairAck(P.parsePairAck(frame.payload), meta)
+                P.KEY_ACK -> if (!meta.backlog) onKeyAck(frame, P.parseKeyAck(frame.payload), meta)
                 // The Desk Pod's own HEALTH (sent to its app from build 0x0104): only phone_lost is shown.
                 P.HEALTH -> if (localNode != null && meta.fromNode == localNode) {
                     if (!meta.backlog) {
@@ -597,29 +626,87 @@ class BtrxDeskPodModel(
         val c = pairing.candidate ?: return
         if (meta.fromNode != c.node) return
         if (ack.aOk == 1) {
-            val pod = PairedPod(c.node, c.assignedPodId, c.devA, c.devB)
-            if (pairedPod?.node != pod.node) {
-                steering.reset()
-                if (savedIgnores.isNotEmpty()) { savedIgnores.clear(); onSavedIgnores(emptyList()) }
-                bulkStopLocked(forget = true, why = "another Drone Pod was paired")
-            }
-            if (pairedPod != pod) imuCal.reset()
-            pairedPod = pod
-            podIdMismatches = 0; lastMismatchPodId = null
-            quietWatchSinceMs = meta.arrivalMs
-            lastPairedHeardMs = meta.arrivalMs
-            val msg = when {
-                ack.bOk != 1 -> "Paired, but the port board did not answer. Check the cable between the boards."
-                pairing.repair -> "Drone Pod re-paired."
-                else -> "Drone Pod paired."
-            }
-            pairing = pairing.copy(step = PairStep.PAIRED, aOk = ack.aOk, bOk = ack.bOk, ackFlags = ack.flags, message = msg, failedAt = null)
-            log.debug("pairing: PAIR_ACK a_ok=${ack.aOk} b_ok=${ack.bOk}; paired ${BtrxClient.nodeName(c.node)} pod_id=%08x".format(c.assignedPodId))
-            deskResetAtMs = null
-            onPaired(pod)
+            peekedStaged = false
+            val msg = if (pairing.repair) BtrxDeskPodText.WAIT_KEY_REPAIR else BtrxDeskPodText.WAIT_KEY
+            pairing = pairing.copy(step = PairStep.WAIT_KEY, aOk = ack.aOk, bOk = ack.bOk, ackFlags = ack.flags, message = msg, failedAt = null)
+            stepDeadlineMs = meta.arrivalMs + KEY_WAIT_MS
+            log.debug("pairing: PAIR_ACK a_ok=${ack.aOk} b_ok=${ack.bOk}; staged ${BtrxClient.nodeName(c.node)} pod_id=%08x, waiting for KEY_ACK (b_ok: port board heard on the cable in the last 5 s)".format(c.assignedPodId))
         } else {
             pairing = pairing.copy(aOk = ack.aOk, bOk = ack.bOk, ackFlags = ack.flags)
             fail(PairStep.CONFIRMING, "The Drone Pod did not take the pairing (a_ok=0, flags=${P.statusFlagNames(ack.flags)}).")
+        }
+    }
+
+    /**
+     * KEY_ACK status 0 from the candidate commits the pairing (also while still CONFIRMING, if
+     * PAIR_ACK was lost). Status 2 during WAIT_KEY keeps waiting. Any other node or pod_id is ignored.
+     * Outside that wait, KEY_ACK answers a user-started key reset.
+     */
+    private fun onKeyAck(frame: P.Frame, ack: P.KeyAck, meta: BtrxClient.RadioMeta) {
+        val c = pairing.candidate
+        if ((pairing.step == PairStep.WAIT_KEY || pairing.step == PairStep.CONFIRMING) && c != null) {
+            val rightPod = frame.podId == 0L || frame.podId == c.assignedPodId
+            if (meta.fromNode != c.node || !rightPod) {
+                log.debug("pairing: KEY_ACK from ${BtrxClient.nodeName(meta.fromNode)} pod_id=%08x ignored".format(frame.podId))
+                return
+            }
+            when (ack.status) {
+                P.KEY_ACK_INSTALLED -> commitPairing(c, meta)
+                P.KEY_ACK_REFUSED -> if (pairing.step == PairStep.WAIT_KEY) {
+                    log.warn("pairing: KEY_ACK status 2 from ${BtrxClient.nodeName(c.node)}; the Desk Pod may retry")
+                    pairing = pairing.copy(message = BtrxDeskPodText.KEY_RETRY)
+                }
+                else -> log.debug("pairing: KEY_ACK status ${ack.status} during ${pairing.step}; ignored")
+            }
+            return
+        }
+        onKeyResetAck(ack, meta)
+    }
+
+    /** What PAIR_ACK used to do at once: the stored pod changes only here. */
+    private fun commitPairing(c: Candidate, meta: BtrxClient.RadioMeta) {
+        val pod = PairedPod(c.node, c.assignedPodId, c.devA, c.devB)
+        if (pairedPod?.node != pod.node) {
+            steering.reset()
+            if (savedIgnores.isNotEmpty()) { savedIgnores.clear(); onSavedIgnores(emptyList()) }
+            bulkStopLocked(forget = true, why = "another Drone Pod was paired")
+        }
+        if (pairedPod != pod) imuCal.reset()
+        val bOk = pairing.bOk
+        pairedPod = pod
+        podIdMismatches = 0; lastMismatchPodId = null
+        quietWatchSinceMs = meta.arrivalMs
+        lastPairedHeardMs = meta.arrivalMs
+        val msg = when {
+            bOk == 0 -> BtrxDeskPodText.PAIRED_PORT_QUIET
+            pairing.repair -> BtrxDeskPodText.REPAIRED
+            else -> BtrxDeskPodText.PAIRED_OK
+        }
+        pairing = pairing.copy(step = PairStep.PAIRED, message = msg, failedAt = null)
+        log.debug("pairing: KEY_ACK status 0; paired ${BtrxClient.nodeName(c.node)} pod_id=%08x b_ok=$bOk".format(c.assignedPodId))
+        deskResetAtMs = null
+        onPaired(pod)
+    }
+
+    private fun onKeyResetAck(ack: P.KeyAck, meta: BtrxClient.RadioMeta) {
+        if (keyReset.startedMs == 0L) return
+        if (keyReset.state == KeyReset.State.RESET || keyReset.state == KeyReset.State.NO_ANSWER || keyReset.state == KeyReset.State.IDLE) return
+        val pod = pairedPod
+        when {
+            localNode != null && meta.fromNode == localNode -> when (ack.status) {
+                P.KEY_ACK_RESET -> keyReset = keyReset.copy(state = KeyReset.State.RESET, message = BtrxDeskPodText.KEY_RESET_DONE, podWaiting = false)
+                P.KEY_ACK_KEPT -> keyReset = keyReset.copy(state = KeyReset.State.KEPT, message = BtrxDeskPodText.KEY_RESET_DESK_KEPT, podWaiting = false)
+                P.KEY_ACK_REFUSED -> keyReset = keyReset.copy(state = KeyReset.State.REFUSED, message = BtrxDeskPodText.KEY_RESET_DESK_REFUSED, podWaiting = false)
+                else -> log.debug("key reset: Desk Pod KEY_ACK status ${ack.status} ignored")
+            }
+            pod != null && meta.fromNode == pod.node && keyReset.state == KeyReset.State.WAITING_NOD -> when (ack.status) {
+                P.KEY_ACK_WAIT_NOD -> keyReset = keyReset.copy(state = KeyReset.State.WAITING_NOD, message = BtrxDeskPodText.KEY_RESET_NOD)
+                P.KEY_ACK_REFUSED -> keyReset = keyReset.copy(state = KeyReset.State.REFUSED, message = BtrxDeskPodText.KEY_RESET_POD_REFUSED, podWaiting = false)
+                P.KEY_ACK_KEPT -> keyReset = keyReset.copy(state = KeyReset.State.KEPT, message = BtrxDeskPodText.KEY_RESET_POD_KEPT, podWaiting = false)
+                P.KEY_ACK_RESET -> keyReset = keyReset.copy(state = KeyReset.State.WAITING_NOD, message = BtrxDeskPodText.KEY_RESET_POD_DROPPED)
+                else -> log.debug("key reset: Drone Pod KEY_ACK status ${ack.status} ignored")
+            }
+            else -> log.debug("key reset: KEY_ACK from ${BtrxClient.nodeName(meta.fromNode)} ignored")
         }
     }
 
@@ -631,6 +718,7 @@ class BtrxDeskPodModel(
      */
     fun startPairing() {
         synchronized(this) {
+            clearKeyResetForPairing()
             val now = clock()
             pairedPod?.let {
                 log.debug("pairing: not started: Drone Pod ${BtrxClient.nodeName(it.node)} is paired; use Replace Drone Pod")
@@ -657,6 +745,7 @@ class BtrxDeskPodModel(
      */
     fun repairDronePod(seconds: Int? = null) {
         val sends = synchronized(this) {
+            clearKeyResetForPairing()
             val now = clock()
             val pod = pairedPod
             val s = sender
@@ -686,6 +775,58 @@ class BtrxDeskPodModel(
             takeOutbox()
         }
         deliver(sends)
+    }
+
+    /**
+     * "Reset pairing key" (after the operator confirmed). Broadcasts KEY_RESET (pod_id 0).
+     * Nothing is dropped until the Drone Pod is nodded and the Desk Pod confirms. Never called
+     * from connect, tick, health, a mismatch or silence.
+     */
+    fun resetPairingKey(seconds: Int? = null) {
+        val sends = synchronized(this) {
+            val s = sender
+            val local = localNode
+            when {
+                pairedPod == null -> {
+                    keyReset = KeyReset(state = KeyReset.State.REFUSED, message = BtrxDeskPodText.KEY_RESET_NOT_PAIRED)
+                    return
+                }
+                s == null || !s.isReady || local == null -> {
+                    keyReset = KeyReset(state = KeyReset.State.REFUSED, message = BtrxDeskPodText.KEY_RESET_NO_LINK)
+                    return
+                }
+                pairing.step in ACTIVE_STEPS -> {
+                    keyReset = KeyReset(state = KeyReset.State.REFUSED, message = BtrxDeskPodText.KEY_RESET_BUSY)
+                    return
+                }
+                keyReset.state == KeyReset.State.WAITING_NOD -> {
+                    keyReset = keyReset.copy(message = BtrxDeskPodText.KEY_RESET_ALREADY)
+                    return
+                }
+            }
+            val window = if (seconds != null && seconds in 10..120) seconds else P.KEY_RESET_DEFAULT_S
+            val start = clock()
+            val waitMs = maxOf(window * 1000L + KEY_RESET_EXTRA_MS, KEY_RESET_MIN_WAIT_MS)
+            keyReset = KeyReset(
+                state = KeyReset.State.WAITING_NOD,
+                message = BtrxDeskPodText.KEY_RESET_SENT,
+                seconds = window,
+                startedMs = start,
+                deadlineMs = start + waitMs,
+            )
+            log.info("key reset: KEY_RESET broadcast on channel 0 seconds=${if (seconds != null && seconds in 10..120) seconds else "default"} (pod_id 0)")
+            outbox += MeshtasticSerial.BROADCAST to { seq -> P.keyResetFrame(seq, 0L, seconds) }
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    /** A pairing window replaces a key-reset nod window (firmware). Only while one is waiting. */
+    private fun clearKeyResetForPairing() {
+        if (keyReset.state == KeyReset.State.WAITING_NOD) {
+            log.info("key reset: cleared; a pairing window replaces the key-reset window")
+            keyReset = KeyReset()
+        }
     }
 
     /** The operator confirmed the pod shown. */
@@ -750,7 +891,14 @@ class BtrxDeskPodModel(
                 }
             }
             PairStep.CONFIRMING -> if (now >= stepDeadlineMs) fail(PairStep.CONFIRMING, "No PAIR_ACK from the Drone Pod within ${ACK_TIMEOUT_MS / 1000} s. Tap the Desk Pod button and try again.")
+            PairStep.WAIT_KEY -> if (now >= stepDeadlineMs) fail(
+                PairStep.WAIT_KEY,
+                if (pairedPod != null) BtrxDeskPodText.KEY_TIMEOUT_KEPT else BtrxDeskPodText.KEY_TIMEOUT_NONE,
+            )
             else -> Unit
+        }
+        if (keyReset.state == KeyReset.State.WAITING_NOD && now >= keyReset.deadlineMs) {
+            keyReset = keyReset.copy(state = KeyReset.State.NO_ANSWER, message = BtrxDeskPodText.KEY_RESET_NO_ANSWER, podWaiting = false)
         }
         if (pairing.step in ACTIVE_STEPS) pairing = pairing.copy(windowSecondsLeft = window.secondsLeft(now))
         val expired = pendingFilters.filter { now - it.sentMs > FILTER_ACK_TIMEOUT_MS }
@@ -826,6 +974,8 @@ class BtrxDeskPodModel(
             windowOpen = window.isOpen(now), windowSecondsLeft = window.secondsLeft(now), windowFromBacklog = window.openedFromBacklog,
             pairing = if (pairing.step in ACTIVE_STEPS) pairing.copy(windowSecondsLeft = window.secondsLeft(now)) else pairing,
             dronePodWaitingForNod = waitingForNodLocked(),
+            dronePodStaged = dronePodStagedLocked(),
+            keyReset = keyResetForSnapshot(),
             pairedPod = pairedPod,
             pairedPodIdMismatches = podIdMismatches, lastMismatchPodId = lastMismatchPodId,
             pairedPodQuiet = pairedQuiet(now),
@@ -1182,6 +1332,26 @@ class BtrxDeskPodModel(
         return fromHealth != 0 || (pairing.step in ACTIVE_STEPS && peekedWaitNod)
     }
 
+    /** HEALTH flags bit 4 on the candidate while the pairing is staged. Does not adopt the pod. */
+    private fun dronePodStagedLocked(): Boolean {
+        if (pairing.step != PairStep.WAIT_KEY) return false
+        val c = pairing.candidate ?: return false
+        val fromHealth = lastHealth?.takeIf { it.node == c.node }?.health?.flags?.and(P.FLAG_PAIRING) ?: 0
+        return fromHealth != 0 || peekedStaged
+    }
+
+    /** Nod-wait text from the paired pod's HEALTH while a key reset is in progress. Not a final result. */
+    private fun keyResetForSnapshot(): KeyReset {
+        if (keyReset.state != KeyReset.State.WAITING_NOD) return keyReset.copy(podWaiting = false)
+        val pod = pairedPod
+        val h = lastHealth?.takeIf { pod != null && it.node == pod.node }?.health
+        val waiting = h != null && ((h.keyState?.and(P.KEY_STATE_RESET_WAIT) ?: 0) != 0 || h.flags and P.FLAG_WAIT_NOD != 0)
+        val message = if (waiting && !keyReset.message.contains(BtrxDeskPodText.WAITING_FOR_NOD)) {
+            "${keyReset.message} ${BtrxDeskPodText.WAITING_FOR_NOD}"
+        } else keyReset.message
+        return keyReset.copy(podWaiting = waiting, message = message)
+    }
+
     private fun waitNodMessageLocked(): String =
         if (waitingForNodLocked()) "Nod the drone pod twice. ${BtrxDeskPodText.WAITING_FOR_NOD}"
         else "Nod the drone pod twice."
@@ -1197,6 +1367,9 @@ class BtrxDeskPodModel(
         if (meta.backlog || frame.type != P.HEALTH) return
         val h = try { P.parseHealth(frame.payload) } catch (_: P.PayloadException) { return }
         peekedWaitNod = h.flags and P.FLAG_WAIT_NOD != 0
+        if (pairing.step == PairStep.WAIT_KEY && pairing.candidate?.node == meta.fromNode) {
+            peekedStaged = h.flags and P.FLAG_PAIRING != 0
+        }
         refreshWaitNodMessageLocked()
     }
 
@@ -1211,7 +1384,8 @@ class BtrxDeskPodModel(
     }
 
     private fun fail(at: PairStep, message: String) {
-        val m = if (pairing.repair && pairedPod != null && !message.contains(REPAIR_KEPT)) "$message $REPAIR_KEPT" else message
+        val alreadyKept = message.contains(REPAIR_KEPT) || message == BtrxDeskPodText.KEY_TIMEOUT_KEPT
+        val m = if (pairing.repair && pairedPod != null && !alreadyKept) "$message $REPAIR_KEPT" else message
         log.warn("pairing failed at $at: $m")
         pairing = pairing.copy(step = PairStep.FAILED, failedAt = at, message = m, windowSecondsLeft = 0)
     }
@@ -1272,6 +1446,11 @@ class BtrxDeskPodModel(
         const val BEARING_FROM_DESK = 2
         const val BUTTON_WAIT_MS = 120_000L
         const val ACK_TIMEOUT_MS = 30_000L
+        /** After PAIR_ACK, wait this long for KEY_ACK status 0 before the stage is dropped. */
+        const val KEY_WAIT_MS = 60_000L
+        /** Desk Pod answers a key reset up to the pod window plus 15 s; wait 20 s past the window, and never under 75 s. */
+        const val KEY_RESET_EXTRA_MS = 20_000L
+        const val KEY_RESET_MIN_WAIT_MS = 75_000L
         const val MAX_CONFIRM_TRIES = 8
         const val DETECT_WINDOW_MS = 60_000L
         /** PAIR_REQ repeats every 2 s while the pod's own window is open. */
@@ -1293,6 +1472,6 @@ class BtrxDeskPodModel(
         const val REPAIR_OPENING = "Opening the pairing windows on the Desk Pod and the Drone Pod…"
         const val STALE_ENDED_MESSAGE = "The Drone Pod stopped asking to pair and its pairing window is over. Tap the Desk Pod button and nod the drone pod twice again."
         const val STALE_MESSAGE = "The Drone Pod stopped asking to pair; its own pairing window has probably closed. Nod the drone pod twice again, then confirm."
-        val ACTIVE_STEPS = setOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING)
+        val ACTIVE_STEPS = setOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
     }
 }

@@ -14,7 +14,7 @@ struct DeskPodView: View {
     let onDismiss: () -> Void
     @State private var replacing: Replacing?
 
-    private enum Replacing: Identifiable { case deskPod, dronePod, repairDronePod; var id: Self { self } }
+    private enum Replacing: Identifiable { case deskPod, dronePod, repairDronePod, resetKey; var id: Self { self } }
 
     private typealias Text_ = BtrxDeskPodText
     private static let green = Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
@@ -117,6 +117,7 @@ struct DeskPodView: View {
                 switch r {
                 case .dronePod: Button(Text_.replacePodOK, role: .destructive) { center.replacePairedPod() }
                 case .repairDronePod: Button(Text_.repairPodOK) { center.repairDronePod() }
+                case .resetKey: Button(Text_.resetKeyOK) { center.resetPairingKey() }
                 case .deskPod: Button(Text_.replaceDeskOK, role: .destructive) { center.forgetDeskPod() }
                 }
                 Button(Text_.replaceKeep, role: .cancel) {}
@@ -124,6 +125,7 @@ struct DeskPodView: View {
                 switch r {
                 case .dronePod: Text(Text_.replacePodMessage(s))
                 case .repairDronePod: Text(Text_.repairPodMessage(s))
+                case .resetKey: Text(Text_.resetKeyBody)
                 case .deskPod: Text(Text_.replaceDeskMessage(s))
                 }
             }
@@ -182,8 +184,9 @@ struct DeskPodView: View {
         let active = BtrxDeskPodModel.activeSteps.contains(p.step)
         if p.step == .idle {
             HStack { pairOrReplaceButton(retry: false) }
+            keyResetStatus(center.snapshot)
         } else {
-            ForEach(Array(Text_.steps(p, waitingForNod: center.snapshot.dronePodWaitingForNod).enumerated()), id: \.offset) { i, step in
+            ForEach(Array(Text_.steps(p, waitingForNod: center.snapshot.dronePodWaitingForNod, staged: center.snapshot.dronePodStaged).enumerated()), id: \.offset) { i, step in
                 HStack(alignment: .top, spacing: 8) {
                     Text(mark(step.status)).bold().foregroundStyle(color(step.status)).frame(width: 20, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
@@ -197,6 +200,7 @@ struct DeskPodView: View {
                 Text(p.message).fontWeight(.semibold)
                     .foregroundStyle(p.step == .failed ? Color.red : p.step == .paired ? Self.green : Color.primary)
             }
+            keyResetStatus(center.snapshot)
             HStack(spacing: 8) {
                 if p.step == .podFound && !p.podStale { Button("Confirm pod") { center.confirmPod() }.buttonStyle(.borderedProminent) }
                 if active { Button("Cancel pairing") { center.cancelPairing() }.buttonStyle(.bordered) }
@@ -213,7 +217,24 @@ struct DeskPodView: View {
         switch r {
         case .dronePod: return Text_.replacePodTitle
         case .repairDronePod: return Text_.repairPodTitle
+        case .resetKey: return Text_.resetKeyTitle
         default: return Text_.replaceDeskTitle
+        }
+    }
+
+    @ViewBuilder
+    private func keyResetStatus(_ s: BtrxDeskPodModel.Snapshot) -> some View {
+        let k = s.keyReset
+        if k.state != .idle && !k.message.isEmpty {
+            Text(k.message).fontWeight(.semibold).foregroundStyle(keyResetColor(k.state))
+        }
+    }
+
+    private func keyResetColor(_ state: BtrxDeskPodModel.KeyReset.State) -> Color {
+        switch state {
+        case .refused, .noAnswer: return .red
+        case .reset: return Self.green
+        default: return .primary
         }
     }
 
@@ -223,6 +244,7 @@ struct DeskPodView: View {
     private func pairOrReplaceButton(retry: Bool) -> some View {
         if center.snapshot.pairedPod != nil {
             Button(Text_.repairPod) { replacing = .repairDronePod }.buttonStyle(.bordered)
+            Button(Text_.resetKey) { replacing = .resetKey }.buttonStyle(.bordered)
             Button(Text_.replacePod) { replacing = .dronePod }.buttonStyle(.borderedProminent)
         } else {
             Button(retry ? "Try again" : Text_.pairPod) { center.startPairing() }.buttonStyle(.borderedProminent)

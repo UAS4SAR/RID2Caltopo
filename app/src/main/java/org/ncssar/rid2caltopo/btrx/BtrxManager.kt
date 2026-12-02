@@ -461,6 +461,8 @@ object BtrxManager {
     }
     /** "Re-pair Drone Pod" after its confirmation: PAIR_OPEN plus the Desk Pod window (build 0x0106). */
     fun repairDronePod() = worker.execute { requestChipConnect(); model.repairDronePod(); publish() }
+    /** "Reset pairing key" after its confirmation: KEY_RESET broadcast. The Drone Pod drops the key only after a nod. */
+    fun resetPairingKey(seconds: Int? = null) = worker.execute { requestChipConnect(); model.resetPairingKey(seconds); publish() }
     /** Desk Pod button panel (firmware 0x0108): Confirm / Cancel. */
     fun answerButtonConfirm(confirm: Boolean) = worker.execute { model.answerButtonConfirm(confirm); publish() }
     /** The button panel host is on screen (app in front): keepalive and "shown" go out only then. */

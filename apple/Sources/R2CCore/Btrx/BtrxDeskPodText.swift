@@ -75,6 +75,33 @@ public enum BtrxDeskPodText {
     public static let repairPod = "Re-pair Drone Pod"
     public static let repairPodTitle = "Re-pair Drone Pod?"
     public static let repairPodOK = "Open pairing"
+    public static let resetKey = "Reset pairing key"
+    public static let resetKeyTitle = "Reset pairing key?"
+    public static let resetKeyBody = "The Desk Pod asks the Drone Pod to drop the pairing key. You then nod the Drone Pod twice. Without the nod nothing changes. The next pairing makes a new key."
+    public static let resetKeyOK = "Reset key"
+    public static let keyResetNod = "Nod the drone pod twice to reset the pairing key."
+    public static let keyResetPodRefused = "The Drone Pod refused: pairing is in progress or the request did not come from the paired Desk Pod."
+    public static let keyResetPodKept = "No nod: the Drone Pod kept its key."
+    public static let keyResetPodDropped = "Drone Pod dropped its key; waiting for the Desk Pod."
+    public static let keyResetDone = "Pairing key reset. The next pairing makes a new key."
+    public static let keyResetDeskKept = "The Drone Pod kept its key: no nod in time. The Desk Pod kept its key too."
+    public static let keyResetDeskRefused = "The Desk Pod refused the key reset."
+    public static let keyResetNoAnswer = "No answer from the Desk Pod. The key was not confirmed reset; check the Drone Pod and try again."
+    public static let keyResetLinkLost = "The link to the Desk Pod was lost."
+    public static let keyResetNotPaired = "No Drone Pod is paired."
+    public static let keyResetNoLink = "The Desk Pod is not connected."
+    public static let keyResetBusy = "Pairing is in progress."
+    public static let keyResetAlready = "A pairing-key reset is already waiting."
+    public static let keyResetSent = "Waiting for the Drone Pod."
+    public static let waitKey = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s)."
+    public static let waitKeyRepair = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s). The previous pairing stays in use until then."
+    public static let keyRetry = "The Drone Pod refused a key attempt; waiting for the Desk Pod to retry."
+    public static let pairedOK = "Drone Pod paired."
+    public static let repaired = "Drone Pod re-paired."
+    public static let pairedPortQuiet = "Drone Pod paired, but its port board was not heard on the cable in the last 5 s. Check the cable between the boards."
+    public static let keyTimeoutKept = "The Drone Pod did not finish pairing in 60 s, so it kept its previous pairing and key. This app still uses the previous Drone Pod."
+    public static let keyTimeoutNone = "The Drone Pod did not finish pairing in 60 s. It is not paired. Try again."
+    public static let staged = "Drone Pod reports the pairing is staged."
 
     /// Body of the "Re-pair Drone Pod?" confirmation.
     public static func repairPodMessage(_ s: Model.Snapshot) -> String {
@@ -95,7 +122,7 @@ public enum BtrxDeskPodText {
     public static func replacePodMessage(_ s: Model.Snapshot) -> String {
         let pod = s.pairedPod.map { String(format: "Drone Pod %@ (pod_id %08x)", BtrxClient.nodeName($0.node), $0.podId) } ?? "The current Drone Pod"
         return "\(pod) will be unpaired from this app, then pairing starts for the new pod. "
-            + "The old pod keeps its own pairing and keeps sending until it is paired again or factory reset; this app ignores it."
+            + "The old pod keeps its own pairing until the new pairing completes, and keeps sending; this app ignores it until then."
     }
 
     /// Body of the "Replace Desk Pod?" confirmation.
@@ -354,8 +381,8 @@ public enum BtrxDeskPodText {
 
     public static let waitingForNod = "Drone Pod is waiting for a nod."
 
-    public static func steps(_ p: Model.Pairing, waitingForNod: Bool = false) -> [Step] {
-        let order: [Model.PairStep] = [.waitButton, .waitNod, .podFound, .confirming]
+    public static func steps(_ p: Model.Pairing, waitingForNod: Bool = false, staged: Bool = false) -> [Step] {
+        let order: [Model.PairStep] = [.waitButton, .waitNod, .podFound, .confirming, .waitKey]
         let current: Model.PairStep?
         switch p.step {
         case .failed: current = p.failedAt
@@ -388,16 +415,40 @@ public enum BtrxDeskPodText {
             case .podFound:
                 return Step(title: "Confirm the Drone Pod", status: status,
                             detail: (c.map(candidateLine) ?? "") + (p.podStale && status == .active ? "\n\(podStaleHint)" : ""))
-            default:
+            case .confirming:
                 let detail: String
-                if let a = p.aOk {
-                    detail = "a_ok=\(a) b_ok=\(p.bOk.map(String.init) ?? "null")" + (p.ackFlags.map { " flags=\(BtrxProtocol.statusFlagNames($0))" } ?? "")
+                if p.aOk != nil {
+                    detail = acknowledgeDetail(p)
                 } else if status == .active {
                     detail = "PAIR_CONFIRM sent (try \(p.confirmTries)); waiting for PAIR_ACK."
                 } else { detail = "" }
                 return Step(title: "Drone Pod acknowledges", status: status, detail: detail)
+            case .waitKey:
+                var detail = ""
+                if status == .active {
+                    detail = "Waiting for the Drone Pod to take the key."
+                    if staged { detail += " \(Self.staged)" }
+                }
+                return Step(title: "Drone Pod takes the key", status: status, detail: detail)
+            default:
+                return Step(title: String(describing: step), status: status, detail: "")
             }
         }
+    }
+
+    private static func acknowledgeDetail(_ p: Model.Pairing) -> String {
+        guard let aOk = p.aOk else { return "" }
+        if aOk == 1 {
+            let port: String
+            switch p.bOk {
+            case 1: port = " Port board heard on the cable in the last 5 s: yes."
+            case 0: port = " Port board heard on the cable in the last 5 s: no."
+            default: port = ""
+            }
+            return "The Drone Pod accepted the pairing.\(port)"
+        }
+        let flags = p.ackFlags.map { " flags=\(BtrxProtocol.statusFlagNames($0))" } ?? ""
+        return "The Drone Pod did not take the pairing (a_ok=\(aOk)).\(flags)"
     }
 
     public static func candidateLine(_ c: Model.Candidate) -> String {

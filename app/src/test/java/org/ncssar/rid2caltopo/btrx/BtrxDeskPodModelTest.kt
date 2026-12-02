@@ -58,6 +58,15 @@ class BtrxDeskPodModelTest {
     private fun pairAck(a: Int = 1, b: Int = 1, backlog: Boolean = false, from: Long = pod) =
         model.onFrame(P.decodeFrame(P.encodeFrame(P.PAIR_ACK, seq = ++podSeq, flags = P.F_IS_ACK, payload = byteArrayOf(a.toByte(), b.toByte(), 0, 0))), meta(from, backlog))
 
+    private fun keyAck(status: Int = P.KEY_ACK_INSTALLED, keyId: Long = 0xA1B2C3D4L, channel: Int = 1, from: Long = pod, podId: Long = 0L, backlog: Boolean = false) {
+        val p = ByteArray(P.KEY_ACK_LEN)
+        p[0] = status.toByte()
+        P.putU32(p, 1, keyId)
+        p[5] = channel.toByte()
+        val seq = if (from == desk) ++deskSeq else ++podSeq
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.KEY_ACK, seq = seq, podId = podId, payload = p)), meta(from, backlog))
+    }
+
     private fun advance(ms: Long) { now += ms; model.tick() }
     private val step get() = model.snapshot().pairing.step
 
@@ -168,6 +177,7 @@ class BtrxDeskPodModelTest {
         assertEquals(0, f.payload[15].toInt()) // channel 0
         assertEquals(0, f.payload[16].toInt()) // no key
         pairAck(1, 1)
+        keyAck()
         val done = model.snapshot()
         assertEquals(PairStep.PAIRED, done.pairing.step)
         assertEquals("Drone Pod paired.", done.pairing.message)
@@ -180,8 +190,8 @@ class BtrxDeskPodModelTest {
     fun portBoardMissingIsShownAfterPairing() {
         model.startPairing(); deskPair(1); pairReq(devB = 0)
         assertTrue(model.snapshot().pairing.candidate!!.warnings.any { it.contains("port board") })
-        model.confirmPod(); pairAck(1, 0)
-        assertTrue(model.snapshot().pairing.message.startsWith("Paired, but the port board did not answer"))
+        model.confirmPod(); pairAck(1, 0); keyAck()
+        assertEquals(BtrxDeskPodText.PAIRED_PORT_QUIET, model.snapshot().pairing.message)
     }
 
     @Test
@@ -211,7 +221,7 @@ class BtrxDeskPodModelTest {
         assertEquals(PairStep.WAIT_NOD, p.failedAt)
         assertTrue(p.message.contains("closed its pairing window"))
         val steps = BtrxDeskPodText.steps(p)
-        assertEquals(listOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.PENDING, StepStatus.PENDING), steps.map { it.status })
+        assertEquals(listOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.PENDING, StepStatus.PENDING, StepStatus.PENDING), steps.map { it.status })
     }
 
     @Test
@@ -335,6 +345,10 @@ class BtrxDeskPodModelTest {
         pairAck(0, 0)
         assertEquals(PairStep.FAILED, step)
         assertNull(model.snapshot().pairedPod)
+        assertEquals(
+            "The Drone Pod did not take the pairing (a_ok=0). flags=none",
+            BtrxDeskPodText.steps(model.snapshot().pairing)[3].detail,
+        )
     }
 
     @Test
@@ -676,6 +690,7 @@ class BtrxDeskPodModelTest {
         pairReq()
         model.confirmPod()
         pairAck(1, 1)
+        keyAck()
         val done = model.snapshot()
         assertEquals(PairStep.PAIRED, done.pairing.step)
         assertEquals(pod, done.pairedPod!!.node)
@@ -972,6 +987,7 @@ class BtrxDeskPodModelTest {
         model.confirmPod()
         assertEquals(PairStep.CONFIRMING, step)
         pairAck()
+        keyAck()
         assertEquals(PairStep.PAIRED, step)
         assertEquals("Drone Pod re-paired.", model.snapshot().pairing.message)
         assertEquals(pod, model.snapshot().pairedPod!!.node)
@@ -1502,6 +1518,7 @@ class BtrxDeskPodModelTest {
         assertEquals(newPod, model.snapshot().pairing.candidate!!.node)
         model.confirmPod()
         pairAck(from = newPod)
+        keyAck(from = newPod)
         assertEquals(PairStep.PAIRED, step)
         val now0 = model.snapshot().pairedPod!!
         assertEquals(newPod, now0.node)
@@ -1597,5 +1614,340 @@ class BtrxDeskPodModelTest {
         assertEquals(pod0106, model.snapshot().pairedPod) // not adopted
         assertTrue(paired.isEmpty())
         assertEquals(1, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_OPEN })
+    }
+
+    // ---- build 0x010F at 48bcd40: nod before KEY_RESET, pairing commits on KEY_ACK ----
+
+    private fun stageFirstPod() {
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck()
+    }
+
+    private fun stageReplacement() {
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        deskPair(1)
+        pairReq(from = newPod)
+        model.confirmPod()
+        pairAck(from = newPod)
+    }
+
+    private fun sentTypes() = sender.sent.map { P.decodeFrame(it.second).type }
+
+    @Test
+    fun keyResetBroadcastsAndWaitsForNod() {
+        model.restorePairedPod(pod0106)
+        sender.sent.clear()
+        model.resetPairingKey()
+        val (to, frame) = sender.sent.single()
+        assertEquals(MeshtasticSerial.BROADCAST, to)
+        val f = P.decodeFrame(frame)
+        assertEquals(P.KEY_RESET, f.type)
+        assertEquals(0L, f.podId)
+        assertEquals(0, f.payload.size)
+        val waiting = model.snapshot().keyReset
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, waiting.state)
+        assertEquals(60, waiting.seconds)
+        assertEquals(waiting.startedMs + 80_000L, waiting.deadlineMs)
+        keyAck(status = P.KEY_ACK_WAIT_NOD, from = pod)
+        val nodded = model.snapshot().keyReset
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, nodded.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_NOD, nodded.message)
+        model.repairDronePod()
+        assertEquals(BtrxDeskPodModel.KeyReset.State.IDLE, model.snapshot().keyReset.state)
+        assertTrue(logs.any { it.contains("a pairing window replaces the key-reset window") })
+    }
+
+    @Test
+    fun keyResetWaitsPast75sForTheDeskPodAnswer() {
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        advance(74_000)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, model.snapshot().keyReset.state)
+        keyAck(status = P.KEY_ACK_RESET, from = desk)
+        val done = model.snapshot().keyReset
+        assertEquals(BtrxDeskPodModel.KeyReset.State.RESET, done.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_DONE, done.message)
+    }
+
+    @Test
+    fun keyResetFinalKeptFromDeskPod() {
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        keyAck(status = P.KEY_ACK_KEPT, from = desk)
+        val kept = model.snapshot().keyReset
+        assertEquals(BtrxDeskPodModel.KeyReset.State.KEPT, kept.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_DESK_KEPT, kept.message)
+    }
+
+    @Test
+    fun keyResetRefusedWhenPairingIsGoing() {
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        sender.sent.clear()
+        model.resetPairingKey()
+        assertTrue(sentTypes().none { it == P.KEY_RESET })
+        assertEquals(BtrxDeskPodModel.KeyReset.State.REFUSED, model.snapshot().keyReset.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_BUSY, model.snapshot().keyReset.message)
+        model.cancelPairing()
+        model.forgetPairedPod()
+        sender.sent.clear()
+        model.resetPairingKey()
+        assertTrue(sender.sent.isEmpty())
+        assertEquals(BtrxDeskPodText.KEY_RESET_NOT_PAIRED, model.snapshot().keyReset.message)
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        keyAck(status = P.KEY_ACK_REFUSED, from = pod)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.REFUSED, model.snapshot().keyReset.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_POD_REFUSED, model.snapshot().keyReset.message)
+    }
+
+    @Test
+    fun keyResetTimesOutWithNoAnswerAfterWindowPlus20s() {
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        advance(79_000)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, model.snapshot().keyReset.state)
+        advance(1_000)
+        val timed = model.snapshot().keyReset
+        assertEquals(BtrxDeskPodModel.KeyReset.State.NO_ANSWER, timed.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_NO_ANSWER, timed.message)
+    }
+
+    @Test
+    fun keyResetLinkLossWhileWaitingIsNotAReset() {
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        model.detach(sender, "disconnected")
+        assertEquals(BtrxDeskPodModel.KeyReset.State.NO_ANSWER, model.snapshot().keyReset.state)
+        assertEquals(BtrxDeskPodText.KEY_RESET_LINK_LOST, model.snapshot().keyReset.message)
+        model.attach(sender)
+        model.onConfigured(desk)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.NO_ANSWER, model.snapshot().keyReset.state)
+    }
+
+    @Test
+    fun keyResetShowsPodWaitingFromHealthKeyStateBit3() {
+        model.restorePairedPod(pod0106)
+        model.resetPairingKey()
+        keyAck(status = P.KEY_ACK_WAIT_NOD, from = pod)
+        val p = ByteArray(60).also {
+            P.putU32(it, 0, 500); it[4] = 0x0F; it[5] = 0x01; it[6] = P.ROLE_STARBOARD.toByte(); it[8] = 1
+            it[59] = P.KEY_STATE_RESET_WAIT.toByte()
+        }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)), meta(pod))
+        val shown = model.snapshot().keyReset
+        assertTrue(shown.podWaiting)
+        assertTrue(shown.message.contains(BtrxDeskPodText.WAITING_FOR_NOD))
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, shown.state)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        p[59] = 0
+        p[9] = P.FLAG_WAIT_NOD.toByte()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)), meta(pod))
+        assertTrue(model.snapshot().keyReset.podWaiting)
+        p[9] = 0
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)), meta(pod))
+        assertFalse(model.snapshot().keyReset.podWaiting)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.WAITING_NOD, model.snapshot().keyReset.state)
+    }
+
+    @Test
+    fun keyResetWithSecondsSendsTheByte() {
+        model.restorePairedPod(pod0106)
+        sender.sent.clear()
+        model.resetPairingKey(45)
+        val f = P.decodeFrame(sender.sent.single().second)
+        assertEquals(P.KEY_RESET, f.type)
+        assertArrayEquals(byteArrayOf(45), f.payload)
+        assertEquals(45, model.snapshot().keyReset.seconds)
+        sender.sent.clear()
+        model.repairDronePod()
+        model.cancelPairing()
+        model.resetPairingKey(5)
+        assertEquals(0, P.decodeFrame(sender.sent.last().second).payload.size)
+        assertEquals(60, model.snapshot().keyReset.seconds)
+    }
+
+    @Test
+    fun keyResetNeverStartsOnItsOwn() {
+        model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+        model.restorePairedPod(pod0106)
+        sender.sent.clear()
+        model.attach(sender)
+        model.onConfigured(desk)
+        model.tick()
+        podHealth(0x010F, size = 60) { it[59] = P.KEY_STATE_PAIRING_KEY.toByte() }
+        advance(5_000)
+        model.onFrame(steerFrame(podId = 0x11111111L), meta(pod))
+        liveHealth(newPod, newPodId)
+        advance(1_000)
+        assertTrue(sentTypes().none { it == P.KEY_RESET || it == P.PAIR_OPEN || it == P.ROLE_SET })
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertEquals(BtrxDeskPodModel.KeyReset.State.IDLE, model.snapshot().keyReset.state)
+    }
+
+    @Test
+    fun pairAckDoesNotPersistOrSwitchThePod() {
+        stageReplacement()
+        assertEquals(PairStep.WAIT_KEY, step)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+        sender.sent.clear()
+        assertTrue(model.sendTimePing(1, 1234))
+        model.clearSteeringMutes()
+        assertEquals(listOf(pod, pod), sender.sent.map { it.first })
+        assertEquals(pod0106.podId, P.decodeFrame(sender.sent[0].second).podId)
+        assertEquals(P.TIME_PING, P.decodeFrame(sender.sent[0].second).type)
+        assertEquals(P.STEER_MUTE, P.decodeFrame(sender.sent[1].second).type)
+    }
+
+    @Test
+    fun keyAck0CommitsPairingAndSwitchesPod() {
+        stageReplacement()
+        val before = paired.size
+        keyAck(from = newPod)
+        assertEquals(PairStep.PAIRED, step)
+        assertEquals(BtrxDeskPodText.REPAIRED, model.snapshot().pairing.message)
+        val nowPod = model.snapshot().pairedPod!!
+        assertEquals(newPod, nowPod.node)
+        assertEquals(before + 1, paired.size)
+        assertEquals(nowPod, paired.last())
+        sender.sent.clear()
+        assertTrue(model.sendTimePing(2, 9))
+        assertEquals(newPod, sender.sent.single().first)
+        assertEquals(nowPod.podId, P.decodeFrame(sender.sent.single().second).podId)
+    }
+
+    @Test
+    fun keyAck0AfterLostPairAckStillCommits() {
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod()
+        assertEquals(PairStep.CONFIRMING, step)
+        keyAck()
+        val done = model.snapshot()
+        assertEquals(PairStep.PAIRED, done.pairing.step)
+        assertNull(done.pairing.aOk)
+        assertNull(done.pairing.bOk)
+        assertEquals(BtrxDeskPodText.PAIRED_OK, done.pairing.message)
+        assertEquals(pod, done.pairedPod!!.node)
+        assertEquals(1, paired.size)
+    }
+
+    @Test
+    fun pairingWithoutKeyAckKeepsPreviousPodAfter60s() {
+        stageReplacement()
+        advance(BtrxDeskPodModel.KEY_WAIT_MS)
+        val p = model.snapshot().pairing
+        assertEquals(PairStep.FAILED, p.step)
+        assertEquals(PairStep.WAIT_KEY, p.failedAt)
+        assertEquals(BtrxDeskPodText.KEY_TIMEOUT_KEPT, p.message)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+    }
+
+    @Test
+    fun pairingWithoutKeyAckAndNoStoredPodStaysUnpaired() {
+        stageFirstPod()
+        advance(BtrxDeskPodModel.KEY_WAIT_MS)
+        val p = model.snapshot().pairing
+        assertEquals(PairStep.FAILED, p.step)
+        assertEquals(BtrxDeskPodText.KEY_TIMEOUT_NONE, p.message)
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+    }
+
+    @Test
+    fun keyAckFromAnotherNodeIsIgnored() {
+        stageReplacement()
+        keyAck(from = thirdPod)
+        keyAck(from = newPod, podId = 0x99L)
+        assertEquals(PairStep.WAIT_KEY, step)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+        assertTrue(logs.any { it.contains("KEY_ACK") && it.contains("ignored") })
+    }
+
+    @Test
+    fun keyAck2WhileStagedKeepsWaiting() {
+        stageReplacement()
+        keyAck(status = P.KEY_ACK_REFUSED, from = newPod)
+        assertEquals(PairStep.WAIT_KEY, step)
+        assertEquals(BtrxDeskPodText.KEY_RETRY, model.snapshot().pairing.message)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        keyAck(from = newPod)
+        assertEquals(PairStep.PAIRED, step)
+        assertEquals(newPod, model.snapshot().pairedPod!!.node)
+    }
+
+    @Test
+    fun pairAckBOkWording() {
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(1, 0)
+        assertEquals(PairStep.WAIT_KEY, step)
+        assertEquals(BtrxDeskPodText.WAIT_KEY, model.snapshot().pairing.message)
+        assertEquals(
+            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 5 s: no.",
+            BtrxDeskPodText.steps(model.snapshot().pairing)[3].detail,
+        )
+        assertEquals(
+            "The Drone Pod accepted the pairing. Port board heard on the cable in the last 5 s: yes.",
+            BtrxDeskPodText.steps(BtrxDeskPodModel.Pairing(aOk = 1, bOk = 1))[3].detail,
+        )
+        assertEquals(
+            "The Drone Pod accepted the pairing.",
+            BtrxDeskPodText.steps(BtrxDeskPodModel.Pairing(aOk = 1, bOk = null))[3].detail,
+        )
+        assertNull(model.snapshot().pairedPod)
+        keyAck()
+        assertEquals(BtrxDeskPodText.PAIRED_PORT_QUIET, model.snapshot().pairing.message)
+        assertFalse(model.snapshot().pairing.message.contains("B_CFG"))
+        assertTrue(logs.any { it.contains("last 5 s") })
+    }
+
+    @Test
+    fun healthPairingFlagShownWhileStaged() {
+        stageReplacement()
+        val p = ByteArray(44).also {
+            P.putU32(it, 0, 500); it[4] = 0x0F; it[5] = 0x01; it[6] = P.ROLE_STARBOARD.toByte(); it[8] = 1
+            it[9] = P.FLAG_PAIRING.toByte()
+        }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = newPodId, payload = p)), meta(newPod))
+        val s = model.snapshot()
+        assertTrue(s.dronePodStaged)
+        assertEquals(pod0106, s.pairedPod)
+        assertTrue(paired.isEmpty())
+        assertTrue(BtrxDeskPodText.steps(s.pairing, staged = true)[4].detail.contains(BtrxDeskPodText.STAGED))
+        p[9] = 0
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = newPodId, payload = p)), meta(newPod))
+        assertFalse(model.snapshot().dronePodStaged)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun repairKeepsOldPodUntilKeyAck() {
+        stageReplacement()
+        val confirms = sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_CONFIRM }
+        pairReq(from = newPod)
+        assertEquals(confirms, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
+        sender.sent.clear()
+        assertTrue(model.sendTimePing(4, 8))
+        assertEquals(pod, sender.sent.single().first)
+        assertEquals(pod0106.podId, P.decodeFrame(sender.sent.single().second).podId)
+        keyAck(from = newPod)
+        assertEquals(newPod, model.snapshot().pairedPod!!.node)
+    }
+
+    @Test
+    fun noAppCodeSendsRoleSetOrPairConfirmZero() {
+        val wd = java.io.File(requireNotNull(System.getProperty("user.dir")))
+        val main = listOf(java.io.File(wd, "app/src/main"), java.io.File(wd, "src/main")).first { it.isDirectory }
+        val hits = main.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, raw ->
+                val code = raw.substringBefore("//").trim()
+                if (code.startsWith("*") || code.startsWith("/*") || code.startsWith("//")) return@mapIndexedNotNull null
+                val role = code.contains("ROLE_SET") && !code.contains("const val ROLE_SET") && !code.contains("ROLE_SET to")
+                val confirm0 = Regex("""confirm\s*=\s*0""").containsMatchIn(code)
+                if (role || confirm0) "${f.name}:${i + 1}: $raw" else null
+            }
+        }.toList()
+        assertEquals(emptyList<String>(), hits)
+        assertTrue(java.io.File(main, "java/org/ncssar/rid2caltopo/ui/DeskPodScreen.kt").readText().contains("BtrxDeskPodText.RESET_KEY"))
     }
 }

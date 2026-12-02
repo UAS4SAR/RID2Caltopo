@@ -64,9 +64,11 @@ object BtrxProtocol {
      */
     const val BUILD_GYRO_YAW = 0x010C
     /**
-     * Build 0x010F (btrx 15f29bc): after PAIR_OPEN the starboard board waits for a nod
-     * (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
+     * Build 0x010F (btrx 15f29bc, key commit at 48bcd40): after PAIR_OPEN the starboard board waits
+     * for a nod (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
      * The Desk Pod extends its window so at least 30 s remain after it hears a PAIR_REQ.
+     * PAIR_ACK only stages the new pairing; it is committed by KEY_ACK status 0 after the Desk Pod's KEY_SET.
+     * KEY_RESET waits for a nod (HEALTH key_state bit 3, and flags bit 7) before either side drops its key.
      */
     const val BUILD_PAIR_OPEN_NOD = 0x010F
 
@@ -85,8 +87,18 @@ object BtrxProtocol {
     const val CONFIRM_REQ = 0x17
     /** Its app to the Desk Pod's own node: the answer, or a keepalive (build 0x0108). */
     const val CONFIRM_RSP = 0x18
+    /** Desk Pod to pod A over LoRa: the pairing channel key (build 0x010E). The Desk Pod sends this; the app never does. */
+    const val KEY_SET = 0x19
+    /** Pod A (relayed) or the Desk Pod to its app: key installed or reset (build 0x010E). */
+    const val KEY_ACK = 0x1A
+    /** App, broadcast: back to the compiled-in btrx key. From build 0x010F the pod waits for a nod. */
+    const val KEY_RESET = 0x1B
     const val ROLE_GET = 0x20
     const val ROLE_REPORT = 0x21
+    /**
+     * Retired in build 0x010F: reserved, do not reuse, and do not send. It used to set a board's role,
+     * pairing flag and pod_id with no nod. Kept so frame logs of older builds still name 0x22.
+     */
     const val ROLE_SET = 0x22
     const val TIME_PING = 0x30
     const val TIME_PONG = 0x31
@@ -112,7 +124,8 @@ object BtrxProtocol {
         HELLO to "HELLO", HELLO_ACK to "HELLO_ACK", PAIR_REQ to "PAIR_REQ",
         PAIR_CONFIRM to "PAIR_CONFIRM", PAIR_ACK to "PAIR_ACK", B_CFG to "B_CFG",
         GESTURE to "GESTURE", DESK_PAIR to "DESK_PAIR", PAIR_OPEN to "PAIR_OPEN",
-        CONFIRM_REQ to "CONFIRM_REQ", CONFIRM_RSP to "CONFIRM_RSP", ROLE_GET to "ROLE_GET",
+        CONFIRM_REQ to "CONFIRM_REQ", CONFIRM_RSP to "CONFIRM_RSP",
+        KEY_SET to "KEY_SET", KEY_ACK to "KEY_ACK", KEY_RESET to "KEY_RESET", ROLE_GET to "ROLE_GET",
         ROLE_REPORT to "ROLE_REPORT", ROLE_SET to "ROLE_SET", TIME_PING to "TIME_PING",
         TIME_PONG to "TIME_PONG", START to "START", STOP to "STOP", CTRL_ACK to "CTRL_ACK",
         SCAN_CFG to "SCAN_CFG", SCAN_CFG_ACK to "SCAN_CFG_ACK", FILTER_LIST to "FILTER_LIST",
@@ -156,6 +169,7 @@ object BtrxProtocol {
     const val FLAG_B_MISSING = 0x02
     const val FLAG_IMU_MISSING = 0x04
     const val FLAG_TX_INHIBIT = 0x08
+    /** Pairing request going, or a confirmed pairing staged and waiting for KEY_SET (build 0x010F). */
     const val FLAG_PAIRING = 0x10
     const val FLAG_CLOCK_UNSYNCED = 0x20
     const val FLAG_SCANNING = 0x40
@@ -428,6 +442,8 @@ object BtrxProtocol {
         val scanLostPerS: Int? = null,
         /** Offsets 46-58 (build 0x010B, btrx 9d8928f): supply fields. Parsed by length: null for shorter HEALTH. */
         val power: HealthPower? = null,
+        /** Offset 59, u8 (build 0x010E; bit 3 is a KEY_RESET nod wait from 0x010F). Null when the payload is shorter than 60. */
+        val keyState: Int? = null,
     )
 
     /**
@@ -450,6 +466,19 @@ object BtrxProtocol {
     const val HEALTH_EXT_LEN = 44
     const val HEALTH_SCAN_LOST_LEN = 46
     const val HEALTH_POWER_LEN = 59
+    const val HEALTH_KEY_LEN = 60
+
+    // HEALTH key_state (build 0x010E; bit 3 from 0x010F).
+    const val KEY_STATE_BTRX_KEY = 0x01
+    const val KEY_STATE_PAIRING_KEY = 0x02
+    const val KEY_STATE_SCANNING = 0x04
+    /** A KEY_RESET is waiting for a nod (build 0x010F). HEALTH flags bit 7 is set too. */
+    const val KEY_STATE_RESET_WAIT = 0x08
+    private val KEY_STATES = listOf(
+        KEY_STATE_BTRX_KEY to "btrx-key", KEY_STATE_PAIRING_KEY to "pairing-key",
+        KEY_STATE_SCANNING to "active-scan", KEY_STATE_RESET_WAIT to "reset-wait",
+    )
+    fun keyStateNames(value: Int): String = flagNames(value, KEY_STATES)
 
     // HEALTH power_flags (build 0x010B).
     const val PWR_VBUS = 0x01
@@ -516,7 +545,41 @@ object BtrxProtocol {
             scanLostPerS = if (p.size >= HEALTH_SCAN_LOST_LEN) u16(p, 44) else null,
             power = if (p.size >= HEALTH_POWER_LEN)
                 HealthPower(u16(p, 46), u16(p, 48), u16(p, 50), u16(p, 52), u16(p, 54), u8(p, 56), u8(p, 57), u8(p, 58)) else null,
+            keyState = if (p.size >= HEALTH_KEY_LEN) u8(p, 59) else null,
         )
+    }
+
+    // KEY_ACK status (build 0x010E; 3 and 4 from 0x010F).
+    const val KEY_ACK_INSTALLED = 0
+    const val KEY_ACK_RESET = 1
+    const val KEY_ACK_REFUSED = 2
+    const val KEY_ACK_WAIT_NOD = 3
+    const val KEY_ACK_KEPT = 4
+    const val KEY_ACK_LEN = 6
+
+    data class KeyAck(val status: Int, val keyId: Long, val channel: Int)
+
+    /** KEY_ACK (0x1A), 6 bytes: status u8, key_id u32 LE, channel u8. */
+    fun parseKeyAck(p: ByteArray): KeyAck {
+        need(p, KEY_ACK_LEN, "KEY_ACK")
+        return KeyAck(u8(p, 0), u32(p, 1), u8(p, 5))
+    }
+
+    fun keyAckStatusName(status: Int): String = when (status) {
+        KEY_ACK_INSTALLED -> "installed"
+        KEY_ACK_RESET -> "reset to btrx key"
+        KEY_ACK_REFUSED -> "refused/busy"
+        KEY_ACK_WAIT_NOD -> "waiting for nod"
+        KEY_ACK_KEPT -> "kept"
+        else -> status.toString()
+    }
+
+    /** KEY_SET header only (ver, index, key_id). The key bytes are never read into a log. */
+    data class KeySet(val ver: Int, val index: Int, val keyId: Long)
+
+    fun parseKeySet(p: ByteArray): KeySet {
+        need(p, 6, "KEY_SET")
+        return KeySet(u8(p, 0), u8(p, 1), u32(p, 2))
     }
 
     /** TIME_PING payload (protocol.py pack_time): ping_seq, 0, t1, t2 = 0, t3 = 0, u16 0. */
@@ -926,6 +989,8 @@ object BtrxProtocol {
 
     /** PAIR_OPEN seconds outside 10..120 (or none) mean 60 on the pod. */
     const val PAIR_OPEN_DEFAULT_S = 60
+    /** KEY_RESET seconds outside 10..120 (or none) mean 60 on the pod. The app then sends no seconds byte. */
+    const val KEY_RESET_DEFAULT_S = 60
 
     /** PAIR_OPEN (0x16) payload: 0 bytes, or seconds u8 (10..120; anything else means 60). */
     fun pairOpenPayload(seconds: Int? = null): ByteArray = seconds?.let { byteArrayOf(it.coerceIn(0, 255).toByte()) } ?: ByteArray(0)
@@ -940,6 +1005,17 @@ object BtrxProtocol {
      */
     fun deskPairOpenFrame(seq: Int): ByteArray = encodeFrame(DESK_PAIR, seq = seq)
 
+    /**
+     * KEY_RESET (0x1B) payload: no byte (default 60 s), or one byte when [seconds] is 10..120.
+     * Anything else is the default and sends no byte, same as a missing byte.
+     */
+    fun keyResetPayload(seconds: Int? = null): ByteArray =
+        if (seconds != null && seconds in 10..120) byteArrayOf(seconds.toByte()) else ByteArray(0)
+
+    /** KEY_RESET broadcast (header pod_id 0). [seconds] outside 10..120, or null, sends no payload byte. */
+    fun keyResetFrame(seq: Int, podId: Long, seconds: Int? = null): ByteArray =
+        encodeFrame(KEY_RESET, seq = seq, podId = podId, payload = keyResetPayload(seconds))
+
     const val PAIR_CONFIRM_LEN = 61
     const val PSK_MAX = 32
     const val NAME_LEN = 12
@@ -947,9 +1023,10 @@ object BtrxProtocol {
     /**
      * PAIR_CONFIRM (0x11), 61 bytes: pod_id u32, nonce 8, role_a, role_b, confirm,
      * channel, psk_len, psk 32, name 12 (protocol.py pack_pair_confirm). Version 1
-     * always sends channel 0 with no key: a key moves the starboard board to a
-     * channel the Desk Pod does not have. [channel] and [psk] exist only so the
-     * firmware test vector can be reproduced.
+     * always sends channel 0 with no key: the Desk Pod sends the pairing key itself
+     * (KEY_SET) after PAIR_ACK. confirm 0 is declined by the pod and does not unpair it;
+     * this app never sends confirm 0. [channel] and [psk] exist only so the firmware
+     * test vector can be reproduced.
      */
     fun pairConfirmPayload(
         podId: Long, nonce: ByteArray, roleA: Int = ROLE_STARBOARD, roleB: Int = ROLE_PORT,

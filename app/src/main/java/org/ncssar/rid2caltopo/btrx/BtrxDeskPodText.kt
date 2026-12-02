@@ -284,6 +284,33 @@ object BtrxDeskPodText {
     const val REPAIR_POD = "Re-pair Drone Pod"
     const val REPAIR_POD_TITLE = "Re-pair Drone Pod?"
     const val REPAIR_POD_OK = "Open pairing"
+    const val RESET_KEY = "Reset pairing key"
+    const val RESET_KEY_TITLE = "Reset pairing key?"
+    const val RESET_KEY_BODY = "The Desk Pod asks the Drone Pod to drop the pairing key. You then nod the Drone Pod twice. Without the nod nothing changes. The next pairing makes a new key."
+    const val RESET_KEY_OK = "Reset key"
+    const val KEY_RESET_NOD = "Nod the drone pod twice to reset the pairing key."
+    const val KEY_RESET_POD_REFUSED = "The Drone Pod refused: pairing is in progress or the request did not come from the paired Desk Pod."
+    const val KEY_RESET_POD_KEPT = "No nod: the Drone Pod kept its key."
+    const val KEY_RESET_POD_DROPPED = "Drone Pod dropped its key; waiting for the Desk Pod."
+    const val KEY_RESET_DONE = "Pairing key reset. The next pairing makes a new key."
+    const val KEY_RESET_DESK_KEPT = "The Drone Pod kept its key: no nod in time. The Desk Pod kept its key too."
+    const val KEY_RESET_DESK_REFUSED = "The Desk Pod refused the key reset."
+    const val KEY_RESET_NO_ANSWER = "No answer from the Desk Pod. The key was not confirmed reset; check the Drone Pod and try again."
+    const val KEY_RESET_LINK_LOST = "The link to the Desk Pod was lost."
+    const val KEY_RESET_NOT_PAIRED = "No Drone Pod is paired."
+    const val KEY_RESET_NO_LINK = "The Desk Pod is not connected."
+    const val KEY_RESET_BUSY = "Pairing is in progress."
+    const val KEY_RESET_ALREADY = "A pairing-key reset is already waiting."
+    const val KEY_RESET_SENT = "Waiting for the Drone Pod."
+    const val WAIT_KEY = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s)."
+    const val WAIT_KEY_REPAIR = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s). The previous pairing stays in use until then."
+    const val KEY_RETRY = "The Drone Pod refused a key attempt; waiting for the Desk Pod to retry."
+    const val PAIRED_OK = "Drone Pod paired."
+    const val REPAIRED = "Drone Pod re-paired."
+    const val PAIRED_PORT_QUIET = "Drone Pod paired, but its port board was not heard on the cable in the last 5 s. Check the cable between the boards."
+    const val KEY_TIMEOUT_KEPT = "The Drone Pod did not finish pairing in 60 s, so it kept its previous pairing and key. This app still uses the previous Drone Pod."
+    const val KEY_TIMEOUT_NONE = "The Drone Pod did not finish pairing in 60 s. It is not paired. Try again."
+    const val STAGED = "Drone Pod reports the pairing is staged."
 
     /** Body of the "Re-pair Drone Pod?" confirmation. */
     fun repairPodMessage(s: BtrxDeskPodModel.Snapshot): String {
@@ -304,7 +331,7 @@ object BtrxDeskPodText {
     fun replacePodMessage(s: BtrxDeskPodModel.Snapshot): String {
         val pod = s.pairedPod?.let { "Drone Pod ${BtrxClient.nodeName(it.node)} (pod_id %08x)".format(Locale.US, it.podId) } ?: "The current Drone Pod"
         return "$pod will be unpaired from this app, then pairing starts for the new pod. " +
-            "The old pod keeps its own pairing and keeps sending until it is paired again or factory reset; this app ignores it."
+            "The old pod keeps its own pairing until the new pairing completes, and keeps sending; this app ignores it until then."
     }
 
     /** Body of the "Replace Desk Pod?" confirmation. */
@@ -344,11 +371,11 @@ object BtrxDeskPodText {
     fun steerLine(v: BtrxSteering.View): String =
         "Last STEER: src ${v.srcId} (${P.devClassName(v.devClass)}), ${v.hint.word}, ${ago(v.ageMs)} (steer_seq ${v.steerSeq})"
 
-    /** The four pairing steps with their result, for the per-step display. */
+    /** The pairing steps with their result, for the per-step display. */
     const val WAITING_FOR_NOD = "Drone Pod is waiting for a nod."
 
-    fun steps(p: BtrxDeskPodModel.Pairing, waitingForNod: Boolean = false): List<Step> {
-        val order = listOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING)
+    fun steps(p: BtrxDeskPodModel.Pairing, waitingForNod: Boolean = false, staged: Boolean = false): List<Step> {
+        val order = listOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
         val current = when (p.step) {
             PairStep.FAILED -> p.failedAt
             PairStep.CANCELLED, PairStep.IDLE -> null
@@ -380,11 +407,27 @@ object BtrxDeskPodText {
                     "Confirm the Drone Pod", status,
                     (c?.let { candidateLine(it) } ?: "") + if (p.podStale && status == StepStatus.ACTIVE) "\n$POD_STALE_HINT" else "",
                 )
-                else -> Step("Drone Pod acknowledges", status, when {
-                    p.aOk != null -> "a_ok=${p.aOk} b_ok=${p.bOk}" + (p.ackFlags?.let { " flags=${P.statusFlagNames(it)}" } ?: "")
-                    status == StepStatus.ACTIVE -> "PAIR_CONFIRM sent (try ${p.confirmTries}); waiting for PAIR_ACK."
+                PairStep.CONFIRMING -> Step("Drone Pod acknowledges", status, when {
+                    p.aOk == null -> if (status == StepStatus.ACTIVE) "PAIR_CONFIRM sent (try ${p.confirmTries}); waiting for PAIR_ACK." else ""
+                    p.aOk == 1 -> {
+                        val port = when (p.bOk) {
+                            1 -> " Port board heard on the cable in the last 5 s: yes."
+                            0 -> " Port board heard on the cable in the last 5 s: no."
+                            else -> ""
+                        }
+                        "The Drone Pod accepted the pairing.$port"
+                    }
+                    else -> "The Drone Pod did not take the pairing (a_ok=${p.aOk})." +
+                        (p.ackFlags?.let { " flags=${P.statusFlagNames(it)}" } ?: "")
+                })
+                PairStep.WAIT_KEY -> Step("Drone Pod takes the key", status, when (status) {
+                    StepStatus.ACTIVE -> buildString {
+                        append("Waiting for the Drone Pod to take the key.")
+                        if (staged) append(" $STAGED")
+                    }
                     else -> ""
                 })
+                else -> Step(step.name, status, "")
             }
         }
     }

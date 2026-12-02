@@ -224,6 +224,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func startPairing() { queue.async { [self] in model.startPairing(); publish() } }
     func confirmPod() { queue.async { [self] in model.confirmPod(); publish() } }
     func repairDronePod() { queue.async { [self] in model.repairDronePod(); publish() } }
+    func resetPairingKey(seconds: Int? = nil) { queue.async { [self] in model.resetPairingKey(seconds: seconds); publish() } }
     func answerButtonConfirm(_ confirm: Bool) { queue.async { [self] in model.answerButtonConfirm(confirm); publish() } }
     func setButtonPanelAvailable(_ available: Bool) { queue.async { [self] in model.setButtonPanelAvailable(available); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
@@ -898,6 +899,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func confirmPod() { requestChipConnect(); central.confirmPod() }
     /// "Re-pair Drone Pod" after its confirmation: PAIR_OPEN plus the Desk Pod window (build 0x0106).
     public func repairDronePod() { requestChipConnect(); central.repairDronePod() }
+    /// "Reset pairing key" after its confirmation: KEY_RESET broadcast. The Drone Pod drops the key only after a nod.
+    public func resetPairingKey(seconds: Int? = nil) { requestChipConnect(); central.resetPairingKey(seconds: seconds) }
     /// Desk Pod button panel (firmware 0x0108): Confirm / Cancel. Same as Android.
     public func answerButtonConfirm(_ confirm: Bool) { central.answerButtonConfirm(confirm) }
     /// The button panel can be seen (app active): keepalive and "shown" go out only then.

@@ -30,6 +30,12 @@ object BtrxFrameLog {
                 it.podId, it.devA, it.devB, it.buildA, it.buildB, it.imuOk, P.roleName(it.roleA), P.roleName(it.roleB), P.hex(it.nonce))
         }
         P.PAIR_ACK -> P.parsePairAck(p).let { "a_ok=${it.aOk} b_ok=${it.bOk} flags=${P.statusFlagNames(it.flags)}" }
+        P.KEY_ACK -> P.parseKeyAck(p).let {
+            "status=${P.keyAckStatusName(it.status)} key_id=%08x channel=%d".format(it.keyId, it.channel)
+        }
+        // ver, index and key_id only. Never print the key bytes.
+        P.KEY_SET -> P.parseKeySet(p).let { "ver=${it.ver} index=${it.index} key_id=%08x".format(it.keyId) }
+        P.KEY_RESET -> if (p.isEmpty()) "request, default 60 s" else "seconds=${p[0].toInt() and 0xFF}"
         P.ROLE_REPORT -> P.parseRoleReport(p).let {
             "role=%d(%s) source=%d confirmed=%d flags=%s build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%s".format(
                 it.role, P.roleName(it.role), it.source, it.confirmed, P.statusFlagNames(it.flags), it.buildHash,
@@ -63,7 +69,8 @@ object BtrxFrameLog {
                         e.excludedPerS, P.excludeFlagNames(e.excludeFlags))
                 } ?: "") +
                 (it.scanLostPerS?.let { l -> " scan_lost_per_s=$l" } ?: "") +
-                (it.power?.let { w -> powerFields(w) } ?: "")
+                (it.power?.let { w -> powerFields(w) } ?: "") +
+                (it.keyState?.let { ks -> " key_state=${P.keyStateNames(ks)}" } ?: "")
         }
         P.CONFIRM_REQ -> P.parseConfirmReq(p).let {
             "version=${it.version} action=${P.confirmActionName(it.action)} token=${it.token} timeout_s=${it.timeoutS} state=${P.confirmStateName(it.state)}"

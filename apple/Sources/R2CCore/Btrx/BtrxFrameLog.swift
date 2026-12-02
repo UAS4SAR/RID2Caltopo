@@ -36,6 +36,15 @@ public enum BtrxFrameLog {
         case P.PAIR_ACK:
             let a = try P.parsePairAck(p)
             return "a_ok=\(a.aOk) b_ok=\(a.bOk) flags=\(P.statusFlagNames(a.flags))"
+        case P.KEY_ACK:
+            let k = try P.parseKeyAck(p)
+            return String(format: "status=%@ key_id=%08x channel=%d", P.keyAckStatusName(k.status), k.keyId, k.channel)
+        // ver, index and key_id only. Never print the key bytes.
+        case P.KEY_SET:
+            let s = try P.parseKeySet(p)
+            return String(format: "ver=%d index=%d key_id=%08x", s.ver, s.index, s.keyId)
+        case P.KEY_RESET:
+            return p.isEmpty ? "request, default 60 s" : "seconds=\(p[0])"
         case P.ROLE_REPORT:
             let r = try P.parseRoleReport(p)
             return String(format: "role=%d(%@) source=%d confirmed=%d flags=%@ build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%@",
@@ -58,6 +67,7 @@ public enum BtrxFrameLog {
                 } ?? "")
                 + (h.scanLostPerS.map { " scan_lost_per_s=\($0)" } ?? "")
                 + (h.power.map { powerFields($0) } ?? "")
+                + (h.keyState.map { " key_state=\(P.keyStateNames($0))" } ?? "")
         case P.DETECT:
             let d = try P.parseDetect(p)
             let head = "window_end_ms=\(d.windowEndMs) roll=\(Double(d.rollX2) / 2) pitch=\(Double(d.pitchX2) / 2) roll_rate=\(d.rollRateDps) attitude=\(String(format: "0x%02x", d.attitudeFlags)) n=\(d.records.count)"

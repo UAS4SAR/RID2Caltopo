@@ -787,4 +787,64 @@ class BtrxProtocolTest {
         val line1 = BtrxFrameLog.describe(P.STEER, h(f1.split("	")[1]))
         assertTrue(line1, line1.contains("ext_format=1") && !line1.contains("yaw_x10="))
     }
+
+    @Test
+    fun keyAckParsesAndNames() {
+        val p = ByteArray(6)
+        p[0] = P.KEY_ACK_WAIT_NOD.toByte()
+        P.putU32(p, 1, 0xA1B2C3D4L)
+        p[5] = 1
+        assertEquals(P.KeyAck(P.KEY_ACK_WAIT_NOD, 0xA1B2C3D4L, 1), P.parseKeyAck(p))
+        assertEquals("installed", P.keyAckStatusName(P.KEY_ACK_INSTALLED))
+        assertEquals("reset to btrx key", P.keyAckStatusName(P.KEY_ACK_RESET))
+        assertEquals("refused/busy", P.keyAckStatusName(P.KEY_ACK_REFUSED))
+        assertEquals("waiting for nod", P.keyAckStatusName(P.KEY_ACK_WAIT_NOD))
+        assertEquals("kept", P.keyAckStatusName(P.KEY_ACK_KEPT))
+        assertEquals("KEY_SET", P.typeName(P.KEY_SET))
+        assertEquals("KEY_ACK", P.typeName(P.KEY_ACK))
+        assertEquals("KEY_RESET", P.typeName(P.KEY_RESET))
+        assertEquals("ROLE_SET", P.typeName(P.ROLE_SET))
+        assertEquals(0x010F, P.BUILD_PAIR_OPEN_NOD)
+        assertEquals("status=waiting for nod key_id=a1b2c3d4 channel=1", BtrxFrameLog.describe(P.KEY_ACK, p))
+        val key = ByteArray(39)
+        key[0] = 1
+        key[1] = 1
+        P.putU32(key, 2, 0x01020304L)
+        key[6] = 32
+        for (i in 7 until key.size) key[i] = 0xEE.toByte()
+        val set = BtrxFrameLog.describe(P.KEY_SET, key)
+        assertEquals("ver=1 index=1 key_id=01020304", set)
+        assertFalse(set, set.contains("ee"))
+    }
+
+    @Test
+    fun keyResetFramePayload() {
+        fun payload(seconds: Int?) = P.decodeFrame(P.keyResetFrame(3, 0L, seconds)).payload
+        assertEquals(0, payload(null).size)
+        assertArrayEquals(byteArrayOf(10), payload(10))
+        assertArrayEquals(byteArrayOf(120), payload(120))
+        assertEquals(0, payload(5).size)
+        assertEquals(0, payload(200).size)
+        assertEquals(P.KEY_RESET, P.decodeFrame(P.keyResetFrame(3, 0L, null)).type)
+        assertEquals(0L, P.decodeFrame(P.keyResetFrame(3, 0L, 10)).podId)
+        assertEquals("request, default 60 s", BtrxFrameLog.describe(P.KEY_RESET, ByteArray(0)))
+        assertEquals("seconds=45", BtrxFrameLog.describe(P.KEY_RESET, byteArrayOf(45)))
+    }
+
+    @Test
+    fun healthKeyStateParsedByLength() {
+        val short = ByteArray(59)
+        short[58] = 7
+        assertNull(P.parseHealth(short).keyState)
+        assertFalse(BtrxFrameLog.describe(P.HEALTH, short).contains("key_state"))
+        val full = ByteArray(60)
+        full[59] = (P.KEY_STATE_RESET_WAIT or P.KEY_STATE_PAIRING_KEY).toByte()
+        val h = P.parseHealth(full)
+        assertEquals(P.KEY_STATE_RESET_WAIT or P.KEY_STATE_PAIRING_KEY, h.keyState)
+        assertTrue(P.keyStateNames(h.keyState!!).contains("reset-wait"))
+        assertTrue(P.keyStateNames(h.keyState!!).contains("pairing-key"))
+        val line = BtrxFrameLog.describe(P.HEALTH, full)
+        assertTrue(line, line.contains("key_state=") && line.contains("reset-wait"))
+        assertEquals(h.power, P.parseHealth(full.copyOf(59)).power)
+    }
 }

@@ -452,4 +452,62 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertEqual(try BtrxFrameLog.describe(P.CONFIRM_RSP, P.fromHex("01000003")), "version=1 token=0 answer=keepalive")
         XCTAssertFalse(P.buttonConfirmSupported(nil)); XCTAssertFalse(P.buttonConfirmSupported(0x0107)); XCTAssertTrue(P.buttonConfirmSupported(0x0108))
     }
+
+    func testKeyAckParsesAndNames() throws {
+        var p = [UInt8](repeating: 0, count: 6)
+        p[0] = UInt8(P.KEY_ACK_WAIT_NOD)
+        P.putU32(&p, 1, 0xA1B2_C3D4)
+        p[5] = 1
+        XCTAssertEqual(try P.parseKeyAck(p), P.KeyAck(status: P.KEY_ACK_WAIT_NOD, keyId: 0xA1B2_C3D4, channel: 1))
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_INSTALLED), "installed")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_RESET), "reset to btrx key")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_REFUSED), "refused/busy")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_WAIT_NOD), "waiting for nod")
+        XCTAssertEqual(P.keyAckStatusName(P.KEY_ACK_KEPT), "kept")
+        XCTAssertEqual(P.typeName(P.KEY_SET), "KEY_SET")
+        XCTAssertEqual(P.typeName(P.KEY_ACK), "KEY_ACK")
+        XCTAssertEqual(P.typeName(P.KEY_RESET), "KEY_RESET")
+        XCTAssertEqual(P.typeName(P.ROLE_SET), "ROLE_SET")
+        XCTAssertEqual(P.buildPairOpenNod, 0x010F)
+        XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_ACK, p), "status=waiting for nod key_id=a1b2c3d4 channel=1")
+        var key = [UInt8](repeating: 0, count: 39)
+        key[0] = 1
+        key[1] = 1
+        P.putU32(&key, 2, 0x0102_0304)
+        key[6] = 32
+        for i in 7..<key.count { key[i] = 0xEE }
+        let set = try BtrxFrameLog.describe(P.KEY_SET, key)
+        XCTAssertEqual(set, "ver=1 index=1 key_id=01020304")
+        XCTAssertFalse(set.contains("ee"))
+    }
+
+    func testKeyResetFramePayload() throws {
+        func payload(_ seconds: Int?) throws -> [UInt8] { try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: seconds)).payload }
+        XCTAssertTrue(try payload(nil).isEmpty)
+        XCTAssertEqual(try payload(10), [10])
+        XCTAssertEqual(try payload(120), [120])
+        XCTAssertTrue(try payload(5).isEmpty)
+        XCTAssertTrue(try payload(200).isEmpty)
+        XCTAssertEqual(try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: nil)).type, P.KEY_RESET)
+        XCTAssertEqual(try P.decodeFrame(P.keyResetFrame(seq: 3, podId: 0, seconds: 10)).podId, 0)
+        XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_RESET, []), "request, default 60 s")
+        XCTAssertEqual(try BtrxFrameLog.describe(P.KEY_RESET, [45]), "seconds=45")
+    }
+
+    func testHealthKeyStateParsedByLength() throws {
+        var short = [UInt8](repeating: 0, count: 59)
+        short[58] = 7
+        XCTAssertNil(try P.parseHealth(short).keyState)
+        XCTAssertFalse(try BtrxFrameLog.describe(P.HEALTH, short).contains("key_state"))
+        var full = [UInt8](repeating: 0, count: 60)
+        full[59] = UInt8(P.KEY_STATE_RESET_WAIT | P.KEY_STATE_PAIRING_KEY)
+        let h = try P.parseHealth(full)
+        XCTAssertEqual(h.keyState, P.KEY_STATE_RESET_WAIT | P.KEY_STATE_PAIRING_KEY)
+        let names = P.keyStateNames(h.keyState!)
+        XCTAssertTrue(names.contains("reset-wait"))
+        XCTAssertTrue(names.contains("pairing-key"))
+        let line = try BtrxFrameLog.describe(P.HEALTH, full)
+        XCTAssertTrue(line.contains("key_state=") && line.contains("reset-wait"), line)
+        XCTAssertEqual(h.power, try P.parseHealth(Array(full.prefix(59))).power)
+    }
 }

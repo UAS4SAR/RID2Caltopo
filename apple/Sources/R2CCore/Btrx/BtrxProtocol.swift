@@ -53,15 +53,26 @@ public enum BtrxProtocol {
     /// block. Format 1 (28+6n bytes) is unchanged; the pod falls back to it when the yaw
     /// is more than 1 s old. Parsing is by format and length, not by this constant.
     public static let buildGyroYaw = 0x010C
-    /// Build 0x010F (btrx 15f29bc): after PAIR_OPEN the starboard board waits for a nod
-    /// (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
+    /// Build 0x010F (btrx 15f29bc, key commit at 48bcd40): after PAIR_OPEN the starboard board waits
+    /// for a nod (HEALTH flags bit 7) and only then sends PAIR_REQ; pair_source 3 is PAIR_OPEN plus a nod.
     /// The Desk Pod extends its window so at least 30 s remain after it hears a PAIR_REQ.
+    /// PAIR_ACK only stages the new pairing; it is committed by KEY_ACK status 0 after the Desk Pod's KEY_SET.
+    /// KEY_RESET waits for a nod (HEALTH key_state bit 3, and flags bit 7) before either side drops its key.
     public static let buildPairOpenNod = 0x010F
 
     public static let HELLO = 0x01, HELLO_ACK = 0x02, PAIR_REQ = 0x10, PAIR_CONFIRM = 0x11, PAIR_ACK = 0x12
-    public static let B_CFG = 0x13, GESTURE = 0x14, DESK_PAIR = 0x15, PAIR_OPEN = 0x16,
-        CONFIRM_REQ = 0x17, CONFIRM_RSP = 0x18, ROLE_GET = 0x20, ROLE_REPORT = 0x21
-    public static let ROLE_SET = 0x22, TIME_PING = 0x30, TIME_PONG = 0x31, START = 0x40, STOP = 0x41
+    public static let B_CFG = 0x13, GESTURE = 0x14, DESK_PAIR = 0x15, PAIR_OPEN = 0x16, CONFIRM_REQ = 0x17, CONFIRM_RSP = 0x18
+    /// Desk Pod to pod A over LoRa: the pairing channel key (build 0x010E). The Desk Pod sends this; the app never does.
+    public static let KEY_SET = 0x19
+    /// Pod A (relayed) or the Desk Pod to its app: key installed or reset (build 0x010E).
+    public static let KEY_ACK = 0x1A
+    /// App, broadcast: back to the compiled-in btrx key. From build 0x010F the pod waits for a nod.
+    public static let KEY_RESET = 0x1B
+    public static let ROLE_GET = 0x20, ROLE_REPORT = 0x21
+    /// Retired in build 0x010F: reserved, do not reuse, and do not send. It used to set a board's role,
+    /// pairing flag and pod_id with no nod. Kept so frame logs of older builds still name 0x22.
+    public static let ROLE_SET = 0x22
+    public static let TIME_PING = 0x30, TIME_PONG = 0x31, START = 0x40, STOP = 0x41
     public static let CTRL_ACK = 0x42, SCAN_CFG = 0x50, SCAN_CFG_ACK = 0x51, FILTER_LIST = 0x60
     public static let FILTER_ACK = 0x61, DETECT = 0x70, IMU_SAMPLE = 0x71, ADV_SAMPLE = 0x72, HEALTH = 0x80
     public static let DFU_REQ = 0x90, DFU_ACK = 0x91
@@ -71,7 +82,8 @@ public enum BtrxProtocol {
     private static let msgNames: [Int: String] = [
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
         PAIR_ACK: "PAIR_ACK", B_CFG: "B_CFG", GESTURE: "GESTURE", DESK_PAIR: "DESK_PAIR", PAIR_OPEN: "PAIR_OPEN",
-        CONFIRM_REQ: "CONFIRM_REQ", CONFIRM_RSP: "CONFIRM_RSP", ROLE_GET: "ROLE_GET",
+        CONFIRM_REQ: "CONFIRM_REQ", CONFIRM_RSP: "CONFIRM_RSP",
+        KEY_SET: "KEY_SET", KEY_ACK: "KEY_ACK", KEY_RESET: "KEY_RESET", ROLE_GET: "ROLE_GET",
         ROLE_REPORT: "ROLE_REPORT", ROLE_SET: "ROLE_SET", TIME_PING: "TIME_PING", TIME_PONG: "TIME_PONG",
         START: "START", STOP: "STOP", CTRL_ACK: "CTRL_ACK", SCAN_CFG: "SCAN_CFG", SCAN_CFG_ACK: "SCAN_CFG_ACK",
         FILTER_LIST: "FILTER_LIST", FILTER_ACK: "FILTER_ACK", DETECT: "DETECT", IMU_SAMPLE: "IMU_SAMPLE",
@@ -106,7 +118,10 @@ public enum BtrxProtocol {
     private static let frameFlags: [(Int, String)] = [(F_ACK_REQ, "ack-req"), (F_IS_ACK, "is-ack"), (F_TO_B, "to-b"), (F_ERROR, "error")]
 
     public static let FLAG_ROLE_MISMATCH = 0x01, FLAG_B_MISSING = 0x02, FLAG_IMU_MISSING = 0x04
-    public static let FLAG_TX_INHIBIT = 0x08, FLAG_PAIRING = 0x10, FLAG_CLOCK_UNSYNCED = 0x20, FLAG_SCANNING = 0x40
+    public static let FLAG_TX_INHIBIT = 0x08
+    /// Pairing request going, or a confirmed pairing staged and waiting for KEY_SET (build 0x010F).
+    public static let FLAG_PAIRING = 0x10
+    public static let FLAG_CLOCK_UNSYNCED = 0x20, FLAG_SCANNING = 0x40
     /// After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F).
     public static let FLAG_WAIT_NOD = 0x80
     private static let statusFlags: [(Int, String)] = [
@@ -357,6 +372,8 @@ public enum BtrxProtocol {
         /// Offsets 46-58 (build 0x010B, btrx 9d8928f): supply fields. Parsed by length: nil for
         /// shorter HEALTH. Same as Android.
         public var power: HealthPower? = nil
+        /// Offset 59, u8 (build 0x010E; bit 3 is a KEY_RESET nod wait from 0x010F). Nil when the payload is shorter than 60.
+        public var keyState: Int? = nil
     }
 
     /// HEALTH offsets 46-58 (build 0x010B, PROTOCOL.md "Supply fields"): vdd_mv, vdd_min_mv,
@@ -391,6 +408,18 @@ public enum BtrxProtocol {
     public static let healthExtLen = 44
     public static let healthScanLostLen = 46
     public static let healthPowerLen = 59
+    public static let healthKeyLen = 60
+
+    public static let KEY_STATE_BTRX_KEY = 0x01
+    public static let KEY_STATE_PAIRING_KEY = 0x02
+    public static let KEY_STATE_SCANNING = 0x04
+    /// A KEY_RESET is waiting for a nod (build 0x010F). HEALTH flags bit 7 is set too.
+    public static let KEY_STATE_RESET_WAIT = 0x08
+    private static let keyStates: [(Int, String)] = [
+        (KEY_STATE_BTRX_KEY, "btrx-key"), (KEY_STATE_PAIRING_KEY, "pairing-key"),
+        (KEY_STATE_SCANNING, "active-scan"), (KEY_STATE_RESET_WAIT, "reset-wait"),
+    ]
+    public static func keyStateNames(_ value: Int) -> String { flagNames(value, keyStates) }
 
     // HEALTH power_flags (build 0x010B). Same as Android.
     public static let PWR_VBUS = 0x01, PWR_USB_READY = 0x02, PWR_BATTERY = 0x04, PWR_VDD_LOW = 0x08
@@ -449,7 +478,51 @@ public enum BtrxProtocol {
                       scanLostPerS: p.count >= healthScanLostLen ? u16(p, 44) : nil,
                       power: p.count >= healthPowerLen
                         ? HealthPower(vddMv: u16(p, 46), vddMinMv: u16(p, 48), vddhMv: u16(p, 50), vddhMinMv: u16(p, 52), vbatMv: u16(p, 54),
-                                      powerFlags: Int(p[56]), bootCause: Int(p[57]), vbusDrops: Int(p[58])) : nil)
+                                      powerFlags: Int(p[56]), bootCause: Int(p[57]), vbusDrops: Int(p[58])) : nil,
+                      keyState: p.count >= healthKeyLen ? Int(p[59]) : nil)
+    }
+
+    // KEY_ACK status (build 0x010E; 3 and 4 from 0x010F).
+    public static let KEY_ACK_INSTALLED = 0
+    public static let KEY_ACK_RESET = 1
+    public static let KEY_ACK_REFUSED = 2
+    public static let KEY_ACK_WAIT_NOD = 3
+    public static let KEY_ACK_KEPT = 4
+    public static let KEY_ACK_LEN = 6
+
+    public struct KeyAck: Sendable, Equatable {
+        public let status: Int
+        public let keyId: UInt32
+        public let channel: Int
+    }
+
+    /// KEY_ACK (0x1A), 6 bytes: status u8, key_id u32 LE, channel u8.
+    public static func parseKeyAck(_ p: [UInt8]) throws -> KeyAck {
+        try need(p, KEY_ACK_LEN, "KEY_ACK")
+        return KeyAck(status: Int(p[0]), keyId: u32(p, 1), channel: Int(p[5]))
+    }
+
+    public static func keyAckStatusName(_ status: Int) -> String {
+        switch status {
+        case KEY_ACK_INSTALLED: return "installed"
+        case KEY_ACK_RESET: return "reset to btrx key"
+        case KEY_ACK_REFUSED: return "refused/busy"
+        case KEY_ACK_WAIT_NOD: return "waiting for nod"
+        case KEY_ACK_KEPT: return "kept"
+        default: return String(status)
+        }
+    }
+
+    /// KEY_SET header only (ver, index, key_id). The key bytes are never read into a log.
+    public struct KeySet: Sendable, Equatable {
+        public let ver: Int
+        public let index: Int
+        public let keyId: UInt32
+    }
+
+    public static func parseKeySet(_ p: [UInt8]) throws -> KeySet {
+        try need(p, 6, "KEY_SET")
+        return KeySet(ver: Int(p[0]), index: Int(p[1]), keyId: u32(p, 2))
     }
 
     /// TIME_PING payload (protocol.py pack_time): ping_seq, 0, t1, t2 = 0, t3 = 0, u16 0.
@@ -868,6 +941,8 @@ public enum BtrxProtocol {
 
     /// PAIR_OPEN (0x16, build 0x0106) payload: seconds (10...120) or none for the pod's 60 s.
     public static let pairOpenDefaultS = 60
+    /// KEY_RESET seconds outside 10...120 (or none) mean 60 on the pod. The app then sends no seconds byte.
+    public static let keyResetDefaultS = 60
     public static func pairOpenPayload(seconds: Int?) -> [UInt8] {
         guard let s = seconds else { return [] }
         return [UInt8(clamping: s)]
@@ -883,11 +958,25 @@ public enum BtrxProtocol {
     /// opens the Desk Pod window as if its button were tapped (answered by DESK_PAIR open=1 source 2).
     public static func deskPairOpenFrame(seq: Int) -> [UInt8] { encodeFrame(DESK_PAIR, seq: seq) }
 
+    /// KEY_RESET (0x1B) payload: no byte (default 60 s), or one byte when `seconds` is 10...120.
+    /// Anything else is the default and sends no byte, same as a missing byte.
+    public static func keyResetPayload(seconds: Int?) -> [UInt8] {
+        if let seconds, (10...120).contains(seconds) { return [UInt8(seconds)] }
+        return []
+    }
+
+    /// KEY_RESET broadcast (header pod_id 0). `seconds` outside 10...120, or nil, sends no payload byte.
+    public static func keyResetFrame(seq: Int, podId: UInt32, seconds: Int? = nil) -> [UInt8] {
+        encodeFrame(KEY_RESET, seq: seq, podId: podId, payload: keyResetPayload(seconds: seconds))
+    }
+
     public static let pairConfirmLen = 61
     public static let nameLen = 12
 
     /// PAIR_CONFIRM (0x11), 61 bytes (protocol.py pack_pair_confirm). Version 1 always sends
-    /// channel 0 with no key; `channel` and `psk` exist only to reproduce the firmware vector.
+    /// channel 0 with no key: the Desk Pod sends the pairing key itself (KEY_SET) after PAIR_ACK.
+    /// confirm 0 is declined by the pod and does not unpair it; this app never sends confirm 0.
+    /// `channel` and `psk` exist only to reproduce the firmware vector.
     public static func pairConfirmPayload(podId: UInt32, nonce: [UInt8], roleA: Int = roleStarboard, roleB: Int = rolePort,
                                           confirm: Int = 1, channel: Int = 0, psk: [UInt8] = [], name: String = "") -> [UInt8] {
         precondition(nonce.count == nonceLen, "nonce must be 8 bytes")
