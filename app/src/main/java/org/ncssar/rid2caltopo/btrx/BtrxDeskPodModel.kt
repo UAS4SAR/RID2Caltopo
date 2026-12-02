@@ -510,8 +510,10 @@ class BtrxDeskPodModel(
         lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
         when (frame.type) {
             P.HEALTH -> {
-                lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, P.parseHealth(frame.payload))
+                val h = P.parseHealth(frame.payload)
+                lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
                 refreshWaitNodMessageLocked()
+                if (pairedPod != null) imuCal.onHealth(h.imuCal, meta.arrivalMs)
             }
             P.DETECT -> {
                 detectTimes.addLast(meta.arrivalMs)
@@ -530,11 +532,22 @@ class BtrxDeskPodModel(
             // Only from the paired pod: an answer before pairing is not ours.
             P.IMU_CAL_ACK -> if (pairedPod != null) {
                 val ack = P.parseImuCalAck(frame.payload)
-                if (imuCal.onAck(ack)) {
-                    log.debug("imu cal: ${P.imuCalOpName(ack.op)} tag=${ack.tag} answered: ${P.imuCalStatusName(ack.status)}")
+                if (imuCal.onAck(ack, meta.arrivalMs)) {
+                    if (imuCal.takeSessionResult()) {
+                        log.info("imu cal: compass session result tag=${ack.tag} status=${P.imuCalStatusName(ack.status)}")
+                    } else {
+                        log.debug("imu cal: ${P.imuCalOpName(ack.op)} tag=${ack.tag} answered: ${P.imuCalStatusName(ack.status)}")
+                    }
                 } else {
                     log.debug("imu cal: IMU_CAL_ACK tag=${ack.tag} op=${P.imuCalOpName(ack.op)} matches no request out; ignored")
                 }
+            }
+            // ORIENT is pod traffic: acceptsPodTraffic already required the paired node and pod id
+            // (and counted it as heard). Before pairing, pairedPod is null and every node is accepted,
+            // so ignore it here. ORIENT and HEALTH never queue a send.
+            P.ORIENT -> {
+                val pod = pairedPod
+                if (pod != null && frame.podId == pod.podId) imuCal.onOrient(P.parseOrient(frame.payload), clock())
             }
         }
     }
@@ -1195,6 +1208,19 @@ class BtrxDeskPodModel(
     @Synchronized
     fun closeImuCalResult() = imuCal.close()
 
+    /**
+     * "Start compass session". [airframe] stays 0: this app has no airframe concept yet,
+     * so the request is the 2-byte form (no airframe tag). Sent only because the operator tapped.
+     */
+    fun startImuCalCompass() = imuCalAction { imuCal.startCompass(clock(), 0) }
+
+    /** "End session". Sent only because the operator tapped. Ending early saves nothing. */
+    fun endImuCalCompass() = imuCalAction { imuCal.endCompass(clock()) }
+
+    /** "Close" on a finished compass result. Sends nothing. */
+    @Synchronized
+    fun closeImuCalCompass() = imuCal.closeCompass()
+
     private fun imuCalAction(start: () -> BtrxImuCal.Request?) {
         val sends = synchronized(this) {
             val blocked = imuCalBlocked()
@@ -1225,7 +1251,7 @@ class BtrxDeskPodModel(
             return
         }
         log.debug("imu cal: IMU_CAL ${P.imuCalOpName(r.op)} tag=${r.tag} to ${BtrxClient.nodeName(pod.node)}")
-        outbox += pod.node to { seq -> P.imuCalFrame(seq, pod.podId, r.op, r.tag) }
+        outbox += pod.node to { seq -> P.imuCalFrame(seq, pod.podId, r.op, r.tag, r.airframe) }
     }
 
     /** "Clear mutes": STEER_MUTE op 0, to the paired pod. */

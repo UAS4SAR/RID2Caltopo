@@ -554,7 +554,7 @@ class BtrxBleLink(
                     }
                     if (report.role != BtrxProtocol.ROLE_DESK_POD) handler.post {
                         device?.address?.let { rejected += it }
-                        sessionLost("not a Desk Pod (role=${report.role})")
+                        sessionLost(BtrxProtocol.notDeskPodReason(report))
                     }
                 }
                 override fun onFrame(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) = forward.onFrame(frame, meta)

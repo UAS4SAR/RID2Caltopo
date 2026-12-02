@@ -258,6 +258,10 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func clearImuCal() { queue.async { [self] in model.clearImuCal(); publish() } }
     func cancelImuCal() { queue.async { [self] in model.cancelImuCal(); publish() } }
     func closeImuCalResult() { queue.async { [self] in model.closeImuCalResult(); publish() } }
+    /// "Start compass session". Airframe tag omitted: this app has no airframe concept yet.
+    func startImuCalCompass() { queue.async { [self] in model.startImuCalCompass(); publish() } }
+    func endImuCalCompass() { queue.async { [self] in model.endImuCalCompass(); publish() } }
+    func closeImuCalCompass() { queue.async { [self] in model.closeImuCalCompass(); publish() } }
 
     // MARK: connection
 
@@ -764,7 +768,8 @@ extension BtrxBleCentral: BtrxClientListener {
         if report.role != BtrxProtocol.roleDeskPod {
             if let id = peripheral?.identifier { rejected.insert(id) }
             // Leave the client's call stack before tearing the session down.
-            queue.async { [weak self] in self?.sessionLost("not a Desk Pod (role=\(report.role))") }
+            let reason = BtrxProtocol.notDeskPodReason(report)
+            queue.async { [weak self] in self?.sessionLost(reason) }
         }
         publish()
     }
@@ -1037,6 +1042,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func clearImuCal() { central.clearImuCal() }
     public func cancelImuCal() { central.cancelImuCal() }
     public func closeImuCalResult() { central.closeImuCalResult() }
+    /// "Start compass session". Airframe tag omitted: this app has no airframe concept yet.
+    public func startImuCalCompass() { central.startImuCalCompass() }
+    public func endImuCalCompass() { central.endImuCalCompass() }
+    public func closeImuCalCompass() { central.closeImuCalCompass() }
 
     /// The stream the operator marked "Drone Pod is on this drone" (see BtrxSteeringTarget).
     @Published public private(set) var steeringStreamID: String?

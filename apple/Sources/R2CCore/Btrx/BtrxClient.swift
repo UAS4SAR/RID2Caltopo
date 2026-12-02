@@ -168,6 +168,19 @@ public final class BtrxClient: BtrxFrameSender {
         listener?.onPacketDropped(encrypted: encrypted)
     }
 
+    /// ORIENT arrives every 1.5 s during a compass session. One debug line per
+    /// ``rateLogIntervalMs``; the ones in between are counted, not logged.
+    private func logOrientQuiet(_ now: Int64, _ line: String) {
+        let last = rateLastMs[BtrxProtocol.ORIENT]
+        if last == nil || now - last! >= Self.rateLogIntervalMs {
+            let skipped = rateSkipped.removeValue(forKey: BtrxProtocol.ORIENT) ?? 0
+            rateLastMs[BtrxProtocol.ORIENT] = now
+            log.debug(skipped > 0 ? "\(line) (+\(skipped) not logged since the last one)" : line)
+        } else {
+            rateSkipped[BtrxProtocol.ORIENT, default: 0] += 1
+        }
+    }
+
     private func logRateLimited(_ type: Int, _ now: Int64, _ line: String) {
         let logged = rateLogged[type] ?? 0
         if logged < Self.rateLogFirst || rateLastMs[type] == nil || now - rateLastMs[type]! >= Self.rateLogIntervalMs {
@@ -470,6 +483,7 @@ public final class BtrxClient: BtrxFrameSender {
         // HEALTH and DETECT: the first few, then one per type every 10 s, at debug too so
         // they reach the session log; the rest at info as before.
         if Self.alwaysLogged.contains(frame.type) { log.debug("rx \(radio) \(BtrxFrameLog.format(frame))") }
+        else if frame.type == BtrxProtocol.ORIENT { logOrientQuiet(now, "rx \(radio) \(BtrxFrameLog.format(frame))") }
         else if Self.rateLogged.contains(frame.type) { logRateLimited(frame.type, now, "rx \(radio) \(BtrxFrameLog.format(frame))") }
         else { log.info("rx \(radio) \(BtrxFrameLog.format(frame))") }
         if frame.type == BtrxProtocol.STEER {
@@ -490,7 +504,9 @@ public final class BtrxClient: BtrxFrameSender {
                 let since = String(format: " %.1f s after connect", locale: Locale(identifier: "en_US_POSIX"), Double(clock() - startedMs) / 1000)
                 log.info(String(format: "Desk Pod confirmed: role=3 build_hash=0x%04x (%@)", report.buildHash, build) + since)
             } else {
-                log.warn("this board answered role=\(report.role) (\(BtrxProtocol.roleName(report.role))), not a Desk Pod (role=3)")
+                let kind = report.role == BtrxProtocol.roleDroneImuFault
+                    ? (BtrxProtocol.droneFaultKind(report.flags).map { " fault=\($0)" } ?? "") : ""
+                log.warn("this board answered role=\(report.role) (\(BtrxProtocol.roleName(report.role))\(kind)), not a Desk Pod (role=3)")
             }
             listener?.onLocalRoleReport(report)
         }

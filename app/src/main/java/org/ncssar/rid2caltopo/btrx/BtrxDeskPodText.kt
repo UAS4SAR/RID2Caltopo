@@ -73,6 +73,8 @@ object BtrxDeskPodText {
         val r = s.role ?: return "Role: not reported yet"
         val held = r.flags and P.FLAG_PAIRING_HELD != 0
         return when {
+            r.role == P.ROLE_DRONE_IMU_FAULT ->
+                "Role: drone-imu-fault (hardware fault: ${P.droneFaultKind(r.flags) ?: "unknown"}). This is a Drone Pod board, not a Desk Pod; it is not transmitting. Fix the IMU board or cable."
             r.role == P.ROLE_DESK_POD && held ->
                 "Role: Desk Pod (pairing held: this board has a pairing for a different role, a hardware fault). It is not a new Desk Pod."
             held ->
@@ -358,8 +360,30 @@ object BtrxDeskPodText {
     const val IMU_CAL_CANCEL = "Cancel calibration"
     const val IMU_CAL_CLOSE = "Close"
     const val IMU_CAL_CHECK = "Check"
-    const val IMU_CAL_CLEAR = "Clear saved calibration"
+    const val IMU_CAL_CLEAR = "Clear saved calibration (mount and compass)"
     fun imuCalCountdown(seconds: Int): String = "Measuring in $seconds s"
+
+    const val IMU_COMPASS_TITLE = "Compass (BNO055 pods)"
+    const val IMU_COMPASS_HINT = "Compass calibration is done once on the airframe, outside and away from vehicles and steel, motors off. Fit the Drone Pod to the drone, tap Start compass session, then turn the drone slowly through figure-eights and quarter turns and hold it still. The pod saves the result by itself; there is nothing to confirm. Only Drone Pods with a BNO055 IMU, firmware 0x010F or later."
+    const val IMU_COMPASS_START = "Start compass session"
+    const val IMU_COMPASS_END = "End session"
+    const val IMU_COMPASS_END_NOTE = "Ends the session. Nothing is saved by ending it early."
+    const val IMU_COMPASS_CLOSE = "Close"
+    const val IMU_COMPASS_WAITING = "Waiting for the first orientation report…"
+    const val IMU_FIELD_OFF = "The magnetic field is off from the saved reference: move away from steel or power."
+    const val IMU_REPEAT_PART_A = "The pod suggests repeating the level and starboard steps (the chip's accelerometer offsets moved)."
+
+    /** "Session open: 1:23 of up to 5:00". */
+    fun compassElapsed(seconds: Int): String {
+        val s = seconds.coerceAtLeast(0)
+        return "Session open: ${s / 60}:${"%02d".format(Locale.US, s % 60)} of up to 5:00"
+    }
+
+    /** "Compass: saved on the pod (heading quality good)" or "Compass: not saved". */
+    fun compassSavedLine(saved: Boolean, hdgQ: Int?): String = if (saved) {
+        val q = hdgQ?.let { " (heading quality ${P.hdgQName(it)})" } ?: ""
+        "Compass: saved on the pod$q"
+    } else "Compass: not saved"
     const val STEER_MUTED = "A steering source is muted on the Drone Pod."
     const val STEER_MUTE_HINT = "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. The pod holds up to 8 mutes; they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
 

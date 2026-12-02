@@ -49,7 +49,7 @@ public enum BtrxFrameLog {
             let r = try P.parseRoleReport(p)
             return String(format: "role=%d(%@) source=%@ confirmed=%d flags=%@ build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%@",
                           r.role, P.roleName(r.role), P.roleSourceName(r.source), r.confirmed, P.statusFlagNames(r.flags), r.buildHash, r.devId, r.peerId, r.podId,
-                          r.imuWhoami, P.txName(r.txPolicy))
+                          r.imuWhoami, P.txName(r.txPolicy)) + faultSuffix(r.role, r.flags)
         case P.TIME_PING, P.TIME_PONG:
             let t = try P.parseTime(p)
             return "ping_seq=\(t.pingSeq) t1=\(t.t1) t2=\(t.t2) t3=\(t.t3)"
@@ -68,6 +68,10 @@ public enum BtrxFrameLog {
                 + (h.scanLostPerS.map { " scan_lost_per_s=\($0)" } ?? "")
                 + (h.power.map { powerFields($0) } ?? "")
                 + (h.keyState.map { " key_state=\(P.keyStateNames($0))" } ?? "")
+                + (h.imuCal.map { c in
+                    " imu_cal=\(P.calQuad(c.cal)) imu_cal_flags=\(P.imuCalFlagNames(c.flags)) hdg_q=\(P.hdgQName(c.hdgQ))"
+                } ?? "")
+                + faultSuffix(h.role, h.flags)
         case P.DETECT:
             let d = try P.parseDetect(p)
             let head = "window_end_ms=\(d.windowEndMs) roll=\(Double(d.rollX2) / 2) pitch=\(Double(d.pitchX2) / 2) roll_rate=\(d.rollRateDps) attitude=\(String(format: "0x%02x", d.attitudeFlags)) n=\(d.records.count)"
@@ -101,15 +105,26 @@ public enum BtrxFrameLog {
             return "op=\(P.muteOpName(m.op)) src=\(m.srcId)"
         case P.IMU_CAL:
             let c = try P.parseImuCal(p)
-            return "op=\(P.imuCalOpName(c.op)) tag=\(c.tag)"
+            return "op=\(P.imuCalOpName(c.op)) tag=\(c.tag)" + (c.airframe.map { " airframe=\($0)" } ?? "")
         case P.IMU_CAL_ACK:
             let k = try P.parseImuCalAck(p)
+            let ext = (k.cal != nil && k.hdgQ != nil && k.airframe != nil && k.refUt != nil)
+                ? " cal=\(P.calQuad(k.cal!)) hdg_q=\(P.hdgQName(k.hdgQ!)) airframe=\(k.airframe!) ref_ut=\(k.refUt!)" : ""
             return "op=\(P.imuCalOpName(k.op)) tag=\(k.tag) status=\(P.imuCalStatusName(k.status)) cal_flags=\(P.imuCalFlagNames(k.flags)) " +
                 "roll_x2=\(k.rollX2) pitch_x2=\(k.pitchX2) tilt_x2=\(k.tiltX2) face=\(P.imuFaceName(k.face)) y=\(P.imuYName(k.yPoints)) " +
-                "gyro_bias_x10=\(k.gyroBiasX10.map(String.init).joined(separator: ","))"
+                "gyro_bias_x10=\(k.gyroBiasX10.map(String.init).joined(separator: ","))" + ext
+        case P.ORIENT:
+            let o = try P.parseOrient(p)
+            let heading = o.headingDeg.map { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? "none"
+            return "t_ms=\(o.tMs) flags=\(P.orientFlagNames(o.flags)) cal=\(P.calQuad(o.cal)) mag_ut=\(o.magUt) heading=\(heading) q=\(o.q.map(String.init).joined(separator: ","))"
         default:
             return p.isEmpty ? "" : "raw=\(P.hex(p))"
         }
+    }
+
+    /// Role 4 only: which IMU fault the flags name.
+    private static func faultSuffix(_ role: Int, _ flags: Int) -> String {
+        role == BtrxProtocol.roleDroneImuFault ? " fault=\(BtrxProtocol.droneFaultKind(flags) ?? "unknown")" : ""
     }
 
     /// HEALTH supply fields (build 0x010B), same text as Android.

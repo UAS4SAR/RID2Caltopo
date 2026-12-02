@@ -445,6 +445,7 @@ class BtrxClient(
         // HEALTH and DETECT: the first few, then one per type every 10 s, at debug too so
         // they reach the session log; the rest at info as before.
         if (frame.type in ALWAYS_LOGGED) log.debug("rx $radio ${BtrxFrameLog.format(frame)}")
+        else if (frame.type == P.ORIENT) logOrientQuiet(now, "rx $radio ${BtrxFrameLog.format(frame)}")
         else if (frame.type in RATE_LOGGED) logRateLimited(frame.type, now, "rx $radio ${BtrxFrameLog.format(frame)}")
         else log.info("rx $radio ${BtrxFrameLog.format(frame)}")
         if (frame.type == P.STEER) {
@@ -466,7 +467,8 @@ class BtrxClient(
                     val since = " %.1f s after connect".format(Locale.US, (clock() - startedMs) / 1000.0)
                     log.info("Desk Pod confirmed: role=3 build_hash=0x%04x (%s)%s".format(report.buildHash, build, since))
                 } else {
-                    log.warn("this board answered role=${report.role} (${P.roleName(report.role)}), not a Desk Pod (role=3)")
+                    val kind = if (report.role == P.ROLE_DRONE_IMU_FAULT) P.droneFaultKind(report.flags)?.let { " fault=$it" } ?: "" else ""
+                    log.warn("this board answered role=${report.role} (${P.roleName(report.role)}$kind), not a Desk Pod (role=3)")
                 }
                 listener.onLocalRoleReport(report)
             } catch (_: P.PayloadException) {
@@ -491,6 +493,21 @@ class BtrxClient(
                 if (encrypted) " (encrypted for a channel the Desk Pod cannot read)" else "")
         }
         listener.onPacketDropped(encrypted)
+    }
+
+    /**
+     * ORIENT arrives every 1.5 s during a compass session. One debug line per
+     * [RATE_LOG_INTERVAL_MS]; the ones in between are counted, not logged.
+     */
+    private fun logOrientQuiet(now: Long, line: String) {
+        val last = rateLastMs[P.ORIENT]
+        if (last == null || now - last >= RATE_LOG_INTERVAL_MS) {
+            val skipped = rateSkipped.remove(P.ORIENT) ?: 0
+            rateLastMs[P.ORIENT] = now
+            log.debug(if (skipped > 0) "$line (+$skipped not logged since the last one)" else line)
+        } else {
+            rateSkipped[P.ORIENT] = (rateSkipped[P.ORIENT] ?: 0) + 1
+        }
     }
 
     private fun logRateLimited(type: Int, now: Long, line: String) {

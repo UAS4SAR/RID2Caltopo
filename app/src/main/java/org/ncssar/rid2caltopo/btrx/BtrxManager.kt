@@ -488,6 +488,10 @@ object BtrxManager {
     fun clearImuCal() = worker.execute { model.clearImuCal(); publish() }
     fun cancelImuCal() = worker.execute { model.cancelImuCal(); publish() }
     fun closeImuCalResult() = worker.execute { model.closeImuCalResult(); publish() }
+    /** "Start compass session". Airframe tag omitted: this app has no airframe concept yet. */
+    fun startImuCalCompass() = worker.execute { model.startImuCalCompass(); publish() }
+    fun endImuCalCompass() = worker.execute { model.endImuCalCompass(); publish() }
+    fun closeImuCalCompass() = worker.execute { model.closeImuCalCompass(); publish() }
     /** Debug: steering roll correction (off until the bench roll check). */
     fun setSteeringRollCorrection(on: Boolean) = worker.execute { model.setSteeringRollCorrection(on); publish() }
 

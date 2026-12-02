@@ -123,6 +123,8 @@ object BtrxProtocol {
     const val STEER_MUTE = 0x74
     const val IMU_CAL = 0x75
     const val IMU_CAL_ACK = 0x76
+    /** Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session). */
+    const val ORIENT = 0x77
     const val HEALTH = 0x80
     const val DFU_REQ = 0x90
     const val DFU_ACK = 0x91
@@ -138,7 +140,8 @@ object BtrxProtocol {
         SCAN_CFG to "SCAN_CFG", SCAN_CFG_ACK to "SCAN_CFG_ACK", FILTER_LIST to "FILTER_LIST",
         FILTER_ACK to "FILTER_ACK", DETECT to "DETECT", IMU_SAMPLE to "IMU_SAMPLE",
         ADV_SAMPLE to "ADV_SAMPLE", STEER to "STEER", STEER_MUTE to "STEER_MUTE",
-        IMU_CAL to "IMU_CAL", IMU_CAL_ACK to "IMU_CAL_ACK", HEALTH to "HEALTH", DFU_REQ to "DFU_REQ", DFU_ACK to "DFU_ACK",
+        IMU_CAL to "IMU_CAL", IMU_CAL_ACK to "IMU_CAL_ACK", ORIENT to "ORIENT", HEALTH to "HEALTH",
+        DFU_REQ to "DFU_REQ", DFU_ACK to "DFU_ACK",
     )
 
     fun typeName(type: Int): String = MSG_NAME[type] ?: "0x%02x".format(type)
@@ -148,6 +151,8 @@ object BtrxProtocol {
     const val ROLE_PORT = 1
     const val ROLE_STARBOARD = 2
     const val ROLE_DESK_POD = 3
+    /** Drone pod IMU fault (build 0x010F). Decode only: the board is not transmitting, and this app never sends it. */
+    const val ROLE_DRONE_IMU_FAULT = 4
 
     // HEALTH / ROLE_REPORT source. 5 ("stored") is retired in 0x010F and never sent.
     const val ROLE_SRC_I2C = 1
@@ -157,9 +162,9 @@ object BtrxProtocol {
     const val ROLE_SRC_STORED = 5
 
     fun roleSourceName(source: Int): String = when (source) {
-        ROLE_SRC_I2C -> "imu (I2C)"
-        ROLE_SRC_UART -> "cable"
-        ROLE_SRC_DEFAULT -> "default (Desk Pod)"
+        ROLE_SRC_I2C -> "own IMU, cable peer has none (port board)"
+        ROLE_SRC_UART -> "cable peer has the IMU (starboard board), or a fault with a peer heard"
+        ROLE_SRC_DEFAULT -> "no cable peer heard (Desk Pod, or fault 'no peer')"
         ROLE_SRC_STORED -> "stored (retired)"
         else -> source.toString()
     }
@@ -172,11 +177,23 @@ object BtrxProtocol {
     fun isFaultedDronePodAppearingAsDesk(report: RoleReport): Boolean =
         report.role == ROLE_DESK_POD && report.flags and FLAG_PAIRING_HELD != 0
 
+    /**
+     * Why a link drops a board that is not a Desk Pod. Role 4 adds the fault kind.
+     * The text still starts with "not a Desk Pod" so the link layer's check keeps working.
+     */
+    fun notDeskPodReason(report: RoleReport): String {
+        val extra = if (report.role == ROLE_DRONE_IMU_FAULT) {
+            " (${roleName(report.role)}, fault=${droneFaultKind(report.flags) ?: "unknown"})"
+        } else ""
+        return "not a Desk Pod (role=${report.role}$extra)"
+    }
+
     fun roleName(role: Int): String = when (role) {
         ROLE_UNKNOWN -> "unknown"
         ROLE_PORT -> "port"
         ROLE_STARBOARD -> "starboard"
         ROLE_DESK_POD -> "desk-pod"
+        ROLE_DRONE_IMU_FAULT -> "drone-imu-fault"
         else -> "0x%x".format(role)
     }
 
@@ -198,6 +215,7 @@ object BtrxProtocol {
     /** The board detected a role its saved pairing does not apply to. The pairing is held, not cleared (build 0x010F). */
     const val FLAG_PAIRING_HELD = 0x01
     const val FLAG_B_MISSING = 0x02
+    /** With role 4 (build 0x010F): no IMU on either board. The machine-readable name stays "imu-missing". */
     const val FLAG_IMU_MISSING = 0x04
     const val FLAG_TX_INHIBIT = 0x08
     /** Pairing request going, or a confirmed pairing staged and waiting for KEY_SET (build 0x010F). */
@@ -206,12 +224,28 @@ object BtrxProtocol {
     const val FLAG_SCANNING = 0x40
     /** After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F). */
     const val FLAG_WAIT_NOD = 0x80
+    /** Role 4: an IMU answered on both boards (build 0x010F). */
+    const val FLAG_IMU_BOTH = 0x100
+    /** Role 4: this board's IMU answered and no cable peer was heard (build 0x010F). */
+    const val FLAG_NO_PEER = 0x200
     private val STATUS_FLAGS = listOf(
         FLAG_PAIRING_HELD to "pairing-held", FLAG_B_MISSING to "port-missing",
         FLAG_IMU_MISSING to "imu-missing", FLAG_TX_INHIBIT to "tx-held-off",
         FLAG_PAIRING to "pairing", FLAG_CLOCK_UNSYNCED to "clock-unsynced",
         FLAG_SCANNING to "listening", FLAG_WAIT_NOD to "waiting-for-nod",
+        FLAG_IMU_BOTH to "imu-on-both-boards", FLAG_NO_PEER to "imu-no-peer",
     )
+
+    /**
+     * Which role-4 hardware fault [flags] names, or null when none of the three bits is set.
+     * Bit 2 wins over bit 8, then bit 9: the firmware sets only one.
+     */
+    fun droneFaultKind(flags: Int): String? = when {
+        flags and FLAG_IMU_MISSING != 0 -> "no IMU on either board"
+        flags and FLAG_IMU_BOTH != 0 -> "IMU on both boards"
+        flags and FLAG_NO_PEER != 0 -> "IMU but no cable peer"
+        else -> null
+    }
 
     // STEER flags (btrx_types.h BTRX_STEER_F_*; names as protocol.py STEER_FLAGS).
     const val STEER_F_TARGET = 0x01
@@ -233,6 +267,10 @@ object BtrxProtocol {
     const val IMUCAL_OP_LEVEL = 1
     const val IMUCAL_OP_STBD = 2
     const val IMUCAL_OP_QUERY = 3
+    /** Open a compass session (build 0x010F, BNO055). Optional u16 airframe follows the tag. */
+    const val IMUCAL_OP_SESSION = 4
+    /** End a compass session early. Saves nothing. */
+    const val IMUCAL_OP_SESSION_END = 5
     const val IMUCAL_OK = 0
     const val IMUCAL_MOTION = 1
     const val IMUCAL_TILT_SMALL = 2
@@ -243,9 +281,25 @@ object BtrxProtocol {
     const val IMUCAL_BAD_OP = 7
     const val IMUCAL_SAVE_FAIL = 8
     const val IMUCAL_BUSY = 9
+    /** Op 4 on an LSM6DSOX build, or the chip is not in NDOF mode. */
+    const val IMUCAL_NO_COMPASS = 10
+    /** The compass session ended; nothing was saved. */
+    const val IMUCAL_FIELD_DISTURBED = 11
+    /** Five minutes without finishing; nothing was saved. */
+    const val IMUCAL_SESSION_TIMEOUT = 12
+    /** Op 5 with no session open. */
+    const val IMUCAL_NO_SESSION = 13
     const val IMUCAL_F_CALIBRATED = 0x01
     const val IMUCAL_F_LEVEL_HELD = 0x02
     const val IMUCAL_F_IMU_OK = 0x04
+    /** A compass session is open. */
+    const val IMUCAL_F_SESSION = 0x08
+    /** A compass profile is saved. */
+    const val IMUCAL_F_COMPASS_SAVED = 0x10
+    /** Heading quality 3. */
+    const val IMUCAL_F_TRUSTED = 0x20
+    /** The chip's accelerometer offsets moved since the level step. */
+    const val IMUCAL_F_REPEAT_PART_A = 0x40
     /** face / y_points value for "not known". */
     const val IMU_UNKNOWN = 0xFF
 
@@ -473,9 +527,17 @@ object BtrxProtocol {
         val scanLostPerS: Int? = null,
         /** Offsets 46-58 (build 0x010B, btrx 9d8928f): supply fields. Parsed by length: null for shorter HEALTH. */
         val power: HealthPower? = null,
-        /** Offset 59, u8 (build 0x010E). Bit 3 remains in the log for old KEY_RESET waits; the app does not show it. */
+        /** Offset 59, u8 (build 0x010E). Bit 3 is reserved (it was the retired KEY_RESET wait) and stays in the log as "reserved3". */
         val keyState: Int? = null,
+        /**
+         * Offsets 60-62 (build 0x010F, 63-byte HEALTH from a BNO055 starboard board): chip calibration,
+         * IMU_CAL_ACK flags, heading quality. Null on a 60-byte HEALTH: unknown, never 0.
+         */
+        val imuCal: HealthImuCal? = null,
     )
+
+    /** HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH. */
+    data class HealthImuCal(val cal: Int, val flags: Int, val hdgQ: Int)
 
     /**
      * HEALTH offsets 46-58 (build 0x010B, PROTOCOL.md "Supply fields"): vdd_mv, vdd_min_mv,
@@ -498,16 +560,18 @@ object BtrxProtocol {
     const val HEALTH_SCAN_LOST_LEN = 46
     const val HEALTH_POWER_LEN = 59
     const val HEALTH_KEY_LEN = 60
+    /** 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail. */
+    const val HEALTH_CAL_LEN = 63
 
-    // HEALTH key_state (build 0x010E; bit 3 from 0x010F).
+    // HEALTH key_state (build 0x010E). Bit 3 is reserved as of 0x010F (it was the KEY_RESET wait).
     const val KEY_STATE_BTRX_KEY = 0x01
     const val KEY_STATE_PAIRING_KEY = 0x02
     const val KEY_STATE_SCANNING = 0x04
-    /** Kept so old logs still name a KEY_RESET nod wait. The app does not show a nod prompt from this bit. */
-    const val KEY_STATE_RESET_WAIT = 0x08
+    /** Reserved, always 0 on current firmware. Named so a stray bit is visible in the log. */
+    const val KEY_STATE_RESERVED3 = 0x08
     private val KEY_STATES = listOf(
         KEY_STATE_BTRX_KEY to "btrx-key", KEY_STATE_PAIRING_KEY to "pairing-key",
-        KEY_STATE_SCANNING to "active-scan", KEY_STATE_RESET_WAIT to "reset-wait",
+        KEY_STATE_SCANNING to "active-scan", KEY_STATE_RESERVED3 to "reserved3",
     )
     fun keyStateNames(value: Int): String = flagNames(value, KEY_STATES)
 
@@ -577,16 +641,14 @@ object BtrxProtocol {
             power = if (p.size >= HEALTH_POWER_LEN)
                 HealthPower(u16(p, 46), u16(p, 48), u16(p, 50), u16(p, 52), u16(p, 54), u8(p, 56), u8(p, 57), u8(p, 58)) else null,
             keyState = if (p.size >= HEALTH_KEY_LEN) u8(p, 59) else null,
+            imuCal = if (p.size >= HEALTH_CAL_LEN) HealthImuCal(u8(p, 60), u8(p, 61), u8(p, 62)) else null,
         )
     }
 
-    // KEY_ACK status (build 0x010E). Status 0 is sent only after the key is saved.
-    // Status 2 is refused or the save failed. 3 and 4 are retired key-reset answers: log only.
+    // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).
+    // Status 2 is refused or the save failed. 1, 3 and 4 are reserved (retired); log only.
     const val KEY_ACK_INSTALLED = 0
-    const val KEY_ACK_RESET = 1
     const val KEY_ACK_REFUSED = 2
-    const val KEY_ACK_WAIT_NOD = 3
-    const val KEY_ACK_KEPT = 4
     const val KEY_ACK_LEN = 6
 
     data class KeyAck(val status: Int, val keyId: Long, val channel: Int)
@@ -599,10 +661,8 @@ object BtrxProtocol {
 
     fun keyAckStatusName(status: Int): String = when (status) {
         KEY_ACK_INSTALLED -> "installed (saved)"
-        KEY_ACK_RESET -> "reset to btrx key"
         KEY_ACK_REFUSED -> "refused or save failed"
-        KEY_ACK_WAIT_NOD -> "waiting for nod"
-        KEY_ACK_KEPT -> "kept"
+        1, 3, 4 -> "reserved (retired)"
         else -> status.toString()
     }
 
@@ -862,6 +922,8 @@ object BtrxProtocol {
         IMUCAL_OP_LEVEL -> "level"
         IMUCAL_OP_STBD -> "starboard"
         IMUCAL_OP_QUERY -> "status"
+        IMUCAL_OP_SESSION -> "compass session"
+        IMUCAL_OP_SESSION_END -> "end compass session"
         else -> op.toString()
     }
 
@@ -877,18 +939,27 @@ object BtrxProtocol {
         IMUCAL_BAD_OP -> "bad op"
         IMUCAL_SAVE_FAIL -> "worked out but not saved"
         IMUCAL_BUSY -> "still measuring"
+        IMUCAL_NO_COMPASS -> "no compass"
+        IMUCAL_FIELD_DISTURBED -> "field disturbed or chip error"
+        IMUCAL_SESSION_TIMEOUT -> "session timed out"
+        IMUCAL_NO_SESSION -> "no session"
         else -> status.toString()
     }
 
     const val IMU_CAL_LEN = 2
+    /** Op 4 with an airframe tag: op, tag, airframe u16 LE. */
+    const val IMU_CAL_AIRFRAME_LEN = 4
     const val IMU_CAL_ACK_LEN = 15
+    /** BNO055 IMU_CAL_ACK (build 0x010F): the 15-byte form plus cal, hdg_q, airframe, ref_ut. */
+    const val IMU_CAL_ACK2_LEN = 20
 
-    data class ImuCal(val op: Int, val tag: Int)
+    /** [airframe] is set only when the payload is at least 4 bytes (0 means none, and is still present). */
+    data class ImuCal(val op: Int, val tag: Int, val airframe: Int? = null)
 
-    /** IMU_CAL (0x75), 2 bytes: op, tag. Logged when the app sends it. */
+    /** IMU_CAL (0x75), 2 bytes: op, tag; 4 when op 4 carries an airframe tag. Logged when the app sends it. */
     fun parseImuCal(p: ByteArray): ImuCal {
         need(p, IMU_CAL_LEN, "IMU_CAL")
-        return ImuCal(u8(p, 0), u8(p, 1))
+        return ImuCal(u8(p, 0), u8(p, 1), if (p.size >= IMU_CAL_AIRFRAME_LEN) u16(p, 2) else null)
     }
 
     /**
@@ -910,29 +981,54 @@ object BtrxProtocol {
         val yPoints: Int,
         /** Gyro offset in board axes, 0.1 deg/s (x, y, z). */
         val gyroBiasX10: List<Int>,
+        /** Chip calibration (build 0x010F, 20-byte form). Null on the 15-byte form: unknown, never 0. */
+        val cal: Int? = null,
+        /** Heading quality 0-3. Null on the 15-byte form. */
+        val hdgQ: Int? = null,
+        /** Airframe tag of the open session, else of the saved calibration. 0 means none. Null on the 15-byte form. */
+        val airframe: Int? = null,
+        /** Reference field, microtesla. 0 means none. Null on the 15-byte form. */
+        val refUt: Int? = null,
     ) {
         val calibrated: Boolean get() = flags and IMUCAL_F_CALIBRATED != 0
         val levelHeld: Boolean get() = flags and IMUCAL_F_LEVEL_HELD != 0
         val imuOk: Boolean get() = flags and IMUCAL_F_IMU_OK != 0
+        val sessionOpen: Boolean get() = flags and IMUCAL_F_SESSION != 0
+        val compassSaved: Boolean get() = flags and IMUCAL_F_COMPASS_SAVED != 0
+        val trusted: Boolean get() = flags and IMUCAL_F_TRUSTED != 0
+        val repeatPartA: Boolean get() = flags and IMUCAL_F_REPEAT_PART_A != 0
     }
 
     fun parseImuCalAck(p: ByteArray): ImuCalAck {
         need(p, IMU_CAL_ACK_LEN, "IMU_CAL_ACK")
+        val ext = p.size >= IMU_CAL_ACK2_LEN
         return ImuCalAck(
             op = u8(p, 0), tag = u8(p, 1), status = u8(p, 2), flags = u8(p, 3), rollX2 = i8(p, 4), pitchX2 = i8(p, 5),
             tiltX2 = u8(p, 6), face = u8(p, 7), yPoints = u8(p, 8), gyroBiasX10 = listOf(i16(p, 9), i16(p, 11), i16(p, 13)),
+            cal = if (ext) u8(p, 15) else null,
+            hdgQ = if (ext) u8(p, 16) else null,
+            airframe = if (ext) u16(p, 17) else null,
+            refUt = if (ext) u8(p, 19) else null,
         )
     }
 
-    /** IMU_CAL_ACK encoder (protocol.py pack_imu_cal_ack), for tests. */
+    /** IMU_CAL_ACK encoder (protocol.py pack_imu_cal_ack), for tests. 20 bytes when any extended field is present. */
     fun imuCalAckPayload(a: ImuCalAck): ByteArray {
-        val out = ByteArray(IMU_CAL_ACK_LEN)
+        val ext = a.cal != null || a.hdgQ != null || a.airframe != null || a.refUt != null
+        val out = ByteArray(if (ext) IMU_CAL_ACK2_LEN else IMU_CAL_ACK_LEN)
         out[0] = a.op.toByte(); out[1] = a.tag.toByte(); out[2] = a.status.toByte(); out[3] = a.flags.toByte()
         out[4] = a.rollX2.toByte(); out[5] = a.pitchX2.toByte(); out[6] = a.tiltX2.toByte()
         out[7] = a.face.toByte(); out[8] = a.yPoints.toByte()
         for (i in 0 until 3) {
             val v = a.gyroBiasX10.getOrElse(i) { 0 }
             out[9 + 2 * i] = v.toByte(); out[10 + 2 * i] = (v ushr 8).toByte()
+        }
+        if (ext) {
+            out[15] = (a.cal ?: 0).toByte()
+            out[16] = (a.hdgQ ?: 0).toByte()
+            val air = a.airframe ?: 0
+            out[17] = air.toByte(); out[18] = (air ushr 8).toByte()
+            out[19] = (a.refUt ?: 0).toByte()
         }
         return out
     }
@@ -943,19 +1039,109 @@ object BtrxProtocol {
         if (flags and IMUCAL_F_CALIBRATED != 0) add("calibrated")
         if (flags and IMUCAL_F_LEVEL_HELD != 0) add("level-held")
         if (flags and IMUCAL_F_IMU_OK != 0) add("imu")
+        if (flags and IMUCAL_F_SESSION != 0) add("session")
+        if (flags and IMUCAL_F_COMPASS_SAVED != 0) add("compass-saved")
+        if (flags and IMUCAL_F_TRUSTED != 0) add("trusted")
+        if (flags and IMUCAL_F_REPEAT_PART_A != 0) add("recheck-mount")
     }.joinToString(",").ifEmpty { "none" }
+
+    /** BNO055 calibration nibbles: bits 6-7 system, 4-5 gyro, 2-3 accelerometer, 0-1 magnetometer. */
+    fun calSys(cal: Int): Int = (cal shr 6) and 3
+    fun calGyro(cal: Int): Int = (cal shr 4) and 3
+    fun calAccel(cal: Int): Int = (cal shr 2) and 3
+    fun calMag(cal: Int): Int = cal and 3
+    fun calQuad(cal: Int): String = "${calSys(cal)}/${calGyro(cal)}/${calAccel(cal)}/${calMag(cal)}"
+
+    /** Heading quality 0-3. Anything else is the number, so a stray value stays visible. */
+    fun hdgQName(q: Int): String = when (q) {
+        0 -> "none"
+        1 -> "poor"
+        2 -> "fair"
+        3 -> "good"
+        else -> q.toString()
+    }
+
+    // ---- ORIENT (0x77), 17 bytes: t_ms u32 LE, then the 13-byte orientation block ----
+
+    const val ORIENT_LEN = 17
+    const val ORI_HEADING_NONE = 0xFFFF
+    const val ORI_F_OK = 0x01
+    const val ORI_F_MAGNETIC = 0x02
+    const val ORI_F_MAG_CAL = 0x04
+    const val ORI_F_FULL_CAL = 0x08
+    const val ORI_F_RESTORED = 0x10
+    const val ORI_F_SYS_ERROR = 0x20
+    const val ORI_F_FIELD_OFF = 0x40
+    const val ORI_F_TRUSTED = 0x80
+    private val ORIENT_FLAGS = listOf(
+        ORI_F_OK to "ok", ORI_F_MAGNETIC to "magnetic", ORI_F_MAG_CAL to "mag-cal", ORI_F_FULL_CAL to "full-cal",
+        ORI_F_RESTORED to "restored", ORI_F_SYS_ERROR to "sys-error", ORI_F_FIELD_OFF to "field-off", ORI_F_TRUSTED to "trusted",
+    )
+    fun orientFlagNames(flags: Int): String = flagNames(flags, ORIENT_FLAGS)
+
+    data class Orient(
+        val tMs: Long,
+        val flags: Int,
+        val cal: Int,
+        val magUt: Int,
+        /** Null when the pod sends 0xFFFF (no heading yet). */
+        val headingX10: Int?,
+        /** Quaternion w, x, y, z, 16384 per unit. */
+        val q: List<Int>,
+    ) {
+        val ok: Boolean get() = flags and ORI_F_OK != 0
+        val magnetic: Boolean get() = flags and ORI_F_MAGNETIC != 0
+        val magCal3: Boolean get() = flags and ORI_F_MAG_CAL != 0
+        val fullCal3: Boolean get() = flags and ORI_F_FULL_CAL != 0
+        val restored: Boolean get() = flags and ORI_F_RESTORED != 0
+        val sysError: Boolean get() = flags and ORI_F_SYS_ERROR != 0
+        val fieldOff: Boolean get() = flags and ORI_F_FIELD_OFF != 0
+        val trusted: Boolean get() = flags and ORI_F_TRUSTED != 0
+        val headingDeg: Double? get() = headingX10?.div(10.0)
+    }
+
+    fun parseOrient(p: ByteArray): Orient {
+        need(p, ORIENT_LEN, "ORIENT")
+        val heading = u16(p, 7)
+        return Orient(
+            tMs = u32(p, 0), flags = u8(p, 4), cal = u8(p, 5), magUt = u8(p, 6),
+            headingX10 = if (heading == ORI_HEADING_NONE) null else heading,
+            q = listOf(i16(p, 9), i16(p, 11), i16(p, 13), i16(p, 15)),
+        )
+    }
+
+    /** ORIENT encoder, for tests. */
+    fun orientPayload(o: Orient): ByteArray {
+        val out = ByteArray(ORIENT_LEN)
+        putU32(out, 0, o.tMs)
+        out[4] = o.flags.toByte(); out[5] = o.cal.toByte(); out[6] = o.magUt.toByte()
+        val heading = o.headingX10 ?: ORI_HEADING_NONE
+        out[7] = heading.toByte(); out[8] = (heading ushr 8).toByte()
+        for (i in 0 until 4) {
+            val v = o.q.getOrElse(i) { 0 }
+            out[9 + 2 * i] = v.toByte(); out[10 + 2 * i] = (v ushr 8).toByte()
+        }
+        return out
+    }
 
     // ---- payloads R2C sends ----
 
-    /** IMU_CAL (0x75) payload: op, tag (protocol.py pack_imu_cal). */
-    fun imuCalPayload(op: Int, tag: Int): ByteArray = byteArrayOf(op.toByte(), tag.toByte())
+    /**
+     * IMU_CAL (0x75) payload: op, tag. Four bytes (u16 LE airframe) only for op 4 when [airframe]
+     * is present and not 0. 0 or absent means none, and the 2-byte form is sent.
+     */
+    fun imuCalPayload(op: Int, tag: Int, airframe: Int? = null): ByteArray {
+        val base = byteArrayOf(op.toByte(), tag.toByte())
+        if (airframe == null || op != IMUCAL_OP_SESSION || airframe == 0) return base
+        return byteArrayOf(op.toByte(), tag.toByte(), (airframe and 0xFF).toByte(), ((airframe ushr 8) and 0xFF).toByte())
+    }
 
     /**
      * A complete IMU_CAL frame, sent like STEER_MUTE: to the paired Drone Pod's node (pod
      * A, which passes it to pod B over the cable), header pod_id = the paired pod's.
      */
-    fun imuCalFrame(seq: Int, podId: Long, op: Int, tag: Int): ByteArray =
-        encodeFrame(IMU_CAL, seq = seq, podId = podId, payload = imuCalPayload(op, tag))
+    fun imuCalFrame(seq: Int, podId: Long, op: Int, tag: Int, airframe: Int? = null): ByteArray =
+        encodeFrame(IMU_CAL, seq = seq, podId = podId, payload = imuCalPayload(op, tag, airframe))
 
     /** STEER_MUTE (0x74) payload: op u8, src_id u16 (protocol.py pack_steer_mute). */
     fun steerMutePayload(op: Int, srcId: Int = 0): ByteArray = byteArrayOf(op.toByte(), srcId.toByte(), (srcId ushr 8).toByte())

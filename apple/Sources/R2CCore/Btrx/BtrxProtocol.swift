@@ -82,6 +82,8 @@ public enum BtrxProtocol {
     public static let DFU_REQ = 0x90, DFU_ACK = 0x91
     public static let STEER = 0x73, STEER_MUTE = 0x74
     public static let IMU_CAL = 0x75, IMU_CAL_ACK = 0x76
+    /// Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session).
+    public static let ORIENT = 0x77
 
     private static let msgNames: [Int: String] = [
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
@@ -93,11 +95,14 @@ public enum BtrxProtocol {
         FILTER_LIST: "FILTER_LIST", FILTER_ACK: "FILTER_ACK", DETECT: "DETECT", IMU_SAMPLE: "IMU_SAMPLE",
         ADV_SAMPLE: "ADV_SAMPLE", HEALTH: "HEALTH", DFU_REQ: "DFU_REQ", DFU_ACK: "DFU_ACK",
         STEER: "STEER", STEER_MUTE: "STEER_MUTE", IMU_CAL: "IMU_CAL", IMU_CAL_ACK: "IMU_CAL_ACK",
+        ORIENT: "ORIENT",
     ]
 
     public static func typeName(_ type: Int) -> String { msgNames[type] ?? String(format: "0x%02x", type) }
 
     public static let roleUnknown = 0, rolePort = 1, roleStarboard = 2, roleDeskPod = 3
+    /// Drone pod IMU fault (build 0x010F). Decode only: the board is not transmitting, and this app never sends it.
+    public static let roleDroneImuFault = 4
 
     // HEALTH / ROLE_REPORT source. 5 ("stored") is retired in 0x010F and never sent.
     public static let roleSrcI2C = 1
@@ -108,9 +113,9 @@ public enum BtrxProtocol {
 
     public static func roleSourceName(_ source: Int) -> String {
         switch source {
-        case roleSrcI2C: return "imu (I2C)"
-        case roleSrcUart: return "cable"
-        case roleSrcDefault: return "default (Desk Pod)"
+        case roleSrcI2C: return "own IMU, cable peer has none (port board)"
+        case roleSrcUart: return "cable peer has the IMU (starboard board), or a fault with a peer heard"
+        case roleSrcDefault: return "no cable peer heard (Desk Pod, or fault 'no peer')"
         case roleSrcStored: return "stored (retired)"
         default: return String(source)
         }
@@ -123,12 +128,22 @@ public enum BtrxProtocol {
         report.role == roleDeskPod && report.flags & FLAG_PAIRING_HELD != 0
     }
 
+    /// Why a link drops a board that is not a Desk Pod. Role 4 adds the fault kind.
+    /// The text still starts with "not a Desk Pod" so the link layer's check keeps working.
+    public static func notDeskPodReason(_ report: RoleReport) -> String {
+        let extra = report.role == roleDroneImuFault
+            ? " (\(roleName(report.role)), fault=\(droneFaultKind(report.flags) ?? "unknown"))"
+            : ""
+        return "not a Desk Pod (role=\(report.role)\(extra))"
+    }
+
     public static func roleName(_ role: Int) -> String {
         switch role {
         case roleUnknown: return "unknown"
         case rolePort: return "port"
         case roleStarboard: return "starboard"
         case roleDeskPod: return "desk-pod"
+        case roleDroneImuFault: return "drone-imu-fault"
         default: return String(format: "0x%x", role)
         }
     }
@@ -147,18 +162,34 @@ public enum BtrxProtocol {
 
     /// The board detected a role its saved pairing does not apply to. The pairing is held, not cleared (build 0x010F).
     public static let FLAG_PAIRING_HELD = 0x01
-    public static let FLAG_B_MISSING = 0x02, FLAG_IMU_MISSING = 0x04
+    public static let FLAG_B_MISSING = 0x02
+    /// With role 4 (build 0x010F): no IMU on either board. The machine-readable name stays "imu-missing".
+    public static let FLAG_IMU_MISSING = 0x04
     public static let FLAG_TX_INHIBIT = 0x08
     /// Pairing request going, or a confirmed pairing staged and waiting for KEY_SET (build 0x010F).
     public static let FLAG_PAIRING = 0x10
     public static let FLAG_CLOCK_UNSYNCED = 0x20, FLAG_SCANNING = 0x40
     /// After PAIR_OPEN, the starboard board is in its nod window and has not sent PAIR_REQ yet (build 0x010F).
     public static let FLAG_WAIT_NOD = 0x80
+    /// Role 4: an IMU answered on both boards (build 0x010F).
+    public static let FLAG_IMU_BOTH = 0x100
+    /// Role 4: this board's IMU answered and no cable peer was heard (build 0x010F).
+    public static let FLAG_NO_PEER = 0x200
     private static let statusFlags: [(Int, String)] = [
         (FLAG_PAIRING_HELD, "pairing-held"), (FLAG_B_MISSING, "port-missing"), (FLAG_IMU_MISSING, "imu-missing"),
         (FLAG_TX_INHIBIT, "tx-held-off"), (FLAG_PAIRING, "pairing"), (FLAG_CLOCK_UNSYNCED, "clock-unsynced"),
         (FLAG_SCANNING, "listening"), (FLAG_WAIT_NOD, "waiting-for-nod"),
+        (FLAG_IMU_BOTH, "imu-on-both-boards"), (FLAG_NO_PEER, "imu-no-peer"),
     ]
+
+    /// Which role-4 hardware fault `flags` names, or nil when none of the three bits is set.
+    /// Bit 2 wins over bit 8, then bit 9: the firmware sets only one.
+    public static func droneFaultKind(_ flags: Int) -> String? {
+        if flags & FLAG_IMU_MISSING != 0 { return "no IMU on either board" }
+        if flags & FLAG_IMU_BOTH != 0 { return "IMU on both boards" }
+        if flags & FLAG_NO_PEER != 0 { return "IMU but no cable peer" }
+        return nil
+    }
 
     // STEER flags (btrx_types.h BTRX_STEER_F_*; names as protocol.py STEER_FLAGS).
     public static let STEER_F_TARGET = 0x01, STEER_F_NEW = 0x02, STEER_F_LINKED = 0x04
@@ -173,9 +204,29 @@ public enum BtrxProtocol {
 
     // IMU_CAL ops and IMU_CAL_ACK status and flags (btrx_imucal.h; protocol.py IMUCAL_*).
     public static let IMUCAL_OP_CLEAR = 0, IMUCAL_OP_LEVEL = 1, IMUCAL_OP_STBD = 2, IMUCAL_OP_QUERY = 3
+    /// Open a compass session (build 0x010F, BNO055). Optional u16 airframe follows the tag.
+    public static let IMUCAL_OP_SESSION = 4
+    /// End a compass session early. Saves nothing.
+    public static let IMUCAL_OP_SESSION_END = 5
     public static let IMUCAL_OK = 0, IMUCAL_MOTION = 1, IMUCAL_TILT_SMALL = 2, IMUCAL_NOT_LEVEL = 3, IMUCAL_NEED_LEVEL = 4
     public static let IMUCAL_NO_IMU = 5, IMUCAL_NOT_ROLL = 6, IMUCAL_BAD_OP = 7, IMUCAL_SAVE_FAIL = 8, IMUCAL_BUSY = 9
+    /// Op 4 on an LSM6DSOX build, or the chip is not in NDOF mode.
+    public static let IMUCAL_NO_COMPASS = 10
+    /// The compass session ended; nothing was saved.
+    public static let IMUCAL_FIELD_DISTURBED = 11
+    /// Five minutes without finishing; nothing was saved.
+    public static let IMUCAL_SESSION_TIMEOUT = 12
+    /// Op 5 with no session open.
+    public static let IMUCAL_NO_SESSION = 13
     public static let IMUCAL_F_CALIBRATED = 0x01, IMUCAL_F_LEVEL_HELD = 0x02, IMUCAL_F_IMU_OK = 0x04
+    /// A compass session is open.
+    public static let IMUCAL_F_SESSION = 0x08
+    /// A compass profile is saved.
+    public static let IMUCAL_F_COMPASS_SAVED = 0x10
+    /// Heading quality 3.
+    public static let IMUCAL_F_TRUSTED = 0x20
+    /// The chip's accelerometer offsets moved since the level step.
+    public static let IMUCAL_F_REPEAT_PART_A = 0x40
     /// IMU_CAL_ACK face / y_points value for "not known".
     public static let IMU_UNKNOWN = 0xFF
 
@@ -402,8 +453,19 @@ public enum BtrxProtocol {
         /// Offsets 46-58 (build 0x010B, btrx 9d8928f): supply fields. Parsed by length: nil for
         /// shorter HEALTH. Same as Android.
         public var power: HealthPower? = nil
-        /// Offset 59, u8 (build 0x010E). Bit 3 remains in the log for old KEY_RESET waits; the app does not show it. Nil when the payload is shorter than 60.
+        /// Offset 59, u8 (build 0x010E). Bit 3 is reserved (it was the retired KEY_RESET wait) and stays in the log as "reserved3". Nil when the payload is shorter than 60.
         public var keyState: Int? = nil
+        /// Offsets 60-62 (build 0x010F, 63-byte HEALTH from a BNO055 starboard board): chip calibration,
+        /// IMU_CAL_ACK flags, heading quality. Nil on a 60-byte HEALTH: unknown, never 0.
+        public var imuCal: HealthImuCal? = nil
+    }
+
+    /// HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH.
+    public struct HealthImuCal: Sendable, Equatable {
+        public let cal: Int, flags: Int, hdgQ: Int
+        public init(cal: Int, flags: Int, hdgQ: Int) {
+            self.cal = cal; self.flags = flags; self.hdgQ = hdgQ
+        }
     }
 
     /// HEALTH offsets 46-58 (build 0x010B, PROTOCOL.md "Supply fields"): vdd_mv, vdd_min_mv,
@@ -439,15 +501,18 @@ public enum BtrxProtocol {
     public static let healthScanLostLen = 46
     public static let healthPowerLen = 59
     public static let healthKeyLen = 60
+    /// 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail.
+    public static let healthCalLen = 63
 
+    // HEALTH key_state (build 0x010E). Bit 3 is reserved as of 0x010F (it was the KEY_RESET wait).
     public static let KEY_STATE_BTRX_KEY = 0x01
     public static let KEY_STATE_PAIRING_KEY = 0x02
     public static let KEY_STATE_SCANNING = 0x04
-    /// Kept so old logs still name a KEY_RESET nod wait. The app does not show a nod prompt from this bit.
-    public static let KEY_STATE_RESET_WAIT = 0x08
+    /// Reserved, always 0 on current firmware. Named so a stray bit is visible in the log.
+    public static let KEY_STATE_RESERVED3 = 0x08
     private static let keyStates: [(Int, String)] = [
         (KEY_STATE_BTRX_KEY, "btrx-key"), (KEY_STATE_PAIRING_KEY, "pairing-key"),
-        (KEY_STATE_SCANNING, "active-scan"), (KEY_STATE_RESET_WAIT, "reset-wait"),
+        (KEY_STATE_SCANNING, "active-scan"), (KEY_STATE_RESERVED3, "reserved3"),
     ]
     public static func keyStateNames(_ value: Int) -> String { flagNames(value, keyStates) }
 
@@ -509,16 +574,14 @@ public enum BtrxProtocol {
                       power: p.count >= healthPowerLen
                         ? HealthPower(vddMv: u16(p, 46), vddMinMv: u16(p, 48), vddhMv: u16(p, 50), vddhMinMv: u16(p, 52), vbatMv: u16(p, 54),
                                       powerFlags: Int(p[56]), bootCause: Int(p[57]), vbusDrops: Int(p[58])) : nil,
-                      keyState: p.count >= healthKeyLen ? Int(p[59]) : nil)
+                      keyState: p.count >= healthKeyLen ? Int(p[59]) : nil,
+                      imuCal: p.count >= healthCalLen ? HealthImuCal(cal: Int(p[60]), flags: Int(p[61]), hdgQ: Int(p[62])) : nil)
     }
 
-    // KEY_ACK status (build 0x010E). Status 0 is sent only after the key is saved.
-    // Status 2 is refused or the save failed. 3 and 4 are retired key-reset answers: log only.
+    // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).
+    // Status 2 is refused or the save failed. 1, 3 and 4 are reserved (retired); log only.
     public static let KEY_ACK_INSTALLED = 0
-    public static let KEY_ACK_RESET = 1
     public static let KEY_ACK_REFUSED = 2
-    public static let KEY_ACK_WAIT_NOD = 3
-    public static let KEY_ACK_KEPT = 4
     public static let KEY_ACK_LEN = 6
 
     public struct KeyAck: Sendable, Equatable {
@@ -536,10 +599,8 @@ public enum BtrxProtocol {
     public static func keyAckStatusName(_ status: Int) -> String {
         switch status {
         case KEY_ACK_INSTALLED: return "installed (saved)"
-        case KEY_ACK_RESET: return "reset to btrx key"
         case KEY_ACK_REFUSED: return "refused or save failed"
-        case KEY_ACK_WAIT_NOD: return "waiting for nod"
-        case KEY_ACK_KEPT: return "kept"
+        case 1, 3, 4: return "reserved (retired)"
         default: return String(status)
         }
     }
@@ -799,6 +860,8 @@ public enum BtrxProtocol {
         case IMUCAL_OP_LEVEL: return "level"
         case IMUCAL_OP_STBD: return "starboard"
         case IMUCAL_OP_QUERY: return "status"
+        case IMUCAL_OP_SESSION: return "compass session"
+        case IMUCAL_OP_SESSION_END: return "end compass session"
         default: return String(op)
         }
     }
@@ -816,22 +879,34 @@ public enum BtrxProtocol {
         case IMUCAL_BAD_OP: return "bad op"
         case IMUCAL_SAVE_FAIL: return "worked out but not saved"
         case IMUCAL_BUSY: return "still measuring"
+        case IMUCAL_NO_COMPASS: return "no compass"
+        case IMUCAL_FIELD_DISTURBED: return "field disturbed or chip error"
+        case IMUCAL_SESSION_TIMEOUT: return "session timed out"
+        case IMUCAL_NO_SESSION: return "no session"
         default: return String(status)
         }
     }
 
     public static let imuCalLen = 2
+    /// Op 4 with an airframe tag: op, tag, airframe u16 LE.
+    public static let imuCalAirframeLen = 4
     public static let imuCalAckLen = 15
+    /// BNO055 IMU_CAL_ACK (build 0x010F): the 15-byte form plus cal, hdg_q, airframe, ref_ut.
+    public static let imuCalAck2Len = 20
 
+    /// `airframe` is set only when the payload is at least 4 bytes (0 means none, and is still present).
     public struct ImuCal: Sendable, Equatable {
         public let op: Int, tag: Int
-        public init(op: Int, tag: Int) { self.op = op; self.tag = tag }
+        public let airframe: Int?
+        public init(op: Int, tag: Int, airframe: Int? = nil) {
+            self.op = op; self.tag = tag; self.airframe = airframe
+        }
     }
 
-    /// IMU_CAL (0x75), 2 bytes: op, tag. Logged when the app sends it.
+    /// IMU_CAL (0x75), 2 bytes: op, tag; 4 when op 4 carries an airframe tag. Logged when the app sends it.
     public static func parseImuCal(_ p: [UInt8]) throws -> ImuCal {
         try need(p, imuCalLen, "IMU_CAL")
-        return ImuCal(op: Int(p[0]), tag: Int(p[1]))
+        return ImuCal(op: Int(p[0]), tag: Int(p[1]), airframe: p.count >= imuCalAirframeLen ? u16(p, 2) : nil)
     }
 
     /// IMU_CAL_ACK (0x76), 15 bytes little-endian (PROTOCOL.md "IMU_CAL"): pod B's answer,
@@ -841,32 +916,55 @@ public enum BtrxProtocol {
         public let op: Int, tag: Int, status: Int, flags: Int
         public let rollX2: Int, pitchX2: Int, tiltX2: Int, face: Int, yPoints: Int
         public let gyroBiasX10: [Int]
+        /// Chip calibration (build 0x010F, 20-byte form). Nil on the 15-byte form: unknown, never 0.
+        public let cal: Int?
+        /// Heading quality 0-3. Nil on the 15-byte form.
+        public let hdgQ: Int?
+        /// Airframe tag of the open session, else of the saved calibration. 0 means none. Nil on the 15-byte form.
+        public let airframe: Int?
+        /// Reference field, microtesla. 0 means none. Nil on the 15-byte form.
+        public let refUt: Int?
 
-        public init(op: Int, tag: Int, status: Int, flags: Int, rollX2: Int, pitchX2: Int, tiltX2: Int, face: Int, yPoints: Int, gyroBiasX10: [Int]) {
+        public init(op: Int, tag: Int, status: Int, flags: Int, rollX2: Int, pitchX2: Int, tiltX2: Int, face: Int, yPoints: Int, gyroBiasX10: [Int],
+                    cal: Int? = nil, hdgQ: Int? = nil, airframe: Int? = nil, refUt: Int? = nil) {
             self.op = op; self.tag = tag; self.status = status; self.flags = flags
             self.rollX2 = rollX2; self.pitchX2 = pitchX2; self.tiltX2 = tiltX2; self.face = face; self.yPoints = yPoints
             self.gyroBiasX10 = gyroBiasX10
+            self.cal = cal; self.hdgQ = hdgQ; self.airframe = airframe; self.refUt = refUt
         }
 
         public var calibrated: Bool { flags & BtrxProtocol.IMUCAL_F_CALIBRATED != 0 }
         public var levelHeld: Bool { flags & BtrxProtocol.IMUCAL_F_LEVEL_HELD != 0 }
         public var imuOk: Bool { flags & BtrxProtocol.IMUCAL_F_IMU_OK != 0 }
+        public var sessionOpen: Bool { flags & BtrxProtocol.IMUCAL_F_SESSION != 0 }
+        public var compassSaved: Bool { flags & BtrxProtocol.IMUCAL_F_COMPASS_SAVED != 0 }
+        public var trusted: Bool { flags & BtrxProtocol.IMUCAL_F_TRUSTED != 0 }
+        public var repeatPartA: Bool { flags & BtrxProtocol.IMUCAL_F_REPEAT_PART_A != 0 }
     }
 
     public static func parseImuCalAck(_ p: [UInt8]) throws -> ImuCalAck {
         try need(p, imuCalAckLen, "IMU_CAL_ACK")
+        let ext = p.count >= imuCalAck2Len
         return ImuCalAck(op: Int(p[0]), tag: Int(p[1]), status: Int(p[2]), flags: Int(p[3]),
                          rollX2: i8(p, 4), pitchX2: i8(p, 5), tiltX2: Int(p[6]), face: Int(p[7]), yPoints: Int(p[8]),
-                         gyroBiasX10: [i16(p, 9), i16(p, 11), i16(p, 13)])
+                         gyroBiasX10: [i16(p, 9), i16(p, 11), i16(p, 13)],
+                         cal: ext ? Int(p[15]) : nil, hdgQ: ext ? Int(p[16]) : nil,
+                         airframe: ext ? u16(p, 17) : nil, refUt: ext ? Int(p[19]) : nil)
     }
 
-    /// IMU_CAL_ACK encoder (protocol.py pack_imu_cal_ack), for tests.
+    /// IMU_CAL_ACK encoder (protocol.py pack_imu_cal_ack), for tests. 20 bytes when any extended field is present.
     public static func imuCalAckPayload(_ a: ImuCalAck) -> [UInt8] {
         func b(_ v: Int) -> UInt8 { UInt8(truncatingIfNeeded: v) }
         var out: [UInt8] = [b(a.op), b(a.tag), b(a.status), b(a.flags), b(a.rollX2), b(a.pitchX2), b(a.tiltX2), b(a.face), b(a.yPoints)]
         for i in 0..<3 {
             let g = i < a.gyroBiasX10.count ? a.gyroBiasX10[i] : 0
             out.append(b(g)); out.append(b(g >> 8))
+        }
+        let ext = a.cal != nil || a.hdgQ != nil || a.airframe != nil || a.refUt != nil
+        if ext {
+            let air = a.airframe ?? 0
+            out.append(b(a.cal ?? 0)); out.append(b(a.hdgQ ?? 0))
+            out.append(b(air)); out.append(b(air >> 8)); out.append(b(a.refUt ?? 0))
         }
         return out
     }
@@ -884,20 +982,111 @@ public enum BtrxProtocol {
         if flags & IMUCAL_F_CALIBRATED != 0 { names.append("calibrated") }
         if flags & IMUCAL_F_LEVEL_HELD != 0 { names.append("level-held") }
         if flags & IMUCAL_F_IMU_OK != 0 { names.append("imu") }
+        if flags & IMUCAL_F_SESSION != 0 { names.append("session") }
+        if flags & IMUCAL_F_COMPASS_SAVED != 0 { names.append("compass-saved") }
+        if flags & IMUCAL_F_TRUSTED != 0 { names.append("trusted") }
+        if flags & IMUCAL_F_REPEAT_PART_A != 0 { names.append("recheck-mount") }
         return names.isEmpty ? "none" : names.joined(separator: ",")
+    }
+
+    /// BNO055 calibration nibbles: bits 6-7 system, 4-5 gyro, 2-3 accelerometer, 0-1 magnetometer.
+    public static func calSys(_ cal: Int) -> Int { (cal >> 6) & 3 }
+    public static func calGyro(_ cal: Int) -> Int { (cal >> 4) & 3 }
+    public static func calAccel(_ cal: Int) -> Int { (cal >> 2) & 3 }
+    public static func calMag(_ cal: Int) -> Int { cal & 3 }
+    public static func calQuad(_ cal: Int) -> String { "\(calSys(cal))/\(calGyro(cal))/\(calAccel(cal))/\(calMag(cal))" }
+
+    /// Heading quality 0-3. Anything else is the number, so a stray value stays visible.
+    public static func hdgQName(_ q: Int) -> String {
+        switch q {
+        case 0: return "none"
+        case 1: return "poor"
+        case 2: return "fair"
+        case 3: return "good"
+        default: return String(q)
+        }
+    }
+
+    // MARK: ORIENT (0x77), 17 bytes: t_ms u32 LE, then the 13-byte orientation block
+
+    public static let orientLen = 17
+    public static let ORI_HEADING_NONE = 0xFFFF
+    public static let ORI_F_OK = 0x01
+    public static let ORI_F_MAGNETIC = 0x02
+    public static let ORI_F_MAG_CAL = 0x04
+    public static let ORI_F_FULL_CAL = 0x08
+    public static let ORI_F_RESTORED = 0x10
+    public static let ORI_F_SYS_ERROR = 0x20
+    public static let ORI_F_FIELD_OFF = 0x40
+    public static let ORI_F_TRUSTED = 0x80
+    private static let orientFlags: [(Int, String)] = [
+        (ORI_F_OK, "ok"), (ORI_F_MAGNETIC, "magnetic"), (ORI_F_MAG_CAL, "mag-cal"), (ORI_F_FULL_CAL, "full-cal"),
+        (ORI_F_RESTORED, "restored"), (ORI_F_SYS_ERROR, "sys-error"), (ORI_F_FIELD_OFF, "field-off"), (ORI_F_TRUSTED, "trusted"),
+    ]
+    public static func orientFlagNames(_ flags: Int) -> String { flagNames(flags, orientFlags) }
+
+    public struct Orient: Sendable, Equatable {
+        public let tMs: Int64
+        public let flags: Int
+        public let cal: Int
+        public let magUt: Int
+        /// Nil when the pod sends 0xFFFF (no heading yet).
+        public let headingX10: Int?
+        /// Quaternion w, x, y, z, 16384 per unit.
+        public let q: [Int]
+
+        public init(tMs: Int64, flags: Int, cal: Int, magUt: Int, headingX10: Int?, q: [Int]) {
+            self.tMs = tMs; self.flags = flags; self.cal = cal; self.magUt = magUt; self.headingX10 = headingX10; self.q = q
+        }
+
+        public var ok: Bool { flags & BtrxProtocol.ORI_F_OK != 0 }
+        public var magnetic: Bool { flags & BtrxProtocol.ORI_F_MAGNETIC != 0 }
+        public var magCal3: Bool { flags & BtrxProtocol.ORI_F_MAG_CAL != 0 }
+        public var fullCal3: Bool { flags & BtrxProtocol.ORI_F_FULL_CAL != 0 }
+        public var restored: Bool { flags & BtrxProtocol.ORI_F_RESTORED != 0 }
+        public var sysError: Bool { flags & BtrxProtocol.ORI_F_SYS_ERROR != 0 }
+        public var fieldOff: Bool { flags & BtrxProtocol.ORI_F_FIELD_OFF != 0 }
+        public var trusted: Bool { flags & BtrxProtocol.ORI_F_TRUSTED != 0 }
+        public var headingDeg: Double? { headingX10.map { Double($0) / 10.0 } }
+    }
+
+    public static func parseOrient(_ p: [UInt8]) throws -> Orient {
+        try need(p, orientLen, "ORIENT")
+        let heading = u16(p, 7)
+        return Orient(tMs: Int64(u32(p, 0)), flags: Int(p[4]), cal: Int(p[5]), magUt: Int(p[6]),
+                      headingX10: heading == ORI_HEADING_NONE ? nil : heading,
+                      q: [i16(p, 9), i16(p, 11), i16(p, 13), i16(p, 15)])
+    }
+
+    /// ORIENT encoder, for tests.
+    public static func orientPayload(_ o: Orient) -> [UInt8] {
+        func b(_ v: Int) -> UInt8 { UInt8(truncatingIfNeeded: v) }
+        var out = [UInt8](repeating: 0, count: orientLen)
+        putU32(&out, 0, UInt32(truncatingIfNeeded: o.tMs))
+        out[4] = b(o.flags); out[5] = b(o.cal); out[6] = b(o.magUt)
+        let heading = o.headingX10 ?? ORI_HEADING_NONE
+        out[7] = b(heading); out[8] = b(heading >> 8)
+        for i in 0..<4 {
+            let v = i < o.q.count ? o.q[i] : 0
+            out[9 + 2 * i] = b(v); out[10 + 2 * i] = b(v >> 8)
+        }
+        return out
     }
 
     // MARK: payloads R2C sends
 
-    /// IMU_CAL (0x75) payload: op, tag (protocol.py pack_imu_cal).
-    public static func imuCalPayload(op: Int, tag: Int) -> [UInt8] {
-        [UInt8(truncatingIfNeeded: op), UInt8(truncatingIfNeeded: tag)]
+    /// IMU_CAL (0x75) payload: op, tag. Four bytes (u16 LE airframe) only for op 4 when `airframe`
+    /// is present and not 0. 0 or absent means none, and the 2-byte form is sent.
+    public static func imuCalPayload(op: Int, tag: Int, airframe: Int? = nil) -> [UInt8] {
+        let base = [UInt8(truncatingIfNeeded: op), UInt8(truncatingIfNeeded: tag)]
+        guard let airframe, op == IMUCAL_OP_SESSION, airframe != 0 else { return base }
+        return base + [UInt8(truncatingIfNeeded: airframe), UInt8(truncatingIfNeeded: airframe >> 8)]
     }
 
     /// A complete IMU_CAL frame, sent like STEER_MUTE: to the paired Drone Pod's node (pod
     /// A relays it to pod B), with that pod's pod_id in the header.
-    public static func imuCalFrame(seq: Int, podId: UInt32, op: Int, tag: Int) -> [UInt8] {
-        encodeFrame(IMU_CAL, seq: seq, podId: podId, payload: imuCalPayload(op: op, tag: tag))
+    public static func imuCalFrame(seq: Int, podId: UInt32, op: Int, tag: Int, airframe: Int? = nil) -> [UInt8] {
+        encodeFrame(IMU_CAL, seq: seq, podId: podId, payload: imuCalPayload(op: op, tag: tag, airframe: airframe))
     }
 
     /// STEER_MUTE (0x74) payload: op u8, src_id u16 (protocol.py pack_steer_mute).

@@ -1583,7 +1583,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.attach(sender)
         model.onConfigured(localNode: desk)
         model.tick()
-        podHealth(0x010F, size: 60) { $0[59] = UInt8(P.KEY_STATE_RESET_WAIT) }
+        podHealth(0x010F, size: 60) { $0[59] = UInt8(P.KEY_STATE_RESERVED3) }
         advance(5_000)
         model.onFrame(steerFrame(podId: 0x1111_1111), meta: meta(pod))
         liveHealth(newPod, newPodId)
@@ -1643,8 +1643,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot().pairing.message, BtrxDeskPodText.keyRetry)
         XCTAssertTrue(model.snapshot().pairing.message.contains("refused or the save failed"))
         XCTAssertEqual(model.snapshot().pairedPod, pod0106)
-        keyAck(status: P.KEY_ACK_WAIT_NOD, from: newPod)
-        keyAck(status: P.KEY_ACK_KEPT, from: newPod)
+        keyAck(status: 3, from: newPod)
+        keyAck(status: 4, from: newPod)
         XCTAssertEqual(step, .waitKey)
         XCTAssertEqual(model.snapshot().pairedPod, pod0106)
         XCTAssertTrue(paired.isEmpty)
@@ -1908,5 +1908,103 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertFalse(screen.contains("Reset pairing key"))
         XCTAssertFalse(wording.contains("Reset pairing key"))
         XCTAssertFalse(wording.contains("keyReset"))
+    }
+
+    private func orientFrame(fromPodId: UInt32) -> P.Frame {
+        podSeq += 1
+        return try! P.decodeFrame(P.encodeFrame(P.ORIENT, seq: podSeq, podId: fromPodId, payload: P.fromHex("40e2010087f730d2040040000000000000")))
+    }
+
+    private let health63 = P.fromHex("640000000f01020201000001000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003f73d03")
+
+    func testOrientAndHealthComeOnlyFromThePairedPod() throws {
+        ready()
+        let before = sender.sent.count
+        model.onFrame(orientFrame(fromPodId: 0), meta: meta(pod))
+        XCTAssertNil(imu.compass.magUt)
+        XCTAssertEqual(before, sender.sent.count)
+        model.restorePairedPod(Model.PairedPod(node: pod, podId: pairedPodId, devA: 0x4C8C_125B, devB: 0x351C_2971))
+        advance(Model.pairedQuietMs + 1_000)
+        XCTAssertTrue(model.snapshot().pairedPodQuiet)
+        model.onFrame(orientFrame(fromPodId: pairedPodId), meta: meta(0x2222_3333))
+        XCTAssertNil(imu.compass.magUt)
+        XCTAssertTrue(model.snapshot().pairedPodQuiet)
+        let n = sender.sent.count
+        model.onFrame(orientFrame(fromPodId: pairedPodId), meta: meta(pod))
+        XCTAssertEqual(48, imu.compass.magUt)
+        XCTAssertEqual(123.4, imu.compass.headingDeg!, accuracy: 0.001)
+        XCTAssertFalse(model.snapshot().pairedPodQuiet)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pairedPodId, payload: health63)), meta: meta(pod))
+        XCTAssertEqual(0xF7, imu.compass.calStatus)
+        XCTAssertEqual(3, imu.compass.hdgQ)
+        XCTAssertEqual(true, imu.compass.compassSaved)
+        XCTAssertEqual(true, imu.compass.trusted)
+        XCTAssertEqual(n, sender.sent.count)
+        XCTAssertTrue(sender.sent.allSatisfy { (try? P.decodeFrame($0.1))?.type != P.KEY_RESET && (try? P.decodeFrame($0.1))?.type != P.PAIR_OPEN })
+    }
+
+    func testPairingRepairAndCompassNeverSendKeyReset() throws {
+        ready()
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        XCTAssertEqual(step, .paired)
+        model.repairDronePod()
+        deskPair(1)
+        pairReq(from: newPod)
+        model.confirmPod()
+        pairAck(from: newPod)
+        keyAck(from: newPod)
+        let pairedNow = try XCTUnwrap(model.snapshot().pairedPod)
+        XCTAssertEqual(newPod, pairedNow.node)
+        let before = sender.sent.count
+        model.onFrame(orientFrame(fromPodId: pairedNow.podId), meta: meta(newPod))
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pairedNow.podId, payload: health63)), meta: meta(newPod))
+        advance(1_000)
+        XCTAssertEqual(before, sender.sent.count)
+        model.startImuCalCompass()
+        let (to, frame) = lastImuCal()
+        XCTAssertEqual(newPod, to)
+        XCTAssertEqual(P.IMU_CAL, frame.type)
+        XCTAssertEqual(pairedNow.podId, frame.podId)
+        XCTAssertEqual(P.IMUCAL_OP_SESSION, Int(frame.payload[0]))
+        XCTAssertEqual(2, frame.payload.count)
+        let sentAfter = sender.sent.dropFirst(before)
+        XCTAssertTrue(sentAfter.allSatisfy {
+            guard let t = try? P.decodeFrame($0.1).type else { return false }
+            return t != P.PAIR_OPEN && t != P.DESK_PAIR && t != P.PAIR_CONFIRM && t != P.KEY_RESET && t != P.KEY_SET
+        })
+        let tag = Int(frame.payload[1])
+        let open = retagAck(try P.parseImuCalAck(P.fromHex("0407000d0000000000000000000000f401341200")), tag: tag)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.IMU_CAL_ACK, seq: podSeq, podId: pairedNow.podId, flags: P.F_IS_ACK, payload: P.imuCalAckPayload(open))), meta: meta(newPod))
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, imu.compass.state)
+        let saved = retagAck(try P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")), tag: tag)
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.IMU_CAL_ACK, seq: podSeq, podId: pairedNow.podId, flags: P.F_IS_ACK, payload: P.imuCalAckPayload(saved))), meta: meta(newPod))
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, imu.compass.state)
+        XCTAssertTrue(log.infos.contains { $0.contains("compass session result") })
+        XCTAssertTrue(sender.sent.allSatisfy { (try? P.decodeFrame($0.1))?.type != P.KEY_RESET })
+        XCTAssertEqual(P.roleDroneImuFault, 4)
+    }
+
+    func testRole4IsADroneImuFaultAndNotADeskPod() throws {
+        let report = try P.parseRoleReport(P.fromHex("04030009020f01ddccbbaa0000000000000000a000"))
+        XCTAssertFalse(P.isFaultedDronePodAppearingAsDesk(report))
+        XCTAssertEqual("not a Desk Pod (role=4 (drone-imu-fault, fault=IMU but no cable peer))", P.notDeskPodReason(report))
+        model.onLocalRoleReport(report)
+        let s = model.snapshot()
+        XCTAssertEqual(
+            "Role: drone-imu-fault (hardware fault: IMU but no cable peer). This is a Drone Pod board, not a Desk Pod; it is not transmitting. Fix the IMU board or cable.",
+            BtrxDeskPodText.roleLine(s))
+        XCTAssertEqual(Model.PairStep.idle, s.pairing.step)
+        XCTAssertNil(s.pairedPod)
+        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertFalse(s.role!.role == P.roleDeskPod)
+    }
+
+    private func retagAck(_ a: P.ImuCalAck, tag: Int) -> P.ImuCalAck {
+        P.ImuCalAck(op: a.op, tag: tag, status: a.status, flags: a.flags, rollX2: a.rollX2, pitchX2: a.pitchX2, tiltX2: a.tiltX2,
+                    face: a.face, yPoints: a.yPoints, gyroBiasX10: a.gyroBiasX10, cal: a.cal, hdgQ: a.hdgQ, airframe: a.airframe, refUt: a.refUt)
     }
 }

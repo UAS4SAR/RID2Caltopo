@@ -242,9 +242,41 @@ private fun ImuCalSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapsh
     if (v.canCheckOrClear) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { BtrxManager.checkImuCal() }, enabled = enabled) { Text(BtrxDeskPodText.IMU_CAL_CHECK) }
-            OutlinedButton(onClick = { BtrxManager.clearImuCal() }, enabled = enabled) { Text(BtrxDeskPodText.IMU_CAL_CLEAR) }
+            OutlinedButton(onClick = { BtrxManager.clearImuCal() }, enabled = enabled && v.canClear) { Text(BtrxDeskPodText.IMU_CAL_CLEAR) }
         }
     }
+    CompassBlock(v.compass, enabled)
+}
+
+/**
+ * Compass session on a BNO055 Drone Pod. No airframe field: this app has no airframe concept yet
+ * (the request omits the tag). Every send is a tap on one of these buttons.
+ */
+@Composable
+private fun CompassBlock(c: BtrxImuCal.CompassView, paired: Boolean) {
+    Text(BtrxDeskPodText.IMU_COMPASS_TITLE, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+    Text(BtrxDeskPodText.IMU_COMPASS_HINT, style = MaterialTheme.typography.bodySmall)
+    val failed = c.state == BtrxImuCal.CompassState.NOT_SAVED || c.state == BtrxImuCal.CompassState.OVER_UNKNOWN
+    if (c.message.isNotEmpty()) {
+        Text(c.message, color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified)
+    }
+    if (c.state == BtrxImuCal.CompassState.OPEN) {
+        c.sessionElapsedS?.let { Text(BtrxDeskPodText.compassElapsed(it)) }
+        c.calStatus?.let { Text(BtrxImuCal.calLine(it)) }
+        BtrxImuCal.hdgLine(c.hdgQ, c.trusted)?.let { Text(it) }
+        BtrxImuCal.fieldLine(c.magUt, c.fieldOff)?.let { Text(it) }
+        if (c.fieldOff == true) Text(BtrxDeskPodText.IMU_FIELD_OFF, color = MaterialTheme.colorScheme.error)
+        if (c.magUt == null && c.headingDeg == null && c.fieldOff == null) Text(BtrxDeskPodText.IMU_COMPASS_WAITING)
+    } else if (c.state != BtrxImuCal.CompassState.STARTING && c.state != BtrxImuCal.CompassState.ENDING) {
+        c.compassSaved?.let { Text(BtrxDeskPodText.compassSavedLine(it, c.hdgQ)) }
+        if (c.repeatPartA == true) Text(BtrxDeskPodText.IMU_REPEAT_PART_A)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { BtrxManager.startImuCalCompass() }, enabled = paired && c.canStart) { Text(BtrxDeskPodText.IMU_COMPASS_START) }
+        OutlinedButton(onClick = { BtrxManager.endImuCalCompass() }, enabled = paired && c.canEnd) { Text(BtrxDeskPodText.IMU_COMPASS_END) }
+        if (c.canClose) TextButton(onClick = { BtrxManager.closeImuCalCompass() }) { Text(BtrxDeskPodText.IMU_COMPASS_CLOSE) }
+    }
+    if (c.canEnd) Text(BtrxDeskPodText.IMU_COMPASS_END_NOTE, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

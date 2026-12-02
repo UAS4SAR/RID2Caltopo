@@ -1656,7 +1656,7 @@ class BtrxDeskPodModelTest {
         model.attach(sender)
         model.onConfigured(desk)
         model.tick()
-        podHealth(0x010F, size = 60) { it[59] = P.KEY_STATE_RESET_WAIT.toByte() }
+        podHealth(0x010F, size = 60) { it[59] = P.KEY_STATE_RESERVED3.toByte() }
         advance(5_000)
         model.onFrame(steerFrame(podId = 0x11111111L), meta(pod))
         liveHealth(newPod, newPodId)
@@ -1718,8 +1718,8 @@ class BtrxDeskPodModelTest {
         assertEquals(BtrxDeskPodText.KEY_RETRY, model.snapshot().pairing.message)
         assertTrue(model.snapshot().pairing.message.contains("refused or the save failed"))
         assertEquals(pod0106, model.snapshot().pairedPod)
-        keyAck(status = P.KEY_ACK_WAIT_NOD, from = newPod)
-        keyAck(status = P.KEY_ACK_KEPT, from = newPod)
+        keyAck(status = 3, from = newPod)
+        keyAck(status = 4, from = newPod)
         assertEquals(PairStep.WAIT_KEY, step)
         assertEquals(pod0106, model.snapshot().pairedPod)
         assertTrue(paired.isEmpty())
@@ -1986,5 +1986,99 @@ class BtrxDeskPodModelTest {
         assertFalse(screen.contains("Reset pairing key"))
         assertFalse(wording.contains("Reset pairing key"))
         assertFalse(wording.contains("KEY_RESET_"))
+    }
+
+    private fun orientFrame(fromPodId: Long) = P.decodeFrame(P.encodeFrame(
+        P.ORIENT, seq = ++podSeq, podId = fromPodId, payload = P.fromHex("40e2010087f730d2040040000000000000"),
+    ))
+
+    private val health63 = P.fromHex("640000000f01020201000001000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003f73d03")
+
+    @Test
+    fun orientAndHealthComeOnlyFromThePairedPod() {
+        ready()
+        val before = sender.sent.size
+        model.onFrame(orientFrame(0), meta(pod))
+        assertNull(imu.compass.magUt)
+        assertEquals(before, sender.sent.size)
+        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L))
+        advance(BtrxDeskPodModel.PAIRED_QUIET_MS + 1_000)
+        assertTrue(model.snapshot().pairedPodQuiet)
+        model.onFrame(orientFrame(pairedPodId), meta(0x22223333L))
+        assertNull(imu.compass.magUt)
+        assertTrue(model.snapshot().pairedPodQuiet)
+        val n = sender.sent.size
+        model.onFrame(orientFrame(pairedPodId), meta(pod))
+        assertEquals(48, imu.compass.magUt)
+        assertEquals(123.4, imu.compass.headingDeg!!, 0.001)
+        assertFalse(model.snapshot().pairedPodQuiet)
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pairedPodId, payload = health63)), meta(pod))
+        assertEquals(0xF7, imu.compass.calStatus)
+        assertEquals(3, imu.compass.hdgQ)
+        assertEquals(true, imu.compass.compassSaved)
+        assertEquals(true, imu.compass.trusted)
+        assertEquals(n, sender.sent.size)
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.KEY_RESET || P.decodeFrame(it.second).type == P.PAIR_OPEN })
+    }
+
+    @Test
+    fun pairingRepairAndCompassNeverSendKeyReset() {
+        ready()
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        assertEquals(PairStep.PAIRED, step)
+        model.repairDronePod()
+        deskPair(1)
+        pairReq(from = newPod)
+        model.confirmPod()
+        pairAck(from = newPod)
+        keyAck(from = newPod)
+        val pairedNow = model.snapshot().pairedPod!!
+        assertEquals(newPod, pairedNow.node)
+        val before = sender.sent.size
+        model.onFrame(orientFrame(pairedNow.podId), meta(newPod))
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pairedNow.podId, payload = health63)), meta(newPod))
+        advance(1_000)
+        assertEquals(before, sender.sent.size)
+        model.startImuCalCompass()
+        val (to, frame) = lastImuCal()
+        assertEquals(newPod, to)
+        assertEquals(P.IMU_CAL, frame.type)
+        assertEquals(pairedNow.podId, frame.podId)
+        assertEquals(P.IMUCAL_OP_SESSION, frame.payload[0].toInt() and 0xFF)
+        assertEquals(2, frame.payload.size)
+        val sentAfter = sender.sent.drop(before)
+        assertTrue(sentAfter.none {
+            val t = P.decodeFrame(it.second).type
+            t == P.PAIR_OPEN || t == P.DESK_PAIR || t == P.PAIR_CONFIRM || t == P.KEY_RESET || t == P.KEY_SET
+        })
+        val tag = frame.payload[1].toInt() and 0xFF
+        val open = P.parseImuCalAck(P.fromHex("0407000d0000000000000000000000f401341200")).copy(tag = tag)
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.IMU_CAL_ACK, seq = ++podSeq, podId = pairedNow.podId, flags = P.F_IS_ACK,
+            payload = P.imuCalAckPayload(open))), meta(newPod))
+        assertEquals(BtrxImuCal.CompassState.OPEN, imu.compass.state)
+        val saved = P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")).copy(tag = tag)
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.IMU_CAL_ACK, seq = ++podSeq, podId = pairedNow.podId, flags = P.F_IS_ACK,
+            payload = P.imuCalAckPayload(saved))), meta(newPod))
+        assertEquals(BtrxImuCal.CompassState.SAVED, imu.compass.state)
+        assertTrue(logs.any { it.contains("compass session result") })
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.KEY_RESET })
+        assertEquals(P.ROLE_DRONE_IMU_FAULT, 4)
+    }
+
+    @Test
+    fun role4IsADroneImuFaultAndNotADeskPod() {
+        val report = P.parseRoleReport(P.fromHex("04030009020f01ddccbbaa0000000000000000a000"))
+        assertFalse(P.isFaultedDronePodAppearingAsDesk(report))
+        assertEquals("not a Desk Pod (role=4 (drone-imu-fault, fault=IMU but no cable peer))", P.notDeskPodReason(report))
+        model.onLocalRoleReport(report)
+        val s = model.snapshot()
+        assertEquals(
+            "Role: drone-imu-fault (hardware fault: IMU but no cable peer). This is a Drone Pod board, not a Desk Pod; it is not transmitting. Fix the IMU board or cable.",
+            BtrxDeskPodText.roleLine(s),
+        )
+        assertEquals(PairStep.IDLE, s.pairing.step)
+        assertNull(s.pairedPod)
+        assertTrue(sender.sent.isEmpty())
+        assertFalse(s.role!!.role == P.ROLE_DESK_POD)
     }
 }

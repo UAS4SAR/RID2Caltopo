@@ -49,7 +49,7 @@ class BtrxUsbLink(
                 }
                 if (report.role != BtrxProtocol.ROLE_DESK_POD) {
                     // All three boards share VID/PID; only a real Desk Pod may be used.
-                    timers.execute { close("not a Desk Pod (role=${report.role})") }
+                    timers.execute { close(BtrxProtocol.notDeskPodReason(report)) }
                 }
             }
             override fun onFrame(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) = forward.onFrame(frame, meta)

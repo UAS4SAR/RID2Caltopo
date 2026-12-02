@@ -1,5 +1,6 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.util.Locale
 import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
 
 /**
@@ -39,7 +40,7 @@ object BtrxFrameLog {
         P.ROLE_REPORT -> P.parseRoleReport(p).let {
             "role=%d(%s) source=%s confirmed=%d flags=%s build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%s".format(
                 it.role, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags), it.buildHash,
-                it.devId, it.peerId, it.podId, it.imuWhoami, P.txName(it.txPolicy))
+                it.devId, it.peerId, it.podId, it.imuWhoami, P.txName(it.txPolicy)) + faultSuffix(it.role, it.flags)
         }
         P.TIME_PING, P.TIME_PONG -> P.parseTime(p).let { "ping_seq=${it.pingSeq} t1=${it.t1} t2=${it.t2} t3=${it.t3}" }
         P.CTRL_ACK -> P.parseCtrlAck(p).let {
@@ -70,7 +71,11 @@ object BtrxFrameLog {
                 } ?: "") +
                 (it.scanLostPerS?.let { l -> " scan_lost_per_s=$l" } ?: "") +
                 (it.power?.let { w -> powerFields(w) } ?: "") +
-                (it.keyState?.let { ks -> " key_state=${P.keyStateNames(ks)}" } ?: "")
+                (it.keyState?.let { ks -> " key_state=${P.keyStateNames(ks)}" } ?: "") +
+                (it.imuCal?.let { c ->
+                    " imu_cal=${P.calQuad(c.cal)} imu_cal_flags=${P.imuCalFlagNames(c.flags)} hdg_q=${P.hdgQName(c.hdgQ)}"
+                } ?: "") +
+                faultSuffix(it.role, it.flags)
         }
         P.CONFIRM_REQ -> P.parseConfirmReq(p).let {
             "version=${it.version} action=${P.confirmActionName(it.action)} token=${it.token} timeout_s=${it.timeoutS} state=${P.confirmStateName(it.state)}"
@@ -104,14 +109,26 @@ object BtrxFrameLog {
             "$head$target$extras window_end_ms=${st.windowEndMs} roll_x2=${st.rollX2} pitch_x2=${st.pitchX2}$ext$yaw"
         }
         P.STEER_MUTE -> P.parseSteerMute(p).let { "op=${P.muteOpName(it.op)} src=${it.srcId}" }
-        P.IMU_CAL -> P.parseImuCal(p).let { "op=${P.imuCalOpName(it.op)} tag=${it.tag}" }
+        P.IMU_CAL -> P.parseImuCal(p).let {
+            "op=${P.imuCalOpName(it.op)} tag=${it.tag}" + (it.airframe?.let { a -> " airframe=$a" } ?: "")
+        }
         P.IMU_CAL_ACK -> P.parseImuCalAck(p).let { k ->
             "op=${P.imuCalOpName(k.op)} tag=${k.tag} status=${P.imuCalStatusName(k.status)} cal_flags=${P.imuCalFlagNames(k.flags)} " +
                 "roll_x2=${k.rollX2} pitch_x2=${k.pitchX2} tilt_x2=${k.tiltX2} face=${P.imuFaceName(k.face)} y=${P.imuYName(k.yPoints)} " +
-                "gyro_bias_x10=${k.gyroBiasX10.joinToString(",")}"
+                "gyro_bias_x10=${k.gyroBiasX10.joinToString(",")}" +
+                (if (k.cal != null && k.hdgQ != null && k.airframe != null && k.refUt != null)
+                    " cal=${P.calQuad(k.cal)} hdg_q=${P.hdgQName(k.hdgQ)} airframe=${k.airframe} ref_ut=${k.refUt}" else "")
+        }
+        P.ORIENT -> P.parseOrient(p).let { o ->
+            val heading = o.headingDeg?.let { String.format(Locale.US, "%.1f", it) } ?: "none"
+            "t_ms=${o.tMs} flags=${P.orientFlagNames(o.flags)} cal=${P.calQuad(o.cal)} mag_ut=${o.magUt} heading=$heading q=${o.q.joinToString(",")}"
         }
         else -> if (p.isEmpty()) "" else "raw=${P.hex(p)}"
     }
+
+    /** Role 4 only: which IMU fault the flags name. */
+    private fun faultSuffix(role: Int, flags: Int): String =
+        if (role == P.ROLE_DRONE_IMU_FAULT) " fault=${P.droneFaultKind(flags) ?: "unknown"}" else ""
 
     /** HEALTH supply fields (build 0x010B), same text on the iPad. */
     fun powerFields(w: P.HealthPower): String =

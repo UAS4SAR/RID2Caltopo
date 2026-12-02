@@ -138,8 +138,33 @@ public enum BtrxDeskPodText {
     public static let imuCalCancel = "Cancel calibration"
     public static let imuCalClose = "Close"
     public static let imuCalCheck = "Check"
-    public static let imuCalClear = "Clear saved calibration"
+    public static let imuCalClear = "Clear saved calibration (mount and compass)"
     public static func imuCalCountdown(_ seconds: Int) -> String { "Measuring in \(seconds) s" }
+
+    public static let imuCompassTitle = "Compass (BNO055 pods)"
+    public static let imuCompassHint = "Compass calibration is done once on the airframe, outside and away from vehicles and steel, motors off. Fit the Drone Pod to the drone, tap Start compass session, then turn the drone slowly through figure-eights and quarter turns and hold it still. The pod saves the result by itself; there is nothing to confirm. Only Drone Pods with a BNO055 IMU, firmware 0x010F or later."
+    public static let imuCompassStart = "Start compass session"
+    public static let imuCompassEnd = "End session"
+    public static let imuCompassEndNote = "Ends the session. Nothing is saved by ending it early."
+    public static let imuCompassClose = "Close"
+    public static let imuCompassWaiting = "Waiting for the first orientation report…"
+    public static let imuFieldOff = "The magnetic field is off from the saved reference: move away from steel or power."
+    public static let imuRepeatPartA = "The pod suggests repeating the level and starboard steps (the chip's accelerometer offsets moved)."
+
+    /// "Session open: 1:23 of up to 5:00".
+    public static func compassElapsed(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        return String(format: "Session open: %d:%02d of up to 5:00", locale: Locale(identifier: "en_US_POSIX"), s / 60, s % 60)
+    }
+
+    /// "Compass: saved on the pod (heading quality good)" or "Compass: not saved".
+    public static func compassSavedLine(saved: Bool, hdgQ: Int?) -> String {
+        if saved {
+            let q = hdgQ.map { " (heading quality \(BtrxProtocol.hdgQName($0)))" } ?? ""
+            return "Compass: saved on the pod\(q)"
+        }
+        return "Compass: not saved"
+    }
     public static let steerMuted = "A steering source is muted on the Drone Pod."
     public static let steerMuteHint = "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. The pod holds up to 8 mutes; they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
 
@@ -199,6 +224,9 @@ public enum BtrxDeskPodText {
     public static func roleLine(_ s: Model.Snapshot) -> String {
         guard let r = s.role else { return "Role: not reported yet" }
         let held = r.flags & BtrxProtocol.FLAG_PAIRING_HELD != 0
+        if r.role == BtrxProtocol.roleDroneImuFault {
+            return "Role: drone-imu-fault (hardware fault: \(BtrxProtocol.droneFaultKind(r.flags) ?? "unknown")). This is a Drone Pod board, not a Desk Pod; it is not transmitting. Fix the IMU board or cable."
+        }
         if r.role == BtrxProtocol.roleDeskPod && held {
             return "Role: Desk Pod (pairing held: this board has a pairing for a different role, a hardware fault). It is not a new Desk Pod."
         }

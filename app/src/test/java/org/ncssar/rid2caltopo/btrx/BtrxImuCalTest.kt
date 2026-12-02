@@ -227,7 +227,8 @@ class BtrxImuCalTest {
         cal.onAck(ack(r, flags = P.IMUCAL_F_IMU_OK))
         assertEquals(Step.IDLE, v.step)
         assertEquals(false, v.calibrated)
-        assertTrue(v.message.startsWith("Saved calibration cleared."))
+        assertTrue(v.message.startsWith("Everything saved on the pod was cleared:"))
+        assertTrue(v.message.contains("compass profile"))
     }
 
     @Test
@@ -300,5 +301,214 @@ class BtrxImuCalTest {
         assertEquals("Starboard step", BtrxImuCal.opLabel(P.IMUCAL_OP_STBD))
         assertNotNull(BtrxImuCal.faceWords(0))
         assertEquals("to starboard", BtrxImuCal.yWords(3))
+        assertTrue(BtrxImuCal.statusText(P.IMUCAL_NO_COMPASS).contains("LSM6DSOX"))
+        assertTrue(BtrxImuCal.statusText(P.IMUCAL_FIELD_DISTURBED).contains("Nothing was saved"))
+        assertTrue(BtrxImuCal.statusText(P.IMUCAL_SESSION_TIMEOUT).contains("5 minutes"))
+        assertTrue(BtrxImuCal.statusText(P.IMUCAL_NO_SESSION).contains("no session open"))
+        assertEquals("Calibration: system 3, gyro 3, accel 1, mag 2 (3 is full)", BtrxImuCal.calLine(0b11110110))
+        assertEquals("Heading quality: fair", BtrxImuCal.hdgLine(2, false))
+        assertEquals("Heading: trusted", BtrxImuCal.hdgLine(1, true))
+        assertEquals("Magnetic field: 48 µT", BtrxImuCal.fieldLine(48, false))
+        assertEquals("Session open: 1:23 of up to 5:00", org.ncssar.rid2caltopo.btrx.BtrxDeskPodText.compassElapsed(83))
+    }
+
+    private fun sessionAck(op: Int, tag: Int, status: Int, flags: Int, cal: Int = 0xF7, hdg: Int = 3, air: Int = 0x1234, ref: Int = 48) =
+        P.ImuCalAck(op, tag, status, flags, 0, 0, 0, 0, 0, listOf(0, 0, 0), cal, hdg, air, ref)
+
+    private fun openSession(): BtrxImuCal.Request {
+        val r = cal.startCompass(now)!!
+        assertEquals(P.IMUCAL_OP_SESSION, r.op)
+        assertNull(r.airframe)
+        assertEquals(2, P.imuCalPayload(r.op, r.tag, r.airframe).size)
+        assertEquals(BtrxImuCal.CompassState.STARTING, v.compass.state)
+        assertEquals(BtrxImuCal.ASKING_SESSION, v.compass.message)
+        assertTrue(cal.onAck(sessionAck(r.op, r.tag, P.IMUCAL_OK, P.IMUCAL_F_CALIBRATED or P.IMUCAL_F_IMU_OK or P.IMUCAL_F_SESSION, hdg = 1, ref = 0), now))
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        assertEquals(0x1234, v.compass.airframe)
+        assertFalse(cal.takeSessionResult())
+        return r
+    }
+
+    @Test
+    fun compassSessionSavesOnTheMatchingResultAck() {
+        val r = openSession()
+        assertFalse(v.canStart); assertFalse(v.canStartStarboard); assertTrue(v.canCheckOrClear); assertFalse(v.canClear)
+        assertTrue(v.compass.canEnd); assertFalse(v.compass.canStart)
+        val orient = P.parseOrient(P.fromHex("40e2010087f730d2040040000000000000"))
+        cal.onOrient(orient, now)
+        assertEquals(0xF7, v.compass.calStatus)
+        assertEquals(true, v.compass.trusted)
+        assertEquals(3, v.compass.hdgQ)
+        assertEquals(48, v.compass.magUt)
+        assertEquals(123.4, v.compass.headingDeg!!, 0.001)
+        assertTrue(v.compass.orientFresh)
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state) // ORIENT does not end a session
+        now += 6_001
+        assertFalse(v.compass.orientFresh)
+        val other = sessionAck(P.IMUCAL_OP_SESSION, r.tag + 1, P.IMUCAL_OK, P.IMUCAL_F_COMPASS_SAVED or P.IMUCAL_F_TRUSTED)
+        assertFalse(cal.onAck(other, now))
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        val saved = P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")).copy(tag = r.tag)
+        assertTrue(cal.onAck(saved, now))
+        assertTrue(cal.takeSessionResult())
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        assertEquals("Compass calibration saved on the pod. Heading quality: good. Reference field 48 µT.", v.compass.message)
+        assertEquals(true, v.compass.compassSaved)
+        assertEquals(48, v.compass.refUt)
+        assertTrue(v.compass.canClose); assertTrue(v.compass.canStart)
+        cal.closeCompass()
+        assertEquals(BtrxImuCal.CompassState.NONE, v.compass.state)
+        assertEquals(true, v.compass.compassSaved)
+        assertEquals(48, v.compass.refUt)
+    }
+
+    @Test
+    fun compassSessionFieldDisturbedAndTimeoutAreNotSaved() {
+        val r = openSession()
+        val disturbed = P.parseImuCalAck(P.fromHex("04070b050000000000000000000000d100341200")).copy(tag = r.tag)
+        assertTrue(cal.onAck(disturbed, now))
+        assertEquals(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        assertTrue(v.compass.message.contains("field was disturbed"))
+        cal.reset()
+        val r2 = openSession()
+        val timed = P.parseImuCalAck(P.fromHex("04070c0500000000000000000000005000000000")).copy(tag = r2.tag)
+        assertTrue(cal.onAck(timed, now))
+        assertEquals(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        assertTrue(v.compass.message.contains("timed out after 5 minutes"))
+    }
+
+    @Test
+    fun endingASessionEarlySavesNothingAndAMissingSessionIsUnknown() {
+        openSession()
+        val end = cal.endCompass(now)!!
+        assertEquals(P.IMUCAL_OP_SESSION_END, end.op)
+        assertEquals(BtrxImuCal.CompassState.ENDING, v.compass.state)
+        assertTrue(cal.onAck(sessionAck(end.op, end.tag, P.IMUCAL_OK, P.IMUCAL_F_IMU_OK), now))
+        assertEquals(BtrxImuCal.CompassState.ENDED, v.compass.state)
+        assertEquals("Compass session ended. Nothing was saved by ending it early.", v.compass.message)
+        cal.reset()
+        openSession()
+        val end2 = cal.endCompass(now)!!
+        val none = P.parseImuCalAck(P.fromHex("05090d050000000000000000000000f703000030")).copy(tag = end2.tag, op = end2.op)
+        assertTrue(cal.onAck(none, now))
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        assertTrue(v.compass.message.contains("no session open"))
+    }
+
+    @Test
+    fun aSessionResultThatArrivesBeforeTheEndReplyWins() {
+        val start = openSession()
+        val end = cal.endCompass(now)!!
+        val saved = P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")).copy(tag = start.tag)
+        assertTrue(cal.onAck(saved, now))
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        assertTrue(cal.onAck(sessionAck(end.op, end.tag, P.IMUCAL_OK, P.IMUCAL_F_IMU_OK), now))
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+    }
+
+    @Test
+    fun healthAndCheckResolveALostSessionAck() {
+        openSession()
+        cal.onHealth(P.HealthImuCal(0x11, 0, 0), now + 1_000)
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.onHealth(P.HealthImuCal(0xF4, P.IMUCAL_F_SESSION or P.IMUCAL_F_IMU_OK, 1), now + 20_000)
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.onHealth(null, now + BtrxImuCal.HEALTH_GRACE_MS)
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.reset()
+        openSession()
+        cal.onHealth(P.HealthImuCal(0xF7, P.IMUCAL_F_TRUSTED or P.IMUCAL_F_COMPASS_SAVED, 3), now + BtrxImuCal.HEALTH_GRACE_MS)
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        assertTrue(v.compass.message.contains("trusted heading"))
+        cal.reset()
+        openSession()
+        cal.onHealth(P.HealthImuCal(0x50, P.IMUCAL_F_IMU_OK, 0), now + BtrxImuCal.HEALTH_GRACE_MS)
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        assertTrue(v.compass.message.contains("nothing may have been saved"))
+        cal.reset()
+        openSession()
+        val check = cal.check(now)!!
+        assertNull(cal.endCompass(now)) // one request at a time
+        assertTrue(cal.onAck(sessionAck(check.op, check.tag, P.IMUCAL_OK, P.IMUCAL_F_TRUSTED or P.IMUCAL_F_COMPASS_SAVED or P.IMUCAL_F_CALIBRATED), now))
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        cal.reset()
+        openSession()
+        val check2 = cal.check(now)!!
+        assertTrue(cal.onAck(sessionAck(check2.op, check2.tag, P.IMUCAL_OK, P.IMUCAL_F_IMU_OK, hdg = 1), now))
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+    }
+
+    @Test
+    fun compassSessionTimesOutLinkLossAndClear() {
+        openSession()
+        assertNull(cal.tick(now + BtrxImuCal.SESSION_MAX_MS + 30_000L - 1))
+        assertEquals(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        assertNull(cal.tick(now + BtrxImuCal.SESSION_MAX_MS + 30_000L))
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        assertEquals(BtrxImuCal.NO_WORD, v.compass.message)
+        cal.reset()
+        openSession()
+        cal.linkLost("Bluetooth off")
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        assertEquals(BtrxImuCal.LINK_LOST_OPEN, v.compass.message)
+        assertEquals(Step.IDLE, v.step)
+        cal.reset()
+        cal.startCompass(now)
+        cal.linkLost("Bluetooth off")
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        assertTrue(v.compass.message.contains("Bluetooth off"))
+        assertEquals(Step.IDLE, v.step)
+        cal.reset()
+        openSession()
+        cal.onOrient(P.parseOrient(P.fromHex("40e2010087f730d2040040000000000000")), now)
+        assertNull(cal.clear(now)) // open session: end it first
+        cal.endCompass(now)
+        // still ending, and a request is out
+        assertNull(cal.clear(now))
+        cal.reset()
+        val start = cal.startCompass(now)!!
+        cal.onAck(sessionAck(start.op, start.tag, P.IMUCAL_OK, P.IMUCAL_F_SESSION or P.IMUCAL_F_COMPASS_SAVED, ref = 40), now)
+        // leave the session by a saved result so clear is allowed
+        cal.onAck(sessionAck(P.IMUCAL_OP_SESSION, start.tag, P.IMUCAL_OK, P.IMUCAL_F_COMPASS_SAVED or P.IMUCAL_F_TRUSTED, ref = 40), now)
+        assertEquals(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        val clear = cal.clear(now)!!
+        cal.onAck(ack(clear, flags = P.IMUCAL_F_IMU_OK), now)
+        assertEquals(BtrxImuCal.CompassState.NONE, v.compass.state)
+        assertEquals(false, v.compass.compassSaved)
+        assertNull(v.compass.airframe)
+        assertNull(v.compass.refUt)
+        assertTrue(v.message.contains("compass profile"))
+    }
+
+    @Test
+    fun compassStartIsRefusedWithoutACompassOrWhileBusy() {
+        val r = cal.startCompass(now)!!
+        assertTrue(cal.onAck(P.parseImuCalAck(P.fromHex("04020a05000000ffff000000000000")).copy(tag = r.tag), now))
+        assertEquals(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        assertTrue(v.compass.message.contains("LSM6DSOX"))
+        assertEquals(Step.IDLE, v.step)
+        cal.reset()
+        val level = cal.start(now)!!
+        assertNull(cal.startCompass(now))
+        cal.onAck(ack(level, flags = P.IMUCAL_F_IMU_OK or P.IMUCAL_F_LEVEL_HELD))
+        assertEquals(Step.STBD_READY, v.step)
+        assertNull(cal.startCompass(now))
+        cal.cancel()
+        val again = cal.startCompass(now)!!
+        assertTrue(cal.onAck(sessionAck(again.op, again.tag, P.IMUCAL_OK, P.IMUCAL_F_IMU_OK), now)) // status 0, session flag clear
+        assertEquals(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        assertEquals("The pod did not open a session.", v.compass.message)
+        cal.reset()
+        val busy = cal.startCompass(now)!!
+        assertTrue(cal.onAck(sessionAck(busy.op, busy.tag, P.IMUCAL_BUSY, P.IMUCAL_F_IMU_OK), now))
+        assertTrue(v.compass.message.contains("level or starboard step"))
+        cal.reset()
+        openSession()
+        cal.reset()
+        assertEquals(BtrxImuCal.CompassState.NONE, v.compass.state)
+        assertNull(v.compass.calStatus)
+        assertNull(v.compass.compassSaved)
+        assertNull(v.compass.airframe)
+        assertEquals(Step.IDLE, v.step)
     }
 }

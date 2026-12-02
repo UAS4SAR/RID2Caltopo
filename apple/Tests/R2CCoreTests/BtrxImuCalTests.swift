@@ -214,7 +214,8 @@ final class BtrxImuCalTests: XCTestCase {
         cal.onAck(ack(r, flags: P.IMUCAL_F_IMU_OK))
         XCTAssertEqual(.IDLE, v.step)
         XCTAssertEqual(false, v.calibrated)
-        XCTAssertTrue(v.message.hasPrefix("Saved calibration cleared."))
+        XCTAssertTrue(v.message.hasPrefix("Everything saved on the pod was cleared:"))
+        XCTAssertTrue(v.message.contains("compass profile"))
     }
 
     func testCheckAndClearWaitForTheFlow() {
@@ -283,6 +284,213 @@ final class BtrxImuCalTests: XCTestCase {
         XCTAssertEqual("Starboard step", BtrxImuCal.opLabel(P.IMUCAL_OP_STBD))
         XCTAssertFalse(BtrxImuCal.faceWords(0).isEmpty)
         XCTAssertEqual("to starboard", BtrxImuCal.yWords(3))
+        XCTAssertTrue(BtrxImuCal.statusText(P.IMUCAL_NO_COMPASS).contains("LSM6DSOX"))
+        XCTAssertTrue(BtrxImuCal.statusText(P.IMUCAL_FIELD_DISTURBED).contains("Nothing was saved"))
+        XCTAssertTrue(BtrxImuCal.statusText(P.IMUCAL_SESSION_TIMEOUT).contains("5 minutes"))
+        XCTAssertTrue(BtrxImuCal.statusText(P.IMUCAL_NO_SESSION).contains("no session open"))
+        XCTAssertEqual("Calibration: system 3, gyro 3, accel 1, mag 2 (3 is full)", BtrxImuCal.calLine(0b11110110))
+        XCTAssertEqual("Heading quality: fair", BtrxImuCal.hdgLine(2, false))
+        XCTAssertEqual("Heading: trusted", BtrxImuCal.hdgLine(1, true))
+        XCTAssertEqual("Magnetic field: 48 µT", BtrxImuCal.fieldLine(48, false))
+        XCTAssertEqual("Session open: 1:23 of up to 5:00", BtrxDeskPodText.compassElapsed(83))
+    }
+
+    func sessionAck(op: Int, tag: Int, status: Int, flags: Int, cal: Int = 0xF7, hdg: Int = 3, air: Int = 0x1234, ref: Int = 48) -> P.ImuCalAck {
+        P.ImuCalAck(op: op, tag: tag, status: status, flags: flags, rollX2: 0, pitchX2: 0, tiltX2: 0, face: 0, yPoints: 0, gyroBiasX10: [0, 0, 0],
+                    cal: cal, hdgQ: hdg, airframe: air, refUt: ref)
+    }
+
+    func retag(_ a: P.ImuCalAck, tag: Int, op: Int? = nil) -> P.ImuCalAck {
+        P.ImuCalAck(op: op ?? a.op, tag: tag, status: a.status, flags: a.flags, rollX2: a.rollX2, pitchX2: a.pitchX2, tiltX2: a.tiltX2,
+                    face: a.face, yPoints: a.yPoints, gyroBiasX10: a.gyroBiasX10, cal: a.cal, hdgQ: a.hdgQ, airframe: a.airframe, refUt: a.refUt)
+    }
+
+    func openSession() -> BtrxImuCal.Request {
+        let r = cal.startCompass(nowMs: now)!
+        XCTAssertEqual(P.IMUCAL_OP_SESSION, r.op)
+        XCTAssertNil(r.airframe)
+        XCTAssertEqual(2, P.imuCalPayload(op: r.op, tag: r.tag, airframe: r.airframe).count)
+        XCTAssertEqual(BtrxImuCal.CompassState.STARTING, v.compass.state)
+        XCTAssertEqual(BtrxImuCal.askingSession, v.compass.message)
+        XCTAssertTrue(cal.onAck(sessionAck(op: r.op, tag: r.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_CALIBRATED | P.IMUCAL_F_IMU_OK | P.IMUCAL_F_SESSION, hdg: 1, ref: 0), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        XCTAssertEqual(0x1234, v.compass.airframe)
+        XCTAssertFalse(cal.takeSessionResult())
+        return r
+    }
+
+    func testCompassSessionSavesOnTheMatchingResultAck() throws {
+        let r = openSession()
+        XCTAssertFalse(v.canStart); XCTAssertFalse(v.canStartStarboard); XCTAssertTrue(v.canCheckOrClear); XCTAssertFalse(v.canClear)
+        XCTAssertTrue(v.compass.canEnd); XCTAssertFalse(v.compass.canStart)
+        let orient = try P.parseOrient(P.fromHex("40e2010087f730d2040040000000000000"))
+        cal.onOrient(orient, nowMs: now)
+        XCTAssertEqual(0xF7, v.compass.calStatus)
+        XCTAssertEqual(true, v.compass.trusted)
+        XCTAssertEqual(3, v.compass.hdgQ)
+        XCTAssertEqual(48, v.compass.magUt)
+        XCTAssertEqual(123.4, v.compass.headingDeg!, accuracy: 0.001)
+        XCTAssertTrue(v.compass.orientFresh)
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        now += 6_001
+        XCTAssertFalse(v.compass.orientFresh)
+        let other = sessionAck(op: P.IMUCAL_OP_SESSION, tag: r.tag + 1, status: P.IMUCAL_OK, flags: P.IMUCAL_F_COMPASS_SAVED | P.IMUCAL_F_TRUSTED)
+        XCTAssertFalse(cal.onAck(other, nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        let saved = retag(try P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")), tag: r.tag)
+        XCTAssertTrue(cal.onAck(saved, nowMs: now))
+        XCTAssertTrue(cal.takeSessionResult())
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        XCTAssertEqual("Compass calibration saved on the pod. Heading quality: good. Reference field 48 µT.", v.compass.message)
+        XCTAssertEqual(true, v.compass.compassSaved)
+        XCTAssertEqual(48, v.compass.refUt)
+        XCTAssertTrue(v.compass.canClose); XCTAssertTrue(v.compass.canStart)
+        cal.closeCompass()
+        XCTAssertEqual(BtrxImuCal.CompassState.NONE, v.compass.state)
+        XCTAssertEqual(true, v.compass.compassSaved)
+        XCTAssertEqual(48, v.compass.refUt)
+    }
+
+    func testCompassSessionFieldDisturbedAndTimeoutAreNotSaved() throws {
+        let r = openSession()
+        let disturbed = retag(try P.parseImuCalAck(P.fromHex("04070b050000000000000000000000d100341200")), tag: r.tag)
+        XCTAssertTrue(cal.onAck(disturbed, nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("field was disturbed"))
+        cal.reset()
+        let r2 = openSession()
+        let timed = retag(try P.parseImuCalAck(P.fromHex("04070c0500000000000000000000005000000000")), tag: r2.tag)
+        XCTAssertTrue(cal.onAck(timed, nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("timed out after 5 minutes"))
+    }
+
+    func testEndingASessionEarlySavesNothingAndAMissingSessionIsUnknown() throws {
+        openSession()
+        let end = cal.endCompass(nowMs: now)!
+        XCTAssertEqual(P.IMUCAL_OP_SESSION_END, end.op)
+        XCTAssertEqual(BtrxImuCal.CompassState.ENDING, v.compass.state)
+        XCTAssertTrue(cal.onAck(sessionAck(op: end.op, tag: end.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_IMU_OK), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.ENDED, v.compass.state)
+        XCTAssertEqual("Compass session ended. Nothing was saved by ending it early.", v.compass.message)
+        cal.reset()
+        openSession()
+        let end2 = cal.endCompass(nowMs: now)!
+        let none = retag(try P.parseImuCalAck(P.fromHex("05090d050000000000000000000000f703000030")), tag: end2.tag, op: end2.op)
+        XCTAssertTrue(cal.onAck(none, nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("no session open"))
+    }
+
+    func testASessionResultThatArrivesBeforeTheEndReplyWins() throws {
+        let start = openSession()
+        let end = cal.endCompass(nowMs: now)!
+        let saved = retag(try P.parseImuCalAck(P.fromHex("040700350000000000000000000000f703341230")), tag: start.tag)
+        XCTAssertTrue(cal.onAck(saved, nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        XCTAssertTrue(cal.onAck(sessionAck(op: end.op, tag: end.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_IMU_OK), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+    }
+
+    func testHealthAndCheckResolveALostSessionAck() {
+        openSession()
+        cal.onHealth(P.HealthImuCal(cal: 0x11, flags: 0, hdgQ: 0), nowMs: now + 1_000)
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.onHealth(P.HealthImuCal(cal: 0xF4, flags: P.IMUCAL_F_SESSION | P.IMUCAL_F_IMU_OK, hdgQ: 1), nowMs: now + 20_000)
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.onHealth(nil, nowMs: now + BtrxImuCal.healthGraceMs)
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        cal.reset()
+        openSession()
+        cal.onHealth(P.HealthImuCal(cal: 0xF7, flags: P.IMUCAL_F_TRUSTED | P.IMUCAL_F_COMPASS_SAVED, hdgQ: 3), nowMs: now + BtrxImuCal.healthGraceMs)
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("trusted heading"))
+        cal.reset()
+        openSession()
+        cal.onHealth(P.HealthImuCal(cal: 0x50, flags: P.IMUCAL_F_IMU_OK, hdgQ: 0), nowMs: now + BtrxImuCal.healthGraceMs)
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("nothing may have been saved"))
+        cal.reset()
+        openSession()
+        let check = cal.check(nowMs: now)!
+        XCTAssertNil(cal.endCompass(nowMs: now))
+        XCTAssertTrue(cal.onAck(sessionAck(op: check.op, tag: check.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_TRUSTED | P.IMUCAL_F_COMPASS_SAVED | P.IMUCAL_F_CALIBRATED), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        cal.reset()
+        openSession()
+        let check2 = cal.check(nowMs: now)!
+        XCTAssertTrue(cal.onAck(sessionAck(op: check2.op, tag: check2.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_IMU_OK, hdg: 1), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+    }
+
+    func testCompassSessionTimesOutLinkLossAndClear() throws {
+        openSession()
+        XCTAssertNil(cal.tick(nowMs: now + BtrxImuCal.sessionMaxMs + 30_000 - 1))
+        XCTAssertEqual(BtrxImuCal.CompassState.OPEN, v.compass.state)
+        XCTAssertNil(cal.tick(nowMs: now + BtrxImuCal.sessionMaxMs + 30_000))
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        XCTAssertEqual(BtrxImuCal.noWord, v.compass.message)
+        cal.reset()
+        openSession()
+        cal.linkLost(reason: "Bluetooth off")
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        XCTAssertEqual(BtrxImuCal.linkLostOpen, v.compass.message)
+        XCTAssertEqual(Step.IDLE, v.step)
+        cal.reset()
+        cal.startCompass(nowMs: now)
+        cal.linkLost(reason: "Bluetooth off")
+        XCTAssertEqual(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("Bluetooth off"))
+        XCTAssertEqual(Step.IDLE, v.step)
+        cal.reset()
+        openSession()
+        cal.onOrient(try P.parseOrient(P.fromHex("40e2010087f730d2040040000000000000")), nowMs: now)
+        XCTAssertNil(cal.clear(nowMs: now))
+        cal.endCompass(nowMs: now)
+        XCTAssertNil(cal.clear(nowMs: now))
+        cal.reset()
+        let start = cal.startCompass(nowMs: now)!
+        XCTAssertTrue(cal.onAck(sessionAck(op: start.op, tag: start.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_SESSION | P.IMUCAL_F_COMPASS_SAVED, ref: 40), nowMs: now))
+        XCTAssertTrue(cal.onAck(sessionAck(op: P.IMUCAL_OP_SESSION, tag: start.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_COMPASS_SAVED | P.IMUCAL_F_TRUSTED, ref: 40), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.SAVED, v.compass.state)
+        let clear = cal.clear(nowMs: now)!
+        XCTAssertTrue(cal.onAck(ack(clear, flags: P.IMUCAL_F_IMU_OK), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.NONE, v.compass.state)
+        XCTAssertEqual(false, v.compass.compassSaved)
+        XCTAssertNil(v.compass.airframe)
+        XCTAssertNil(v.compass.refUt)
+        XCTAssertTrue(v.message.contains("compass profile"))
+    }
+
+    func testCompassStartIsRefusedWithoutACompassOrWhileBusy() throws {
+        let r = cal.startCompass(nowMs: now)!
+        XCTAssertTrue(cal.onAck(retag(try P.parseImuCalAck(P.fromHex("04020a05000000ffff000000000000")), tag: r.tag), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        XCTAssertTrue(v.compass.message.contains("LSM6DSOX"))
+        XCTAssertEqual(Step.IDLE, v.step)
+        cal.reset()
+        let level = cal.start(nowMs: now)!
+        XCTAssertNil(cal.startCompass(nowMs: now))
+        XCTAssertTrue(cal.onAck(ack(level, flags: P.IMUCAL_F_IMU_OK | P.IMUCAL_F_LEVEL_HELD)))
+        XCTAssertEqual(Step.STBD_READY, v.step)
+        XCTAssertNil(cal.startCompass(nowMs: now))
+        cal.cancel()
+        let again = cal.startCompass(nowMs: now)!
+        XCTAssertTrue(cal.onAck(sessionAck(op: again.op, tag: again.tag, status: P.IMUCAL_OK, flags: P.IMUCAL_F_IMU_OK), nowMs: now))
+        XCTAssertEqual(BtrxImuCal.CompassState.NOT_SAVED, v.compass.state)
+        XCTAssertEqual("The pod did not open a session.", v.compass.message)
+        cal.reset()
+        let busy = cal.startCompass(nowMs: now)!
+        XCTAssertTrue(cal.onAck(sessionAck(op: busy.op, tag: busy.tag, status: P.IMUCAL_BUSY, flags: P.IMUCAL_F_IMU_OK), nowMs: now))
+        XCTAssertTrue(v.compass.message.contains("level or starboard step"))
+        cal.reset()
+        openSession()
+        cal.reset()
+        XCTAssertEqual(BtrxImuCal.CompassState.NONE, v.compass.state)
+        XCTAssertNil(v.compass.calStatus)
+        XCTAssertNil(v.compass.compassSaved)
+        XCTAssertNil(v.compass.airframe)
+        XCTAssertEqual(Step.IDLE, v.step)
     }
 
     /// The same words as Android (BtrxImuCal.kt): spot-check a few shared strings.

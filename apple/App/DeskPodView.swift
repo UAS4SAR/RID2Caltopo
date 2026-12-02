@@ -171,10 +171,42 @@ struct DeskPodView: View {
             if v.canCheckOrClear {
                 HStack(spacing: 8) {
                     Button(Text_.imuCalCheck) { center.checkImuCal() }.buttonStyle(.bordered).disabled(!enabled)
-                    Button(Text_.imuCalClear) { center.clearImuCal() }.buttonStyle(.bordered).disabled(!enabled)
+                    Button(Text_.imuCalClear) { center.clearImuCal() }.buttonStyle(.bordered).disabled(!enabled || !v.canClear)
                 }
             }
+            compassBlock(v.compass, paired: enabled)
         }
+    }
+
+    /// Compass session on a BNO055 Drone Pod. No airframe field: this app has no airframe concept yet
+    /// (the request omits the tag). Every send is a tap on one of these buttons.
+    @ViewBuilder
+    private func compassBlock(_ c: BtrxImuCal.CompassView, paired: Bool) -> some View {
+        Text(Text_.imuCompassTitle).fontWeight(.semibold).padding(.top, 8)
+        Text(Text_.imuCompassHint).font(.footnote).foregroundStyle(.secondary)
+        let failed = c.state == .NOT_SAVED || c.state == .OVER_UNKNOWN
+        if !c.message.isEmpty {
+            Text(c.message).foregroundStyle(failed ? Color.red : Color.primary)
+        }
+        if c.state == .OPEN {
+            if let elapsed = c.sessionElapsedS { Text(Text_.compassElapsed(elapsed)) }
+            if let cal = c.calStatus { Text(BtrxImuCal.calLine(cal)) }
+            if let heading = BtrxImuCal.hdgLine(c.hdgQ, c.trusted) { Text(heading) }
+            if let field = BtrxImuCal.fieldLine(c.magUt, c.fieldOff) { Text(field) }
+            if c.fieldOff == true { Text(Text_.imuFieldOff).foregroundStyle(Color.red) }
+            if c.magUt == nil && c.headingDeg == nil && c.fieldOff == nil { Text(Text_.imuCompassWaiting) }
+        } else if c.state != .STARTING && c.state != .ENDING {
+            if let saved = c.compassSaved { Text(Text_.compassSavedLine(saved: saved, hdgQ: c.hdgQ)) }
+            if c.repeatPartA == true { Text(Text_.imuRepeatPartA) }
+        }
+        HStack(spacing: 8) {
+            Button(Text_.imuCompassStart) { center.startImuCalCompass() }
+                .buttonStyle(.borderedProminent).disabled(!(paired && c.canStart))
+            Button(Text_.imuCompassEnd) { center.endImuCalCompass() }
+                .buttonStyle(.bordered).disabled(!(paired && c.canEnd))
+            if c.canClose { Button(Text_.imuCompassClose) { center.closeImuCalCompass() } }
+        }
+        if c.canEnd { Text(Text_.imuCompassEndNote).font(.footnote).foregroundStyle(.secondary) }
     }
 
     @ViewBuilder

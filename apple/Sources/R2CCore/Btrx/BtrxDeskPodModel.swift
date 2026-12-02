@@ -509,9 +509,10 @@ public final class BtrxDeskPodModel {
         lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
         switch frame.type {
         case BtrxProtocol.HEALTH:
-            lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr,
-                                       health: try BtrxProtocol.parseHealth(frame.payload))
+            let h = try BtrxProtocol.parseHealth(frame.payload)
+            lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
             refreshWaitNodMessage()
+            if pairedPod != nil { imuCal.onHealth(h.imuCal, nowMs: meta.arrivalMs) }
         case BtrxProtocol.DETECT:
             detectTimes.append(meta.arrivalMs)
             lastDetectMs = meta.arrivalMs
@@ -531,11 +532,22 @@ public final class BtrxDeskPodModel {
         case BtrxProtocol.IMU_CAL_ACK:
             if pairedPod != nil {
                 let ack = try BtrxProtocol.parseImuCalAck(frame.payload)
-                if imuCal.onAck(ack) {
-                    log.debug("imu cal: \(BtrxProtocol.imuCalOpName(ack.op)) tag=\(ack.tag) answered: \(BtrxProtocol.imuCalStatusName(ack.status))")
+                if imuCal.onAck(ack, nowMs: meta.arrivalMs) {
+                    if imuCal.takeSessionResult() {
+                        log.info("imu cal: compass session result tag=\(ack.tag) status=\(BtrxProtocol.imuCalStatusName(ack.status))")
+                    } else {
+                        log.debug("imu cal: \(BtrxProtocol.imuCalOpName(ack.op)) tag=\(ack.tag) answered: \(BtrxProtocol.imuCalStatusName(ack.status))")
+                    }
                 } else {
                     log.debug("imu cal: IMU_CAL_ACK tag=\(ack.tag) op=\(BtrxProtocol.imuCalOpName(ack.op)) matches no request out; ignored")
                 }
+            }
+        // ORIENT is pod traffic: acceptsPodTraffic already required the paired node and pod id
+        // (and counted it as heard). Before pairing, pairedPod is nil and every node is accepted,
+        // so ignore it here. ORIENT and HEALTH never queue a send.
+        case BtrxProtocol.ORIENT:
+            if let pod = pairedPod, frame.podId == pod.podId {
+                imuCal.onOrient(try BtrxProtocol.parseOrient(frame.payload), nowMs: clock())
             }
         default: break
         }
@@ -1174,6 +1186,16 @@ public final class BtrxDeskPodModel {
     /// "Close": ends a finished calibration result.
     public func closeImuCalResult() { imuCal.close() }
 
+    /// "Start compass session". `airframe` stays 0: this app has no airframe concept yet,
+    /// so the request is the 2-byte form (no airframe tag). Sent only because the operator tapped.
+    public func startImuCalCompass() { imuCalAction { imuCal.startCompass(nowMs: clock(), airframe: 0) } }
+
+    /// "End session". Sent only because the operator tapped. Ending early saves nothing.
+    public func endImuCalCompass() { imuCalAction { imuCal.endCompass(nowMs: clock()) } }
+
+    /// "Close" on a finished compass result. Sends nothing.
+    public func closeImuCalCompass() { imuCal.closeCompass() }
+
     private func imuCalAction(_ start: () -> BtrxImuCal.Request?) {
         if let blocked = imuCalBlocked {
             log.warn("imu cal: not sent: \(blocked)")
@@ -1198,7 +1220,7 @@ public final class BtrxDeskPodModel {
             return
         }
         log.debug("imu cal: IMU_CAL \(BtrxProtocol.imuCalOpName(r.op)) tag=\(r.tag) to \(BtrxClient.nodeName(pod.node))")
-        s.sendFrame(to: pod.node, frame: BtrxProtocol.imuCalFrame(seq: s.nextSeq(), podId: pod.podId, op: r.op, tag: r.tag))
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.imuCalFrame(seq: s.nextSeq(), podId: pod.podId, op: r.op, tag: r.tag, airframe: r.airframe))
     }
 
     /// "Clear mutes": STEER_MUTE op 0, to the paired pod.
