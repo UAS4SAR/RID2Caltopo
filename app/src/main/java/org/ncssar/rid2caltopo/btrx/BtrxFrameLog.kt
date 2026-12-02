@@ -20,7 +20,8 @@ object BtrxFrameLog {
     }
 
     fun describe(type: Int, p: ByteArray): String = when (type) {
-        P.DESK_PAIR -> P.parseDeskPair(p).let {
+        // The app's own request to the Desk Pod (deskPairOpenFrame) has no payload: valid, not "too short".
+        P.DESK_PAIR -> if (p.isEmpty()) "request (opens the Desk Pod pairing window)" else P.parseDeskPair(p).let {
             val src = P.deskPairSourceName(it.source)
             "open=${it.open} source=$src seconds=${it.secondsLeft}"
         }

@@ -1435,4 +1435,198 @@ class BtrxDeskPodModelTest {
         assertFalse(model.snapshot().ignoreAll!!.active)
         assertTrue(logs.any { it.startsWith("W ignore all except: stopped, 2 request(s) dropped: the link to the Desk Pod was lost") })
     }
+
+    // ---- Dec 1 bench: the remembered pod is gone, another confirmed pod is the live one ----
+
+    private val newPod = 0x4A5CBDB0L
+    private val newPodId = 0x6C43C883L
+    private val thirdPod = 0x0BADBEEFL
+    private val thirdPodId = 0x11112222L
+
+    private fun liveHealth(from: Long, podId: Long, confirmed: Int = 1, role: Int = P.ROLE_STARBOARD, backlog: Boolean = false) {
+        val p = ByteArray(44).also { P.putU32(it, 0, 500); it[4] = 0x0E; it[5] = 0x01; it[6] = role.toByte(); it[8] = confirmed.toByte(); it[39] = 1 }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = podId, payload = p)), meta(from, backlog))
+    }
+
+    private fun sentTypes() = sender.sent.map { P.decodeFrame(it.second).type }
+
+    @Test
+    fun storedPodHeardRecentlyKeepsRepairOnIt() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        podHealth(0x010E)                       // the remembered pod is alive
+        liveHealth(newPod, newPodId)            // a neighbour confirmed pod is also on the channel
+        advance(60_000)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(pod, sender.sent[0].first)
+        P.decodeFrame(sender.sent[0].second).let { assertEquals(P.PAIR_OPEN, it.type); assertEquals(pod0106.podId, it.podId) }
+    }
+
+    @Test
+    fun onlyLivePodReplacesTheSilentRememberedPodAndGetsTheCommands() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        assertEquals("not yet: the remembered pod has had under 90 s", pod0106, model.snapshot().pairedPod)
+        advance(61_000)
+        liveHealth(newPod, newPodId)            // 91 s into the session, remembered pod never heard
+        val now0 = model.snapshot().pairedPod!!
+        assertEquals(BtrxDeskPodModel.PairedPod(newPod, newPodId, 0L, 0L), now0)
+        assertEquals(now0, paired.last())
+        assertTrue(logs.any { it.startsWith("W pairing: Drone Pod changed:") && it.contains("!4a5cbdb0") && it.contains("!018968be") })
+        assertEquals(newPod, model.snapshot().dronePodHealth!!.node)
+        assertNull(BtrxDeskPodText.pairedLine(model.snapshot())!!.takeIf { it.contains("dev_a") })
+        // TIME_PING and the re-pair go to the live pod with its own pod_id.
+        sender.sent.clear()
+        assertTrue(model.sendTimePing(1, 1234))
+        assertEquals(newPod, sender.sent[0].first)
+        P.decodeFrame(sender.sent[0].second).let { assertEquals(P.TIME_PING, it.type); assertEquals(newPodId, it.podId) }
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(listOf(P.PAIR_OPEN, P.DESK_PAIR), sentTypes())
+        assertEquals(newPod, sender.sent[0].first)
+        assertEquals(newPodId, P.decodeFrame(sender.sent[0].second).podId)
+        deskPair(1, seconds = 60)
+        assertEquals("Waiting for the Drone Pod to ask to pair.", model.snapshot().pairing.message)
+        advance(60_000)                          // the Desk Pod window ends, nobody asked
+        val p = model.snapshot().pairing
+        assertEquals(PairStep.FAILED, p.step); assertEquals(PairStep.WAIT_NOD, p.failedAt)
+        assertFalse(p.message, p.message.contains("nod the drone pod", ignoreCase = true) && !p.message.contains("ignores nods"))
+        assertTrue(p.message, p.message.contains("ignores nods") && p.message.contains("PAIR_OPEN went to !4a5cbdb0"))
+    }
+
+    @Test
+    fun twoLivePodsAreNotReplacedAndRepairBroadcastsPairOpen() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        liveHealth(thirdPod, thirdPodId)
+        advance(65_000)                          // 95 s: remembered pod silent, but two candidates
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(listOf(P.PAIR_OPEN, P.DESK_PAIR), sentTypes())
+        assertEquals(0xFFFFFFFFL, sender.sent[0].first)
+        P.decodeFrame(sender.sent[0].second).let { assertEquals(0L, it.podId); assertEquals(0, it.payload.size) }
+        assertEquals(desk, sender.sent[1].first)
+        assertTrue(logs.any { it.contains("target unclear") && it.contains("PAIR_OPEN broadcast on channel 0") })
+        assertEquals(null, model.snapshot().pairing.repairNode)
+        deskPair(1)
+        assertEquals(BtrxDeskPodModel.WAITING_BROADCAST, model.snapshot().pairing.message)
+        pairReq(from = newPod)                   // whichever pod answers may be paired
+        assertEquals(PairStep.POD_FOUND, step)
+        assertEquals(newPod, model.snapshot().pairing.candidate!!.node)
+    }
+
+    @Test
+    fun earlyInTheSessionAnUnheardRememberedPodMakesRepairBroadcastButPingStaysPut() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        sender.sent.clear()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(pod, sender.sent[0].first)
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(0xFFFFFFFFL, sender.sent[0].first)
+        assertEquals(P.PAIR_OPEN, P.decodeFrame(sender.sent[0].second).type)
+    }
+
+    @Test
+    fun noOtherPodHeardKeepsTheRememberedPodForRepair() {
+        model.restorePairedPod(pod0106)
+        advance(200_000)
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(pod, sender.sent[0].first)
+        assertEquals(pod0106.podId, P.decodeFrame(sender.sent[0].second).podId)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun onlyLiveConfirmedPodAHealthMakesASighting() {
+        val cases = listOf<() -> Unit>(
+            { liveHealth(newPod, newPodId, confirmed = 0) },
+            { liveHealth(newPod, newPodId, role = P.ROLE_PORT) },
+            { liveHealth(newPod, 0L) },
+            { liveHealth(newPod, newPodId, backlog = true) },
+        )
+        cases.forEach { send ->
+            model.restorePairedPod(pod0106)
+            now += 1_000_000                     // far past any earlier test state
+            model.attach(sender)
+            model.onConfigured(desk)
+            advance(30_000)
+            send()
+            advance(65_000)
+            assertEquals(pod0106, model.snapshot().pairedPod)
+        }
+        assertTrue(paired.isEmpty())
+        // A pairing step in progress blocks it too.
+        model.restorePairedPod(pod0106)
+        now += 1_000_000
+        model.attach(sender); model.onConfigured(desk)
+        advance(95_000)
+        model.repairDronePod()
+        assertEquals(PairStep.WAIT_BUTTON, step)
+        liveHealth(newPod, newPodId)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        assertTrue(paired.isEmpty())
+    }
+
+    @Test
+    fun aSightingOlderThanItsFreshnessIsNotACandidate() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        advance(BtrxDeskPodModel.SIGHTING_FRESH_MS + 10_000)
+        assertEquals(pod0106, model.snapshot().pairedPod)
+        sender.sent.clear()
+        model.repairDronePod()
+        assertEquals(pod, sender.sent[0].first)
+    }
+
+    @Test
+    fun nodTextOnlyChangesWhenAConfirmedPodIgnoresNods() {
+        // Unconfirmed pod in view: the usual nod instructions stay.
+        liveHealth(pod, 0x45D35AF0L, confirmed = 0)
+        model.startPairing()
+        deskPair(1)
+        assertEquals("Nod the drone pod twice.", model.snapshot().pairing.message)
+        advance(60_000)
+        assertTrue(model.snapshot().pairing.message, model.snapshot().pairing.message.contains("Nod the drone pod twice within the window."))
+        // A confirmed pod in view ignores nods: say so instead.
+        model.clearPairingResult()
+        liveHealth(pod, 0x45D35AF0L, confirmed = 1)
+        model.startPairing()
+        deskPair(1)
+        assertEquals(BtrxDeskPodModel.NODS_IGNORED, model.snapshot().pairing.message)
+        advance(60_000)
+        assertTrue(model.snapshot().pairing.message, model.snapshot().pairing.message.contains("ignores nods"))
+        assertFalse(model.snapshot().pairing.message.contains("Nod the drone pod twice"))
+    }
+
+    @Test
+    fun aPodJustPairedByRepairIsNotReplacedByAnotherLivePod() {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        advance(65_000)                          // broadcast re-pair case: remembered pod silent, one candidate
+        model.repairDronePod()
+        assertTrue(paired.isNotEmpty())          // (the single candidate was adopted before the re-pair)
+        paired.clear()
+        deskPair(1)
+        pairReq(from = newPod)
+        model.confirmPod()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.PAIR_ACK, seq = ++podSeq, flags = P.F_IS_ACK, payload = byteArrayOf(1, 1, 0, 0))), meta(newPod))
+        assertEquals(PairStep.PAIRED, step)
+        liveHealth(thirdPod, thirdPodId)
+        advance(5_000)
+        assertEquals(newPod, model.snapshot().pairedPod!!.node)
+        assertEquals(1, paired.size)             // only the pairing itself persisted
+    }
 }

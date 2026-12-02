@@ -16,6 +16,8 @@ public enum BtrxFrameLog {
         typealias P = BtrxProtocol
         switch type {
         case P.DESK_PAIR:
+            // The app's own request to the Desk Pod (deskPairOpenFrame) has no payload: valid, not "too short".
+            if p.isEmpty { return "request (opens the Desk Pod pairing window)" }
             let d = try P.parseDeskPair(p)
             let src = P.deskPairSourceName(d.source)
             return "open=\(d.open) source=\(src) seconds=\(d.secondsLeft)"

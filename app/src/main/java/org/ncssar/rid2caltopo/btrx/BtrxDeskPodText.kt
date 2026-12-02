@@ -217,7 +217,9 @@ object BtrxDeskPodText {
         "$label: " + if (counts.isEmpty()) "none" else counts.toSortedMap().entries.joinToString(" ") { "${it.key}=${it.value}" }
 
     fun pairedLine(s: BtrxDeskPodModel.Snapshot): String? = s.pairedPod?.let {
-        "Paired Drone Pod: ${BtrxClient.nodeName(it.node)}, pod_id %08x, dev_a %08x, dev_b %08x".format(Locale.US, it.podId, it.devA, it.devB)
+        // dev_a / dev_b are 0 for a pod adopted from its live HEALTH (not paired in this app): not known.
+        if (it.devA == 0L && it.devB == 0L) "Paired Drone Pod: ${BtrxClient.nodeName(it.node)}, pod_id %08x".format(Locale.US, it.podId)
+        else "Paired Drone Pod: ${BtrxClient.nodeName(it.node)}, pod_id %08x, dev_a %08x, dev_b %08x".format(Locale.US, it.podId, it.devA, it.devB)
     }
 
     /** Warnings under the paired pod: an unexpected pod_id from it, or no HEALTH for a while. */

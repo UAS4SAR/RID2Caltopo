@@ -1371,4 +1371,195 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertFalse(model.snapshot().ignoreAll!.active)
         XCTAssertTrue(log.warns.contains { $0.hasPrefix("ignore all except: stopped, 2 request(s) dropped: the link to the Desk Pod was lost") })
     }
+
+    // MARK: Dec 1 bench: the remembered pod is gone, another confirmed pod is the live one
+
+    let newPod: UInt32 = 0x4A5C_BDB0
+    let newPodId: UInt32 = 0x6C43_C883
+    let thirdPod: UInt32 = 0x0BAD_BEEF
+    let thirdPodId: UInt32 = 0x1111_2222
+
+    private func liveHealth(_ from: UInt32, _ podId: UInt32, confirmed: UInt8 = 1, role: Int = P.roleStarboard, backlog: Bool = false) {
+        var p = [UInt8](repeating: 0, count: 44)
+        P.putU32(&p, 0, 500); p[4] = 0x0E; p[5] = 0x01; p[6] = UInt8(role); p[8] = confirmed; p[39] = 1
+        podSeq += 1
+        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: podId, payload: p)), meta: meta(from, backlog: backlog))
+    }
+
+    private func sentTypes() -> [Int] { sender.sent.map { try! P.decodeFrame($0.1).type } }
+
+    func testStoredPodHeardRecentlyKeepsRepairOnIt() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        podHealth(0x010E)
+        liveHealth(newPod, newPodId)
+        advance(60_000)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sender.sent[0].0, pod)
+        let f = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(f.type, P.PAIR_OPEN); XCTAssertEqual(f.podId, pod0106.podId)
+    }
+
+    func testOnlyLivePodReplacesTheSilentRememberedPodAndGetsTheCommands() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106, "not yet: the remembered pod has had under 90 s")
+        advance(61_000)
+        liveHealth(newPod, newPodId)   // 91 s into the session, remembered pod never heard
+        let now0 = try XCTUnwrap(model.snapshot().pairedPod)
+        XCTAssertEqual(now0, Model.PairedPod(node: newPod, podId: newPodId, devA: 0, devB: 0))
+        XCTAssertEqual(paired.last, now0)
+        XCTAssertTrue(log.warns.contains { $0.hasPrefix("pairing: Drone Pod changed:") && $0.contains("!4a5cbdb0") && $0.contains("!018968be") })
+        XCTAssertEqual(model.snapshot().dronePodHealth?.node, newPod)
+        XCTAssertFalse(try XCTUnwrap(BtrxDeskPodText.pairedLine(model.snapshot())).contains("dev_a"))
+        // TIME_PING and the re-pair go to the live pod with its own pod_id.
+        sender.sent.removeAll()
+        XCTAssertTrue(model.sendTimePing(pingSeq: 1, t1Ms: 1234))
+        XCTAssertEqual(sender.sent[0].0, newPod)
+        let ping = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(ping.type, P.TIME_PING); XCTAssertEqual(ping.podId, newPodId)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sentTypes(), [P.PAIR_OPEN, P.DESK_PAIR])
+        XCTAssertEqual(sender.sent[0].0, newPod)
+        XCTAssertEqual(try P.decodeFrame(sender.sent[0].1).podId, newPodId)
+        deskPair(1, seconds: 60)
+        XCTAssertEqual(model.snapshot().pairing.message, "Waiting for the Drone Pod to ask to pair.")
+        advance(60_000)   // the Desk Pod window ends, nobody asked
+        let p = model.snapshot().pairing
+        XCTAssertEqual(p.step, .failed); XCTAssertEqual(p.failedAt, .waitNod)
+        XCTAssertTrue(p.message.contains("ignores nods") && p.message.contains("PAIR_OPEN went to !4a5cbdb0"), p.message)
+        XCTAssertFalse(p.message.contains("nod the drone pod again"), p.message)
+    }
+
+    func testTwoLivePodsAreNotReplacedAndRepairBroadcastsPairOpen() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        liveHealth(thirdPod, thirdPodId)
+        advance(65_000)   // 95 s: remembered pod silent, but two candidates
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertTrue(paired.isEmpty)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sentTypes(), [P.PAIR_OPEN, P.DESK_PAIR])
+        XCTAssertEqual(sender.sent[0].0, 0xFFFF_FFFF)
+        let f = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(f.podId, 0); XCTAssertTrue(f.payload.isEmpty)
+        XCTAssertEqual(sender.sent[1].0, desk)
+        XCTAssertTrue(log.infos.contains { $0.contains("target unclear") && $0.contains("PAIR_OPEN broadcast on channel 0") })
+        XCTAssertNil(model.snapshot().pairing.repairNode)
+        deskPair(1)
+        XCTAssertEqual(model.snapshot().pairing.message, Model.waitingBroadcast)
+        pairReq(from: newPod)   // whichever pod answers may be paired
+        XCTAssertEqual(step, .podFound)
+        XCTAssertEqual(model.snapshot().pairing.candidate?.node, newPod)
+    }
+
+    func testEarlyInTheSessionAnUnheardRememberedPodMakesRepairBroadcastButPingStaysPut() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        sender.sent.removeAll()
+        XCTAssertTrue(model.sendTimePing(pingSeq: 1, t1Ms: 1))
+        XCTAssertEqual(sender.sent[0].0, pod)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sender.sent[0].0, 0xFFFF_FFFF)
+        XCTAssertEqual(try P.decodeFrame(sender.sent[0].1).type, P.PAIR_OPEN)
+    }
+
+    func testNoOtherPodHeardKeepsTheRememberedPodForRepair() throws {
+        model.restorePairedPod(pod0106)
+        advance(200_000)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sender.sent[0].0, pod)
+        XCTAssertEqual(try P.decodeFrame(sender.sent[0].1).podId, pod0106.podId)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+    }
+
+    func testOnlyLiveConfirmedPodAHealthMakesASighting() {
+        let cases: [() -> Void] = [
+            { self.liveHealth(self.newPod, self.newPodId, confirmed: 0) },
+            { self.liveHealth(self.newPod, self.newPodId, role: P.rolePort) },
+            { self.liveHealth(self.newPod, 0) },
+            { self.liveHealth(self.newPod, self.newPodId, backlog: true) },
+        ]
+        for send in cases {
+            model.restorePairedPod(pod0106)
+            now += 1_000_000
+            model.attach(sender)
+            model.onConfigured(localNode: desk)
+            advance(30_000)
+            send()
+            advance(65_000)
+            XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        }
+        XCTAssertTrue(paired.isEmpty)
+        // A pairing step in progress blocks it too.
+        model.restorePairedPod(pod0106)
+        now += 1_000_000
+        model.attach(sender); model.onConfigured(localNode: desk)
+        advance(95_000)
+        model.repairDronePod()
+        XCTAssertEqual(step, .waitButton)
+        liveHealth(newPod, newPodId)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        XCTAssertTrue(paired.isEmpty)
+    }
+
+    func testASightingOlderThanItsFreshnessIsNotACandidate() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        advance(Model.sightingFreshMs + 10_000)
+        XCTAssertEqual(model.snapshot().pairedPod, pod0106)
+        sender.sent.removeAll()
+        model.repairDronePod()
+        XCTAssertEqual(sender.sent[0].0, pod)
+    }
+
+    func testNodTextOnlyChangesWhenAConfirmedPodIgnoresNods() {
+        // Unconfirmed pod in view: the usual nod instructions stay.
+        liveHealth(pod, 0x45D3_5AF0, confirmed: 0)
+        model.startPairing()
+        deskPair(1)
+        XCTAssertEqual(model.snapshot().pairing.message, "Nod the drone pod twice.")
+        advance(60_000)
+        XCTAssertTrue(model.snapshot().pairing.message.contains("Nod the drone pod twice within the window."), model.snapshot().pairing.message)
+        // A confirmed pod in view ignores nods: say so instead.
+        model.clearPairingResult()
+        liveHealth(pod, 0x45D3_5AF0, confirmed: 1)
+        model.startPairing()
+        deskPair(1)
+        XCTAssertEqual(model.snapshot().pairing.message, Model.nodsIgnoredText)
+        advance(60_000)
+        XCTAssertTrue(model.snapshot().pairing.message.contains("ignores nods"), model.snapshot().pairing.message)
+        XCTAssertFalse(model.snapshot().pairing.message.contains("Nod the drone pod twice"))
+    }
+
+    func testAPodJustPairedByRepairIsNotReplacedByAnotherLivePod() throws {
+        model.restorePairedPod(pod0106)
+        advance(30_000)
+        liveHealth(newPod, newPodId)
+        advance(65_000)
+        model.repairDronePod()
+        XCTAssertFalse(paired.isEmpty)   // the single candidate was adopted before the re-pair
+        paired.removeAll()
+        deskPair(1)
+        pairReq(from: newPod)
+        model.confirmPod()
+        podSeq += 1
+        model.onFrame(try P.decodeFrame(P.encodeFrame(P.PAIR_ACK, seq: podSeq, flags: P.F_IS_ACK, payload: [1, 1, 0, 0])), meta: meta(newPod))
+        XCTAssertEqual(step, .paired)
+        liveHealth(thirdPod, thirdPodId)
+        advance(5_000)
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+        XCTAssertEqual(paired.count, 1)
+    }
 }

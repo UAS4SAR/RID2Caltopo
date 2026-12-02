@@ -332,7 +332,12 @@ public enum BtrxDeskPodText {
     }
 
     public static func pairedLine(_ s: Model.Snapshot) -> String? {
-        s.pairedPod.map { String(format: "Paired Drone Pod: %@, pod_id %08x, dev_a %08x, dev_b %08x", BtrxClient.nodeName($0.node), $0.podId, $0.devA, $0.devB) }
+        s.pairedPod.map {
+            // dev_a / dev_b are 0 for a pod adopted from its live HEALTH (not paired in this app): not known.
+            $0.devA == 0 && $0.devB == 0
+                ? String(format: "Paired Drone Pod: %@, pod_id %08x", BtrxClient.nodeName($0.node), $0.podId)
+                : String(format: "Paired Drone Pod: %@, pod_id %08x, dev_a %08x, dev_b %08x", BtrxClient.nodeName($0.node), $0.podId, $0.devA, $0.devB)
+        }
     }
 
     /// Warnings under the paired pod: an unexpected pod_id from it, or no HEALTH for a while.

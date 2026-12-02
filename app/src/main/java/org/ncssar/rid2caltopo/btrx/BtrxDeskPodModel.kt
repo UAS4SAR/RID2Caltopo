@@ -116,6 +116,22 @@ class BtrxDeskPodModel(
         val repair: Boolean = false,
         /** Re-pair of a pod older than 0x0106 (no PAIR_OPEN): it opens its window on a nod. */
         val repairByNod: Boolean = false,
+        /**
+         * Re-pair: the node PAIR_OPEN went to; only it may answer. Null for a broadcast PAIR_OPEN
+         * (target unclear): any pod may answer while the Desk Pod window is open.
+         */
+        val repairNode: Long? = null,
+        /** Re-pair: the pod_id PAIR_OPEN carried (0 for a broadcast), for the failure text. */
+        val repairPodId: Long = 0,
+    )
+
+    /**
+     * A Drone Pod (pod A) heard live that is NOT the remembered one: its latest confirmed HEALTH.
+     * Used to notice that the remembered pod is gone and another one is the live pod.
+     */
+    data class PodSighting(
+        val node: Long, val podId: Long, val health: P.Health, val rxRssi: Int, val rxSnr: Float,
+        val firstMs: Long, val lastMs: Long, val count: Int,
     )
 
     /** A STEER_MUTE op 3 / 4 waiting for its FILTER_ACK (oldest first in the snapshot). */
@@ -231,6 +247,12 @@ class BtrxDeskPodModel(
     private var pairing = Pairing()
     private var stepDeadlineMs = 0L
     private var pairedPod: PairedPod? = null
+    /** Start of this session (attach); the stored pod gets [STORED_SILENT_MS] from here to be heard. */
+    private var sessionStartMs = clock()
+    /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
+    private var lastPairedHeardMs = 0L
+    /** Other confirmed Drone Pods heard live this session, by node. */
+    private val sightings = LinkedHashMap<Long, PodSighting>()
     private var lastHealth: HealthReading? = null
     private var deskPhoneLost: Long? = null
     private var deskHealthExt: P.HealthExt? = null
@@ -300,6 +322,9 @@ class BtrxDeskPodModel(
         deskHealthBuild = null
         buttonConfirm.newSession()
         quietWatchSinceMs = clock()
+        sessionStartMs = clock()
+        lastPairedHeardMs = 0L
+        sightings.clear()
         power.onSessionStarted()
     }
 
@@ -340,6 +365,8 @@ class BtrxDeskPodModel(
     fun restorePairedPod(pod: PairedPod?, savedIgnoreIds: Collection<Int> = emptyList()) {
         if (pod != pairedPod) imuCal.reset() // another pod: its calibration state is not known
         pairedPod = pod
+        lastPairedHeardMs = 0L
+        sightings.clear()
         savedIgnores.clear()
         if (pod != null) savedIgnores += savedIgnoreIds.filter { it in 1..0xFFFF }
         pendingFilters.clear(); filterMessage = null
@@ -369,14 +396,22 @@ class BtrxDeskPodModel(
 
     @Synchronized
     fun forgetPairedPod() {
+        clearPodStateLocked("the Drone Pod was unpaired")
+        pairedPod = null; lastHealth = null
+        lastPairedHeardMs = 0L
+        sightings.clear()
+    }
+
+    /** Everything this app keeps per paired pod (saved ignores, pending changes, steering, calibration). */
+    private fun clearPodStateLocked(why: String) {
         if (savedIgnores.isNotEmpty()) {
             // The old pod keeps its list in flash; this app no longer knows it is paired to it.
             log.debug("own aircraft (saved): forgetting ${savedIgnores.size} saved id(s) with the unpaired pod")
             savedIgnores.clear(); onSavedIgnores(emptyList())
         }
         pendingFilters.clear(); filterMessage = null
-        bulkStopLocked(forget = true, why = "the Drone Pod was unpaired")
-        pairedPod = null; lastHealth = null; otherPods.clear()
+        bulkStopLocked(forget = true, why = why)
+        otherPods.clear()
         podIdMismatches = 0; lastMismatchPodId = null
         steering.reset()
         imuCal.reset()
@@ -449,10 +484,14 @@ class BtrxDeskPodModel(
         val paired = pairedPod ?: return true
         if (meta.fromNode != paired.node) {
             otherPods += meta.fromNode
+            noteOtherPodFrame(frame, meta)
             return false
         }
         // Frames queued before pairing still carry pod_id 0 from the right node; accept by node.
-        if (frame.podId == 0L || frame.podId == paired.podId) return true
+        if (frame.podId == 0L || frame.podId == paired.podId) {
+            lastPairedHeardMs = meta.arrivalMs
+            return true
+        }
         podIdMismatches++
         if (frame.podId != lastMismatchPodId || podIdMismatches % MISMATCH_LOG_EVERY == 0) {
             log.warn("paired node ${BtrxClient.nodeName(paired.node)} sending pod_id %08x (paired as %08x, %d frame(s) refused); re-pair"
@@ -509,7 +548,7 @@ class BtrxDeskPodModel(
         } else {
             when (pairing.step) {
                 PairStep.WAIT_BUTTON -> Unit // an old close; keep waiting for the tap
-                PairStep.WAIT_NOD -> fail(PairStep.WAIT_NOD, "The Desk Pod closed its pairing window before a Drone Pod asked to pair. Tap the Desk Pod button and nod the drone pod again.")
+                PairStep.WAIT_NOD -> fail(PairStep.WAIT_NOD, "The Desk Pod closed its pairing window before a Drone Pod asked to pair. ${nodAdviceLocked(clock(), NOD_AGAIN)}")
                 // POD_FOUND: the pod's own window decides (see onPairReq / tick); the Desk Pod's is advisory.
                 else -> Unit
             }
@@ -525,9 +564,9 @@ class BtrxDeskPodModel(
         val nonce = P.hex(req.nonce)
         val open = window.isOpen(now)
         fun newCandidate(): Boolean {
-            val paired = pairedPod
-            if (pairing.repair && paired != null && meta.fromNode != paired.node) {
-                log.debug("pairing: PAIR_REQ from ${BtrxClient.nodeName(meta.fromNode)} ignored: re-pairing ${BtrxClient.nodeName(paired.node)} only")
+            val only = pairing.repairNode
+            if (pairing.repair && only != null && meta.fromNode != only) {
+                log.debug("pairing: PAIR_REQ from ${BtrxClient.nodeName(meta.fromNode)} ignored: re-pairing ${BtrxClient.nodeName(only)} only")
                 return false
             }
             if (!open) {
@@ -587,6 +626,9 @@ class BtrxDeskPodModel(
             pairedPod = pod
             podIdMismatches = 0; lastMismatchPodId = null
             quietWatchSinceMs = meta.arrivalMs
+            // It just answered: it is the live pod now (not "silent"), and no other pod is a candidate.
+            lastPairedHeardMs = meta.arrivalMs
+            sightings.clear()
             val msg = when {
                 ack.bOk != 1 -> "Paired, but the port board did not answer. Check the cable between the boards."
                 pairing.repair -> "Drone Pod re-paired."
@@ -637,6 +679,8 @@ class BtrxDeskPodModel(
     fun repairDronePod(seconds: Int? = null) {
         val sends = synchronized(this) {
             val now = clock()
+            // The remembered pod may be gone while another confirmed pod is the live one: adopt it first.
+            refreshPairedPodLocked(now)
             val pod = pairedPod
             val s = sender
             val local = localNode
@@ -656,16 +700,32 @@ class BtrxDeskPodModel(
                 }
             }
             pod!!; local!!
+            pruneSightingsLocked(now)
+            val heardRecently = lastPairedHeardMs != 0L && now - lastPairedHeardMs < STORED_SILENT_MS
+            val unclear = !heardRecently && sightings.isNotEmpty()
             val build = lastHealth?.takeIf { it.node == pod.node }?.health?.buildHash
-            val pairOpen = build == null || build >= P.BUILD_STABLE_IDS
-            if (pairOpen) {
-                log.info("pairing: re-pair: PAIR_OPEN seconds=${seconds ?: "default"} to ${BtrxClient.nodeName(pod.node)} pod_id=%08x, DESK_PAIR to the Desk Pod".format(pod.podId))
-                outbox += pod.node to { seq -> P.pairOpenFrame(seq, pod.podId, seconds) }
+            val pairOpen = unclear || build == null || build >= P.BUILD_STABLE_IDS
+            val targetNode: Long?
+            val targetPodId: Long
+            if (unclear) {
+                targetNode = null; targetPodId = 0
+                log.info("pairing: re-pair: target unclear (stored ${BtrxClient.nodeName(pod.node)} not heard in the last ${STORED_SILENT_MS / 1000} s, " +
+                    "${sightings.size} other live pod(s) heard: ${sightings.keys.joinToString { BtrxClient.nodeName(it) }}): " +
+                    "PAIR_OPEN broadcast on channel 0 seconds=${seconds ?: "default"}, DESK_PAIR to the Desk Pod")
+                outbox += MeshtasticSerial.BROADCAST to { seq -> P.pairOpenFrame(seq, 0L, seconds) }
             } else {
-                log.info("pairing: re-pair: Drone Pod build 0x%04x has no PAIR_OPEN (nod it); DESK_PAIR to the Desk Pod".format(build))
+                targetNode = pod.node; targetPodId = pod.podId
+                if (pairOpen) {
+                    log.info("pairing: re-pair: PAIR_OPEN seconds=${seconds ?: "default"} to ${BtrxClient.nodeName(pod.node)} pod_id=%08x (%s), DESK_PAIR to the Desk Pod"
+                        .format(pod.podId, if (heardRecently) "heard live" else "remembered pod, no other pod heard"))
+                    outbox += pod.node to { seq -> P.pairOpenFrame(seq, pod.podId, seconds) }
+                } else {
+                    log.info("pairing: re-pair: Drone Pod build 0x%04x has no PAIR_OPEN (nod it); DESK_PAIR to the Desk Pod".format(build))
+                }
             }
             outbox += local to { seq -> P.deskPairOpenFrame(seq) }
             pairing = Pairing(step = PairStep.WAIT_BUTTON, repair = true, repairByNod = !pairOpen,
+                repairNode = targetNode, repairPodId = targetPodId,
                 message = if (pairOpen) REPAIR_OPENING else REPAIR_OPENING_NOD)
             stepDeadlineMs = now + REPAIR_WINDOW_WAIT_MS
             if (window.isOpen(now)) enterWaitNod(now)
@@ -721,12 +781,13 @@ class BtrxDeskPodModel(
     private fun tickLocked() {
         val now = clock()
         trimDetects(now)
+        refreshPairedPodLocked(now)
         val open = window.isOpen(now)
         when (pairing.step) {
             PairStep.WAIT_BUTTON -> if (now >= stepDeadlineMs) fail(PairStep.WAIT_BUTTON,
                 if (pairing.repair) "The Desk Pod did not open its pairing window. Tap the Desk Pod button, then try Re-pair again."
                 else "The Desk Pod button was not tapped. Tap it, then start again.")
-            PairStep.WAIT_NOD -> if (!open) fail(PairStep.WAIT_NOD, windowEndedMessage("No Drone Pod asked to pair. Nod the drone pod twice within the window."))
+            PairStep.WAIT_NOD -> if (!open) fail(PairStep.WAIT_NOD, windowEndedMessage("No Drone Pod asked to pair. ${nodAdviceLocked(now, NOD_TWICE_WINDOW)}"))
             PairStep.POD_FOUND -> pairing.candidate?.let { c ->
                 if (!pairing.podStale && now - c.lastRequestMs > POD_REQUEST_STALE_MS) markStale(c)
                 if (pairing.podStale && (!open || now - c.foundMs > POD_FOUND_MAX_MS)) {
@@ -1155,9 +1216,95 @@ class BtrxDeskPodModel(
     // ---- internals ----
 
     private fun enterWaitNod(now: Long) {
-        val msg = if (pairing.repair && !pairing.repairByNod) "Waiting for the Drone Pod to ask to pair." else "Nod the drone pod twice."
+        val msg = when {
+            pairing.repair && !pairing.repairByNod && pairing.repairNode == null -> WAITING_BROADCAST
+            pairing.repair && !pairing.repairByNod -> "Waiting for the Drone Pod to ask to pair."
+            else -> nodAdviceLocked(now, NOD_TWICE)
+        }
         pairing = pairing.copy(step = PairStep.WAIT_NOD, windowSecondsLeft = window.secondsLeft(now), message = msg)
         log.debug("pairing: Desk Pod window open, ${window.secondsLeft(now)} s left; waiting for PAIR_REQ")
+    }
+
+    // ---- which pod is live (the remembered one may be gone) ----
+
+    private fun pruneSightingsLocked(now: Long) {
+        sightings.values.removeAll { now - it.lastMs > SIGHTING_FRESH_MS }
+    }
+
+    /**
+     * A frame from a node that is not the remembered pod. Only a live, confirmed HEALTH from pod A
+     * (role starboard, non-zero header pod_id) makes it a sighting; any other frame from a known
+     * sighting keeps it fresh. A sighting that reports unconfirmed is dropped (it is not paired).
+     */
+    private fun noteOtherPodFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (meta.backlog) return
+        val now = meta.arrivalMs
+        val known = sightings[meta.fromNode]
+        if (frame.type != P.HEALTH) {
+            if (known != null) sightings[meta.fromNode] = known.copy(lastMs = now)
+            return
+        }
+        val h = try { P.parseHealth(frame.payload) } catch (_: P.PayloadException) { return }
+        if (frame.podId == 0L || h.confirmed != 1 || h.role != P.ROLE_STARBOARD) {
+            sightings.remove(meta.fromNode)
+            return
+        }
+        sightings[meta.fromNode] = PodSighting(meta.fromNode, frame.podId, h, meta.rxRssi, meta.rxSnr,
+            known?.firstMs ?: now, now, (known?.count ?: 0) + 1)
+        refreshPairedPodLocked(now)
+    }
+
+    /**
+     * Replaces the remembered pod when it is gone and exactly one other confirmed pod is live:
+     * the remembered pod has not been heard for [STORED_SILENT_MS] (counted from the session
+     * start when never heard), exactly one other confirmed pod A was heard within
+     * [SIGHTING_FRESH_MS], and no pairing step is running. Two or more live pods: ambiguous, the
+     * operator decides (Re-pair broadcasts PAIR_OPEN then). Persisted through [onPaired].
+     */
+    private fun refreshPairedPodLocked(now: Long) {
+        val old = pairedPod ?: return
+        if (pairing.step in ACTIVE_STEPS) return
+        pruneSightingsLocked(now)
+        if (sightings.isEmpty()) return
+        val silentMs = now - maxOf(lastPairedHeardMs, sessionStartMs)
+        if (silentMs < STORED_SILENT_MS) return
+        val c = sightings.values.singleOrNull() ?: return
+        log.warn("pairing: Drone Pod changed: remembered ${BtrxClient.nodeName(old.node)} pod_id=%08x not heard for %d s; live confirmed pod %s pod_id=%08x (build 0x%04x) is now the paired Drone Pod (auto-replaced: only one live pod heard)"
+            .format(old.podId, silentMs / 1000, BtrxClient.nodeName(c.node), c.podId, c.health.buildHash))
+        clearPodStateLocked("the remembered Drone Pod was replaced by the live one")
+        val pod = PairedPod(c.node, c.podId, 0L, 0L)
+        pairedPod = pod
+        lastHealth = HealthReading(c.node, c.lastMs, c.rxRssi, c.rxSnr, c.health)
+        lastPairedHeardMs = c.lastMs
+        sightings.clear()
+        quietWatchSinceMs = now
+        onPaired(pod)
+    }
+
+    /**
+     * True when the pod a nod would be meant for is known to ignore nods: a live HEALTH with
+     * confirmed=1 (a paired pod from build 0x0106 ignores them; nods_ignored only counts them and
+     * stays above 0 after the pod was unpaired, so it proves nothing).
+     */
+    private fun nodsIgnoredLocked(now: Long): Boolean {
+        pruneSightingsLocked(now)
+        val h = lastHealth?.health
+        val repairNode = pairing.repairNode
+        val fromHealth = h != null && h.confirmed == 1 &&
+            (!pairing.repair || repairNode == null || lastHealth?.node == repairNode)
+        return fromHealth || sightings.isNotEmpty()
+    }
+
+    /** What to tell the user about nodding: [default] unless nods are useless here. */
+    private fun nodAdviceLocked(now: Long, default: String): String = when {
+        pairing.repair && !pairing.repairByNod -> {
+            val sent = pairing.repairNode?.let { "PAIR_OPEN went to ${BtrxClient.nodeName(it)} (pod_id %08x)".format(pairing.repairPodId) }
+                ?: "PAIR_OPEN was broadcast to every pod on the channel"
+            "A paired Drone Pod ignores nods; Re-pair asks it with PAIR_OPEN instead. $sent. " +
+                "If that is not the pod in your hand, check the Drone Pod shown in Desk Pod status, then tap Re-pair Drone Pod again."
+        }
+        nodsIgnoredLocked(now) -> NODS_IGNORED
+        else -> default
     }
 
     private fun markStale(c: Candidate) {
@@ -1248,6 +1395,15 @@ class BtrxDeskPodModel(
         const val MAX_PENDING_FILTERS = 4
         /** The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE). */
         const val FILTER_LIST_MAX = 32
+        /** The remembered pod must be this long silent before a live confirmed pod replaces it (HEALTH comes every 60 s). */
+        const val STORED_SILENT_MS = 90_000L
+        /** A sighting of another pod counts for this long after its last frame. */
+        const val SIGHTING_FRESH_MS = 150_000L
+        const val NOD_TWICE = "Nod the drone pod twice."
+        const val NOD_TWICE_WINDOW = "Nod the drone pod twice within the window."
+        const val NOD_AGAIN = "Tap the Desk Pod button and nod the drone pod again."
+        const val NODS_IGNORED = "The paired Drone Pod ignores nods; use Re-pair Drone Pod so the app asks it to open its pairing window."
+        const val WAITING_BROADCAST = "Waiting for the Drone Pod to ask to pair (PAIR_OPEN sent to all pods on the channel)."
         const val REPAIR_KEPT = "The Drone Pod stays paired as it was."
         const val REPAIR_NOT_PAIRED = "No Drone Pod is paired. Use Pair drone pod."
         const val REPAIR_OPENING = "Opening the pairing windows on the Desk Pod and the Drone Pod…"

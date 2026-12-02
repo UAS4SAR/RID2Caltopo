@@ -397,6 +397,10 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertFalse(deskLine.contains("pair_source"), deskLine)
         XCTAssertEqual(P.deskPairSourceName(2), "phone/USB-opened"); XCTAssertEqual(P.deskPairSourceName(3), "app-opened")
         XCTAssertTrue(try BtrxFrameLog.describe(P.DESK_PAIR, [1, 3, 60, 0]).contains("source=app-opened"))
+        // The app's own DESK_PAIR request has no payload: valid in the tx log, not "payload too short".
+        XCTAssertEqual(try BtrxFrameLog.describe(P.DESK_PAIR, []), "request (opens the Desk Pod pairing window)")
+        XCTAssertFalse(BtrxFrameLog.format(try P.decodeFrame(P.deskPairOpenFrame(seq: 1))).contains("too short"))
+        XCTAssertTrue(BtrxFrameLog.format(try P.decodeFrame(P.encodeFrame(P.DESK_PAIR, seq: 2, payload: [1, 3]))).contains("decode-error"))
         XCTAssertEqual(try BtrxFrameLog.describe(P.PAIR_OPEN, [90]), "seconds=90")
         XCTAssertEqual(try BtrxFrameLog.describe(P.PAIR_OPEN, []), "seconds=default")
     }
