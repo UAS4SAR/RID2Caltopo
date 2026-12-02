@@ -76,7 +76,12 @@ private data class RidMappingDraft(
     var model: String,
     var streamDesignator: String = "",
     var readiness: AircraftReadiness = AircraftReadiness()
-)
+) {
+    fun listDesignator(): String =
+        streamDesignator.ifBlank {
+            EditableRidMapping(remoteId, ownerName, ownerCallsign, model).mappedId()
+        }
+}
 
 @Composable
 fun RidMappingAdminDialog(
@@ -295,16 +300,24 @@ fun RidMappingAdminDialog(
                         )
                         Spacer(Modifier.height(12.dp))
                         }
-                        mappings.forEachIndexed { index, draft ->
-                            if (selectedKey == null) {
+                        if (selectedKey == null) {
+                            val displayed = RidMappingRules.sortedForDisplay(
+                                mappings,
+                                ownerName = { it.ownerName },
+                                remoteId = { it.remoteId },
+                                designator = { it.listDesignator() },
+                            )
+                            displayed.forEachIndexed { index, draft ->
                                 Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { beginEdit(draft.key) }) {
                                     Column(Modifier.padding(12.dp)) {
                                         Text("${index + 1}.  ${draft.remoteId}", style = MaterialTheme.typography.titleSmall)
                                         Text("Owner: ${draft.ownerName.ifBlank { "—" }} · Model: ${draft.model}")
-                                        Text("Designator: " + draft.streamDesignator.ifBlank { EditableRidMapping(draft.remoteId, draft.ownerName, draft.ownerCallsign, draft.model).mappedId() }, style = MaterialTheme.typography.bodySmall)
+                                        Text("Designator: " + draft.listDesignator(), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
-                            } else if (selectedKey == draft.key) {
+                            }
+                        } else mappings.forEachIndexed { index, draft ->
+                            if (selectedKey == draft.key) {
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier

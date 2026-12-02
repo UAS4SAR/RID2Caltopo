@@ -566,11 +566,17 @@ struct RidMappingAdminView: View {
             if selectedID == nil {
                 Section("Aircraft") {
                     if mappings.isEmpty { Text("No aircraft entries.").foregroundStyle(.secondary) }
-                    ForEach(Array(mappings.enumerated()), id: \.element.id) { index, mapping in
+                    let displayed = RidMappingDisplayOrder.sortedForDisplay(
+                        mappings,
+                        ownerName: \.ownerName,
+                        remoteID: \.remoteID,
+                        designator: { identity(for: $0).mappedID }
+                    )
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, mapping in
                         Button { beginEdit(mapping.id) } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("\(index + 1).  \(mapping.remoteID)").font(.headline)
-                                Text("Owner: \(mapping.ownerName.isEmpty ? "—" : mapping.ownerName) · Model: \(mapping.model)")
+                                Text("Owner: \(mapping.ownerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "—" : mapping.ownerName) · Model: \(mapping.model)")
                                 Text("Designator: \(identity(for: mapping).mappedID)").foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.foregroundStyle(.primary)

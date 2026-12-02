@@ -1,5 +1,6 @@
 package org.ncssar.rid2caltopo.data
 
+import java.text.Collator
 import java.util.Locale
 
 data class EditableRidMapping(
@@ -119,5 +120,38 @@ object RidMappingRules {
             }
         }
         return errors
+    }
+
+    /**
+     * Display order for the RID Map Entries list. Does not mutate [entries].
+     * Blank owners (empty after trim) sort after every named owner. Within a
+     * group, owner, Remote ID, then designator use a case-insensitive,
+     * accent-sensitive collator. Equal keys keep input order.
+     */
+    fun <T> sortedForDisplay(
+        entries: List<T>,
+        locale: Locale = Locale.getDefault(),
+        ownerName: (T) -> String,
+        remoteId: (T) -> String,
+        designator: (T) -> String,
+    ): List<T> {
+        if (entries.isEmpty()) return emptyList()
+        val collator = (Collator.getInstance(locale).clone() as Collator).apply {
+            strength = Collator.SECONDARY
+        }
+        return entries.withIndex().sortedWith { left, right ->
+            val leftOwner = ownerName(left.value).trim()
+            val rightOwner = ownerName(right.value).trim()
+            val leftBlank = leftOwner.isEmpty()
+            val rightBlank = rightOwner.isEmpty()
+            if (leftBlank != rightBlank) return@sortedWith if (leftBlank) 1 else -1
+            val byOwner = collator.compare(leftOwner, rightOwner)
+            if (byOwner != 0) return@sortedWith byOwner
+            val byRemoteId = collator.compare(remoteId(left.value), remoteId(right.value))
+            if (byRemoteId != 0) return@sortedWith byRemoteId
+            val byDesignator = collator.compare(designator(left.value), designator(right.value))
+            if (byDesignator != 0) return@sortedWith byDesignator
+            left.index.compareTo(right.index)
+        }.map { it.value }
     }
 }

@@ -3,6 +3,8 @@ package org.ncssar.rid2caltopo.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.Collator
+import java.util.Locale
 
 class RidMappingRulesTest {
     @Test
@@ -115,6 +117,110 @@ class RidMappingRulesTest {
         assertEquals(false, RidMappingRules.shouldAddInitialAircraft(" rid123 ", listOf("RID123")))
         assertEquals(true, RidMappingRules.shouldAddInitialAircraft("RID456", listOf("RID123")))
         assertEquals(false, RidMappingRules.shouldAddInitialAircraft(" ", emptyList()))
+    }
+
+    private data class DisplayRow(val owner: String, val remoteId: String, val designator: String = "")
+
+    private fun displayOrder(rows: List<DisplayRow>, locale: Locale = Locale.US): List<DisplayRow> =
+        RidMappingRules.sortedForDisplay(
+            rows,
+            locale,
+            ownerName = { it.owner },
+            remoteId = { it.remoteId },
+            designator = { it.designator },
+        )
+
+    private fun usCollator(): Collator =
+        (Collator.getInstance(Locale.US).clone() as Collator).apply { strength = Collator.SECONDARY }
+
+    @Test
+    fun sortedForDisplay_ordersOwnersCaseInsensitivelyAndTrims() {
+        val rows = listOf(
+            DisplayRow("  bob ", "1"),
+            DisplayRow("Alice", "2"),
+            DisplayRow("carol", "3"),
+        )
+        assertEquals(listOf("Alice", "bob", "carol"), displayOrder(rows).map { it.owner.trim() })
+        assertEquals(listOf("  bob ", "Alice", "carol"), rows.map { it.owner })
+    }
+
+    @Test
+    fun sortedForDisplay_putsBlankOwnersLastAndOrdersBlanksByRemoteId() {
+        val rows = listOf(
+            DisplayRow("   ", "rid-b"),
+            DisplayRow("Zoe", "1"),
+            DisplayRow("", "RID-A"),
+            DisplayRow(" \n\t ", "rid-c"),
+            DisplayRow("Amy", "2"),
+            DisplayRow("  Zoe  ", "0"),
+        )
+        val sorted = displayOrder(rows)
+        assertEquals(listOf("2", "0", "1", "RID-A", "rid-b", "rid-c"), sorted.map { it.remoteId })
+        val firstBlank = sorted.indexOfFirst { it.owner.trim().isEmpty() }
+        assertTrue(firstBlank > 0)
+        assertTrue(sorted.drop(firstBlank).all { it.owner.trim().isEmpty() })
+        assertTrue(sorted.take(firstBlank).all { it.owner.trim().isNotEmpty() })
+        assertEquals(listOf("   ", "Zoe", "", " \n\t ", "Amy", "  Zoe  "), rows.map { it.owner })
+    }
+
+    @Test
+    fun sortedForDisplay_tieBreaksRemoteIdWithTheSameCaseInsensitiveCollator() {
+        val collator = usCollator()
+        val ordered = displayOrder(listOf(
+            DisplayRow("Ann", "id-2"),
+            DisplayRow("Ann", "ID-10"),
+        ))
+        val comparison = collator.compare("id-2", "ID-10")
+        if (comparison < 0) {
+            assertEquals(listOf("id-2", "ID-10"), ordered.map { it.remoteId })
+        } else if (comparison > 0) {
+            assertEquals(listOf("ID-10", "id-2"), ordered.map { it.remoteId })
+        } else {
+            assertEquals(listOf("id-2", "ID-10"), ordered.map { it.remoteId })
+        }
+        val flipped = displayOrder(listOf(
+            DisplayRow("Ann", "ID-2"),
+            DisplayRow("Ann", "id-10"),
+        ))
+        assertEquals(ordered.map { it.remoteId.lowercase(Locale.US) }, flipped.map { it.remoteId.lowercase(Locale.US) })
+        assertEquals(0, collator.compare("id-2", "ID-2"))
+        val sameRemoteDifferentCase = displayOrder(listOf(
+            DisplayRow("Ann", "id-2", "zeta"),
+            DisplayRow("ann", "ID-2", "alpha"),
+        ))
+        val designatorComparison = collator.compare("zeta", "alpha")
+        val expectedDesignators = if (designatorComparison <= 0) listOf("zeta", "alpha") else listOf("alpha", "zeta")
+        assertEquals(expectedDesignators, sameRemoteDifferentCase.map { it.designator })
+    }
+
+    @Test
+    fun sortedForDisplay_keepsInputOrderWhenOwnerRemoteIdAndDesignatorMatch() {
+        val rows = listOf(
+            DisplayRow("Sam", "RID", "one"),
+            DisplayRow("sam", "rid", "ONE"),
+            DisplayRow(" SAM ", "Rid", "One"),
+        )
+        assertEquals(rows, displayOrder(rows))
+    }
+
+    @Test
+    fun sortedForDisplay_emptyListStaysEmpty() {
+        assertEquals(emptyList<DisplayRow>(), displayOrder(emptyList()))
+    }
+
+    @Test
+    fun sortedForDisplay_neverPlacesANamedOwnerAfterABlankOwner() {
+        val rows = listOf(
+            DisplayRow("", "Z"),
+            DisplayRow(" ", "A"),
+            DisplayRow("nina", "1"),
+            DisplayRow("\t", "M"),
+            DisplayRow("Omar", "2"),
+        )
+        val sorted = displayOrder(rows)
+        val firstBlank = sorted.indexOfFirst { it.owner.trim().isEmpty() }
+        assertEquals(listOf("nina", "Omar"), sorted.take(firstBlank).map { it.owner })
+        assertTrue(sorted.drop(firstBlank).all { it.owner.trim().isEmpty() })
     }
 
 }

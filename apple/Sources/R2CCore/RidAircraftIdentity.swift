@@ -165,3 +165,31 @@ public enum RidMappingEditValidation {
         return errors
     }
 }
+
+/// Display order for the RID Map Entries list. Does not mutate `entries`.
+/// Blank owners (empty after trim) sort after every named owner. Within a
+/// group, owner, Remote ID, then designator use `localizedCaseInsensitiveCompare`.
+/// Equal keys keep input order.
+public enum RidMappingDisplayOrder {
+    public static func sortedForDisplay<T>(
+        _ entries: [T],
+        ownerName: (T) -> String,
+        remoteID: (T) -> String,
+        designator: (T) -> String
+    ) -> [T] {
+        entries.enumerated().sorted { left, right in
+            let leftOwner = ownerName(left.element).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rightOwner = ownerName(right.element).trimmingCharacters(in: .whitespacesAndNewlines)
+            let leftBlank = leftOwner.isEmpty
+            let rightBlank = rightOwner.isEmpty
+            if leftBlank != rightBlank { return !leftBlank }
+            let byOwner = leftOwner.localizedCaseInsensitiveCompare(rightOwner)
+            if byOwner != .orderedSame { return byOwner == .orderedAscending }
+            let byRemoteID = remoteID(left.element).localizedCaseInsensitiveCompare(remoteID(right.element))
+            if byRemoteID != .orderedSame { return byRemoteID == .orderedAscending }
+            let byDesignator = designator(left.element).localizedCaseInsensitiveCompare(designator(right.element))
+            if byDesignator != .orderedSame { return byDesignator == .orderedAscending }
+            return left.offset < right.offset
+        }.map(\.element)
+    }
+}
