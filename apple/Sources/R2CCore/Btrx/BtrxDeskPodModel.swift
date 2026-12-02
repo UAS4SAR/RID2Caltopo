@@ -19,8 +19,9 @@ import Foundation
 /// Pod traffic (HEALTH, DETECT, RSSI/SNR) counts only when live: backlog frames can be
 /// minutes old. Once a pod is paired only its node is accepted (the Desk Pod does not
 /// filter by pod_id); a non-zero header pod_id other than the paired one is refused,
-/// counted and shown ("re-pair"). No HEALTH from the paired pod for ``pairedQuietMs`` is
-/// shown too: an unconfirmed pod (pod_id reset after a 10 s hold) stops transmitting.
+/// counted and shown ("re-pair"). No live frame from the paired pod for ``pairedQuietMs`` is
+/// shown too (any accepted frame counts as heard, not only HEALTH). An unconfirmed pod
+/// (pod_id reset after a 10 s hold) stops transmitting.
 ///
 /// Steering (design doc section 41): live STEER frames from the paired pod (by node,
 /// pod_id 0 or the paired one, like other pod traffic) feed ``BtrxSteering``; the stream
@@ -28,10 +29,13 @@ import Foundation
 /// arriving. ``muteSteeringSource()`` / ``clearSteeringMutes()`` send STEER_MUTE to that pod.
 /// Nothing here ever makes a clue.
 ///
-/// Re-pair (firmware 0x0106): a paired pod ignores nods (motor vibration read as nods at
-/// takeoff). ``repairDronePod(seconds:)`` sends PAIR_OPEN to the paired pod and DESK_PAIR to the
-/// Desk Pod (its phone-link bench-test path opens the Desk Pod window), then runs the normal
-/// flow with only the paired node accepted. No confirm leaves the pod paired as it was.
+/// Re-pair is only started by the operator (``repairDronePod(seconds:)``): the app broadcasts
+/// PAIR_OPEN (to 0xFFFFFFFF, header pod_id 0) so any pod on the channel may open its window, and
+/// DESK_PAIR to the Desk Pod opens the Desk Pod's window. The operator nods the Drone Pod;
+/// whichever pod sends PAIR_REQ / PAIR_ACK and is confirmed becomes the remembered pod.
+/// No confirm leaves the remembered pod as it was. The app never sends PAIR_OPEN, starts
+/// pairing, or changes the stored pod on its own (connect, tick, a silent pod, a different
+/// pod's HEALTH, a pod_id mismatch). Same as Android.
 ///
 /// Own aircraft (saved) (firmware 0x0106): STEER_MUTE op 3 / 4 by src_id puts the address on
 /// (takes it off) the pod's saved ignore list; FILTER_ACK answers. `savedIgnores` is this app's
@@ -97,28 +101,12 @@ public final class BtrxDeskPodModel {
         public var confirmTries = 0
         /// The pod stopped repeating PAIR_REQ: its own window has probably closed. Nod again.
         public var podStale = false
-        /// "Re-pair Drone Pod": only the paired node may answer; a failure leaves it paired as it was.
+        /// "Re-pair Drone Pod": a failure leaves the remembered pod as it was until a new one is confirmed.
         public var repair = false
-        /// Re-pair of a pod older than 0x0106 (no PAIR_OPEN): it opens its window on a nod.
-        public var repairByNod = false
-        /// Re-pair: the node PAIR_OPEN went to; only it may answer. Nil for a broadcast PAIR_OPEN
-        /// (target unclear): any pod may answer while the Desk Pod window is open.
-        public var repairNode: UInt32?
-        /// Re-pair: the pod_id PAIR_OPEN carried (0 for a broadcast), for the failure text.
-        public var repairPodId: UInt32 = 0
         public init() {}
     }
 
-    /// A Drone Pod (pod A) heard live that is NOT the remembered one: its latest confirmed HEALTH.
-    /// Used to notice that the remembered pod is gone and another one is the live pod.
-    public struct PodSighting: Sendable, Equatable {
-        public let node: UInt32, podId: UInt32, health: BtrxProtocol.Health, rxRssi: Int, rxSnr: Float
-        public let firstMs: Int64
-        public var lastMs: Int64
-        public var count: Int
-    }
-
-    /// A STEER_MUTE op 3 / 4 waiting for its FILTER_ACK. Up to `maxPendingFilters` may wait (one
+        /// A STEER_MUTE op 3 / 4 waiting for its FILTER_ACK. Up to `maxPendingFilters` may wait (one
     /// per src_id); an 8-byte FILTER_ACK (0x0107) is matched by its echoed src_id, a 6-byte one
     /// (0x0106) to the oldest waiting request of that op. Same as Android.
     public struct PendingFilter: Sendable, Equatable {
@@ -233,19 +221,9 @@ public final class BtrxDeskPodModel {
     public static let maxPendingFilters = 4
     /// The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE).
     public static let filterListMax = 32
-    /// The remembered pod must be this long silent before a live confirmed pod replaces it (HEALTH comes every 60 s).
-    public static let storedSilentMs: Int64 = 90_000
-    /// A sighting of another pod counts for this long after its last frame.
-    public static let sightingFreshMs: Int64 = 150_000
-    public static let nodTwice = "Nod the drone pod twice."
-    public static let nodTwiceWindow = "Nod the drone pod twice within the window."
-    public static let nodAgain = "Tap the Desk Pod button and nod the drone pod again."
-    public static let nodsIgnoredText = "The paired Drone Pod ignores nods; use Re-pair Drone Pod so the app asks it to open its pairing window."
-    public static let waitingBroadcast = "Waiting for the Drone Pod to ask to pair (PAIR_OPEN sent to all pods on the channel)."
     public static let repairKept = "The Drone Pod stays paired as it was."
     public static let repairNotPaired = "No Drone Pod is paired. Use Pair drone pod."
     public static let repairOpening = "Opening the pairing windows on the Desk Pod and the Drone Pod…"
-    public static let repairOpeningNod = "Opening the Desk Pod's pairing window… Then nod the drone pod twice (its firmware is older than 0x0106)."
     public static let staleEndedMessage = "The Drone Pod stopped asking to pair and its pairing window is over. Tap the Desk Pod button and nod the drone pod twice again."
     public static let staleMessage = "The Drone Pod stopped asking to pair; its own pairing window has probably closed. Nod the drone pod twice again, then confirm."
 
@@ -262,12 +240,8 @@ public final class BtrxDeskPodModel {
     private var pairing = Pairing()
     private var stepDeadlineMs: Int64 = 0
     private var pairedPod: PairedPod?
-    /// Start of this session (attach); the stored pod gets `storedSilentMs` from here to be heard.
-    private var sessionStartMs: Int64 = 0
     /// Arrival of the latest live frame accepted from the stored paired node this session; 0 = none.
     private var lastPairedHeardMs: Int64 = 0
-    /// Other confirmed Drone Pods heard live this session, by node.
-    private var sightings: [UInt32: PodSighting] = [:]
     private var lastHealth: HealthReading?
     private var deskPhoneLost: UInt32?
     private var deskHealthExt: BtrxProtocol.HealthExt?
@@ -330,7 +304,6 @@ public final class BtrxDeskPodModel {
         self.clock = clock
         self.onPaired = onPaired
         self.onSavedIgnores = onSavedIgnores
-        self.sessionStartMs = clock()
     }
 
     // MARK: link
@@ -355,9 +328,7 @@ public final class BtrxDeskPodModel {
         deskHealthBuild = nil
         buttonConfirm.newSession()
         quietWatchSinceMs = clock()
-        sessionStartMs = clock()
         lastPairedHeardMs = 0
-        sightings.removeAll()
         power.onSessionStarted()
     }
 
@@ -397,7 +368,6 @@ public final class BtrxDeskPodModel {
         if pod != pairedPod { imuCal.reset() } // another pod: its calibration state is not known
         pairedPod = pod
         lastPairedHeardMs = 0
-        sightings.removeAll()
         savedIgnores = pod == nil ? [] : Set(savedIgnoreIds.filter { (1...0xFFFF).contains($0) })
         pendingFilters.removeAll(); filterMessage = nil
         bulkStop(forget: true, why: nil)
@@ -424,7 +394,6 @@ public final class BtrxDeskPodModel {
         clearPodState(why: "the Drone Pod was unpaired")
         pairedPod = nil; lastHealth = nil
         lastPairedHeardMs = 0
-        sightings.removeAll()
     }
 
     /// Everything this app keeps per paired pod (saved ignores, pending changes, steering, calibration).
@@ -490,7 +459,6 @@ public final class BtrxDeskPodModel {
         guard let paired = pairedPod else { return true }
         if meta.fromNode != paired.node {
             otherPods.insert(meta.fromNode)
-            noteOtherPodFrame(frame, meta)
             return false
         }
         // Frames queued before pairing still carry pod_id 0 from the right node; accept by node.
@@ -560,7 +528,7 @@ public final class BtrxDeskPodModel {
             }
         } else {
             switch pairing.step {
-            case .waitNod: fail(.waitNod, "The Desk Pod closed its pairing window before a Drone Pod asked to pair. \(nodAdvice(clock(), Self.nodAgain))")
+            case .waitNod: fail(.waitNod, "The Desk Pod closed its pairing window before a Drone Pod asked to pair. Tap the Desk Pod button and nod the drone pod again.")
             // .podFound: the pod's own window decides (see onPairReq / tick); the Desk Pod's is advisory.
             default: break
             }
@@ -576,10 +544,6 @@ public final class BtrxDeskPodModel {
         let nonce = BtrxProtocol.hex(req.nonce)
         let open = window.isOpen(nowMs: now)
         func newCandidate() {
-            if pairing.repair, let only = pairing.repairNode, meta.fromNode != only {
-                log.debug("pairing: PAIR_REQ from \(BtrxClient.nodeName(meta.fromNode)) ignored: re-pairing \(BtrxClient.nodeName(only)) only")
-                return
-            }
             guard open else {
                 log.debug("pairing: PAIR_REQ from \(BtrxClient.nodeName(meta.fromNode)) ignored: no Desk Pod window open")
                 return
@@ -639,9 +603,7 @@ public final class BtrxDeskPodModel {
             pairedPod = pod
             podIdMismatches = 0; lastMismatchPodId = nil
             quietWatchSinceMs = meta.arrivalMs
-            // It just answered: it is the live pod now (not "silent"), and no other pod is a candidate.
             lastPairedHeardMs = meta.arrivalMs
-            sightings.removeAll()
             pairing.step = .paired
             pairing.failedAt = nil
             pairing.message = ack.bOk != 1 ? "Paired, but the port board did not answer. Check the cable between the boards."
@@ -676,21 +638,19 @@ public final class BtrxDeskPodModel {
         if window.isOpen(nowMs: now) { enterWaitNod(now) }
     }
 
-    /// "Re-pair Drone Pod" (after the operator confirmed): a paired pod ignores nods from build
-    /// 0x0106, so PAIR_OPEN (0x16) to it opens its pairing window, and DESK_PAIR to the Desk Pod
-    /// opens the Desk Pod's (its phone-link bench-test path, answered by DESK_PAIR open=1). Then
-    /// the normal flow, only the paired node accepted. A paired pod on an older build (HEALTH
-    /// says so) gets no PAIR_OPEN: it still opens its window on a nod. Nothing is unpaired: if
-    /// no confirm happens the pod stays paired as it was, here and on the pod. Same as Android.
+    /// "Re-pair Drone Pod" (after the operator confirmed). Broadcasts PAIR_OPEN
+    /// (to 0xFFFFFFFF, header pod_id 0) so any pod on the channel may open its window, and
+    /// DESK_PAIR to the Desk Pod opens the Desk Pod's. Then the normal flow: the operator
+    /// nods the Drone Pod, and whichever pod sends PAIR_REQ / PAIR_ACK and is confirmed
+    /// becomes the remembered pod. Nothing is unpaired first: if no confirm happens the
+    /// remembered pod stays as it was, here and on the pod. Never called on its own. Same as Android.
     public func repairDronePod(seconds: Int? = nil) {
         let now = clock()
-        // The remembered pod may be gone while another confirmed pod is the live one: adopt it first.
-        refreshPairedPod(now)
         if Self.activeSteps.contains(pairing.step) {
             log.debug("pairing: re-pair not started: pairing already in progress at \(pairing.step)")
             return
         }
-        guard let pod = pairedPod else {
+        guard pairedPod != nil else {
             pairing = Pairing(); pairing.repair = true
             pairing.step = .failed; pairing.failedAt = .waitButton; pairing.message = Self.repairNotPaired
             return
@@ -700,37 +660,13 @@ public final class BtrxDeskPodModel {
             pairing.step = .failed; pairing.failedAt = .waitButton; pairing.message = "The Desk Pod is not connected. \(Self.repairKept)"
             return
         }
-        pruneSightings(now)
-        let heardRecently = lastPairedHeardMs != 0 && now - lastPairedHeardMs < Self.storedSilentMs
-        let unclear = !heardRecently && !sightings.isEmpty
-        let build = lastHealth.flatMap { $0.node == pod.node ? $0.health.buildHash : nil }
-        let pairOpen = unclear || build == nil || build! >= BtrxProtocol.buildStableIds
-        var targetNode: UInt32?
-        var targetPodId: UInt32 = 0
-        if unclear {
-            log.info("pairing: re-pair: target unclear (stored \(BtrxClient.nodeName(pod.node)) not heard in the last \(Self.storedSilentMs / 1000) s, "
-                + "\(sightings.count) other live pod(s) heard: \(sightings.keys.sorted().map { BtrxClient.nodeName($0) }.joined(separator: ", "))): "
-                + "PAIR_OPEN broadcast on channel 0 seconds=\(seconds.map { String($0) } ?? "default"), DESK_PAIR to the Desk Pod")
-            s.sendFrame(to: MeshtasticPhoneAPI.broadcast, frame: BtrxProtocol.pairOpenFrame(seq: s.nextSeq(), podId: 0, seconds: seconds))
-        } else {
-            targetNode = pod.node; targetPodId = pod.podId
-            if pairOpen {
-                log.info(String(format: "pairing: re-pair: PAIR_OPEN seconds=%@ to %@ pod_id=%08x (%@), DESK_PAIR to the Desk Pod",
-                                seconds.map { String($0) } ?? "default", BtrxClient.nodeName(pod.node), pod.podId,
-                                heardRecently ? "heard live" : "remembered pod, no other pod heard"))
-                s.sendFrame(to: pod.node, frame: BtrxProtocol.pairOpenFrame(seq: s.nextSeq(), podId: pod.podId, seconds: seconds))
-            } else {
-                log.info(String(format: "pairing: re-pair: Drone Pod build 0x%04x has no PAIR_OPEN (nod it); DESK_PAIR to the Desk Pod", build ?? 0))
-            }
-        }
+        log.info("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=\(seconds.map { String($0) } ?? "default") (pod_id 0), DESK_PAIR to the Desk Pod")
+        s.sendFrame(to: MeshtasticPhoneAPI.broadcast, frame: BtrxProtocol.pairOpenFrame(seq: s.nextSeq(), podId: 0, seconds: seconds))
         s.sendFrame(to: local, frame: BtrxProtocol.deskPairOpenFrame(seq: s.nextSeq()))
         pairing = Pairing()
         pairing.step = .waitButton
         pairing.repair = true
-        pairing.repairByNod = !pairOpen
-        pairing.repairNode = targetNode
-        pairing.repairPodId = targetPodId
-        pairing.message = pairOpen ? Self.repairOpening : Self.repairOpeningNod
+        pairing.message = Self.repairOpening
         stepDeadlineMs = now + Self.repairWindowWaitMs
         if window.isOpen(nowMs: now) { enterWaitNod(now) }
     }
@@ -767,7 +703,6 @@ public final class BtrxDeskPodModel {
     public func tick() {
         let now = clock()
         trimDetects(now)
-        refreshPairedPod(now)
         let open = window.isOpen(nowMs: now)
         switch pairing.step {
         case .waitButton:
@@ -775,7 +710,7 @@ public final class BtrxDeskPodModel {
                 fail(.waitButton, pairing.repair ? "The Desk Pod did not open its pairing window. Tap the Desk Pod button, then try Re-pair again."
                                                  : "The Desk Pod button was not tapped. Tap it, then start again.")
             }
-        case .waitNod: if !open { fail(.waitNod, windowEndedMessage("No Drone Pod asked to pair. \(nodAdvice(now, Self.nodTwiceWindow))")) }
+        case .waitNod: if !open { fail(.waitNod, windowEndedMessage("No Drone Pod asked to pair. Nod the drone pod twice within the window.")) }
         case .podFound:
             if let c = pairing.candidate {
                 if !pairing.podStale && now - c.lastRequestMs > Self.podRequestStaleMs { markStale(c) }
@@ -1170,8 +1105,8 @@ public final class BtrxDeskPodModel {
 
     private func pairedQuiet(_ now: Int64) -> Bool {
         guard let pod = pairedPod, link.phase == .ready, sender != nil else { return false }
-        let lastHeard = lastHealth.flatMap { $0.node == pod.node ? $0.arrivalMs : nil } ?? 0
-        return now - max(lastHeard, quietWatchSinceMs) > Self.pairedQuietMs
+        // Any accepted live frame from this node (HEALTH, STEER, DETECT, …) counts, not only HEALTH.
+        return now - max(lastPairedHeardMs, quietWatchSinceMs) > Self.pairedQuietMs
     }
 
     // MARK: internals
@@ -1179,91 +1114,8 @@ public final class BtrxDeskPodModel {
     private func enterWaitNod(_ now: Int64) {
         pairing.step = .waitNod
         pairing.windowSecondsLeft = window.secondsLeft(nowMs: now)
-        if pairing.repair && !pairing.repairByNod && pairing.repairNode == nil {
-            pairing.message = Self.waitingBroadcast
-        } else if pairing.repair && !pairing.repairByNod {
-            pairing.message = "Waiting for the Drone Pod to ask to pair."
-        } else {
-            pairing.message = nodAdvice(now, Self.nodTwice)
-        }
+        pairing.message = "Nod the drone pod twice."
         log.debug("pairing: Desk Pod window open, \(window.secondsLeft(nowMs: now)) s left; waiting for PAIR_REQ")
-    }
-
-    // MARK: which pod is live (the remembered one may be gone)
-
-    private func pruneSightings(_ now: Int64) {
-        sightings = sightings.filter { now - $0.value.lastMs <= Self.sightingFreshMs }
-    }
-
-    /// A frame from a node that is not the remembered pod. Only a live, confirmed HEALTH from pod A
-    /// (role starboard, non-zero header pod_id) makes it a sighting; any other frame from a known
-    /// sighting keeps it fresh. A sighting that reports unconfirmed is dropped (it is not paired).
-    private func noteOtherPodFrame(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
-        if meta.backlog { return }
-        let now = meta.arrivalMs
-        let known = sightings[meta.fromNode]
-        if frame.type != BtrxProtocol.HEALTH {
-            if var k = known { k.lastMs = now; sightings[meta.fromNode] = k }
-            return
-        }
-        guard let h = try? BtrxProtocol.parseHealth(frame.payload) else { return }
-        if frame.podId == 0 || h.confirmed != 1 || h.role != BtrxProtocol.roleStarboard {
-            sightings[meta.fromNode] = nil
-            return
-        }
-        sightings[meta.fromNode] = PodSighting(node: meta.fromNode, podId: frame.podId, health: h, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr,
-                                               firstMs: known?.firstMs ?? now, lastMs: now, count: (known?.count ?? 0) + 1)
-        refreshPairedPod(now)
-    }
-
-    /// Replaces the remembered pod when it is gone and exactly one other confirmed pod is live:
-    /// the remembered pod has not been heard for `storedSilentMs` (counted from the session
-    /// start when never heard), exactly one other confirmed pod A was heard within
-    /// `sightingFreshMs`, and no pairing step is running. Two or more live pods: ambiguous, the
-    /// operator decides (Re-pair broadcasts PAIR_OPEN then). Persisted through `onPaired`.
-    private func refreshPairedPod(_ now: Int64) {
-        guard let old = pairedPod else { return }
-        if Self.activeSteps.contains(pairing.step) { return }
-        pruneSightings(now)
-        guard sightings.count == 1, let c = sightings.values.first else { return }
-        let silentMs = now - max(lastPairedHeardMs, sessionStartMs)
-        if silentMs < Self.storedSilentMs { return }
-        log.warn(String(format: "pairing: Drone Pod changed: remembered %@ pod_id=%08x not heard for %d s; live confirmed pod %@ pod_id=%08x (build 0x%04x) is now the paired Drone Pod (auto-replaced: only one live pod heard)",
-                        BtrxClient.nodeName(old.node), old.podId, Int(silentMs / 1000), BtrxClient.nodeName(c.node), c.podId, c.health.buildHash))
-        clearPodState(why: "the remembered Drone Pod was replaced by the live one")
-        let pod = PairedPod(node: c.node, podId: c.podId, devA: 0, devB: 0)
-        pairedPod = pod
-        lastHealth = HealthReading(node: c.node, arrivalMs: c.lastMs, rxRssi: c.rxRssi, rxSnr: c.rxSnr, health: c.health)
-        lastPairedHeardMs = c.lastMs
-        sightings.removeAll()
-        quietWatchSinceMs = now
-        onPaired(pod)
-    }
-
-    /// True when the pod a nod would be meant for is known to ignore nods: a live HEALTH with
-    /// confirmed=1 (a paired pod from build 0x0106 ignores them; nods_ignored only counts them and
-    /// stays above 0 after the pod was unpaired, so it proves nothing).
-    private func nodsIgnored(_ now: Int64) -> Bool {
-        pruneSightings(now)
-        let fromHealth: Bool
-        if let h = lastHealth?.health, h.confirmed == 1 {
-            fromHealth = !pairing.repair || pairing.repairNode == nil || lastHealth?.node == pairing.repairNode
-        } else {
-            fromHealth = false
-        }
-        return fromHealth || !sightings.isEmpty
-    }
-
-    /// What to tell the user about nodding: `fallback` unless nods are useless here.
-    private func nodAdvice(_ now: Int64, _ fallback: String) -> String {
-        if pairing.repair && !pairing.repairByNod {
-            let sent = pairing.repairNode.map { String(format: "PAIR_OPEN went to %@ (pod_id %08x)", BtrxClient.nodeName($0), pairing.repairPodId) }
-                ?? "PAIR_OPEN was broadcast to every pod on the channel"
-            return "A paired Drone Pod ignores nods; Re-pair asks it with PAIR_OPEN instead. \(sent). "
-                + "If that is not the pod in your hand, check the Drone Pod shown in Desk Pod status, then tap Re-pair Drone Pod again."
-        }
-        if nodsIgnored(now) { return Self.nodsIgnoredText }
-        return fallback
     }
 
     private func markStale(_ c: Candidate) {

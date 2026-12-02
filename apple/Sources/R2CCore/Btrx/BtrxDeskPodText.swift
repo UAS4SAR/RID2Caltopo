@@ -71,16 +71,16 @@ public enum BtrxDeskPodText {
     public static let replaceDeskTitle = "Replace Desk Pod?"
     public static let replaceDeskOK = "Forget and scan"
     public static let replaceKeep = "Keep current"
-    // Re-pair (firmware 0x0106: a paired pod ignores nods; PAIR_OPEN opens its window).
+    // Re-pair: the operator opens pairing; they then nod the Drone Pod to pair.
     public static let repairPod = "Re-pair Drone Pod"
     public static let repairPodTitle = "Re-pair Drone Pod?"
     public static let repairPodOK = "Open pairing"
 
     /// Body of the "Re-pair Drone Pod?" confirmation.
     public static func repairPodMessage(_ s: Model.Snapshot) -> String {
-        let pod = s.pairedPod.map { "Drone Pod \(BtrxClient.nodeName($0.node))" } ?? "The Drone Pod"
-        return "This opens the pairing window on the Desk Pod and on \(pod) for 60 s, then asks you to confirm the pod. "
-            + "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the pod stays paired as it was."
+        return "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. "
+            + "Nod the Drone Pod, then confirm it is the pod in your hand. "
+            + "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the remembered pod stays paired as it was."
     }
 
     // Own aircraft (saved): STEER_MUTE op 3 / 4 (firmware 0x0106); the local toggle stays for older builds.
@@ -376,10 +376,6 @@ public enum BtrxDeskPodText {
                 }
                 return Step(title: "Tap the Desk Pod button", status: status, detail: status == .active ? "Waiting for the tap." : "")
             case .waitNod:
-                if p.repair && !p.repairByNod {
-                    return Step(title: "Drone Pod asks to pair", status: status,
-                                detail: status == .active ? "\(p.windowSecondsLeft) s left in the pairing window. PAIR_OPEN sent; the paired pod answers with PAIR_REQ (no nod)." : "")
-                }
                 return Step(title: "Nod the drone pod twice", status: status,
                             detail: status == .active ? "\(p.windowSecondsLeft) s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice." : "")
             case .podFound:

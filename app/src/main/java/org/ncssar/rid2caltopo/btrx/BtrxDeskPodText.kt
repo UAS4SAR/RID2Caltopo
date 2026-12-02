@@ -279,16 +279,16 @@ object BtrxDeskPodText {
     const val REPLACE_DESK_TITLE = "Replace Desk Pod?"
     const val REPLACE_DESK_OK = "Forget and scan"
     const val REPLACE_KEEP = "Keep current"
-    // Re-pair (firmware 0x0106: a paired pod ignores nods; PAIR_OPEN opens its window).
+    // Re-pair: the operator opens pairing; they then nod the Drone Pod to pair.
     const val REPAIR_POD = "Re-pair Drone Pod"
     const val REPAIR_POD_TITLE = "Re-pair Drone Pod?"
     const val REPAIR_POD_OK = "Open pairing"
 
     /** Body of the "Re-pair Drone Pod?" confirmation. */
     fun repairPodMessage(s: BtrxDeskPodModel.Snapshot): String {
-        val pod = s.pairedPod?.let { "Drone Pod ${BtrxClient.nodeName(it.node)}" } ?: "The Drone Pod"
-        return "This opens the pairing window on the Desk Pod and on $pod for 60 s, then asks you to confirm the pod. " +
-            "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the pod stays paired as it was."
+        return "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. " +
+            "Nod the Drone Pod, then confirm it is the pod in your hand. " +
+            "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the remembered pod stays paired as it was."
     }
 
     // Own aircraft (saved): STEER_MUTE op 3 / 4 (firmware 0x0106); the local toggle stays for older builds.
@@ -366,10 +366,7 @@ object BtrxDeskPodText {
                 PairStep.WAIT_BUTTON -> if (p.repair) Step("Desk Pod opens its pairing window", status,
                     if (status == StepStatus.ACTIVE) "Asked over the link. If it does not open, tap the Desk Pod button." else "")
                     else Step("Tap the Desk Pod button", status, if (status == StepStatus.ACTIVE) "Waiting for the tap." else "")
-                PairStep.WAIT_NOD -> if (p.repair && !p.repairByNod) Step("Drone Pod asks to pair", status, when (status) {
-                    StepStatus.ACTIVE -> "${p.windowSecondsLeft} s left in the pairing window. PAIR_OPEN sent; the paired pod answers with PAIR_REQ (no nod)."
-                    else -> ""
-                }) else Step("Nod the drone pod twice", status, when (status) {
+                PairStep.WAIT_NOD -> Step("Nod the drone pod twice", status, when (status) {
                     StepStatus.ACTIVE -> "${p.windowSecondsLeft} s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice."
                     else -> ""
                 })
