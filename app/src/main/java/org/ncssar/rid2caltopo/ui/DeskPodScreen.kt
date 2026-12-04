@@ -64,12 +64,13 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
             onDismissRequest = { replacing = null },
             title = { Text(when (r) {
                 Replacing.DRONE_POD -> BtrxDeskPodText.REPLACE_POD_TITLE
-                Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.REPAIR_POD_TITLE
+                Replacing.REPAIR_DRONE_POD, Replacing.REPAIR_HEARD_POD -> BtrxDeskPodText.REPAIR_POD_TITLE
                 Replacing.DESK_POD -> BtrxDeskPodText.REPLACE_DESK_TITLE
             }) },
             text = { Text(when (r) {
                 Replacing.DRONE_POD -> BtrxDeskPodText.replacePodMessage(s)
                 Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.repairPodMessage(s)
+                Replacing.REPAIR_HEARD_POD -> BtrxDeskPodText.repairPodMessage(s, nameHeardPod = true)
                 Replacing.DESK_POD -> BtrxDeskPodText.replaceDeskMessage(s)
             }) },
             confirmButton = {
@@ -77,12 +78,12 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                     replacing = null
                     when (r) {
                         Replacing.DRONE_POD -> BtrxManager.replacePairedPod()
-                        Replacing.REPAIR_DRONE_POD -> BtrxManager.repairDronePod()
+                        Replacing.REPAIR_DRONE_POD, Replacing.REPAIR_HEARD_POD -> BtrxManager.repairDronePod()
                         Replacing.DESK_POD -> BtrxManager.forgetDeskPod()
                     }
                 }) { Text(when (r) {
                     Replacing.DRONE_POD -> BtrxDeskPodText.REPLACE_POD_OK
-                    Replacing.REPAIR_DRONE_POD -> BtrxDeskPodText.REPAIR_POD_OK
+                    Replacing.REPAIR_DRONE_POD, Replacing.REPAIR_HEARD_POD -> BtrxDeskPodText.REPAIR_POD_OK
                     Replacing.DESK_POD -> BtrxDeskPodText.REPLACE_DESK_OK
                 }) }
             },
@@ -148,6 +149,11 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                         Text(line)
                         BtrxDeskPodText.pairedPodWarnings(s).forEach {
                             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (s.canPairHeardPod) {
+                            OutlinedButton(onClick = { replacing = Replacing.REPAIR_HEARD_POD }) {
+                                Text(BtrxDeskPodText.PAIR_HEARD_POD)
+                            }
                         }
                     }
                     if (s.windowOpen && s.pairing.step == PairStep.IDLE) {
@@ -284,7 +290,7 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
 }
 
-private enum class Replacing { DESK_POD, DRONE_POD, REPAIR_DRONE_POD }
+private enum class Replacing { DESK_POD, DRONE_POD, REPAIR_DRONE_POD, REPAIR_HEARD_POD }
 
 /**
  * "Pair drone pod" with none paired; "Re-pair Drone Pod" and "Replace Drone Pod" (both ask

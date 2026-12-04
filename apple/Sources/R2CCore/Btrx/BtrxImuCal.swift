@@ -40,6 +40,12 @@ public final class BtrxImuCal {
         public init(op: Int, tag: Int, airframe: Int? = nil) { self.op = op; self.tag = tag; self.airframe = airframe }
     }
 
+    /// The pod the model sent this request to. Nil until the model remembers it.
+    public struct Target: Sendable, Equatable {
+        public let node: UInt32, podId: UInt32
+        public init(node: UInt32, podId: UInt32) { self.node = node; self.podId = podId }
+    }
+
     public struct CompassView: Sendable, Equatable {
         public let state: CompassState
         public let message: String
@@ -132,6 +138,10 @@ public final class BtrxImuCal {
     private var step: Step = .IDLE
     private var message = ""
     private var pending: Request?
+    /// Set by the model when it actually sends `pending`.
+    private var pendingTarget: Target?
+    /// One timeout sentence, taken once by the model so it can log it.
+    private var timeoutNotice: String?
     private var pendingSentMs: Int64 = 0
     private var countdownEndMs: Int64 = 0
     private var lastTag = 0
@@ -174,7 +184,7 @@ public final class BtrxImuCal {
 
     /// Forget everything (the paired pod was forgotten or replaced).
     public func reset() {
-        step = .IDLE; message = ""; pending = nil; countdownEndMs = 0
+        step = .IDLE; message = ""; pending = nil; pendingTarget = nil; timeoutNotice = nil; countdownEndMs = 0
         lastAck = nil; failedStatus = nil; levelHeld = false
         calibrated = nil; calibratedFromSteer = false
         clearCompass(keepFacts: false)
@@ -190,6 +200,7 @@ public final class BtrxImuCal {
         lastTag = lastTag % 255 + 1 // 1..255
         let r = Request(op: op, tag: lastTag, airframe: airframe)
         pending = r
+        pendingTarget = nil
         pendingSentMs = nowMs
         if op == P.IMUCAL_OP_SESSION { startTag = lastTag }
         return r
@@ -274,11 +285,24 @@ public final class BtrxImuCal {
         return nil
     }
 
+    /// The model sent `r` to this pod. Ignored when `r` is no longer the request out.
+    public func rememberTarget(_ r: Request, node: UInt32, podId: UInt32) {
+        if pending == r { pendingTarget = Target(node: node, podId: podId) }
+    }
+
+    /// The timeout sentence from the latest `tick`, once. Nil when the last tick did not time out.
+    public func takeTimeoutNotice() -> String? {
+        let text = timeoutNotice
+        timeoutNotice = nil
+        return text
+    }
+
     /// The model could not send `r` (no paired pod, or the Desk Pod is not connected).
     public func notSent(_ r: Request?, reason: String) {
         if let r { if pending != r { return } } else if busy() { return }
         let op = r?.op ?? pending?.op
         pending = nil
+        pendingTarget = nil
         if op == P.IMUCAL_OP_SESSION || op == P.IMUCAL_OP_SESSION_END {
             compassState = .OVER_UNKNOWN
             compassMessage = reason
@@ -296,6 +320,7 @@ public final class BtrxImuCal {
         guard Self.flowSteps.contains(step) else { return }
         let sentStbd = pending?.op == P.IMUCAL_OP_STBD
         pending = nil
+        pendingTarget = nil
         step = .IDLE
         message = sentStbd ? Self.cancelledAfterStbd : Self.cancelled
     }
@@ -315,11 +340,13 @@ public final class BtrxImuCal {
         let mountBusy = busy()
         if mountBusy && op != P.IMUCAL_OP_SESSION && op != P.IMUCAL_OP_SESSION_END {
             pending = nil
+            pendingTarget = nil
             step = .FAILED
             message = "The link to the Desk Pod was lost (\(reason))."
             failedStatus = nil
         } else if mountBusy {
             pending = nil
+            pendingTarget = nil
         }
         if was == .STARTING || was == .OPEN || was == .ENDING {
             compassState = .OVER_UNKNOWN
@@ -379,6 +406,7 @@ public final class BtrxImuCal {
         if ack.cal != nil { applyExtended(ack, t) }
         if let p = pending, ack.tag == p.tag, ack.op == p.op {
             pending = nil
+            pendingTarget = nil
             lastAck = ack
             levelHeld = ack.levelHeld
             switch p.op {
@@ -582,8 +610,10 @@ public final class BtrxImuCal {
     }
 
     private func timeout(_ p: Request) {
+        let text = Self.timeoutText(p.op, pendingTarget)
         pending = nil
-        let text = "\(Self.opLabel(p.op)): no answer from the Drone Pod within \(Self.ackTimeoutMs / 1000) s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        pendingTarget = nil
+        timeoutNotice = text
         if p.op == P.IMUCAL_OP_SESSION || p.op == P.IMUCAL_OP_SESSION_END {
             compassState = .OVER_UNKNOWN
             compassMessage = text
@@ -596,6 +626,18 @@ public final class BtrxImuCal {
             compassState = .OVER_UNKNOWN
             compassMessage = text
         }
+    }
+
+    /// Timeout sentence. `target` is the pod the request was sent to; without one the
+    /// sentence says "the Drone Pod" and does not invent a name.
+    public static func timeoutText(_ op: Int, _ target: Target?) -> String {
+        let who: String
+        if let target {
+            who = String(format: "Drone Pod %@ (pod %08x)", BtrxClient.nodeName(target.node), target.podId)
+        } else {
+            who = "the Drone Pod"
+        }
+        return "\(opLabel(op)): no response from \(who) within \(ackTimeoutMs / 1000) s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
     }
 
     public static func opLabel(_ op: Int) -> String {

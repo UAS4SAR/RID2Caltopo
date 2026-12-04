@@ -12,7 +12,6 @@ public enum BtrxDeskPodText {
     public static let usbPaused = "Desk Pod is attached by USB; Bluetooth paused"
     public static let bluetoothToggle = "Connect over Bluetooth"
     public static let podStaleHint = "Not asking any more: nod the drone pod twice again."
-    public static let pairedPodQuiet = "No HEALTH from the paired Drone Pod for over 2 min; re-pair?"
     /// iPad: the first Bluetooth connection waits up to 90 s for the PIN to be typed.
     public static let enterPIN = "Enter the PIN printed on the Desk Pod (\(MeshtasticPhoneAPI.defaultPIN) by default) when iPadOS asks."
     public static let pinHint = "Bluetooth PIN: printed on the Desk Pod (\(MeshtasticPhoneAPI.defaultPIN) by default for now)."
@@ -75,6 +74,8 @@ public enum BtrxDeskPodText {
     public static let repairPod = "Re-pair Drone Pod"
     public static let repairPodTitle = "Re-pair Drone Pod?"
     public static let repairPodOK = "Open pairing"
+    /// Under the quiet warning, only when another Drone Pod is on the air. Opens the Re-pair confirmation.
+    public static let pairHeardPod = "Pair the Drone Pod that's on the air"
     public static let pairingHeld = "Pairing held (hardware fault). The saved pairing is not in use; it is not cleared. Repair the cable or IMU, or factory-reset only if you intend to clear it."
     public static let waitKey = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s)."
     public static let waitKeyRepair = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s). The previous pairing stays in use until then."
@@ -89,10 +90,13 @@ public enum BtrxDeskPodText {
     public static let staged = "Drone Pod reports the pairing is staged."
 
     /// Body of the "Re-pair Drone Pod?" confirmation.
-    public static func repairPodMessage(_ s: Model.Snapshot) -> String {
-        return "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. "
+    /// `nameHeardPod` adds one sentence when "Pair the Drone Pod that's on the air" opened it.
+    public static func repairPodMessage(_ s: Model.Snapshot, nameHeardPod: Bool = false) -> String {
+        let base = "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. "
             + "Nod the Drone Pod, then confirm it is the pod in your hand. "
             + "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the remembered pod stays paired as it was."
+        guard nameHeardPod, let node = s.heardOtherPods.first?.node else { return base }
+        return base + " Another Drone Pod \(BtrxClient.nodeName(node)) is on the air. Nod that pod if it is the one you want to pair."
     }
 
     // Own aircraft (saved): STEER_MUTE op 3 / 4 (firmware 0x0106); the local toggle stays for older builds.
@@ -391,15 +395,39 @@ public enum BtrxDeskPodText {
         }
     }
 
-    /// Warnings under the paired pod: an unexpected pod_id from it, or no HEALTH for a while.
-    public static func pairedPodWarnings(_ s: Model.Snapshot) -> [String] {
+    /// 24-hour clock in `zone` (the device zone on screen; tests pass a fixed zone). Example: 17:23.
+    public static func clockHm(_ ms: Int64, zone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "HH:mm"
+        return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+    }
+
+    /// Warnings under the paired pod: an unexpected pod_id from it, or the paired pod quiet.
+    /// `zone` formats "silent since HH:mm". The device default on screen; tests pass a fixed zone.
+    public static func pairedPodWarnings(_ s: Model.Snapshot, zone: TimeZone = .current) -> [String] {
         guard s.pairedPod != nil else { return [] }
         var w: [String] = []
         if let id = s.lastMismatchPodId, s.pairedPodIdMismatches > 0 {
             w.append(String(format: "Paired Drone Pod is sending pod_id %08x (%d frame(s) ignored); re-pair it.", id, s.pairedPodIdMismatches))
         }
-        if s.pairedPodQuiet { w.append(pairedPodQuiet) }
+        if s.pairedPodQuiet { w.append(pairedQuietLine(s, zone: zone)) }
         return w
+    }
+
+    /// The quiet line: names the paired pod, and another pod on the air when there is one.
+    public static func pairedQuietLine(_ s: Model.Snapshot, zone: TimeZone = .current) -> String {
+        let name = s.pairedPod.map { BtrxClient.nodeName($0.node) } ?? ""
+        let head = s.lastPairedHeardMs == 0
+            ? "Paired pod \(name) has not been heard this session"
+            : "Paired pod \(name) silent since \(clockHm(s.lastPairedHeardMs, zone: zone))"
+        let others = s.heardOtherPods
+        if others.isEmpty { return "\(head)." }
+        let recent = BtrxClient.nodeName(others[0].node)
+        let more = others.count - 1
+        let suffix = more == 0 ? "" : " (and \(more) more)"
+        return "\(head); another Drone Pod \(recent) is on the air\(suffix)."
     }
 
     public static let waitingForNod = "Drone Pod is waiting for a nod."

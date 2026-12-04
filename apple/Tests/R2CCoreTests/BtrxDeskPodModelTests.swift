@@ -603,15 +603,161 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready))
         model.restorePairedPod(Model.PairedPod(node: pod, podId: 0x45D3_5AF0, devA: 0x4C8C_125B, devB: 0x351C_2971))
         now += 60_000
+        let heardAt = now
         model.onFrame(podFrame("HEALTH", podId: 0x45D3_5AF0), meta: meta(pod))
         now += Model.pairedQuietMs
         XCTAssertFalse(model.snapshot().pairedPodQuiet)
         now += 1
         let s = model.snapshot()
         XCTAssertTrue(s.pairedPodQuiet)
-        XCTAssertEqual([BtrxDeskPodText.pairedPodQuiet], BtrxDeskPodText.pairedPodWarnings(s))
+        let zone = TimeZone(secondsFromGMT: -8 * 3600)!
+        XCTAssertEqual(
+            ["Paired pod !018968be silent since \(BtrxDeskPodText.clockHm(heardAt, zone: zone))."],
+            BtrxDeskPodText.pairedPodWarnings(s, zone: zone))
+        XCTAssertEqual(heardAt, s.lastPairedHeardMs)
+        XCTAssertFalse(s.canPairHeardPod)
         model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .retryWait))
         XCTAssertFalse(model.snapshot().pairedPodQuiet) // not while the link is down
+    }
+
+    let otherPod: UInt32 = 0x4A5C_BDB0
+    var utcZone: TimeZone { TimeZone(secondsFromGMT: 0)! }
+    func utc(_ hour: Int, _ minute: Int) -> Int64 {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = utcZone
+        let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: hour, minute: minute))!
+        return Int64(date.timeIntervalSince1970 * 1000)
+    }
+    func noPairingTraffic() -> Bool {
+        !sender.sent.contains {
+            guard let t = try? P.decodeFrame($0.1).type else { return false }
+            return t == P.PAIR_OPEN || t == P.DESK_PAIR || t == P.PAIR_CONFIRM
+        }
+    }
+
+    func testSilentPairedPodNamesAnotherPodOnTheAir() throws {
+        now = utc(17, 23)
+        ready()
+        restorePaired()
+        model.onFrame(podFrame("HEALTH", podId: pairedPodId), meta: meta(pod))
+        now += 90_000
+        XCTAssertFalse(model.snapshot().pairedPodQuiet)
+        model.onFrame(steerFrame(podId: 0), meta: meta(otherPod))
+        model.onFrame(podFrame("HEALTH", podId: 0xAABB_CCDD), meta: meta(otherPod))
+        podSeq += 1
+        let orient = try P.decodeFrame(P.encodeFrame(P.ORIENT, seq: podSeq, podId: 0, payload: [0]))
+        model.onFrame(orient, meta: meta(otherPod))
+        model.onFrame(podFrame("DETECT"), meta: meta(0x9999_9999, backlog: true))
+        let mid = model.snapshot()
+        XCTAssertEqual(1, mid.otherPodNodes)
+        XCTAssertEqual(0xAABB_CCDD, mid.heardOtherPods.first?.podId)
+        XCTAssertEqual(pod, mid.dronePodHealth?.node)
+        XCTAssertNil(mid.lastSteer)
+        XCTAssertEqual(pod, mid.pairedPod?.node)
+        now = utc(17, 23) + Model.pairedQuietMs + 1
+        let s = model.snapshot()
+        XCTAssertTrue(s.pairedPodQuiet)
+        XCTAssertEqual(
+            ["Paired pod !018968be silent since 17:23; another Drone Pod !4a5cbdb0 is on the air."],
+            BtrxDeskPodText.pairedPodWarnings(s, zone: utcZone))
+        XCTAssertEqual(pairedPodId, s.pairedPod?.podId)
+        XCTAssertTrue(noPairingTraffic())
+        XCTAssertTrue(s.canPairHeardPod)
+        model.startPairing()
+        XCTAssertEqual(.idle, step)
+        XCTAssertTrue(noPairingTraffic())
+        XCTAssertTrue(model.snapshot().canPairHeardPod)
+        let body = BtrxDeskPodText.repairPodMessage(s, nameHeardPod: true)
+        XCTAssertTrue(body.hasSuffix("Another Drone Pod !4a5cbdb0 is on the air. Nod that pod if it is the one you want to pair."))
+        XCTAssertEqual(BtrxDeskPodText.repairPodMessage(s), BtrxDeskPodText.repairPodMessage(s, nameHeardPod: false))
+        model.repairDronePod()
+        XCTAssertEqual(.waitButton, step)
+        XCTAssertFalse(model.snapshot().canPairHeardPod)
+        XCTAssertEqual(0xFFFF_FFFF, sender.sent[0].0)
+        let open = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(P.PAIR_OPEN, open.type)
+        XCTAssertEqual(0, open.podId)
+        XCTAssertEqual(P.DESK_PAIR, try P.decodeFrame(sender.sent[1].1).type)
+        XCTAssertEqual(pod, model.snapshot().pairedPod?.node)
+        model.detach(sender, reason: "gone")
+        XCTAssertEqual(0, model.snapshot().otherPodNodes)
+        XCTAssertTrue(model.snapshot().heardOtherPods.isEmpty)
+    }
+
+    func testSeveralOtherPodsNameTheMostRecent() {
+        now = utc(17, 23)
+        ready()
+        restorePaired()
+        model.onFrame(podFrame("HEALTH", podId: pairedPodId), meta: meta(pod))
+        now += 10_000
+        model.onFrame(podFrame("DETECT"), meta: meta(0x1111_1111))
+        now += 10_000
+        model.onFrame(podFrame("DETECT"), meta: meta(0x2222_2222))
+        now += 10_000
+        model.onFrame(podFrame("HEALTH"), meta: meta(otherPod))
+        now = utc(17, 23) + Model.pairedQuietMs + 1
+        let s = model.snapshot()
+        XCTAssertEqual(3, s.otherPodNodes)
+        XCTAssertEqual(otherPod, s.heardOtherPods.first?.node)
+        XCTAssertEqual(
+            ["Paired pod !018968be silent since 17:23; another Drone Pod !4a5cbdb0 is on the air (and 2 more)."],
+            BtrxDeskPodText.pairedPodWarnings(s, zone: utcZone))
+        XCTAssertTrue(s.canPairHeardPod)
+        XCTAssertEqual(pod, s.pairedPod?.node)
+        XCTAssertTrue(noPairingTraffic())
+    }
+
+    func testAnOtherPodDropsOffTheAirAfterTwoMinutesAndReturnsWhenHeardAgain() {
+        now = utc(17, 23)
+        ready()
+        restorePaired()
+        model.onFrame(podFrame("HEALTH", podId: pairedPodId), meta: meta(pod))
+        now += 1_000
+        model.onFrame(podFrame("DETECT", podId: 0x1111_1111), meta: meta(otherPod))
+        now = utc(17, 23) + 1_000 + Model.otherPodHeardMs
+        XCTAssertEqual(1, model.snapshot().otherPodNodes)
+        now += 1
+        let quiet = model.snapshot()
+        XCTAssertTrue(quiet.pairedPodQuiet)
+        XCTAssertEqual(0, quiet.otherPodNodes)
+        XCTAssertTrue(quiet.heardOtherPods.isEmpty)
+        XCTAssertEqual(
+            ["Paired pod !018968be silent since 17:23."],
+            BtrxDeskPodText.pairedPodWarnings(quiet, zone: utcZone))
+        XCTAssertFalse(quiet.canPairHeardPod)
+        model.onFrame(podFrame("HEALTH", podId: 0x1111_1111), meta: meta(otherPod))
+        let back = model.snapshot()
+        XCTAssertEqual(1, back.otherPodNodes)
+        XCTAssertEqual(0x1111_1111, back.heardOtherPods.first?.podId)
+        XCTAssertTrue(back.canPairHeardPod)
+        XCTAssertTrue(BtrxDeskPodText.pairedPodWarnings(back, zone: utcZone)[0].hasSuffix("another Drone Pod !4a5cbdb0 is on the air."))
+        model.forgetPairedPod()
+        XCTAssertEqual(0, model.snapshot().otherPodNodes)
+        XCTAssertTrue(model.snapshot().heardOtherPods.isEmpty)
+    }
+
+    func testAPairedPodNeverHeardThisSessionIsNamedThatWay() {
+        now = utc(17, 23)
+        ready()
+        restorePaired()
+        now += Model.pairedQuietMs + 1
+        let alone = model.snapshot()
+        XCTAssertEqual(0, alone.lastPairedHeardMs)
+        XCTAssertEqual(
+            ["Paired pod !018968be has not been heard this session."],
+            BtrxDeskPodText.pairedPodWarnings(alone, zone: utcZone))
+        XCTAssertFalse(alone.canPairHeardPod)
+        model.onFrame(podFrame("DETECT"), meta: meta(otherPod))
+        now += 1_000
+        model.onFrame(podFrame("DETECT"), meta: meta(0x1111_1111))
+        let s = model.snapshot()
+        XCTAssertEqual(
+            ["Paired pod !018968be has not been heard this session; another Drone Pod !11111111 is on the air (and 1 more)."],
+            BtrxDeskPodText.pairedPodWarnings(s, zone: utcZone))
+        XCTAssertEqual(0x1111_1111, s.heardOtherPods.first?.node)
+        XCTAssertTrue(s.canPairHeardPod)
+        XCTAssertEqual(pod, s.pairedPod?.node)
+        XCTAssertTrue(noPairingTraffic())
     }
 
     func testNoHintBeforeTheFirstTwoMinutesOfASession() {
@@ -818,12 +964,40 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual("0301", P.hex(lastImuCal().1.payload))
         advance(BtrxImuCal.ackTimeoutMs)
         XCTAssertEqual(.FAILED, imu.step)
+        XCTAssertEqual(
+            "Check: no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later.",
+            imu.message)
+        XCTAssertTrue(log.warns.contains("imu cal: \(imu.message)"))
         model.clearImuCal()
         XCTAssertEqual("0002", P.hex(lastImuCal().1.payload))
         model.onFrame(imuAck(0, 2, flags: P.IMUCAL_F_IMU_OK), meta: meta(pod))
         XCTAssertEqual(false, imu.calibrated)
         model.closeImuCalResult()
         XCTAssertEqual("", imu.message)
+    }
+
+    func testImuCalTimeoutNamesLevelAndCompassOps() {
+        ready()
+        restorePaired()
+        func named(_ op: String) -> String {
+            "\(op): no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        }
+        model.startImuCal()
+        advance(BtrxImuCal.ackTimeoutMs)
+        XCTAssertEqual(named("Level step"), imu.message)
+        XCTAssertTrue(log.warns.contains("imu cal: \(named("Level step"))"))
+        model.startImuCalCompass()
+        advance(BtrxImuCal.ackTimeoutMs)
+        XCTAssertEqual(named("Compass session"), imu.compass.message)
+        XCTAssertTrue(log.warns.contains("imu cal: \(named("Compass session"))"))
+        model.startImuCalCompass()
+        let tag = Int(lastImuCal().1.payload[1])
+        model.onFrame(imuAck(P.IMUCAL_OP_SESSION, tag, flags: P.IMUCAL_F_IMU_OK | P.IMUCAL_F_SESSION), meta: meta(pod))
+        XCTAssertEqual(.OPEN, imu.compass.state)
+        model.endImuCalCompass()
+        advance(BtrxImuCal.ackTimeoutMs)
+        XCTAssertEqual(named("End compass session"), imu.compass.message)
+        XCTAssertTrue(log.warns.contains("imu cal: \(named("End compass session"))"))
     }
 
     func testImuCalCancelLinkLossAndForget() {

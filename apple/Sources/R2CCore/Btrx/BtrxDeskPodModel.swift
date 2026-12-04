@@ -24,7 +24,10 @@ import Foundation
 /// Pod traffic (HEALTH, DETECT, RSSI/SNR) counts only when live: backlog frames can be
 /// minutes old. Once a pod is paired, only its LoRa sender node is accepted. Relayed
 /// frames carry pod A's pod_id, so a frame is accepted when that pod_id is 0 or the
-/// paired pod's id and refused otherwise. No live frame from the paired pod for ``pairedQuietMs`` is
+/// paired pod's id and refused otherwise. A live frame from any other node is only remembered
+/// (node, last heard, last non-zero pod_id) for ``otherPodHeardMs``; it is not accepted for
+/// steering, HEALTH, or IMU, and it never changes the pairing, the key, or the paired pod.
+/// No live frame from the paired pod for ``pairedQuietMs`` is
 /// shown too (any accepted frame counts as heard, not only HEALTH). An unconfirmed pod
 /// (pod_id reset after a 10 s hold) stops transmitting.
 ///
@@ -123,6 +126,14 @@ public final class BtrxDeskPodModel {
         public let node: UInt32, arrivalMs: Int64, rxRssi: Int, rxSnr: Float, health: BtrxProtocol.Health
     }
 
+    /// A Drone Pod that is not the paired one, heard on the channel.
+    /// `podId` is the last non-zero frame header pod_id seen for `node`, or 0 when none has arrived.
+    public struct HeardPod: Sendable, Equatable {
+        public let node: UInt32
+        public let lastHeardMs: Int64
+        public let podId: UInt32
+    }
+
     public struct Snapshot: Sendable, Equatable {
         public var nowMs: Int64 = 0
         public var link = LinkStatus()
@@ -132,7 +143,12 @@ public final class BtrxDeskPodModel {
         public var dronePodHealth: HealthReading?
         /// HEALTH flags bit 7 (build 0x010F): a Drone Pod has an open PAIR_OPEN nod window.
         public var dronePodWaitingForNod = false
+        /// Other pods still on the air (last live frame within `otherPodHeardMs`; not the paired one).
         public var otherPodNodes = 0
+        /// Arrival of the latest live frame accepted from the paired node this session; 0 if none.
+        public var lastPairedHeardMs: Int64 = 0
+        /// Other Drone Pods still on the air, most recently heard first.
+        public var heardOtherPods: [HeardPod] = []
         public var detectsLastMinute = 0
         public var lastDetectMs: Int64?
         public var lastPacketRssi: Int?
@@ -149,7 +165,7 @@ public final class BtrxDeskPodModel {
         /// Live frames from the paired node carrying an unexpected non-zero pod_id (refused).
         public var pairedPodIdMismatches = 0
         public var lastMismatchPodId: UInt32?
-        /// Paired, connected, and no HEALTH from the paired pod for over ``pairedQuietMs``.
+        /// Paired, connected, and no live frame from the paired pod for over ``pairedQuietMs``.
         public var pairedPodQuiet = false
         /// The stream-view steering overlay, or nil when it must not show.
         public var steerOverlay: BtrxSteering.View?
@@ -213,6 +229,12 @@ public final class BtrxDeskPodModel {
         /// What opened the Desk Pod's current window (DESK_PAIR source), 0 when closed.
         public var windowSource: Int { windowOpen ? deskWindowSource : 0 }
         public var roleSupported: Bool { role.map { BtrxProtocol.buildSupported($0.buildHash) } ?? false }
+        /// The "Pair the Drone Pod that's on the air" button: the paired pod is quiet, another
+        /// pod is on the air, and pairing is not already in a step. Tapping it only opens the
+        /// existing Re-pair confirmation; a frame never starts pairing.
+        public var canPairHeardPod: Bool {
+            pairedPodQuiet && !heardOtherPods.isEmpty && !BtrxDeskPodModel.activeSteps.contains(pairing.step)
+        }
     }
 
     public static let buttonWaitMs: Int64 = 120_000
@@ -225,8 +247,12 @@ public final class BtrxDeskPodModel {
     public static let podRequestStaleMs: Int64 = 7_000
     /// A stale candidate ends the flow this long after it was found, even with the window open.
     public static let podFoundMaxMs: Int64 = 120_000
-    /// No HEALTH (about every 60 s) from the paired pod for this long: hint to re-pair.
+    /// No live frame from the paired pod for this long: the paired pod is quiet.
     public static let pairedQuietMs: Int64 = 120_000
+    /// Another Drone Pod stays on the air this long after its last live frame.
+    /// Same window as `pairedQuietMs`: HEALTH is about every 60 s, so a HEALTH-only pod
+    /// still counts, and the window matches the quiet threshold already shown.
+    public static let otherPodHeardMs: Int64 = 120_000
     public static let mismatchLogEvery = 50
     /// Re-pair: the Desk Pod answers DESK_PAIR at once; a manual tap also counts until then.
     public static let repairWindowWaitMs: Int64 = 30_000
@@ -286,7 +312,8 @@ public final class BtrxDeskPodModel {
     private var deskHealthAtMs: Int64 = 0
     private var droppedEncrypted = 0
     private var droppedOtherPort = 0
-    private var otherPods = Set<UInt32>()
+    /// Node id -> last live frame from a Drone Pod that is not the paired one. Expired entries stay until cleared, so a later frame can keep the last non-zero pod_id.
+    private var otherPods: [UInt32: HeardPod] = [:]
     private var detectTimes: [Int64] = []
     private var lastDetectMs: Int64?
     private var lastRssi: Int?
@@ -376,6 +403,7 @@ public final class BtrxDeskPodModel {
         bulkStop(forget: false, why: "the link to the Desk Pod was lost")
         imuCal.linkLost(reason: reason)
         buttonConfirm.linkLost(nowMs: clock(), reason: reason)
+        otherPods.removeAll()
     }
 
     /// Logged when a session ends (Nov 16: tell a Desk Pod reboot from a radio drop): the
@@ -395,6 +423,7 @@ public final class BtrxDeskPodModel {
         savedIgnores = pod == nil ? [] : Set(savedIgnoreIds.filter { (1...0xFFFF).contains($0) })
         pendingFilters.removeAll(); filterMessage = nil
         bulkStop(forget: true, why: nil)
+        otherPods.removeAll()
         quietWatchSinceMs = clock()
     }
 
@@ -487,7 +516,7 @@ public final class BtrxDeskPodModel {
         if meta.backlog { return false }
         guard let paired = pairedPod else { return true }
         if meta.fromNode != paired.node {
-            otherPods.insert(meta.fromNode)
+            noteOtherPod(frame, meta)
             if Self.activeSteps.contains(pairing.step) { noteWaitNodFromFrame(frame, meta) }
             return false
         }
@@ -698,6 +727,7 @@ public final class BtrxDeskPodModel {
         if pairedPod != pod { imuCal.reset() }
         let bOk = pairing.bOk
         pairedPod = pod
+        otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
         quietWatchSinceMs = meta.arrivalMs
         lastPairedHeardMs = meta.arrivalMs
@@ -843,6 +873,7 @@ public final class BtrxDeskPodModel {
         pendingFilters.removeAll { now - $0.sentMs > Self.filterAckTimeoutMs }
         if bulkActive { pumpBulk() }
         if let r = imuCal.tick(nowMs: now) { sendImuCal(r) }
+        if let line = imuCal.takeTimeoutNotice() { log.warn("imu cal: \(line)") }
         buttonConfirm.tick(nowMs: now)
         if buttonConfirm.keepaliveDue(nowMs: now, enabled: buttonConfirmLinkNow == .on) {
             sendToDesk { BtrxProtocol.confirmRspFrame(seq: $0, token: 0, answer: BtrxProtocol.CFM_KEEPALIVE) }
@@ -897,9 +928,12 @@ public final class BtrxDeskPodModel {
     public func snapshot() -> Snapshot {
         let now = clock()
         trimDetects(now)
+        let heard = heardOnAir(now)
         var s = Snapshot()
         s.nowMs = now; s.link = link; s.bluetoothPausedForUSB = pausedForUSB; s.localNode = localNode; s.role = role
-        s.deskPhoneLost = deskPhoneLost; s.dronePodHealth = lastHealth; s.otherPodNodes = otherPods.count; s.detectsLastMinute = detectTimes.count
+        s.deskPhoneLost = deskPhoneLost; s.dronePodHealth = lastHealth
+        s.otherPodNodes = heard.count; s.lastPairedHeardMs = lastPairedHeardMs; s.heardOtherPods = heard
+        s.detectsLastMinute = detectTimes.count
         s.lastDetectMs = lastDetectMs; s.lastPacketRssi = lastRssi; s.lastPacketSnr = lastSnr
         s.liveCounts = liveCounts; s.backlogCounts = backlogCounts
         s.droppedEncrypted = droppedEncrypted; s.droppedOtherPort = droppedOtherPort
@@ -1220,6 +1254,7 @@ public final class BtrxDeskPodModel {
             return
         }
         log.debug("imu cal: IMU_CAL \(BtrxProtocol.imuCalOpName(r.op)) tag=\(r.tag) to \(BtrxClient.nodeName(pod.node))")
+        imuCal.rememberTarget(r, node: pod.node, podId: pod.podId)
         s.sendFrame(to: pod.node, frame: BtrxProtocol.imuCalFrame(seq: s.nextSeq(), podId: pod.podId, op: r.op, tag: r.tag, airframe: r.airframe))
     }
 
@@ -1235,6 +1270,22 @@ public final class BtrxDeskPodModel {
         guard let pod = pairedPod, link.phase == .ready, sender != nil else { return false }
         // Any accepted live frame from this node (HEALTH, STEER, DETECT, …) counts, not only HEALTH.
         return now - max(lastPairedHeardMs, quietWatchSinceMs) > Self.pairedQuietMs
+    }
+
+    /// A live frame from a node that is not the paired pod. Not accepted for steering, HEALTH, or IMU.
+    private func noteOtherPod(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
+        let prev = otherPods[meta.fromNode]
+        let podId: UInt32 = frame.podId != 0 ? frame.podId : (prev?.podId ?? 0)
+        otherPods[meta.fromNode] = HeardPod(node: meta.fromNode, lastHeardMs: meta.arrivalMs, podId: podId)
+    }
+
+    /// Still on the air: last live frame within `otherPodHeardMs`, most recently heard first.
+    private func heardOnAir(_ now: Int64) -> [HeardPod] {
+        otherPods.values.filter { now - $0.lastHeardMs <= Self.otherPodHeardMs }
+            .sorted { a, b in
+                if a.lastHeardMs != b.lastHeardMs { return a.lastHeardMs > b.lastHeardMs }
+                return a.node < b.node
+            }
     }
 
     // MARK: internals

@@ -1,5 +1,8 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkKind
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
@@ -19,7 +22,6 @@ object BtrxDeskPodText {
     const val USB_PAUSED = "Desk Pod is attached by USB; Bluetooth paused"
     const val BLUETOOTH_TOGGLE = "Connect over Bluetooth"
     const val POD_STALE_HINT = "Not asking any more: nod the drone pod twice again."
-    const val PAIRED_POD_QUIET = "No HEALTH from the paired Drone Pod for over 2 min; re-pair?"
     /** Android only: USB is a debug link (an iPad cannot open a USB serial device). */
     const val USB_DEBUG_TOGGLE = "Use USB link (debug)"
     const val USB_DEBUG_HINT = "Off: a Desk Pod plugged into this tablet only draws power and Bluetooth stays the link. On: a plugged-in Desk Pod is opened over USB and Bluetooth pauses."
@@ -236,15 +238,36 @@ object BtrxDeskPodText {
         else "Paired Drone Pod: ${BtrxClient.nodeName(it.node)}, pod_id %08x, dev_a %08x, dev_b %08x".format(Locale.US, it.podId, it.devA, it.devB)
     }
 
-    /** Warnings under the paired pod: an unexpected pod_id from it, or no HEALTH for a while. */
-    fun pairedPodWarnings(s: BtrxDeskPodModel.Snapshot): List<String> = buildList {
+    /** 24-hour clock in [zone] (the device zone on screen; tests pass a fixed zone). Example: 17:23. */
+    fun clockHm(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(zone).format(Instant.ofEpochMilli(ms))
+
+    /**
+     * Warnings under the paired pod: an unexpected pod_id from it, or the paired pod quiet.
+     * [zone] formats "silent since HH:mm". The device default on screen; tests pass a fixed zone.
+     */
+    fun pairedPodWarnings(s: BtrxDeskPodModel.Snapshot, zone: ZoneId = ZoneId.systemDefault()): List<String> = buildList {
         if (s.pairedPod == null) return@buildList
         s.lastMismatchPodId?.let {
             if (s.pairedPodIdMismatches > 0) {
                 add("Paired Drone Pod is sending pod_id %08x (%d frame(s) ignored); re-pair it.".format(Locale.US, it, s.pairedPodIdMismatches))
             }
         }
-        if (s.pairedPodQuiet) add(PAIRED_POD_QUIET)
+        if (s.pairedPodQuiet) add(pairedQuietLine(s, zone))
+    }
+
+    /** The quiet line: names the paired pod, and another pod on the air when there is one. */
+    fun pairedQuietLine(s: BtrxDeskPodModel.Snapshot, zone: ZoneId = ZoneId.systemDefault()): String {
+        val pod = s.pairedPod
+        val name = pod?.let { BtrxClient.nodeName(it.node) } ?: ""
+        val head = if (s.lastPairedHeardMs == 0L) "Paired pod $name has not been heard this session"
+            else "Paired pod $name silent since ${clockHm(s.lastPairedHeardMs, zone)}"
+        val others = s.heardOtherPods
+        if (others.isEmpty()) return "$head."
+        val recent = BtrxClient.nodeName(others.first().node)
+        val more = others.size - 1
+        val suffix = if (more == 0) "" else " (and $more more)"
+        return "$head; another Drone Pod $recent is on the air$suffix."
     }
 
     // ---- Desk Pod button confirmation (firmware 0x0108) ----
@@ -297,6 +320,8 @@ object BtrxDeskPodText {
     const val REPAIR_POD = "Re-pair Drone Pod"
     const val REPAIR_POD_TITLE = "Re-pair Drone Pod?"
     const val REPAIR_POD_OK = "Open pairing"
+    /** Under the quiet warning, only when another Drone Pod is on the air. Opens the Re-pair confirmation. */
+    const val PAIR_HEARD_POD = "Pair the Drone Pod that's on the air"
     const val PAIRING_HELD = "Pairing held (hardware fault). The saved pairing is not in use; it is not cleared. Repair the cable or IMU, or factory-reset only if you intend to clear it."
     const val WAIT_KEY = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s)."
     const val WAIT_KEY_REPAIR = "The Drone Pod accepted the pairing. Waiting for it to take the key (up to 60 s). The previous pairing stays in use until then."
@@ -310,11 +335,17 @@ object BtrxDeskPodText {
     const val KEY_TIMEOUT_NONE = "The Drone Pod did not finish pairing in 60 s. It is not paired. Try again."
     const val STAGED = "Drone Pod reports the pairing is staged."
 
-    /** Body of the "Re-pair Drone Pod?" confirmation. */
-    fun repairPodMessage(s: BtrxDeskPodModel.Snapshot): String {
-        return "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. " +
+    /**
+     * Body of the "Re-pair Drone Pod?" confirmation.
+     * [nameHeardPod] adds one sentence when "Pair the Drone Pod that's on the air" opened it.
+     */
+    fun repairPodMessage(s: BtrxDeskPodModel.Snapshot, nameHeardPod: Boolean = false): String {
+        val base = "This opens a 60 s pairing window on the Desk Pod and on any Drone Pod that hears the request. " +
             "Nod the Drone Pod, then confirm it is the pod in your hand. " +
             "Do it on the ground, not in flight. Steering keeps working meanwhile; if you do not confirm, the remembered pod stays paired as it was."
+        val node = if (nameHeardPod) s.heardOtherPods.firstOrNull()?.node else null
+        return if (node == null) base
+            else "$base Another Drone Pod ${BtrxClient.nodeName(node)} is on the air. Nod that pod if it is the one you want to pair."
     }
 
     // Own aircraft (saved): STEER_MUTE op 3 / 4 (firmware 0x0106); the local toggle stays for older builds.

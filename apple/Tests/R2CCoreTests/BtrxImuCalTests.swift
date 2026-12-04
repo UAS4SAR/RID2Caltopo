@@ -95,7 +95,11 @@ final class BtrxImuCalTests: XCTestCase {
         now += 1
         XCTAssertNil(cal.tick(nowMs: now))
         XCTAssertEqual(.FAILED, v.step)
-        XCTAssertTrue(v.message.hasPrefix("Level step: no answer from the Drone Pod within 8 s."), v.message)
+        XCTAssertEqual(
+            "Level step: no response from the Drone Pod within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later.",
+            v.message)
+        XCTAssertEqual(v.message, cal.takeTimeoutNotice())
+        XCTAssertNil(cal.takeTimeoutNotice())
         XCTAssertTrue(v.message.contains("0x0102"))
         XCTAssertFalse(v.canStartStarboard) // no level held
         XCTAssertTrue(v.canStart); XCTAssertTrue(v.canClose)
@@ -103,12 +107,47 @@ final class BtrxImuCalTests: XCTestCase {
         XCTAssertEqual(.FAILED, v.step)
     }
 
+    func testTimeoutNamesThePodTheRequestWasSentTo() {
+        let node: UInt32 = 0x0189_68BE
+        let podId: UInt32 = 0x45D3_5AF0
+        func named(_ op: String) -> String {
+            "\(op): no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        }
+        let level = cal.start(nowMs: now)!
+        cal.rememberTarget(level, node: node, podId: podId)
+        now += BtrxImuCal.ackTimeoutMs
+        XCTAssertNil(cal.tick(nowMs: now))
+        XCTAssertEqual(named("Level step"), v.message)
+        XCTAssertEqual(v.message, cal.takeTimeoutNotice())
+
+        let check = cal.check(nowMs: now)!
+        cal.rememberTarget(check, node: node, podId: podId)
+        now += BtrxImuCal.ackTimeoutMs
+        _ = cal.tick(nowMs: now)
+        XCTAssertEqual(named("Check"), v.message)
+
+        let session = cal.startCompass(nowMs: now)!
+        cal.rememberTarget(session, node: node, podId: podId)
+        now += BtrxImuCal.ackTimeoutMs
+        _ = cal.tick(nowMs: now)
+        XCTAssertEqual(named("Compass session"), v.compass.message)
+        XCTAssertEqual(.OVER_UNKNOWN, v.compass.state)
+
+        _ = openSession()
+        let end = cal.endCompass(nowMs: now)!
+        cal.rememberTarget(end, node: node, podId: podId)
+        now += BtrxImuCal.ackTimeoutMs
+        _ = cal.tick(nowMs: now)
+        XCTAssertEqual(named("End compass session"), v.compass.message)
+        XCTAssertEqual(v.compass.message, cal.takeTimeoutNotice())
+    }
+
     func testStarboardTimeoutOffersRetryBecauseTheLevelIsKept() {
         _ = throughCountdown()
         now += BtrxImuCal.ackTimeoutMs
         _ = cal.tick(nowMs: now)
         XCTAssertEqual(.FAILED, v.step)
-        XCTAssertTrue(v.message.hasPrefix("Starboard step: no answer"))
+        XCTAssertTrue(v.message.hasPrefix("Starboard step: no response from the Drone Pod within 8 s."))
         XCTAssertTrue(v.canStartStarboard)
     }
 

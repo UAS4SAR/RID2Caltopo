@@ -14,7 +14,7 @@ struct DeskPodView: View {
     let onDismiss: () -> Void
     @State private var replacing: Replacing?
 
-    private enum Replacing: Identifiable { case deskPod, dronePod, repairDronePod; var id: Self { self } }
+    private enum Replacing: Identifiable { case deskPod, dronePod, repairDronePod, repairHeardPod; var id: Self { self } }
 
     private typealias Text_ = BtrxDeskPodText
     private static let green = Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
@@ -63,6 +63,9 @@ struct DeskPodView: View {
                     if let line = Text_.pairedLine(s) {
                         Text(line)
                         ForEach(Text_.pairedPodWarnings(s), id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) }
+                        if s.canPairHeardPod {
+                            Button(Text_.pairHeardPod) { replacing = .repairHeardPod }.buttonStyle(.bordered)
+                        }
                     }
                     if s.windowOpen && s.pairing.step == .idle {
                         Text("The Desk Pod pairing window is open (\(s.windowSecondsLeft) s left, \(Text_.deskPairSourceText(s.windowSource))).").font(.footnote)
@@ -116,7 +119,7 @@ struct DeskPodView: View {
                    presenting: replacing) { r in
                 switch r {
                 case .dronePod: Button(Text_.replacePodOK, role: .destructive) { center.replacePairedPod() }
-                case .repairDronePod: Button(Text_.repairPodOK) { center.repairDronePod() }
+                case .repairDronePod, .repairHeardPod: Button(Text_.repairPodOK) { center.repairDronePod() }
                 case .deskPod: Button(Text_.replaceDeskOK, role: .destructive) { center.forgetDeskPod() }
                 }
                 Button(Text_.replaceKeep, role: .cancel) {}
@@ -124,6 +127,7 @@ struct DeskPodView: View {
                 switch r {
                 case .dronePod: Text(Text_.replacePodMessage(s))
                 case .repairDronePod: Text(Text_.repairPodMessage(s))
+                case .repairHeardPod: Text(Text_.repairPodMessage(s, nameHeardPod: true))
                 case .deskPod: Text(Text_.replaceDeskMessage(s))
                 }
             }
@@ -244,7 +248,7 @@ struct DeskPodView: View {
     private func alertTitle(_ r: Replacing?) -> String {
         switch r {
         case .dronePod: return Text_.replacePodTitle
-        case .repairDronePod: return Text_.repairPodTitle
+        case .repairDronePod, .repairHeardPod: return Text_.repairPodTitle
         default: return Text_.replaceDeskTitle
         }
     }

@@ -38,6 +38,9 @@ class BtrxImuCal {
 
     data class Request(val op: Int, val tag: Int, val airframe: Int? = null)
 
+    /** The pod [queueImuCal] sent this request to. Null until the model remembers it. */
+    data class Target(val node: Long, val podId: Long)
+
     data class CompassView(
         val state: CompassState,
         val message: String,
@@ -99,6 +102,10 @@ class BtrxImuCal {
     private var step = Step.IDLE
     private var message = ""
     private var pending: Request? = null
+    /** Set by the model when it actually sends [pending]. */
+    private var pendingTarget: Target? = null
+    /** One timeout sentence, taken once by the model so it can log it. */
+    private var timeoutNotice: String? = null
     private var pendingSentMs = 0L
     private var countdownEndMs = 0L
     private var lastTag = 0
@@ -139,7 +146,7 @@ class BtrxImuCal {
 
     /** Forget everything (the paired pod was forgotten or replaced). */
     fun reset() {
-        step = Step.IDLE; message = ""; pending = null; countdownEndMs = 0
+        step = Step.IDLE; message = ""; pending = null; pendingTarget = null; timeoutNotice = null; countdownEndMs = 0
         lastAck = null; failedStatus = null; levelHeld = false
         calibrated = null; calibratedFromSteer = false
         clearCompass(keepFacts = false)
@@ -154,6 +161,7 @@ class BtrxImuCal {
         lastTag = lastTag % 255 + 1 // 1..255
         val r = Request(op, lastTag, airframe)
         pending = r
+        pendingTarget = null
         pendingSentMs = nowMs
         if (op == P.IMUCAL_OP_SESSION) startTag = lastTag
         return r
@@ -244,11 +252,24 @@ class BtrxImuCal {
         return null
     }
 
+    /** The model sent [r] to this pod. Ignored when [r] is no longer the request out. */
+    fun rememberTarget(r: Request, node: Long, podId: Long) {
+        if (pending == r) pendingTarget = Target(node, podId)
+    }
+
+    /** The timeout sentence from the latest [tick], once. Null when the last tick did not time out. */
+    fun takeTimeoutNotice(): String? {
+        val text = timeoutNotice
+        timeoutNotice = null
+        return text
+    }
+
     /** The model could not send [r] (no paired pod, or the Desk Pod is not connected). */
     fun notSent(r: Request?, reason: String) {
         if (if (r == null) busy() else pending != r) return
         val op = r?.op ?: pending?.op
         pending = null
+        pendingTarget = null
         if (op == P.IMUCAL_OP_SESSION || op == P.IMUCAL_OP_SESSION_END) {
             compassState = CompassState.OVER_UNKNOWN
             compassMessage = reason
@@ -266,6 +287,7 @@ class BtrxImuCal {
         if (step !in FLOW_STEPS) return
         val sentStbd = pending?.op == P.IMUCAL_OP_STBD
         pending = null
+        pendingTarget = null
         step = Step.IDLE
         message = if (sentStbd) CANCELLED_AFTER_STBD else CANCELLED
     }
@@ -287,11 +309,13 @@ class BtrxImuCal {
         val mountBusy = busy()
         if (mountBusy && op != P.IMUCAL_OP_SESSION && op != P.IMUCAL_OP_SESSION_END) {
             pending = null
+            pendingTarget = null
             step = Step.FAILED
             message = "The link to the Desk Pod was lost ($reason)."
             failedStatus = null
         } else if (mountBusy) {
             pending = null
+            pendingTarget = null
         }
         if (was == CompassState.STARTING || was == CompassState.OPEN || was == CompassState.ENDING) {
             compassState = CompassState.OVER_UNKNOWN
@@ -357,6 +381,7 @@ class BtrxImuCal {
         val p = pending
         if (p != null && ack.tag == p.tag && ack.op == p.op) {
             pending = null
+            pendingTarget = null
             lastAck = ack
             levelHeld = ack.levelHeld
             when (p.op) {
@@ -558,8 +583,10 @@ class BtrxImuCal {
     }
 
     private fun timeout(p: Request) {
+        val text = timeoutText(p.op, pendingTarget)
         pending = null
-        val text = "${opLabel(p.op)}: no answer from the Drone Pod within ${ACK_TIMEOUT_MS / 1000} s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        pendingTarget = null
+        timeoutNotice = text
         if (p.op == P.IMUCAL_OP_SESSION || p.op == P.IMUCAL_OP_SESSION_END) {
             compassState = CompassState.OVER_UNKNOWN
             compassMessage = text
@@ -609,6 +636,16 @@ class BtrxImuCal {
         const val CLEARED = "Everything saved on the pod was cleared: mount, compass profile, reference field and airframe tag; any compass session was cancelled. The pod uses the mounting set in its firmware build."
         const val NO_WORD = "No word from the pod about the session. Tap Check."
         const val LINK_LOST_OPEN = "The link to the Desk Pod was lost; the pod may still be in the session. Reconnect and tap Check."
+
+        /**
+         * Timeout sentence. [target] is the pod the request was sent to; without one the
+         * sentence says "the Drone Pod" and does not invent a name.
+         */
+        fun timeoutText(op: Int, target: Target?): String {
+            val who = if (target == null) "the Drone Pod" else
+                "Drone Pod ${BtrxClient.nodeName(target.node)} (pod %08x)".format(Locale.US, target.podId and 0xFFFFFFFFL)
+            return "${opLabel(op)}: no response from $who within ${ACK_TIMEOUT_MS / 1000} s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        }
 
         fun opLabel(op: Int): String = when (op) {
             P.IMUCAL_OP_LEVEL -> "Level step"

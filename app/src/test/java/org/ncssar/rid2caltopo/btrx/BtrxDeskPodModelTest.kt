@@ -641,15 +641,164 @@ class BtrxDeskPodModelTest {
         model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
         model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, 0x45D35AF0L, 0x4C8C125BL, 0x351C2971L))
         now += 60_000
+        val heardAt = now
         model.onFrame(podFrame("HEALTH", 0x45D35AF0L), meta(pod))
         now += BtrxDeskPodModel.PAIRED_QUIET_MS
         assertFalse(model.snapshot().pairedPodQuiet)
         now += 1
         val s = model.snapshot()
         assertTrue(s.pairedPodQuiet)
-        assertEquals(listOf(BtrxDeskPodText.PAIRED_POD_QUIET), BtrxDeskPodText.pairedPodWarnings(s))
+        val zone = java.time.ZoneOffset.ofHours(-8)
+        assertEquals(
+            listOf("Paired pod !018968be silent since ${BtrxDeskPodText.clockHm(heardAt, zone)}."),
+            BtrxDeskPodText.pairedPodWarnings(s, zone),
+        )
+        assertEquals(heardAt, s.lastPairedHeardMs)
+        assertFalse(s.canPairHeardPod)
         model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.RETRY_WAIT))
         assertFalse(model.snapshot().pairedPodQuiet) // not while the link is down
+    }
+
+    private val utc: java.time.ZoneOffset = java.time.ZoneOffset.UTC
+    private val otherPod = 0x4A5CBDB0L
+    private fun utc(hour: Int, minute: Int): Long =
+        java.time.LocalDate.of(2026, 12, 3).atTime(hour, minute).toInstant(utc).toEpochMilli()
+
+    private fun paired018968() = BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L)
+
+    private fun noPairingTraffic() = sender.sent.none {
+        val t = P.decodeFrame(it.second).type
+        t == P.PAIR_OPEN || t == P.DESK_PAIR || t == P.PAIR_CONFIRM
+    }
+
+    @Test
+    fun silentPairedPodNamesAnotherPodOnTheAir() {
+        now = utc(17, 23)
+        ready()
+        model.restorePairedPod(paired018968())
+        model.onFrame(podFrame("HEALTH", pairedPodId), meta(pod))
+        now += 90_000
+        assertFalse(model.snapshot().pairedPodQuiet)
+        model.onFrame(steerFrame(podId = 0), meta(otherPod))
+        model.onFrame(podFrame("HEALTH", 0xAABBCCDDL), meta(otherPod))
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.ORIENT, seq = ++podSeq, podId = 0, payload = byteArrayOf(0))), meta(otherPod))
+        model.onFrame(podFrame("DETECT"), meta(0x99999999L, backlog = true))
+        val mid = model.snapshot()
+        assertEquals(1, mid.otherPodNodes)
+        assertEquals(0xAABBCCDDL, mid.heardOtherPods.single().podId)
+        assertEquals(pod, mid.dronePodHealth!!.node)
+        assertNull(mid.lastSteer)
+        assertEquals(paired018968(), mid.pairedPod)
+        now = utc(17, 23) + BtrxDeskPodModel.PAIRED_QUIET_MS + 1
+        val s = model.snapshot()
+        assertTrue(s.pairedPodQuiet)
+        assertEquals(
+            listOf("Paired pod !018968be silent since 17:23; another Drone Pod !4a5cbdb0 is on the air."),
+            BtrxDeskPodText.pairedPodWarnings(s, utc),
+        )
+        assertEquals(paired018968(), s.pairedPod)
+        assertTrue(noPairingTraffic())
+        assertTrue(s.canPairHeardPod)
+        model.startPairing()
+        assertEquals(PairStep.IDLE, step)
+        assertTrue(noPairingTraffic())
+        assertTrue(model.snapshot().canPairHeardPod)
+        val body = BtrxDeskPodText.repairPodMessage(s, nameHeardPod = true)
+        assertTrue(body.endsWith("Another Drone Pod !4a5cbdb0 is on the air. Nod that pod if it is the one you want to pair."))
+        assertEquals(BtrxDeskPodText.repairPodMessage(s), BtrxDeskPodText.repairPodMessage(s, nameHeardPod = false))
+        model.repairDronePod()
+        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertFalse(model.snapshot().canPairHeardPod)
+        assertEquals(0xFFFFFFFFL, sender.sent[0].first)
+        P.decodeFrame(sender.sent[0].second).let { assertEquals(P.PAIR_OPEN, it.type); assertEquals(0L, it.podId) }
+        assertEquals(P.DESK_PAIR, P.decodeFrame(sender.sent[1].second).type)
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        model.detach(sender, "gone")
+        assertEquals(0, model.snapshot().otherPodNodes)
+        assertTrue(model.snapshot().heardOtherPods.isEmpty())
+    }
+
+    @Test
+    fun severalOtherPodsNameTheMostRecent() {
+        now = utc(17, 23)
+        ready()
+        model.restorePairedPod(paired018968())
+        model.onFrame(podFrame("HEALTH", pairedPodId), meta(pod))
+        now += 10_000
+        model.onFrame(podFrame("DETECT"), meta(0x11111111L))
+        now += 10_000
+        model.onFrame(podFrame("DETECT"), meta(0x22222222L))
+        now += 10_000
+        model.onFrame(podFrame("HEALTH"), meta(otherPod))
+        now = utc(17, 23) + BtrxDeskPodModel.PAIRED_QUIET_MS + 1
+        val s = model.snapshot()
+        assertEquals(3, s.otherPodNodes)
+        assertEquals(otherPod, s.heardOtherPods.first().node)
+        assertEquals(
+            listOf("Paired pod !018968be silent since 17:23; another Drone Pod !4a5cbdb0 is on the air (and 2 more)."),
+            BtrxDeskPodText.pairedPodWarnings(s, utc),
+        )
+        assertTrue(s.canPairHeardPod)
+        assertEquals(paired018968(), s.pairedPod)
+        assertTrue(noPairingTraffic())
+    }
+
+    @Test
+    fun anOtherPodDropsOffTheAirAfterTwoMinutesAndReturnsWhenHeardAgain() {
+        now = utc(17, 23)
+        ready()
+        model.restorePairedPod(paired018968())
+        model.onFrame(podFrame("HEALTH", pairedPodId), meta(pod))
+        now += 1_000
+        model.onFrame(podFrame("DETECT", 0x11111111L), meta(otherPod))
+        now = utc(17, 23) + 1_000 + BtrxDeskPodModel.OTHER_POD_HEARD_MS
+        assertEquals(1, model.snapshot().otherPodNodes) // still inside the window
+        now += 1
+        val quiet = model.snapshot()
+        assertTrue(quiet.pairedPodQuiet)
+        assertEquals(0, quiet.otherPodNodes)
+        assertTrue(quiet.heardOtherPods.isEmpty())
+        assertEquals(
+            listOf("Paired pod !018968be silent since 17:23."),
+            BtrxDeskPodText.pairedPodWarnings(quiet, utc),
+        )
+        assertFalse(quiet.canPairHeardPod)
+        model.onFrame(podFrame("HEALTH", 0x11111111L), meta(otherPod))
+        val back = model.snapshot()
+        assertEquals(1, back.otherPodNodes)
+        assertEquals(0x11111111L, back.heardOtherPods.single().podId)
+        assertTrue(back.canPairHeardPod)
+        assertTrue(BtrxDeskPodText.pairedPodWarnings(back, utc).single().endsWith("another Drone Pod !4a5cbdb0 is on the air."))
+        model.forgetPairedPod()
+        assertEquals(0, model.snapshot().otherPodNodes)
+        assertTrue(model.snapshot().heardOtherPods.isEmpty())
+    }
+
+    @Test
+    fun aPairedPodNeverHeardThisSessionIsNamedThatWay() {
+        now = utc(17, 23)
+        ready()
+        model.restorePairedPod(paired018968())
+        now += BtrxDeskPodModel.PAIRED_QUIET_MS + 1
+        val alone = model.snapshot()
+        assertEquals(0L, alone.lastPairedHeardMs)
+        assertEquals(
+            listOf("Paired pod !018968be has not been heard this session."),
+            BtrxDeskPodText.pairedPodWarnings(alone, utc),
+        )
+        assertFalse(alone.canPairHeardPod)
+        model.onFrame(podFrame("DETECT"), meta(otherPod))
+        now += 1_000
+        model.onFrame(podFrame("DETECT"), meta(0x11111111L))
+        val s = model.snapshot()
+        assertEquals(
+            listOf("Paired pod !018968be has not been heard this session; another Drone Pod !11111111 is on the air (and 1 more)."),
+            BtrxDeskPodText.pairedPodWarnings(s, utc),
+        )
+        assertEquals(0x11111111L, s.heardOtherPods.first().node)
+        assertTrue(s.canPairHeardPod)
+        assertEquals(paired018968(), s.pairedPod)
+        assertTrue(noPairingTraffic())
     }
 
     @Test
@@ -861,12 +1010,41 @@ class BtrxDeskPodModelTest {
         assertEquals("0301", P.hex(lastImuCal().second.payload))
         advance(BtrxImuCal.ACK_TIMEOUT_MS)
         assertEquals(BtrxImuCal.Step.FAILED, imu.step)
+        assertEquals(
+            "Check: no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later.",
+            imu.message,
+        )
+        assertTrue(logs.contains("W imu cal: ${imu.message}"))
         model.clearImuCal()
         assertEquals("0002", P.hex(lastImuCal().second.payload))
         model.onFrame(imuAck(0, 2, flags = P.IMUCAL_F_IMU_OK), meta(pod))
         assertEquals(false, imu.calibrated)
         model.closeImuCalResult()
         assertEquals("", imu.message)
+    }
+
+    @Test
+    fun imuCalTimeoutNamesLevelAndCompassOps() {
+        ready()
+        model.restorePairedPod(paired018968())
+        fun named(op: String) =
+            "$op: no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        model.startImuCal()
+        advance(BtrxImuCal.ACK_TIMEOUT_MS)
+        assertEquals(named("Level step"), imu.message)
+        assertTrue(logs.contains("W imu cal: ${named("Level step")}"))
+        model.startImuCalCompass()
+        advance(BtrxImuCal.ACK_TIMEOUT_MS)
+        assertEquals(named("Compass session"), imu.compass.message)
+        assertTrue(logs.contains("W imu cal: ${named("Compass session")}"))
+        model.startImuCalCompass()
+        val tag = lastImuCal().second.payload[1].toInt() and 0xFF
+        model.onFrame(imuAck(P.IMUCAL_OP_SESSION, tag, flags = P.IMUCAL_F_IMU_OK or P.IMUCAL_F_SESSION), meta(pod))
+        assertEquals(BtrxImuCal.CompassState.OPEN, imu.compass.state)
+        model.endImuCalCompass()
+        advance(BtrxImuCal.ACK_TIMEOUT_MS)
+        assertEquals(named("End compass session"), imu.compass.message)
+        assertTrue(logs.contains("W imu cal: ${named("End compass session")}"))
     }
 
     @Test

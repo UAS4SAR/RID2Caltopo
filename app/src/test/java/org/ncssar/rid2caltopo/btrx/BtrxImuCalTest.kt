@@ -99,7 +99,12 @@ class BtrxImuCalTest {
         now += 1
         assertNull(cal.tick(now))
         assertEquals(Step.FAILED, v.step)
-        assertTrue(v.message, v.message.startsWith("Level step: no answer from the Drone Pod within 8 s."))
+        assertEquals(
+            "Level step: no response from the Drone Pod within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later.",
+            v.message,
+        )
+        assertEquals(v.message, cal.takeTimeoutNotice())
+        assertNull(cal.takeTimeoutNotice())
         assertTrue(v.message.contains("0x0102"))
         assertFalse(v.canStartStarboard) // no level held
         assertTrue(v.canStart); assertTrue(v.canClose)
@@ -108,12 +113,47 @@ class BtrxImuCalTest {
     }
 
     @Test
+    fun timeoutNamesThePodTheRequestWasSentTo() {
+        val node = 0x018968BEL
+        val podId = 0x45D35AF0L
+        fun named(op: String) =
+            "$op: no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later."
+        val level = cal.start(now)!!
+        cal.rememberTarget(level, node, podId)
+        now += BtrxImuCal.ACK_TIMEOUT_MS
+        assertNull(cal.tick(now))
+        assertEquals(named("Level step"), v.message)
+        assertEquals(v.message, cal.takeTimeoutNotice())
+
+        val check = cal.check(now)!!
+        cal.rememberTarget(check, node, podId)
+        now += BtrxImuCal.ACK_TIMEOUT_MS
+        cal.tick(now)
+        assertEquals(named("Check"), v.message)
+
+        val session = cal.startCompass(now)!!
+        cal.rememberTarget(session, node, podId)
+        now += BtrxImuCal.ACK_TIMEOUT_MS
+        cal.tick(now)
+        assertEquals(named("Compass session"), v.compass.message)
+        assertEquals(BtrxImuCal.CompassState.OVER_UNKNOWN, v.compass.state)
+
+        openSession()
+        val end = cal.endCompass(now)!!
+        cal.rememberTarget(end, node, podId)
+        now += BtrxImuCal.ACK_TIMEOUT_MS
+        cal.tick(now)
+        assertEquals(named("End compass session"), v.compass.message)
+        assertEquals(v.compass.message, cal.takeTimeoutNotice())
+    }
+
+    @Test
     fun starboardTimeoutOffersRetryBecauseTheLevelIsKept() {
         throughCountdown()
         now += BtrxImuCal.ACK_TIMEOUT_MS
         cal.tick(now)
         assertEquals(Step.FAILED, v.step)
-        assertTrue(v.message.startsWith("Starboard step: no answer"))
+        assertTrue(v.message.startsWith("Starboard step: no response from the Drone Pod within 8 s."))
         assertTrue(v.canStartStarboard)
     }
 
