@@ -100,6 +100,12 @@ object BtrxProtocol {
      * Kept so old logs still decode (empty payload "request, default 60 s"; one byte "seconds=N").
      */
     const val KEY_RESET = 0x1B
+    /** App asks the Desk Pod for the per-pod key table; the Desk Pod answers with the table (build 0x010F). */
+    const val POD_KEYS = 0x1C
+    /** App to the Desk Pod: forget one pod's key, or the legacy shared key (node 0xFFFFFFFF). Nothing in the app sends it. */
+    const val POD_FORGET = 0x1D
+    /** POD_KEYS flags bit 0: a shared key from older firmware is on channel 1. Bit 1 is reserved and ignored. */
+    const val POD_KEYS_LEGACY = 0x01
     const val ROLE_GET = 0x20
     const val ROLE_REPORT = 0x21
     /**
@@ -134,7 +140,8 @@ object BtrxProtocol {
         PAIR_CONFIRM to "PAIR_CONFIRM", PAIR_ACK to "PAIR_ACK", B_CFG to "B_CFG (retired)",
         GESTURE to "GESTURE", DESK_PAIR to "DESK_PAIR", PAIR_OPEN to "PAIR_OPEN",
         CONFIRM_REQ to "CONFIRM_REQ", CONFIRM_RSP to "CONFIRM_RSP",
-        KEY_SET to "KEY_SET", KEY_ACK to "KEY_ACK", KEY_RESET to "KEY_RESET (retired)", ROLE_GET to "ROLE_GET",
+        KEY_SET to "KEY_SET", KEY_ACK to "KEY_ACK", KEY_RESET to "KEY_RESET (retired)",
+        POD_KEYS to "POD_KEYS", POD_FORGET to "POD_FORGET", ROLE_GET to "ROLE_GET",
         ROLE_REPORT to "ROLE_REPORT", ROLE_SET to "ROLE_SET", TIME_PING to "TIME_PING",
         TIME_PONG to "TIME_PONG", START to "START", STOP to "STOP", CTRL_ACK to "CTRL_ACK",
         SCAN_CFG to "SCAN_CFG", SCAN_CFG_ACK to "SCAN_CFG_ACK", FILTER_LIST to "FILTER_LIST",
@@ -657,6 +664,48 @@ object BtrxProtocol {
     fun parseKeyAck(p: ByteArray): KeyAck {
         need(p, KEY_ACK_LEN, "KEY_ACK")
         return KeyAck(u8(p, 0), u32(p, 1), u8(p, 5))
+    }
+
+    /**
+     * One row of a POD_KEYS table. [ch] is the channel to use for this pod (0 = none yet).
+     * [state] 0 ok, 1 rotating, 2 new (pending key only). [pendCh] is information only.
+     */
+    data class PodKey(val node: Long, val ch: Int, val keyId: Long, val pendCh: Int, val state: Int)
+
+    /**
+     * POD_KEYS table. Bytes 7..10 are reserved and not stored. [legacy] is flags bit 0;
+     * flags bit 1 is reserved and ignored. There is no refused field.
+     */
+    data class PodKeys(val flags: Int, val max: Int, val legacyKeyId: Long, val pods: List<PodKey>) {
+        val legacy: Boolean get() = flags and POD_KEYS_LEGACY != 0
+    }
+
+    /**
+     * POD_KEYS payload. Rejects a payload shorter than 12 bytes, a version other than 1,
+     * or a payload shorter than 12 + 11*n. n above 6 is parsed when the bytes are present.
+     */
+    fun parsePodKeys(p: ByteArray): PodKeys {
+        need(p, 12, "POD_KEYS")
+        val ver = u8(p, 0)
+        if (ver != 1) throw PayloadException("POD_KEYS version $ver")
+        val n = u8(p, 11)
+        val needLen = 12 + 11 * n
+        if (p.size < needLen) throw PayloadException("POD_KEYS payload too short (${p.size} < $needLen)")
+        val pods = (0 until n).map { i ->
+            val o = 12 + 11 * i
+            PodKey(u32(p, o), u8(p, o + 4), u32(p, o + 5), u8(p, o + 9), u8(p, o + 10))
+        }
+        return PodKeys(u8(p, 1), u8(p, 2), u32(p, 3), pods)
+    }
+
+    /** POD_KEYS request: pod_id 0, empty payload. The Desk Pod answers with the table. */
+    fun podKeysRequestFrame(seq: Int): ByteArray = encodeFrame(POD_KEYS, seq = seq, podId = 0L)
+
+    /** POD_FORGET: pod_id 0, u32 LE node. 0xFFFFFFFF forgets the legacy shared key. */
+    fun podForgetFrame(seq: Int, node: Long): ByteArray {
+        val payload = ByteArray(4)
+        putU32(payload, 0, node)
+        return encodeFrame(POD_FORGET, seq = seq, podId = 0L, payload = payload)
     }
 
     fun keyAckStatusName(status: Int): String = when (status) {

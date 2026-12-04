@@ -95,6 +95,7 @@ object BtrxManager {
         logger,
         onPaired = { pod -> worker.execute { savePairedPod(pod) } },
         onSavedIgnores = { ids -> worker.execute { saveSavedIgnores(ids) } },
+        onUnpaired = { worker.execute { clearPairedPodPrefs(); publish() } },
     )
 
     private val _snapshot = MutableStateFlow(model.snapshot())
@@ -360,7 +361,8 @@ object BtrxManager {
         }
         worker.execute {
             val p = prefs()
-            model.restorePairedPod(loadPairedPod(), loadSavedIgnores())
+            // The saved pod is a hint. pairedPod stays null until this Desk Pod's table (or one confirmed HEALTH) adopts it.
+            model.rememberPairedHint(loadPairedPod(), loadSavedIgnores())
             val enabled = p.getBoolean(KEY_BLE_ENABLED, false)
             _bluetoothEnabled.value = enabled
             val usbDebug = p.getBoolean(KEY_USB_DEBUG, false)
@@ -486,6 +488,7 @@ object BtrxManager {
     /** Clears the choice and scans again. The prompt opens when a Desk Pod is seen. */
     fun lookForDeskPods() = worker.execute {
         model.resetDeskChoice()
+        model.onLookForDeskPods()
         if (_bluetoothEnabled.value && arbiter.active == BtrxLinkArbiter.Link.BLUETOOTH) ble?.lookForDeskPods()
         else ble?.clearApproved()
         publish()
@@ -500,7 +503,7 @@ object BtrxManager {
     }
 
     fun forgetPairedPod() = worker.execute {
-        prefs().edit().remove(KEY_PAIRED).remove(KEY_SAVED_IGNORES).apply()
+        clearPairedPodPrefs()
         model.forgetPairedPod()
         publish()
     }
@@ -508,7 +511,7 @@ object BtrxManager {
     fun startPairing() = worker.execute { requestChipConnect(); model.startPairing(); publish() }
     /** "Replace Drone Pod" after its confirmation: unpair the current pod here, then pair. */
     fun replacePairedPod() = worker.execute {
-        prefs().edit().remove(KEY_PAIRED).remove(KEY_SAVED_IGNORES).apply()
+        clearPairedPodPrefs()
         requestChipConnect()
         model.replacePairedPod()
         publish()
@@ -751,6 +754,11 @@ object BtrxManager {
     private fun loadDeskNodes(): Map<String, String> = BtrxDeskPodChoice.parseNodes(prefs().getString(KEY_DESK_NODES, null))
 
     private fun loadDeskSeen(): Map<String, Long> = BtrxDeskPodChoice.parseTimes(prefs().getString(KEY_DESK_SEEN, null))
+
+    /** Same prefs Forget Drone Pod clears. Also used when a POD_KEYS table drops the stored pod. */
+    private fun clearPairedPodPrefs() {
+        prefs().edit().remove(KEY_PAIRED).remove(KEY_SAVED_IGNORES).apply()
+    }
 
     private fun savePairedPod(pod: BtrxDeskPodModel.PairedPod) {
         prefs().edit().putString(KEY_PAIRED, "%08x,%08x,%08x,%08x".format(pod.node, pod.podId, pod.devA, pod.devB)).apply()

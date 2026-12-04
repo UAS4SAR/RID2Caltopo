@@ -281,14 +281,14 @@ class BtrxClient(
      * ToRadio stays inside one Bluetooth write (FILTER_LIST must be chunked to fit).
      */
     @Synchronized
-    override fun sendFrame(to: Long, frame: ByteArray) {
+    override fun sendFrame(to: Long, frame: ByteArray, channel: Int) {
         if (frame.size > MAX_SEND_FRAME) {
             log.warn("ERROR: btrx frame of ${frame.size} bytes not sent to ${nodeName(to)}: limit is $MAX_SEND_FRAME (split it)")
             return
         }
         val id = (random.nextInt().toLong() and 0xFFFFFFFFL).let { if (it == 0L) 1L else it }
-        logTx(to, frame)
-        sendToRadio(MeshtasticSerial.toRadioPacket(to, id, P.PRIVATE_APP_PORT, frame))
+        logTx(to, frame, channel)
+        sendToRadio(MeshtasticSerial.toRadioPacket(to, id, P.PRIVATE_APP_PORT, frame, channel))
     }
 
     private val txLogged = HashMap<String, Int>()
@@ -301,9 +301,10 @@ class BtrxClient(
      * those two log the first [TX_LOG_FIRST] of a session, then one per [TX_LOG_INTERVAL_MS]
      * with a count of the ones left out (those go to info).
      */
-    private fun logTx(to: Long, frame: ByteArray) {
+    private fun logTx(to: Long, frame: ByteArray, channel: Int) {
         val decoded = runCatching { P.decodeFrame(frame) }.getOrNull()
-        val line = "tx to=${nodeName(to)} " + (decoded?.let { BtrxFrameLog.format(it) } ?: "undecodable frame raw=${P.hex(frame)}")
+        val ch = if (channel != 0) " ch=$channel" else ""
+        val line = "tx to=${nodeName(to)}$ch " + (decoded?.let { BtrxFrameLog.format(it) } ?: "undecodable frame raw=${P.hex(frame)}")
         val key = decoded?.let { txRepeatKey(it) }
         if (key == null) { log.debug(line); return }
         val now = clock()

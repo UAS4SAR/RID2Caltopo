@@ -37,6 +37,19 @@ object BtrxFrameLog {
         // ver, index and key_id only. Never print the key bytes.
         P.KEY_SET -> P.parseKeySet(p).let { "ver=${it.ver} index=${it.index} key_id=%08x".format(it.keyId) }
         P.KEY_RESET -> if (p.isEmpty()) "request, default 60 s" else "seconds=${p[0].toInt() and 0xFF}"
+        // No key bytes in these frames. An empty POD_KEYS payload is the app's request.
+        P.POD_KEYS -> if (p.isEmpty()) "request" else P.parsePodKeys(p).let { t ->
+            val rows = t.pods.joinToString(" ") { e ->
+                "!%08x ch%d st%d key=%08x pend%d".format(Locale.US, e.node, e.ch, e.state, e.keyId, e.pendCh)
+            }
+            "ver=1 flags=0x%02x max=%d legacy=%08x n=%d".format(Locale.US, t.flags, t.max, t.legacyKeyId, t.pods.size) +
+                (if (rows.isEmpty()) "" else " $rows")
+        }
+        P.POD_FORGET -> {
+            if (p.size < 4) throw P.PayloadException("POD_FORGET payload too short (${p.size} < 4)")
+            val node = P.u32(p, 0)
+            if (node == 0xFFFFFFFFL) "legacy" else "!%08x".format(Locale.US, node)
+        }
         P.ROLE_REPORT -> P.parseRoleReport(p).let {
             "role=%d(%s) source=%s confirmed=%d flags=%s build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%s".format(
                 it.role, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags), it.buildHash,

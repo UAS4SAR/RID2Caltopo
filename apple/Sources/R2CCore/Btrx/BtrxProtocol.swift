@@ -72,6 +72,10 @@ public enum BtrxProtocol {
     /// Retired: the firmware will retire KEY_RESET. Reserved, do not reuse, and do not send.
     /// Kept so old logs still decode (empty payload "request, default 60 s"; one byte "seconds=N").
     public static let KEY_RESET = 0x1B
+    /// Desk Pod → app: the per-pod channel table (build 0x010F). App → Desk Pod with an empty payload asks for it.
+    public static let POD_KEYS = 0x1C
+    /// App → Desk Pod: forget one pod at the Desk Pod (u32 LE node, or 0xFFFFFFFF for the legacy shared key). Nothing sends it except tests.
+    public static let POD_FORGET = 0x1D
     public static let ROLE_GET = 0x20, ROLE_REPORT = 0x21
     /// Retired in build 0x010F: reserved, do not reuse, and do not send. It used to set a board's role,
     /// pairing flag and pod_id with no nod. Kept so frame logs of older builds still name 0x22.
@@ -89,7 +93,8 @@ public enum BtrxProtocol {
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
         PAIR_ACK: "PAIR_ACK", B_CFG: "B_CFG (retired)", GESTURE: "GESTURE", DESK_PAIR: "DESK_PAIR", PAIR_OPEN: "PAIR_OPEN",
         CONFIRM_REQ: "CONFIRM_REQ", CONFIRM_RSP: "CONFIRM_RSP",
-        KEY_SET: "KEY_SET", KEY_ACK: "KEY_ACK", KEY_RESET: "KEY_RESET (retired)", ROLE_GET: "ROLE_GET",
+        KEY_SET: "KEY_SET", KEY_ACK: "KEY_ACK", KEY_RESET: "KEY_RESET (retired)",
+        POD_KEYS: "POD_KEYS", POD_FORGET: "POD_FORGET", ROLE_GET: "ROLE_GET",
         ROLE_REPORT: "ROLE_REPORT", ROLE_SET: "ROLE_SET", TIME_PING: "TIME_PING", TIME_PONG: "TIME_PONG",
         START: "START", STOP: "STOP", CTRL_ACK: "CTRL_ACK", SCAN_CFG: "SCAN_CFG", SCAN_CFG_ACK: "SCAN_CFG_ACK",
         FILTER_LIST: "FILTER_LIST", FILTER_ACK: "FILTER_ACK", DETECT: "DETECT", IMU_SAMPLE: "IMU_SAMPLE",
@@ -594,6 +599,63 @@ public enum BtrxProtocol {
     public static func parseKeyAck(_ p: [UInt8]) throws -> KeyAck {
         try need(p, KEY_ACK_LEN, "KEY_ACK")
         return KeyAck(status: Int(p[0]), keyId: u32(p, 1), channel: Int(p[5]))
+    }
+
+    /// POD_KEYS flags bit 0: a shared key from older firmware is on channel 1. Bit 1 is reserved and ignored.
+    public static let POD_KEYS_LEGACY = 0x01
+    public static let podKeysHeaderLen = 12
+    public static let podKeyEntryLen = 11
+
+    /// One Desk Pod channel table. Bytes 7..10 are reserved and not stored. `legacy` is flags bit 0.
+    public struct PodKeys: Sendable, Equatable {
+        public let flags: Int
+        public let max: Int
+        public let legacyKeyId: UInt32
+        public let pods: [PodKey]
+        public var legacy: Bool { flags & BtrxProtocol.POD_KEYS_LEGACY != 0 }
+        public init(flags: Int, max: Int, legacyKeyId: UInt32, pods: [PodKey]) {
+            self.flags = flags; self.max = max; self.legacyKeyId = legacyKeyId; self.pods = pods
+        }
+    }
+
+    /// One pod in a POD_KEYS table. `ch` is the channel index to use when `state` is 0 or 1; 0 means no working key yet.
+    public struct PodKey: Sendable, Equatable {
+        public let node: UInt32
+        public let ch: Int
+        public let keyId: UInt32
+        public let pendCh: Int
+        public let state: Int
+        public init(node: UInt32, ch: Int, keyId: UInt32, pendCh: Int, state: Int) {
+            self.node = node; self.ch = ch; self.keyId = keyId; self.pendCh = pendCh; self.state = state
+        }
+    }
+
+    /// POD_KEYS payload. Rejects a payload shorter than 12 bytes, ver other than 1, or shorter than 12 + 11·n.
+    /// n above 6 is accepted when the bytes are all there. Bytes 7..10 are skipped.
+    public static func parsePodKeys(_ p: [UInt8]) throws -> PodKeys {
+        try need(p, podKeysHeaderLen, "POD_KEYS")
+        let ver = Int(p[0])
+        if ver != 1 { throw PayloadError(message: "POD_KEYS version \(ver)") }
+        let n = Int(p[11])
+        let needLen = podKeysHeaderLen + podKeyEntryLen * n
+        if p.count < needLen { throw PayloadError(message: "POD_KEYS payload too short (\(p.count) < \(needLen))") }
+        var pods: [PodKey] = []
+        pods.reserveCapacity(n)
+        for i in 0..<n {
+            let o = podKeysHeaderLen + podKeyEntryLen * i
+            pods.append(PodKey(node: u32(p, o), ch: Int(p[o + 4]), keyId: u32(p, o + 5), pendCh: Int(p[o + 9]), state: Int(p[o + 10])))
+        }
+        return PodKeys(flags: Int(p[1]), max: Int(p[2]), legacyKeyId: u32(p, 3), pods: pods)
+    }
+
+    /// App → Desk Pod: empty POD_KEYS, pod_id 0.
+    public static func podKeysRequestFrame(seq: Int) -> [UInt8] { encodeFrame(POD_KEYS, seq: seq, podId: 0) }
+
+    /// App → Desk Pod: POD_FORGET, pod_id 0, u32 LE node. `0xFFFFFFFF` forgets the legacy shared key.
+    public static func podForgetFrame(seq: Int, node: UInt32) -> [UInt8] {
+        var payload = [UInt8](repeating: 0, count: 4)
+        putU32(&payload, 0, node)
+        return encodeFrame(POD_FORGET, seq: seq, podId: 0, payload: payload)
     }
 
     public static func keyAckStatusName(_ status: Int) -> String {

@@ -8,6 +8,12 @@ interface BtrxFrameSender {
      */
     val isReady: Boolean
     fun nextSeq(): Int
-    /** One btrx frame on port 256 to [to], hop_limit 0. Never blocks. */
-    fun sendFrame(to: Long, frame: ByteArray)
+    /**
+     * One btrx frame on port 256 to [to], hop_limit 0, on Meshtastic [channel].
+     * Never blocks. [channel] 0 is omitted on the wire (the same bytes as before).
+     */
+    fun sendFrame(to: Long, frame: ByteArray, channel: Int)
 }
+
+/** Callers that do not name a channel stay on channel 0. */
+fun BtrxFrameSender.sendFrame(to: Long, frame: ByteArray) = sendFrame(to, frame, 0)

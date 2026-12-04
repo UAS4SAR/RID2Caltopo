@@ -819,6 +819,91 @@ class BtrxProtocolTest {
     }
 
     @Test
+    fun podKeysParsesTheFirmwareExamples() {
+        val two = P.parsePodKeys(h("0100060000000000000000020d0c0b0a01c5cbd2a900004433221100000000000202"))
+        assertEquals(0, two.flags)
+        assertFalse(two.legacy)
+        assertEquals(6, two.max)
+        assertEquals(0L, two.legacyKeyId)
+        assertEquals(2, two.pods.size)
+        assertEquals(P.PodKey(0x0a0b0c0dL, 1, 0xa9d2cbc5L, 0, 0), two.pods[0])
+        // The second row is pending on channel 2, state 2. The bytes are pend=2, not pend=0.
+        assertEquals(P.PodKey(0x11223344L, 0, 0L, 2, 2), two.pods[1])
+        val legacy = P.parsePodKeys(h("010106c5cbd2a900000000020d0c0b0a03c5cbd2a900004433221100000000000202"))
+        assertEquals(1, legacy.flags)
+        assertTrue(legacy.legacy)
+        assertEquals(6, legacy.max)
+        assertEquals(0xa9d2cbc5L, legacy.legacyKeyId)
+        assertEquals(P.PodKey(0x0a0b0c0dL, 3, 0xa9d2cbc5L, 0, 0), legacy.pods[0])
+        assertEquals(P.PodKey(0x11223344L, 0, 0L, 2, 2), legacy.pods[1])
+        val empty = P.parsePodKeys(h("010006000000000000000000"))
+        assertEquals(P.PodKeys(0, 6, 0L, emptyList()), empty)
+        val reserved = P.parsePodKeys(h("010206000000000000000000"))
+        assertEquals(0x02, reserved.flags)
+        assertFalse(reserved.legacy)
+        assertTrue(reserved.pods.isEmpty())
+        val both = P.parsePodKeys(h("010306c5cbd2a90000000000"))
+        assertTrue(both.legacy)
+        assertEquals(0x03, both.flags)
+        // n = 7 is past the firmware cap and is still parsed when every byte is present.
+        val seven = ByteArray(12 + 11 * 7)
+        seven[0] = 1; seven[2] = 6; seven[11] = 7
+        assertEquals(7, P.parsePodKeys(seven).pods.size)
+        assertEquals("POD_KEYS", P.typeName(P.POD_KEYS))
+        assertEquals("POD_FORGET", P.typeName(P.POD_FORGET))
+    }
+
+    @Test
+    fun podKeysRejectsAShortWrongVersionOrTruncatedTable() {
+        fun rejected(payload: ByteArray) {
+            try {
+                P.parsePodKeys(payload)
+                fail("expected PayloadException")
+            } catch (e: P.PayloadException) {
+                assertTrue(e.message, e.message!!.isNotEmpty())
+            }
+        }
+        rejected(ByteArray(11))
+        rejected(h("020006000000000000000000"))
+        rejected(h("010006000000000000000001"))
+        rejected(h("0100060000000000000000020d0c0b0a01c5cbd2a90000"))
+    }
+
+    @Test
+    fun podKeysFrameDecodesAndTheBuildersMatchTheFirmwareBytes() {
+        val raw = h("b752011c05ca42c86600220100060000000000000000020d0c0b0a01c5cbd2a900004433221100000000000202b79d")
+        val f = P.decodeFrame(raw)
+        assertEquals(P.POD_KEYS, f.type)
+        assertEquals(5, f.seq)
+        assertEquals(0x66c842caL, f.podId)
+        assertEquals(P.PodKey(0x0a0b0c0dL, 1, 0xa9d2cbc5L, 0, 0), P.parsePodKeys(f.payload).pods[0])
+        assertEquals("b752011c010000000000003367", P.hex(P.podKeysRequestFrame(1)))
+        assertEquals("b752011d020000000000040d0c0b0ad457", P.hex(P.podForgetFrame(2, 0x0a0b0c0dL)))
+        val body = BtrxFrameLog.describe(P.POD_KEYS, f.payload)
+        assertTrue(body, body.startsWith("ver=1 flags=0x00 max=6 legacy=00000000 n=2 "))
+        assertTrue(body, body.contains("!0a0b0c0d ch1 st0 key=a9d2cbc5 pend0"))
+        assertTrue(body, body.contains("!11223344 ch0 st2 key=00000000 pend2"))
+        assertEquals("request", BtrxFrameLog.describe(P.POD_KEYS, ByteArray(0)))
+        assertTrue(BtrxFrameLog.format(P.decodeFrame(P.podKeysRequestFrame(1))).contains("POD_KEYS"))
+        assertEquals("!0a0b0c0d", BtrxFrameLog.describe(P.POD_FORGET, P.podForgetFrame(2, 0x0a0b0c0dL).let { P.decodeFrame(it).payload }))
+        val legacyForget = ByteArray(4).also { P.putU32(it, 0, 0xFFFFFFFFL) }
+        assertEquals("legacy", BtrxFrameLog.describe(P.POD_FORGET, legacyForget))
+        val legacyBody = BtrxFrameLog.describe(P.POD_KEYS, h("010106c5cbd2a900000000020d0c0b0a03c5cbd2a900004433221100000000000202"))
+        assertTrue(legacyBody, legacyBody.contains("flags=0x01") && legacyBody.contains("legacy=a9d2cbc5") && legacyBody.contains("ch3"))
+    }
+
+    @Test
+    fun timePingToRadioUsesChannelField3OnlyWhenNonZero() {
+        val frame = P.timePingFrame(7, 0x6c001001L, 3, 1000L)
+        val to = 0x0a0b0c0dL
+        val id = 0x12345678L
+        val ch0 = MeshtasticSerial.toRadioPacket(to, id, P.PRIVATE_APP_PORT, frame, channel = 0)
+        val ch1 = MeshtasticSerial.toRadioPacket(to, id, P.PRIVATE_APP_PORT, frame, channel = 1)
+        assertEquals("0a2e150d0c0b0a2222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412", P.hex(ch0))
+        assertEquals("0a30150d0c0b0a18012222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412", P.hex(ch1))
+    }
+
+    @Test
     fun retiredTypesDecodeAndAreNotBuilt() {
         assertEquals("request, default 60 s", BtrxFrameLog.describe(P.KEY_RESET, ByteArray(0)))
         assertEquals("seconds=45", BtrxFrameLog.describe(P.KEY_RESET, byteArrayOf(45)))

@@ -573,4 +573,20 @@ class BtrxClientTest {
         c.setAttMtu(64)
         assertTrue(warns.any { it.startsWith("ERROR: Bluetooth MTU 64 is too small") })
     }
+
+    @Test
+    fun sendFramePassesChannelAndLogsItOnlyWhenNonZero() {
+        handshake()
+        val frame = P.timePingFrame(7, 0x6c001001L, 3, 1000L)
+        val n = sentMessages().size
+        client.sendFrame(0x0a0b0c0dL, frame, 0)
+        client.sendFrame(0x0a0b0c0dL, frame, 1)
+        val msgs = sentMessages().drop(n).map { P.hex(it) }
+        assertEquals(2, msgs.size)
+        assertTrue(msgs[0], msgs[0].contains("150d0c0b0a22"))
+        assertFalse(msgs[0], msgs[0].contains("150d0c0b0a18"))
+        assertTrue(msgs[1], msgs[1].contains("150d0c0b0a1801"))
+        assertTrue(debugs.any { it.contains("ch=1") && it.contains("TIME_PING") })
+        assertTrue(debugs.none { it.contains("ch=0") })
+    }
 }

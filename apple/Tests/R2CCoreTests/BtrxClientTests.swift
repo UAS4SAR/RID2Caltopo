@@ -466,4 +466,16 @@ final class BtrxClientTests: XCTestCase {
         c.setAttMtu(64)
         XCTAssertTrue(log.warns.contains { $0.hasPrefix("ERROR: Bluetooth MTU 64 is too small") })
     }
+
+    func testSendFrameWritesChannelOnlyWhenItIsNotZero() throws {
+        let frame = P.timePingFrame(seq: 7, podId: 0x6C00_1001, pingSeq: 3, t1Ms: 1000)
+        let c = makeClient(.packet)
+        c.sendFrame(to: 0x0A0B_0C0D, frame: frame, channel: 0)
+        c.sendFrame(to: 0x0A0B_0C0D, frame: frame, channel: 1)
+        XCTAssertFalse(log.debugs[0].contains(" ch="), log.debugs[0])
+        XCTAssertTrue(log.debugs[1].contains(" ch=1 "), log.debugs[1])
+        XCTAssertEqual(sent[1].count, sent[0].count + 2)
+        XCTAssertFalse(zip(sent[0], sent[0].dropFirst()).contains { $0 == 0x18 && $1 == 0x01 })
+        XCTAssertTrue(zip(sent[1], sent[1].dropFirst()).contains { $0 == 0x18 && $1 == 0x01 })
+    }
 }

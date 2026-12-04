@@ -148,7 +148,8 @@ class BtrxDeskPodPowerTest {
     private class FakeSender : BtrxFrameSender {
         override var isReady = true
         override fun nextSeq() = 1
-        override fun sendFrame(to: Long, frame: ByteArray) {}
+        val sentChannel = mutableListOf<Int>()
+        override fun sendFrame(to: Long, frame: ByteArray, channel: Int) { sentChannel += channel }
     }
 
     private fun deskHealth(model: BtrxDeskPodModel, uptime: Long, reset: Long = 0) {

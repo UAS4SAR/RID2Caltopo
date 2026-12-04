@@ -4,8 +4,15 @@ import Foundation
 public protocol BtrxFrameSender: AnyObject {
     var isReady: Bool { get }
     func nextSeq() -> Int
-    /// One btrx frame on port 256 to `to`, hop_limit 0. Never blocks.
-    func sendFrame(to: UInt32, frame: [UInt8])
+    /// One btrx frame on port 256 to `to`, hop_limit 0, on Meshtastic `channel`. Never blocks.
+    func sendFrame(to: UInt32, frame: [UInt8], channel: Int)
+}
+
+public extension BtrxFrameSender {
+    /// Channel 0, the same as every caller that does not name a channel.
+    func sendFrame(to: UInt32, frame: [UInt8]) {
+        sendFrame(to: to, frame: frame, channel: 0)
+    }
 }
 
 public protocol BtrxLogger: AnyObject {
@@ -335,15 +342,16 @@ public final class BtrxClient: BtrxFrameSender {
 
     /// One btrx frame on port 256 (hop_limit 0). Frames over ``maxSendFrame`` bytes are
     /// refused so the ToRadio stays inside one Bluetooth write (chunk FILTER_LIST to fit).
-    public func sendFrame(to: UInt32, frame: [UInt8]) {
+    /// `channel` is the Meshtastic channel index (0 for the shared btrx key). Field 3 is written only when it is not 0.
+    public func sendFrame(to: UInt32, frame: [UInt8], channel: Int = 0) {
         guard frame.count <= Self.maxSendFrame else {
             log.warn("ERROR: btrx frame of \(frame.count) bytes not sent to \(Self.nodeName(to)): limit is \(Self.maxSendFrame) (split it)")
             return
         }
         var id = UInt32(truncatingIfNeeded: rng.next())
         if id == 0 { id = 1 }
-        logTx(to, frame)
-        sendToRadio(MeshtasticPhoneAPI.toRadioPacket(to: to, packetId: id, portnum: BtrxProtocol.privateAppPort, payload: frame))
+        logTx(to, frame, channel)
+        sendToRadio(MeshtasticPhoneAPI.toRadioPacket(to: to, packetId: id, portnum: BtrxProtocol.privateAppPort, payload: frame, channel: channel))
     }
 
     private var txLogged: [String: Int] = [:]
@@ -354,9 +362,10 @@ public final class BtrxClient: BtrxFrameSender {
     /// in or out from the log alone). The 5 s CONFIRM_RSP keepalive and TIME_PING repeat, so
     /// those two log the first ``txLogFirst`` of a session, then one per ``txLogIntervalMs``
     /// with a count of the ones left out (those go to info). Same as Android.
-    private func logTx(_ to: UInt32, _ frame: [UInt8]) {
+    private func logTx(_ to: UInt32, _ frame: [UInt8], _ channel: Int) {
         let decoded = try? BtrxProtocol.decodeFrame(frame)
-        let line = "tx to=\(Self.nodeName(to)) " + (decoded.map { BtrxFrameLog.format($0) } ?? "undecodable frame raw=\(BtrxProtocol.hex(frame))")
+        let ch = channel != 0 ? " ch=\(channel)" : ""
+        let line = "tx to=\(Self.nodeName(to))\(ch) " + (decoded.map { BtrxFrameLog.format($0) } ?? "undecodable frame raw=\(BtrxProtocol.hex(frame))")
         guard let key = decoded.flatMap(Self.txRepeatKey) else { log.debug(line); return }
         let now = clock()
         let logged = txLogged[key] ?? 0

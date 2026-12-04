@@ -651,4 +651,89 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertFalse(src.contains("func keyReset"))
         XCTAssertFalse(src.contains("keyResetFrame"))
     }
+
+    func testPodKeysAndPodForgetMatchTheFirmwareBytes() throws {
+        XCTAssertEqual(P.POD_KEYS, 0x1C)
+        XCTAssertEqual(P.POD_FORGET, 0x1D)
+        XCTAssertEqual(P.typeName(P.POD_KEYS), "POD_KEYS")
+        XCTAssertEqual(P.typeName(P.POD_FORGET), "POD_FORGET")
+        XCTAssertEqual(P.hex(P.podKeysRequestFrame(seq: 1)), "b752011c010000000000003367")
+        XCTAssertEqual(P.hex(P.podForgetFrame(seq: 2, node: 0x0A0B_0C0D)), "b752011d020000000000040d0c0b0ad457")
+
+        let two = P.fromHex("0100060000000000000000020d0c0b0a01c5cbd2a900004433221100000000000202")
+        let parsed = try P.parsePodKeys(two)
+        XCTAssertEqual(parsed, P.PodKeys(flags: 0, max: 6, legacyKeyId: 0, pods: [
+            P.PodKey(node: 0x0A0B_0C0D, ch: 1, keyId: 0xA9D2_CBC5, pendCh: 0, state: 0),
+            P.PodKey(node: 0x1122_3344, ch: 0, keyId: 0, pendCh: 2, state: 2),
+        ]))
+        XCTAssertFalse(parsed.legacy)
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_KEYS, two),
+                       "ver=1 flags=0x00 max=6 legacy=00000000 n=2 !0a0b0c0d ch1 st0 key=a9d2cbc5 pend0 !11223344 ch0 st2 key=00000000 pend2")
+
+        let legacy = P.fromHex("010106c5cbd2a900000000020d0c0b0a03c5cbd2a900004433221100000000000202")
+        let legacyTable = try P.parsePodKeys(legacy)
+        XCTAssertTrue(legacyTable.legacy)
+        XCTAssertEqual(legacyTable.flags, P.POD_KEYS_LEGACY)
+        XCTAssertEqual(legacyTable.legacyKeyId, 0xA9D2_CBC5)
+        XCTAssertEqual(legacyTable.pods[0], P.PodKey(node: 0x0A0B_0C0D, ch: 3, keyId: 0xA9D2_CBC5, pendCh: 0, state: 0))
+        XCTAssertEqual(legacyTable.pods[1].node, 0x1122_3344)
+        XCTAssertEqual(legacyTable.pods[1].pendCh, 2)
+        XCTAssertEqual(legacyTable.pods[1].state, 2)
+        XCTAssertTrue(try BtrxFrameLog.describe(P.POD_KEYS, legacy).hasPrefix("ver=1 flags=0x01 max=6 legacy=a9d2cbc5 n=2 !0a0b0c0d ch3 st0 key=a9d2cbc5 pend0"))
+
+        let empty = P.fromHex("010006000000000000000000")
+        XCTAssertEqual(try P.parsePodKeys(empty), P.PodKeys(flags: 0, max: 6, legacyKeyId: 0, pods: []))
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_KEYS, empty), "ver=1 flags=0x00 max=6 legacy=00000000 n=0")
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_KEYS, []), "request")
+
+        // Bit 1 is reserved. Non-zero reserved bytes (7..10) are skipped.
+        var bit1 = [UInt8](empty)
+        bit1[1] = 0x02
+        bit1[7] = 0xFF
+        bit1[8] = 0xFF
+        bit1[9] = 0xFF
+        bit1[10] = 0xFF
+        let ignored = try P.parsePodKeys(bit1)
+        XCTAssertEqual(ignored.flags, 0x02)
+        XCTAssertFalse(ignored.legacy)
+        XCTAssertTrue(ignored.pods.isEmpty)
+
+        var seven = [UInt8](repeating: 0, count: 12 + 11 * 7)
+        seven[0] = 1
+        seven[2] = 6
+        seven[11] = 7
+        for i in 0..<7 {
+            let o = 12 + 11 * i
+            P.putU32(&seven, o, UInt32(i + 1))
+            seven[o + 4] = UInt8(i + 1)
+            seven[o + 10] = 0
+        }
+        XCTAssertEqual(try P.parsePodKeys(seven).pods.count, 7)
+
+        XCTAssertThrowsError(try P.parsePodKeys(P.fromHex("020006000000000000000000")))
+        XCTAssertThrowsError(try P.parsePodKeys(P.fromHex("0100060000000000000000")))
+        XCTAssertThrowsError(try P.parsePodKeys(P.fromHex("010006000000000000000001")))
+
+        let frame = try P.decodeFrame(P.fromHex("b752011c05ca42c86600220100060000000000000000020d0c0b0a01c5cbd2a900004433221100000000000202b79d"))
+        XCTAssertEqual(frame.type, P.POD_KEYS)
+        XCTAssertEqual(frame.seq, 5)
+        XCTAssertEqual(frame.podId, 0x66C8_42CA)
+        XCTAssertEqual(try P.parsePodKeys(frame.payload), parsed)
+        let logged = BtrxFrameLog.format(frame)
+        XCTAssertTrue(logged.hasPrefix("POD_KEYS "), logged)
+        XCTAssertFalse(logged.contains("key bytes") || logged.contains("psk"), logged)
+
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_FORGET, P.fromHex("0d0c0b0a")), "!0a0b0c0d")
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_FORGET, P.fromHex("ffffffff")), "legacy")
+        XCTAssertEqual(try BtrxFrameLog.describe(P.POD_FORGET, []), "request")
+        XCTAssertThrowsError(try BtrxFrameLog.describe(P.POD_FORGET, [1, 2, 3]))
+        let forgetLine = BtrxFrameLog.format(try P.decodeFrame(P.podForgetFrame(seq: 2, node: 0x0A0B_0C0D)))
+        XCTAssertTrue(forgetLine.contains("POD_FORGET") && forgetLine.contains("!0a0b0c0d"), forgetLine)
+
+        let ping = P.timePingFrame(seq: 7, podId: 0x6C00_1001, pingSeq: 3, t1Ms: 1000)
+        let ch0 = MeshtasticPhoneAPI.toRadioPacket(to: 0x0A0B_0C0D, packetId: 0x1234_5678, portnum: 256, payload: ping, channel: 0)
+        let ch1 = MeshtasticPhoneAPI.toRadioPacket(to: 0x0A0B_0C0D, packetId: 0x1234_5678, portnum: 256, payload: ping, channel: 1)
+        XCTAssertEqual(P.hex(ch0), "0a2e150d0c0b0a2222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412")
+        XCTAssertEqual(P.hex(ch1), "0a30150d0c0b0a18012222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412")
+    }
 }

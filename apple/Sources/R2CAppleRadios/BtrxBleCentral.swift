@@ -45,6 +45,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         /// put the previous Desk Pod back, or forget it when there was none.
         var forgetFaultedPeripheral: @Sendable (UUID, UUID?, String?) -> Void = { _, _, _ in }
         var paired: @Sendable (Model.PairedPod) -> Void
+        /// The Desk Pod dropped the paired pod. Clear the same UserDefaults keys Forget clears.
+        var forgotten: @Sendable () -> Void = {}
         /// The saved-ignore src ids changed (build 0x0106; persisted with the paired pod).
         var savedIgnores: @Sendable ([Int]) -> Void = { _ in }
         /// Learned node number for this peripheral, if a session here has reached READY.
@@ -143,7 +145,9 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         self.events = events
         super.init()
         queue.sync {
-            model = Model(log: log, onPaired: { pod in events.paired(pod) }, onSavedIgnores: { ids in events.savedIgnores(ids) })
+            model = Model(log: log, onPaired: { pod in events.paired(pod) }, onSavedIgnores: { ids in events.savedIgnores(ids) },
+                          onForgotten: { events.forgotten() })
+            // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
             model.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
             model.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))
         }
@@ -267,6 +271,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             approved = nil
             rejected.removeAll()
             model.resetDeskPodChoice()
+            model.noteLookForDeskPods()
             log.info("Look for Desk Pods")
             guard enabled else { publish(); return }
             attemptWork?.cancel(); attemptWork = nil
@@ -1060,6 +1065,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 }
             },
             paired: { [weak self] pod in Task { @MainActor in self?.savePaired(pod) } },
+            forgotten: { [weak self] in Task { @MainActor in self?.clearPairedStore() } },
             savedIgnores: { [weak self] ids in Task { @MainActor in self?.saveSavedIgnores(ids) } },
             learnedNode: { memory.learnedNode($0) },
             lastConnectedMs: { memory.lastConnectedMs($0) },
@@ -1349,6 +1355,12 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     private func savePaired(_ pod: Model.PairedPod) {
         if let data = try? JSONEncoder().encode(pod) { defaults.set(data, forKey: Self.keyPaired) }
+    }
+
+    /// Same keys as ``forgetPairedPod()``. The model calls this when the Desk Pod drops the paired pod.
+    private func clearPairedStore() {
+        defaults.removeObject(forKey: Self.keyPaired)
+        defaults.removeObject(forKey: Self.keySavedIgnores)
     }
 
     private func saveSavedIgnores(_ ids: [Int]) {

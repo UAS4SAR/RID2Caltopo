@@ -20,14 +20,21 @@ class BtrxDeskPodModelTest {
     }
     private val paired = mutableListOf<BtrxDeskPodModel.PairedPod>()
     private val savedLists = mutableListOf<List<Int>>()
-    private val model = BtrxDeskPodModel(logger, clock = { now }, onPaired = { paired += it }, onSavedIgnores = { savedLists += it })
+    private var unpaired = 0
+    private val model = BtrxDeskPodModel(
+        logger, clock = { now }, onPaired = { paired += it }, onSavedIgnores = { savedLists += it }, onUnpaired = { unpaired++ },
+    )
 
     private class FakeSender : BtrxFrameSender {
         override var isReady = true
         var seq = 0
         val sent = mutableListOf<Pair<Long, ByteArray>>()
+        val sentChannel = mutableListOf<Int>()
         override fun nextSeq() = ++seq
-        override fun sendFrame(to: Long, frame: ByteArray) { sent += to to frame }
+        override fun sendFrame(to: Long, frame: ByteArray, channel: Int) {
+            sent += to to frame
+            sentChannel += channel
+        }
     }
 
     private val sender = FakeSender()
@@ -39,6 +46,8 @@ class BtrxDeskPodModelTest {
     init {
         model.attach(sender)
         model.onConfigured(desk)
+        sender.sent.clear()
+        sender.sentChannel.clear()
     }
 
     private fun meta(from: Long, backlog: Boolean = false) = BtrxClient.RadioMeta(from, if (from == desk) desk else 0xFFFFFFFFL, -45, 9.5f, now, backlog)
@@ -1483,7 +1492,8 @@ class BtrxDeskPodModelTest {
         buttonReady()
         advance(1_000)
         assertEquals(listOf(0 to P.CFM_KEEPALIVE), confirmRsps())
-        assertArrayEquals(byteArrayOf(1, 0, 0, 3), P.decodeFrame(sender.sent.single().second).payload)
+        val rsp = sender.sent.map { P.decodeFrame(it.second) }.single { it.type == P.CONFIRM_RSP }
+        assertArrayEquals(byteArrayOf(1, 0, 0, 3), rsp.payload)
         assertEquals(0L, P.decodeFrame(sender.sent.single().second).podId)
         repeat(4) { advance(1_000) }
         assertEquals(1, confirmRsps().size)                       // 4 s after: not yet
@@ -2311,5 +2321,583 @@ class BtrxDeskPodModelTest {
         assertNull(s.pairedPod)
         assertTrue(sender.sent.isEmpty())
         assertFalse(s.role!!.role == P.ROLE_DESK_POD)
+    }
+
+    // ---- per-pod keys (POD_KEYS, build 0x010F) ----
+
+    private val otherNode = 0x11112222L
+
+    private fun clearSent() {
+        sender.sent.clear()
+        sender.sentChannel.clear()
+    }
+
+    private fun podKeys(vararg pods: P.PodKey, flags: Int = 0, backlog: Boolean = false) {
+        val payload = ByteArray(12 + 11 * pods.size)
+        payload[0] = 1
+        payload[1] = flags.toByte()
+        payload[2] = 6
+        payload[11] = pods.size.toByte()
+        pods.forEachIndexed { i, e ->
+            val o = 12 + 11 * i
+            P.putU32(payload, o, e.node)
+            payload[o + 4] = e.ch.toByte()
+            P.putU32(payload, o + 5, e.keyId)
+            payload[o + 9] = e.pendCh.toByte()
+            payload[o + 10] = e.state.toByte()
+        }
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.POD_KEYS, seq = ++deskSeq, podId = desk, payload = payload)), meta(desk, backlog))
+    }
+
+    private fun quietSnapshot() {
+        val s = model.snapshot()
+        assertEquals("", s.pairing.message)
+        assertNull(s.filterMessage)
+        assertNull(s.buttonNotice)
+        assertNull(s.deskRestartNotice)
+        assertFalse(logs.any { it.contains("Desk Pod full") || it.contains("Android") || it.contains("iOS") })
+    }
+
+    @Test
+    fun onConfiguredAsksForTheKeyTableOnceAndDoesNotWait() {
+        clearSent()
+        model.attach(sender)
+        model.onConfigured(desk)
+        assertEquals(1, sender.sent.size)
+        assertEquals(desk, sender.sent.single().first)
+        assertEquals(0, sender.sentChannel.single())
+        val f = P.decodeFrame(sender.sent.single().second)
+        assertEquals(P.POD_KEYS, f.type)
+        assertEquals(0, f.payload.size)
+        assertEquals(0L, f.podId)
+        advance(60_000)
+        assertEquals(1, sender.sent.size)
+    }
+
+    @Test
+    fun pairedPodCommandsUseItsChannelAndPairingStaysOnZero() {
+        ready()
+        model.restorePairedPod(paired018968())
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1000))
+        model.onFrame(steerFrame(src = 0x0102), meta(pod))
+        model.muteSteeringSource()
+        model.clearSteeringMutes()
+        model.startImuCal()
+        assertEquals(listOf(0, 0, 0, 0), sender.sentChannel)
+        assertEquals(listOf(P.TIME_PING, P.STEER_MUTE, P.STEER_MUTE, P.IMU_CAL), sender.sent.map { P.decodeFrame(it.second).type })
+
+        podKeys(P.PodKey(pod, 4, 0xA9D2CBC5L, 0, 0))
+        clearSent()
+        assertTrue(model.sendTimePing(2, 1000))
+        model.muteSteeringSource()
+        model.clearSteeringMutes()
+        assertEquals(listOf(4, 4, 4), sender.sentChannel)
+
+        podKeys(P.PodKey(pod, 3, 0xA9D2CBC5L, 5, 1))
+        clearSent()
+        assertTrue(model.sendTimePing(3, 1000))
+        assertEquals(3, sender.sentChannel.single())
+
+        clearSent()
+        model.repairDronePod()
+        assertEquals(0xFFFFFFFFL, sender.sent[0].first)
+        assertEquals(P.PAIR_OPEN, P.decodeFrame(sender.sent[0].second).type)
+        assertEquals(0, sender.sentChannel[0])
+        assertEquals(desk, sender.sent[1].first)
+        assertEquals(P.DESK_PAIR, P.decodeFrame(sender.sent[1].second).type)
+        assertEquals(0, sender.sentChannel[1])
+    }
+
+    @Test
+    fun pairConfirmStaysOnChannelZeroEvenWhenTheNodeIsInTheTable() {
+        podKeys(P.PodKey(pod, 6, 1, 0, 0))
+        model.startPairing(); deskPair(1); pairReq()
+        clearSent()
+        model.confirmPod()
+        assertEquals(pod, sender.sent.single().first)
+        assertEquals(P.PAIR_CONFIRM, P.decodeFrame(sender.sent.single().second).type)
+        assertEquals(0, sender.sentChannel.single())
+    }
+
+    @Test
+    fun aNewPodAndAMissingTableUseChannelZeroAndALaterTableReplacesTheWholeMap() {
+        ready()
+        model.restorePairedPod(paired018968())
+        podKeys(P.PodKey(pod, 9, 0, 2, 2))
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(0, sender.sentChannel.single())
+
+        podKeys(P.PodKey(otherNode, 5, 1, 0, 0))
+        clearSent()
+        assertTrue(model.sendTimePing(2, 2))
+        assertEquals(0, sender.sentChannel.single())
+
+        podKeys(P.PodKey(pod, 2, 1, 0, 0), P.PodKey(otherNode, 5, 1, 0, 0))
+        clearSent()
+        assertTrue(model.sendTimePing(3, 3))
+        assertEquals(2, sender.sentChannel.single())
+        podKeys(P.PodKey(pod, 7, 1, 0, 0))
+        clearSent()
+        assertTrue(model.sendTimePing(4, 4))
+        assertEquals(7, sender.sentChannel.single())
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun theChannelMapClearsWhenTheLinkSessionEnds() {
+        ready()
+        model.restorePairedPod(paired018968())
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(4, sender.sentChannel.single())
+        model.detach(sender, "test")
+        model.attach(sender)
+        model.onConfigured(desk)
+        assertEquals(desk, sender.sent.last().first)
+        assertEquals(P.POD_KEYS, P.decodeFrame(sender.sent.last().second).type)
+        assertEquals(0, sender.sentChannel.last())
+        clearSent()
+        assertTrue(model.sendTimePing(2, 2))
+        assertEquals(0, sender.sentChannel.single())
+    }
+
+    @Test
+    fun aPodMissingFromTheNextTableIsUnpairedAndCanPairAgain() {
+        ready()
+        model.restorePairedPod(paired018968(), listOf(0x0102))
+        val savedBefore = savedLists.size
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertEquals(0, unpaired)
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(1, unpaired)
+        assertEquals(savedBefore + 1, savedLists.size)
+        assertEquals(emptyList<Int>(), savedLists.last())
+        assertEquals(1, logs.count { it.contains("left the Desk Pod key table; unpaired in this app") })
+        assertTrue(logs.any { it.contains("!018968be") })
+        quietSnapshot()
+        assertFalse(model.sendTimePing(1, 1))
+        model.startPairing()
+        assertEquals(PairStep.OPEN_WINDOW, step)
+        deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        assertEquals(PairStep.PAIRED, step)
+        assertEquals(pod, model.snapshot().pairedPod!!.node)
+        clearSent()
+        assertTrue(model.sendTimePing(2, 2))
+        assertEquals(0, sender.sentChannel.single())
+    }
+
+    @Test
+    fun aPodNeverListedOrOnlyPendingIsNotClearedByATableThatLacksIt() {
+        ready()
+        model.restorePairedPod(paired018968())
+        podKeys()
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        assertEquals(0, unpaired)
+        podKeys(P.PodKey(otherNode, 3, 1, 0, 0))
+        podKeys(P.PodKey(otherNode, 3, 1, 0, 0))
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        assertEquals(0, unpaired)
+
+        model.forgetPairedPod()
+        model.restorePairedPod(paired018968())
+        val u = unpaired
+        podKeys(P.PodKey(pod, 6, 0, 2, 2))
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(0, sender.sentChannel.single())
+        podKeys()
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        assertEquals(u, unpaired)
+
+        podKeys(P.PodKey(pod, 0, 1, 0, 0))
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(u + 1, unpaired)
+        quietSnapshot()
+    }
+
+    @Test
+    fun droppingAPodThatIsNotThePairedOneOnlyChangesTheMap() {
+        ready()
+        model.restorePairedPod(paired018968())
+        podKeys(P.PodKey(pod, 2, 1, 0, 0), P.PodKey(otherNode, 5, 1, 0, 1))
+        val u = unpaired
+        podKeys(P.PodKey(pod, 2, 1, 0, 0))
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        assertEquals(u, unpaired)
+        assertFalse(logs.any { it.contains("left the Desk Pod key table") })
+        quietSnapshot()
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(2, sender.sentChannel.single())
+    }
+
+    @Test
+    fun aMalformedKeyTableIsIgnoredAndLeavesTheMap() {
+        ready()
+        model.restorePairedPod(paired018968())
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        val bad = P.encodeFrame(P.POD_KEYS, seq = ++deskSeq, podId = desk, payload = P.fromHex("020006000000000000000000"))
+        model.onFrame(P.decodeFrame(bad), meta(desk))
+        assertTrue(logs.any { it.startsWith("W POD_KEYS ignored:") })
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        clearSent()
+        assertTrue(model.sendTimePing(1, 1))
+        assertEquals(4, sender.sentChannel.single())
+        val before = sender.sentChannel.single()
+        podKeys(P.PodKey(pod, 9, 1, 0, 0), backlog = true)
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.POD_KEYS, seq = ++deskSeq, podId = 0x99L, payload = P.fromHex("010006000000000000000000"))), meta(0x99L))
+        clearSent()
+        assertTrue(model.sendTimePing(2, 2))
+        assertEquals(before, sender.sentChannel.single())
+        podKeys(P.PodKey(pod, 1, 1, 0, 0), flags = 0x02)
+        assertFalse(logs.any { it.contains("Desk Pod full") })
+        clearSent()
+        assertTrue(model.sendTimePing(3, 3))
+        assertEquals(1, sender.sentChannel.single())
+    }
+
+    // ---- RC-24b: the Desk Pod table adopts the paired pod; the saved pref is only a hint ----
+
+    private val podIdA = 0x45D35AF0L
+    private val podIdB = 0x11111111L
+
+    private fun hear(node: Long, podId: Long) {
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.DETECT, seq = ++podSeq, podId = podId, payload = byteArrayOf(0))), meta(node))
+    }
+
+    private fun confirmedHealth(node: Long, podId: Long, confirmed: Int = 1, backlog: Boolean = false) {
+        val payload = ByteArray(30)
+        payload[8] = confirmed.toByte()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = podId, payload = payload)), meta(node, backlog))
+    }
+
+    private fun adopted(node: Long, podId: Long, devA: Long = 0L, devB: Long = 0L) =
+        BtrxDeskPodModel.PairedPod(node, podId, devA, devB)
+
+    private fun assertNoAdoptionFrames() {
+        assertTrue(sender.sent.none {
+            val t = P.decodeFrame(it.second).type
+            t == P.PAIR_OPEN || t == P.DESK_PAIR || t == P.PAIR_CONFIRM || t == P.KEY_RESET || t == P.KEY_SET
+        })
+    }
+
+    @Test
+    fun aPodKeysRowThatHasBeenHeardIsAdoptedAndSendsNothing() {
+        ready()
+        clearSent()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+        assertEquals(1, paired.size)
+        assertNoAdoptionFrames()
+    }
+
+    @Test
+    fun adoptionWaitsForTheFrameWhenTheTableArrivesFirst() {
+        ready()
+        clearSent()
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        hear(pod, podIdA)
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+    }
+
+    @Test
+    fun adoptionWaitsForTheTableWhenTheFrameArrivesFirst() {
+        ready()
+        clearSent()
+        hear(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+    }
+
+    @Test
+    fun aZeroPodIdDoesNotAdoptUntilAHeaderCarriesOne() {
+        ready()
+        hear(pod, 0L)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        hear(pod, podIdA)
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun aState2RowIsNotAdopted() {
+        ready()
+        clearSent()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 6, 1, 0, 2))
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+    }
+
+    @Test
+    fun theMostRecentlyHeardPairedRowIsAdoptedAndATieTakesTheLowerNode() {
+        ready()
+        hear(pod, podIdA)
+        now += 1_000
+        hear(otherNode, podIdB)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0), P.PodKey(otherNode, 2, 1, 0, 1))
+        assertEquals(adopted(otherNode, podIdB), model.snapshot().pairedPod)
+
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+        model.detach(sender, "reset")
+        model.attach(sender)
+        model.onConfigured(desk)
+        ready()
+        val tie = now
+        hear(otherNode, podIdB)
+        now = tie
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0), P.PodKey(otherNode, 2, 1, 0, 1))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun aRowThatHasNotBeenHeardIsSkipped() {
+        ready()
+        hear(otherNode, podIdB)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0), P.PodKey(otherNode, 2, 1, 0, 1))
+        assertEquals(adopted(otherNode, podIdB), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun adoptionDoesNotRunDuringPairingAndDoesNotReplaceAPairedPod() {
+        ready()
+        model.startPairing()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(PairStep.OPEN_WINDOW, step)
+        model.cancelPairing()
+
+        clearSent()
+        model.restorePairedPod(paired018968())
+        hear(otherNode, podIdB)
+        podKeys(P.PodKey(otherNode, 3, 1, 0, 0))
+        assertEquals(paired018968(), model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+    }
+
+    @Test
+    fun imuAndCompassStayOffUntilAdoptionOnAReadyLink() {
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        clearSent()
+        model.startImuCal()
+        assertEquals("No Drone Pod is paired. Pair it first.", model.snapshot().imuCal!!.message)
+        model.startImuCalCompass()
+        assertEquals("No Drone Pod is paired. Pair it first.", model.snapshot().imuCal!!.message)
+        assertEquals(2, logs.count { it.contains("No Drone Pod is paired. Pair it first.") })
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.IMU_CAL })
+
+        ready()
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        clearSent()
+        model.startImuCal()
+        val frame = P.decodeFrame(sender.sent.single().second)
+        assertEquals(P.IMU_CAL, frame.type)
+        assertEquals(podIdA, frame.podId)
+        assertEquals(pod, sender.sent.single().first)
+    }
+
+    @Test
+    fun imuStartsAfterAdoptionWithNoSavedPref() {
+        ready()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 2, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        clearSent()
+        model.startImuCalCompass()
+        val frame = P.decodeFrame(sender.sent.single().second)
+        assertEquals(P.IMU_CAL, frame.type)
+        assertEquals(P.IMUCAL_OP_SESSION, frame.payload[0].toInt() and 0xFF)
+    }
+
+    @Test
+    fun oneConfirmedHealthIsAdoptedUntilATableTakesOver() {
+        ready()
+        clearSent()
+        confirmedHealth(pod, podIdA)
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertTrue(sender.sent.isEmpty())
+        assertTrue(logs.any { it.contains("from confirmed HEALTH") })
+
+        hear(otherNode, podIdB)
+        podKeys(P.PodKey(otherNode, 5, 1, 0, 0))
+        assertEquals(adopted(otherNode, podIdB), model.snapshot().pairedPod)
+        assertTrue(logs.any { it.contains("POD_KEYS does not list") })
+        assertNoAdoptionFrames()
+    }
+
+    @Test
+    fun twoConfirmedHealthsAdoptNoneAndUnconfirmedOrBacklogHealthDoesNot() {
+        ready()
+        clearSent()
+        confirmedHealth(pod, podIdA)
+        confirmedHealth(otherNode, podIdB)
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(logs.any { it.contains("more than one confirmed Drone Pod") })
+        assertTrue(sender.sent.isEmpty())
+
+        model.detach(sender, "reset")
+        model.attach(sender)
+        model.onConfigured(desk)
+        ready()
+        clearSent()
+        confirmedHealth(pod, podIdA, confirmed = 0)
+        assertNull(model.snapshot().pairedPod)
+        confirmedHealth(pod, 0L)
+        assertNull(model.snapshot().pairedPod)
+        confirmedHealth(pod, podIdA, backlog = true)
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
+    }
+
+    @Test
+    fun aTableThatConfirmsTheHealthPodKeepsItAndALaterMissClearsIt() {
+        ready()
+        confirmedHealth(pod, podIdA)
+        podKeys(P.PodKey(pod, 3, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        val u = unpaired
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(u + 1, unpaired)
+    }
+
+    @Test
+    fun aPodSeenInTheTableThenMissingIsClearedAndAnotherHeardPodIsAdopted() {
+        ready()
+        hear(pod, podIdA)
+        now += 1_000
+        hear(otherNode, podIdB)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0), P.PodKey(otherNode, 2, 1, 0, 1))
+        assertEquals(adopted(otherNode, podIdB), model.snapshot().pairedPod)
+        val u = unpaired
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertEquals(u + 1, unpaired)
+        assertTrue(logs.any { it.contains("left the Desk Pod key table") })
+    }
+
+    @Test
+    fun aPodDroppedWhileTheLinkWasDownIsClearedByTheFirstTable() {
+        ready()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNotNull(model.snapshot().pairedPod)
+        model.detach(sender, "blip")
+        model.attach(sender)
+        model.onConfigured(desk)
+        ready()
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun theSameDeskPodReconnectKeepsThePodAndADifferentDeskPodClearsIt() {
+        ready()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        val adoptedPod = model.snapshot().pairedPod
+        model.detach(sender, "blip")
+        model.attach(sender)
+        model.onConfigured(desk)
+        assertEquals(adoptedPod, model.snapshot().pairedPod)
+
+        val u = unpaired
+        model.onConfigured(0x11223344L)
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(u + 1, unpaired)
+        assertTrue(logs.any { it.contains("was paired through Desk Pod !66c842ca") })
+    }
+
+    @Test
+    fun forgetIsNotAdoptedAgainUntilTheLinkSessionEndsOrLookForDeskPods() {
+        ready()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        model.forgetPairedPod()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(logs.any { it.contains("unpaired in this app") })
+
+        model.onLookForDeskPods()
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+
+        model.forgetPairedPod()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertNull(model.snapshot().pairedPod)
+        model.detach(sender, "blip")
+        model.attach(sender)
+        model.onConfigured(desk)
+        ready()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun commitSetsPairedViaAndTheNextListingTableSetsTheSeenFlag() {
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        val committed = model.snapshot().pairedPod!!
+        assertEquals(pod, committed.node)
+        podKeys()
+        assertEquals(committed, model.snapshot().pairedPod)
+        podKeys(P.PodKey(pod, 4, 1, 0, 0))
+        assertEquals(committed, model.snapshot().pairedPod)
+        podKeys()
+        assertNull(model.snapshot().pairedPod)
+
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        assertNotNull(model.snapshot().pairedPod)
+        model.detach(sender, "blip")
+        model.attach(sender)
+        model.onConfigured(desk)
+        assertNotNull(model.snapshot().pairedPod)
+        val u = unpaired
+        model.onConfigured(0x99AABBCCL)
+        assertNull(model.snapshot().pairedPod)
+        assertEquals(u + 1, unpaired)
+    }
+
+    @Test
+    fun aSavedPrefStaysAHintUntilTheSameNodeIsAdopted() {
+        val hinted = BtrxDeskPodModel.PairedPod(pod, podIdA, 0x4C8C125BL, 0x351C2971L)
+        model.rememberPairedHint(hinted, listOf(0x148C, 0, 0x10000, 7))
+        assertNull(model.snapshot().pairedPod)
+        assertTrue(model.snapshot().savedIgnores.isEmpty())
+        ready()
+        model.startImuCal()
+        assertEquals("No Drone Pod is paired. Pair it first.", model.snapshot().imuCal!!.message)
+
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertEquals(hinted, model.snapshot().pairedPod)
+        assertEquals(listOf(7, 0x148C), model.snapshot().savedIgnores)
+        assertEquals(hinted, paired.last())
+
+        model.forgetPairedPod()
+        model.rememberPairedHint(BtrxDeskPodModel.PairedPod(pod, 1L, 2L, 3L), listOf(9))
+        model.onLookForDeskPods()
+        hear(pod, podIdA)
+        podKeys(P.PodKey(pod, 1, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        assertEquals(listOf(9), model.snapshot().savedIgnores)
     }
 }

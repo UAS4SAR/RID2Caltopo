@@ -45,6 +45,19 @@ public enum BtrxFrameLog {
             return String(format: "ver=%d index=%d key_id=%08x", s.ver, s.index, s.keyId)
         case P.KEY_RESET:
             return p.isEmpty ? "request, default 60 s" : "seconds=\(p[0])"
+        case P.POD_KEYS:
+            if p.isEmpty { return "request" }
+            let t = try P.parsePodKeys(p)
+            let entries = t.pods.map { e in
+                String(format: "%@ ch%d st%d key=%08x pend%d", BtrxClient.nodeName(e.node), e.ch, e.state, e.keyId, e.pendCh)
+            }.joined(separator: " ")
+            let head = String(format: "ver=%d flags=0x%02x max=%d legacy=%08x n=%d", Int(p[0]), t.flags, t.max, t.legacyKeyId, t.pods.count)
+            return entries.isEmpty ? head : "\(head) \(entries)"
+        case P.POD_FORGET:
+            if p.isEmpty { return "request" }
+            if p.count < 4 { throw P.PayloadError(message: "POD_FORGET payload too short (\(p.count) < 4)") }
+            let node = P.u32(p, 0)
+            return node == 0xFFFF_FFFF ? "legacy" : BtrxClient.nodeName(node)
         case P.ROLE_REPORT:
             let r = try P.parseRoleReport(p)
             return String(format: "role=%d(%@) source=%@ confirmed=%d flags=%@ build_hash=0x%04x dev_id=%08x peer_id=%08x pod_id=%08x imu_whoami=0x%02x tx=%@",

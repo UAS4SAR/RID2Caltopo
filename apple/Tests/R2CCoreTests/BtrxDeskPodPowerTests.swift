@@ -123,7 +123,7 @@ final class BtrxDeskPodPowerTests: XCTestCase {
     final class FakeSender: BtrxFrameSender {
         var isReady = true
         func nextSeq() -> Int { 1 }
-        func sendFrame(to: UInt32, frame: [UInt8]) {}
+        func sendFrame(to: UInt32, frame: [UInt8], channel: Int) {}
     }
 
     var now: Int64 = 1_000_000

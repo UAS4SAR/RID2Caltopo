@@ -111,7 +111,7 @@ final class BtrxOwnSuggestionTests: XCTestCase {
     final class FakeSender: BtrxFrameSender {
         var isReady = true
         func nextSeq() -> Int { 1 }
-        func sendFrame(to: UInt32, frame: [UInt8]) {}
+        func sendFrame(to: UInt32, frame: [UInt8], channel: Int) {}
     }
 
     func testModelShowsTheDeskPodsHealthSupplyFields() throws {

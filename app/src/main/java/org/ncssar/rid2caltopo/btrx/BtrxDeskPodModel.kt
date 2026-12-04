@@ -57,9 +57,20 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  * DESK_PAIR to the Desk Pod opens the Desk Pod's window. The operator nods the Drone Pod;
  * whichever pod sends PAIR_REQ and then KEY_ACK status 0 becomes the remembered pod.
  * Until that KEY_ACK the remembered pod and its key stay as they were. The app never sends
- * PAIR_OPEN, starts pairing, or changes the stored pod on its own (connect, tick,
- * a silent pod, a different pod's HEALTH, a pod_id mismatch). A new key is made only
- * when a pairing completes. KEY_RESET is retired and is never sent.
+ * PAIR_OPEN or starts pairing on its own (connect, tick, a silent pod, a different pod's
+ * HEALTH, a pod_id mismatch). A new key is made only when a pairing completes. KEY_RESET
+ * is retired and is never sent.
+ *
+ * Per-pod keys (build 0x010F): the Desk Pod's POD_KEYS table maps a node to the channel
+ * commands to that pod use. The map is replaced whole on each table and cleared when the
+ * link session resets. With no table, every frame stays on channel 0.
+ * PAIR_CONFIRM, PAIR_OPEN, and every frame to the Desk Pod or to broadcast stay on 0.
+ * The table is the source of truth for which Drone Pod is paired with this Desk Pod.
+ * While nothing is paired, pairing is idle, and the user has not just forgotten a pod,
+ * the app adopts one state 0 or 1 row it has actually heard (read-only: no frame is sent).
+ * Firmware with no POD_KEYS falls back to a single confirmed HEALTH. A pod already seen
+ * in a table (state 0 or 1) and missing from a later one is forgotten here. A pod never
+ * listed, or listed only as state 2, is left as it is. A link dropout does not forget it.
  *
  * Own aircraft (saved) (firmware 0x0106): STEER_MUTE op 3 / 4 by src_id puts the address on
  * (takes it off) the pod's saved ignore list; FILTER_ACK answers. [savedIgnores] is this
@@ -78,6 +89,11 @@ class BtrxDeskPodModel(
     private val onPaired: (PairedPod) -> Unit = {},
     /** The saved-ignore src ids changed (persist them with the paired pod). */
     private val onSavedIgnores: (List<Int>) -> Unit = {},
+    /**
+     * The stored pod was cleared ([forgetPairedPod]). The caller drops the same
+     * persisted copy Forget Drone Pod drops. Must not do slow work: it runs under this lock.
+     */
+    private val onUnpaired: () -> Unit = {},
 ) {
     enum class LinkKind { NONE, BLUETOOTH, USB }
 
@@ -276,6 +292,25 @@ class BtrxDeskPodModel(
     /** When the first PAIR_CONFIRM of this attempt was sent. Repeats do not change it. 0 = none yet. */
     private var confirmAtMs = 0L
     private var pairedPod: PairedPod? = null
+    /**
+     * Saved paired_pod pref, not a pairing. Startup stores it here and leaves [pairedPod] null.
+     * Adoption of the same node restores [pairedHintIgnores], and dev_a/dev_b when the pod id matches.
+     */
+    private var pairedHint: PairedPod? = null
+    private var pairedHintIgnores: List<Int> = emptyList()
+    /** Desk Pod [localNode] at the adoption or [commitPairing] that set [pairedPod]. */
+    private var pairedVia: Long? = null
+    /** This paired pod has been listed in a POD_KEYS table in state 0 or 1. Reset when the pod changes. */
+    private var pairedSeenInTable = false
+    /** [pairedPod] came from the confirmed-HEALTH fallback, not from a table or a commit. */
+    private var pairedFromHealth = false
+    /**
+     * Forget / Replace Drone Pod sticks until this link session ends, a pairing commits,
+     * or Look for Desk Pods ([onLookForDeskPods]). Otherwise the table would adopt it again.
+     */
+    private var adoptionSuppressed = false
+    /** [localNode] when the user forgot the pod. A later [onConfigured] for a different node ends the hold. */
+    private var adoptionHoldDesk: Long? = null
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
     private var lastPairedHeardMs = 0L
     private var lastHealth: HealthReading? = null
@@ -314,7 +349,15 @@ class BtrxDeskPodModel(
     private var lastSnr: Float? = null
     private val liveCounts = sortedMapOf<String, Int>()
     private val backlogCounts = sortedMapOf<String, Int>()
-    private val outbox = ArrayList<Pair<Long, (Int) -> ByteArray>>()
+    /** Node -> channel from the latest POD_KEYS, state 0 or 1 only. Channel 0 is stored and sends as 0. */
+    private val podChannels = HashMap<Long, Int>()
+    /** A POD_KEYS table has been applied on this link. Until then the confirmed-HEALTH fallback may adopt. */
+    private var podKeysOnThisLink = false
+    /** Node -> last live frame and last non-zero header pod_id. Backlog is not recorded. Cleared with the link. */
+    private val podHeard = HashMap<Long, HeardPod>()
+    /** Confirmed HEALTH (confirmed == 1, non-zero pod_id) while this link has no POD_KEYS. Cleared with the link. */
+    private val confirmedHealth = HashMap<Long, HeardPod>()
+    private val outbox = ArrayList<Outgoing>()
     private var podIdMismatches = 0
     private var lastMismatchPodId: Long? = null
     /** Start of the current wait for the paired pod's HEALTH (session start, pairing, restore). */
@@ -335,6 +378,8 @@ class BtrxDeskPodModel(
     fun setLink(status: LinkStatus, bluetoothPausedForUsb: Boolean = false) {
         link = status
         pausedForUsb = bluetoothPausedForUsb
+        // READY is the user's accepted Desk Pod (a USB debug link counts too). Adoption waits for it.
+        if (status.phase == LinkPhase.READY) considerAdoption()
     }
 
     /**
@@ -377,6 +422,7 @@ class BtrxDeskPodModel(
     fun attach(sender: BtrxFrameSender) {
         this.sender = sender
         localNode = null
+        clearLinkPodTables()
         role = null
         deskPhoneLost = null
         deskHealthExt = null
@@ -414,7 +460,25 @@ class BtrxDeskPodModel(
             imuCal.linkLost(reason)
             buttonConfirm.linkLost(clock(), reason)
             otherPods.clear()
+            clearLinkPodTables()
+            // RC-24b: do not clear pairedPod on a plain link dropout of the same Desk Pod.
+            // Steering, IMU calibration, saved-ignore state, and the map chip all require the
+            // link to be READY before they act on the pod. Clearing here would reset those and
+            // flap the map chip on every Bluetooth blip. The pod is kept and checked again by
+            // the first POD_KEYS after reconnect (a pod seen in a table, then absent, is cleared)
+            // and by onConfigured when the Desk Pod node changed.
+            // The user's Forget/Replace hold lasts only for this link session.
+            adoptionSuppressed = false
+            adoptionHoldDesk = null
         }
+    }
+
+    /** POD_KEYS and the per-link heard maps. The paired pod and its seen-in-table flag stay. */
+    private fun clearLinkPodTables() {
+        podChannels.clear()
+        podKeysOnThisLink = false
+        podHeard.clear()
+        confirmedHealth.clear()
     }
 
     /**
@@ -429,10 +493,22 @@ class BtrxDeskPodModel(
         return "link drop ($reason): $desk; $pod"
     }
 
+    /**
+     * Installs [pod] as the paired Drone Pod. Startup does not call this: the saved pref is only
+     * a hint ([rememberPairedHint]) until a table or a confirmed HEALTH adopts it, or a pairing commits.
+     * Tests that already decided which pod is paired still install it here, with that pod's exact id.
+     */
     @Synchronized
     fun restorePairedPod(pod: PairedPod?, savedIgnoreIds: Collection<Int> = emptyList()) {
         if (pod != pairedPod) imuCal.reset() // another pod: its calibration state is not known
         pairedPod = pod
+        pairedVia = if (pod != null) localNode else null
+        pairedSeenInTable = false
+        pairedFromHealth = false
+        if (pod != null) {
+            adoptionSuppressed = false
+            adoptionHoldDesk = null
+        }
         lastPairedHeardMs = 0L
         savedIgnores.clear()
         if (pod != null) savedIgnores += savedIgnoreIds.filter { it in 1..0xFFFF }
@@ -440,6 +516,22 @@ class BtrxDeskPodModel(
         bulkStopLocked(forget = true, why = null)
         otherPods.clear()
         quietWatchSinceMs = clock()
+    }
+
+    /** Startup: remember the saved pref. Does not set [pairedPod], enable IMU, or start steering. */
+    @Synchronized
+    fun rememberPairedHint(pod: PairedPod?, savedIgnoreIds: Collection<Int> = emptyList()) {
+        pairedHint = pod
+        pairedHintIgnores = savedIgnoreIds.filter { it in 1..0xFFFF }
+    }
+
+    /** "Look for Desk Pods": a Forget/Replace hold no longer blocks adoption. */
+    @Synchronized
+    fun onLookForDeskPods() {
+        if (!adoptionSuppressed) return
+        adoptionSuppressed = false
+        adoptionHoldDesk = null
+        considerAdoption()
     }
 
     /**
@@ -463,9 +555,34 @@ class BtrxDeskPodModel(
 
     @Synchronized
     fun forgetPairedPod() {
+        val had = pairedPod
+        clearPairedPodLocked(userInitiated = true)
+        if (had != null) {
+            log.info("pairing: Drone Pod ${BtrxClient.nodeName(had.node)} unpaired in this app")
+        }
+    }
+
+    /**
+     * Drops [pairedPod] and the saved hint. [userInitiated] holds adoption off until the link
+     * session ends, a pairing commits, or Look for Desk Pods. A table drop does not hold it:
+     * the same table may adopt a different pod.
+     */
+    private fun clearPairedPodLocked(userInitiated: Boolean) {
+        if (pairedPod == null) return
         clearPodStateLocked("the Drone Pod was unpaired")
-        pairedPod = null; lastHealth = null
+        pairedPod = null
+        lastHealth = null
         lastPairedHeardMs = 0L
+        pairedVia = null
+        pairedSeenInTable = false
+        pairedFromHealth = false
+        pairedHint = null
+        pairedHintIgnores = emptyList()
+        if (userInitiated) {
+            adoptionSuppressed = true
+            adoptionHoldDesk = localNode
+        }
+        onUnpaired()
     }
 
     /** Everything this app keeps per paired pod (saved ignores, pending changes, steering, calibration). */
@@ -485,8 +602,26 @@ class BtrxDeskPodModel(
 
     // ---- client listener ----
 
-    @Synchronized
-    fun onConfigured(node: Long) { localNode = node }
+    /** The link knows the Desk Pod's node. Asks for POD_KEYS and does not wait for the answer. */
+    fun onConfigured(node: Long) {
+        val sends = synchronized(this) {
+            // A different Desk Pod ends a Forget hold. The same node (a reconnect) does not.
+            if (adoptionSuppressed && adoptionHoldDesk != null && adoptionHoldDesk != node) {
+                adoptionSuppressed = false
+                adoptionHoldDesk = null
+            }
+            val via = pairedVia
+            val pod = pairedPod
+            if (pod != null && via != null && via != node) {
+                log.info("pairing: Drone Pod ${BtrxClient.nodeName(pod.node)} was paired through Desk Pod ${BtrxClient.nodeName(via)}; this Desk Pod is ${BtrxClient.nodeName(node)}; unpaired in this app")
+                clearPairedPodLocked(userInitiated = false)
+            }
+            localNode = node
+            enqueue(node, channel0 = true) { seq -> P.podKeysRequestFrame(seq) }
+            takeOutbox()
+        }
+        deliver(sends)
+    }
 
     /** A non-btrx packet the client dropped (encrypted for another channel, or another port). */
     /** The Desk Pod's own standard Meshtastic DeviceMetrics (node_info or TELEMETRY_APP). */
@@ -525,6 +660,14 @@ class BtrxDeskPodModel(
                 P.PAIR_REQ -> onPairReq(P.parsePairReq(frame.payload), meta)
                 P.PAIR_ACK -> onPairAck(P.parsePairAck(frame.payload), meta)
                 P.KEY_ACK -> if (!meta.backlog) onKeyAck(frame, P.parseKeyAck(frame.payload), meta)
+                // Live table from the Desk Pod. A bad table is ignored and leaves the previous map.
+                P.POD_KEYS -> if (fromDesk && !meta.backlog) {
+                    try {
+                        onPodKeys(P.parsePodKeys(frame.payload))
+                    } catch (e: P.PayloadException) {
+                        log.warn("POD_KEYS ignored: ${e.message}")
+                    }
+                }
                 // The Desk Pod's own HEALTH (sent to its app from build 0x0104): only phone_lost is shown.
                 P.HEALTH -> if (localNode != null && meta.fromNode == localNode) {
                     if (!meta.backlog) {
@@ -542,8 +685,8 @@ class BtrxDeskPodModel(
                         power.onDeskHealth(h.uptimeS, h.ext?.resetReason, meta.arrivalMs)?.let { log.warn(it) }
                         if (pairing.step == PairStep.WAIT_KEY && h.flags and P.FLAG_PAIRING_HELD != 0) failKeyHeld()
                     }
-                } else if (acceptsPodTraffic(frame, meta)) onPodTraffic(frame, meta)
-                else -> if (meta.fromNode != localNode && acceptsPodTraffic(frame, meta)) onPodTraffic(frame, meta)
+                } else observePodFrame(frame, meta)
+                else -> if (meta.fromNode != localNode) observePodFrame(frame, meta)
             }
         } catch (_: P.PayloadException) {
             // Logged with decode-error by BtrxFrameLog; nothing to act on.
@@ -763,6 +906,13 @@ class BtrxDeskPodModel(
             else -> BtrxDeskPodText.PAIRED_OK
         }
         pairing = pairing.copy(step = PairStep.PAIRED, message = msg, failedAt = null)
+        pairedVia = localNode
+        pairedFromHealth = false
+        pairedSeenInTable = false
+        adoptionSuppressed = false
+        adoptionHoldDesk = null
+        pairedHint = pod
+        pairedHintIgnores = savedIgnores.toList()
         log.debug("pairing: KEY_ACK status 0 (saved); paired ${BtrxClient.nodeName(c.node)} pod_id=%08x b_ok=$bOk".format(c.assignedPodId))
         deskResetAtMs = null
         onPaired(pod)
@@ -830,7 +980,7 @@ class BtrxDeskPodModel(
             local!!
             confirmAtMs = 0L
             log.info("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=${seconds ?: "default"} (pod_id 0), DESK_PAIR to the Desk Pod")
-            outbox += MeshtasticSerial.BROADCAST to { seq -> P.pairOpenFrame(seq, 0L, seconds) }
+            enqueue(MeshtasticSerial.BROADCAST, channel0 = true) { seq -> P.pairOpenFrame(seq, 0L, seconds) }
             queueDeskPairOpen(local)
             pairing = Pairing(step = PairStep.OPEN_WINDOW, repair = true, message = REPAIR_OPENING)
             stepDeadlineMs = now + REPAIR_WINDOW_WAIT_MS
@@ -930,7 +1080,7 @@ class BtrxDeskPodModel(
         buttonConfirm.tick(now)
         val local = localNode
         if (buttonConfirm.keepaliveDue(now, buttonConfirmLinkLocked() == ButtonConfirmLink.ON) && local != null) {
-            outbox += local to { seq -> P.confirmRspFrame(seq, 0, P.CFM_KEEPALIVE) }
+            enqueue(local, channel0 = true) { seq -> P.confirmRspFrame(seq, 0, P.CFM_KEEPALIVE) }
         }
     }
 
@@ -960,12 +1110,12 @@ class BtrxDeskPodModel(
         val now = clock()
         val res = buttonConfirm.onRequest(r, now, buttonPanelAvailable)
         val local = localNode ?: return
-        res.answers.forEach { (token, answer) -> outbox += local to { seq -> P.confirmRspFrame(seq, token, answer) } }
+        res.answers.forEach { (token, answer) -> enqueue(local, channel0 = true) { seq -> P.confirmRspFrame(seq, token, answer) } }
         if (res.deskReset) {
             deskResetAtMs = now
             // It keeps the link but forgets its saved role and pairing: ask what it is now.
             log.warn("desk button: the Desk Pod factory reset; it comes back unpaired. ROLE_GET sent.")
-            outbox += local to { seq -> P.roleGetFrame(seq) }
+            enqueue(local, channel0 = true) { seq -> P.roleGetFrame(seq) }
         }
     }
 
@@ -974,7 +1124,7 @@ class BtrxDeskPodModel(
         val sends = synchronized(this) {
             val local = localNode
             val ans = buttonConfirm.answer(confirm, clock())
-            if (ans != null && local != null) outbox += local to { seq -> P.confirmRspFrame(seq, ans.first, ans.second) }
+            if (ans != null && local != null) enqueue(local, channel0 = true) { seq -> P.confirmRspFrame(seq, ans.first, ans.second) }
             takeOutbox()
         }
         deliver(sends)
@@ -1072,7 +1222,7 @@ class BtrxDeskPodModel(
         }
         pod!!
         log.debug("own aircraft (saved): STEER_MUTE ${P.muteOpName(op)} src=0x%04x to %s".format(srcId, BtrxClient.nodeName(pod.node)))
-        outbox += pod.node to { seq -> P.steerMuteFrame(seq, pod.podId, op, srcId) }
+        enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, op, srcId) }
         pendingFilters.removeAll { it.srcId == srcId } // an expired one not yet ticked out
         pendingFilters += PendingFilter(op, srcId, now)
         filterMessage = if (op == P.MUTE_IGNORE) "Saving on the Drone Pod…" else "Removing from the Drone Pod…"
@@ -1234,7 +1384,7 @@ class BtrxDeskPodModel(
                 sender?.isReady != true -> log.warn("steering: Mute not sent: the Desk Pod is not connected")
                 else -> {
                     log.info("steering: STEER_MUTE mute src=$src to ${BtrxClient.nodeName(pod.node)}")
-                    outbox += pod.node to { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_ADD, src) }
+                    enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_ADD, src) }
                 }
             }
             takeOutbox()
@@ -1327,7 +1477,7 @@ class BtrxDeskPodModel(
         }
         log.debug("imu cal: IMU_CAL ${P.imuCalOpName(r.op)} tag=${r.tag} to ${BtrxClient.nodeName(pod.node)}")
         imuCal.rememberTarget(r, pod.node, pod.podId)
-        outbox += pod.node to { seq -> P.imuCalFrame(seq, pod.podId, r.op, r.tag, r.airframe) }
+        enqueue(pod.node, channel0 = false) { seq -> P.imuCalFrame(seq, pod.podId, r.op, r.tag, r.airframe) }
     }
 
     /** "Clear mutes": STEER_MUTE op 0, to the paired pod. */
@@ -1339,7 +1489,7 @@ class BtrxDeskPodModel(
                 sender?.isReady != true -> log.warn("steering: Clear mutes not sent: the Desk Pod is not connected")
                 else -> {
                     log.info("steering: STEER_MUTE clear to ${BtrxClient.nodeName(pod.node)}")
-                    outbox += pod.node to { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_CLEAR, 0) }
+                    enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_CLEAR, 0) }
                 }
             }
             takeOutbox()
@@ -1442,7 +1592,7 @@ class BtrxDeskPodModel(
 
     private fun queueConfirm(c: Candidate) {
         val nonce = P.fromHex(c.nonceHex)
-        outbox += c.node to { seq -> P.pairConfirmFrame(seq, c.assignedPodId, nonce, c.roleA.takeIf { it != 0 } ?: P.ROLE_STARBOARD, c.roleB.takeIf { it != 0 } ?: P.ROLE_PORT) }
+        enqueue(c.node, channel0 = true) { seq -> P.pairConfirmFrame(seq, c.assignedPodId, nonce, c.roleA.takeIf { it != 0 } ?: P.ROLE_STARBOARD, c.roleB.takeIf { it != 0 } ?: P.ROLE_PORT) }
     }
 
     // ---- bearing map layer (docs/btrx/BEARING-LAYER-spec.md section 7) ----
@@ -1466,7 +1616,7 @@ class BtrxDeskPodModel(
         val sends = synchronized(this) {
             val pod = pairedPod ?: return false
             if (sender?.isReady != true) return false
-            outbox += pod.node to { seq -> P.timePingFrame(seq, pod.podId, pingSeq, t1Ms) }
+            enqueue(pod.node, channel0 = false) { seq -> P.timePingFrame(seq, pod.podId, pingSeq, t1Ms) }
             takeOutbox()
         }
         deliver(sends)
@@ -1475,23 +1625,174 @@ class BtrxDeskPodModel(
 
     /** DESK_PAIR open to the Desk Pod's own node. Pair drone pod and Re-pair both use this. */
     private fun queueDeskPairOpen(local: Long) {
-        outbox += local to { seq -> P.deskPairOpenFrame(seq) }
+        enqueue(local, channel0 = true) { seq -> P.deskPairOpenFrame(seq) }
     }
 
     private fun noPairAckMessage(): String =
         "No PAIR_ACK from the Drone Pod within ${ACK_TIMEOUT_MS / 1000} s. Try Pair drone pod again."
 
-    private fun takeOutbox(): List<Pair<Long, (Int) -> ByteArray>> {
+    /** One queued frame. [channel0] forces channel 0 (PAIR_CONFIRM, the Desk Pod, broadcast). */
+    private class Outgoing(val to: Long, val channel0: Boolean, val build: (Int) -> ByteArray)
+
+    private fun enqueue(to: Long, channel0: Boolean, build: (Int) -> ByteArray) {
+        outbox += Outgoing(to, channel0, build)
+    }
+
+    /**
+     * Channel for [item]. A frame to the Desk Pod or to broadcast is never looked up.
+     * [Outgoing.channel0] keeps PAIR_CONFIRM on 0 even when that node is in [podChannels].
+     * Anything else uses the table, or 0 when the node is absent (including a stored 0).
+     */
+    private fun sendChannel(item: Outgoing): Int = when {
+        item.channel0 || item.to == localNode || item.to == MeshtasticSerial.BROADCAST -> 0
+        else -> podChannels[item.to] ?: 0
+    }
+
+    private fun takeOutbox(): List<Outgoing> {
         if (outbox.isEmpty()) return emptyList()
         val out = ArrayList(outbox)
         outbox.clear()
         return out
     }
 
-    private fun deliver(sends: List<Pair<Long, (Int) -> ByteArray>>) {
+    private fun deliver(sends: List<Outgoing>) {
         if (sends.isEmpty()) return
         val s = synchronized(this) { sender } ?: return
-        sends.forEach { (to, build) -> s.sendFrame(to, build(s.nextSeq())) }
+        sends.forEach { item ->
+            val ch = synchronized(this) { sendChannel(item) }
+            s.sendFrame(item.to, item.build(s.nextSeq()), ch)
+        }
+    }
+
+    /**
+     * Replaces [podChannels] with this table's state 0 and 1 rows (the whole map, not a merge).
+     * A pod seen in an earlier table (state 0 or 1) and absent here was unpaired at the Desk Pod,
+     * including the first table after a reconnect. A pod never listed (a legacy key, or one just
+     * committed by KEY_ACK) and one listed only as state 2 are not cleared. A user pairing in
+     * progress is left alone. Then, if nothing is paired, adopt from this table.
+     * A bad table never reaches here.
+     */
+    private fun onPodKeys(table: P.PodKeys) {
+        podKeysOnThisLink = true
+        val next = HashMap<Long, Int>()
+        for (e in table.pods) {
+            if (e.state == 0 || e.state == 1) next[e.node] = e.ch
+        }
+        podChannels.clear()
+        podChannels.putAll(next)
+        if (pairing.step in ACTIVE_STEPS) return
+        val paired = pairedPod
+        if (paired != null && paired.node in next) {
+            pairedSeenInTable = true
+            pairedFromHealth = false
+        } else if (paired != null && pairedSeenInTable) {
+            log.info("pairing: Drone Pod ${BtrxClient.nodeName(paired.node)} left the Desk Pod key table; unpaired in this app")
+            clearPairedPodLocked(userInitiated = false)
+        } else if (paired != null && pairedFromHealth) {
+            log.info("pairing: POD_KEYS does not list Drone Pod ${BtrxClient.nodeName(paired.node)}; the confirmed-HEALTH match is not this Desk Pod's pairing")
+            clearPairedPodLocked(userInitiated = false)
+        }
+        considerAdoption()
+    }
+
+    /**
+     * A live frame from a pod node. Recorded even when [acceptsPodTraffic] will refuse it, so a
+     * pod heard while another is paired can still be adopted after that one is dropped, and a
+     * second confirmed HEALTH can show that the health fallback was ambiguous.
+     */
+    private fun observePodFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (!meta.backlog && meta.fromNode != localNode) notePodHeard(frame, meta)
+        if (acceptsPodTraffic(frame, meta)) onPodTraffic(frame, meta)
+        considerAdoption()
+    }
+
+    private fun notePodHeard(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        val prev = podHeard[meta.fromNode]
+        val podId = if (frame.podId != 0L) frame.podId else prev?.podId ?: 0L
+        podHeard[meta.fromNode] = HeardPod(meta.fromNode, meta.arrivalMs, podId)
+        if (podKeysOnThisLink || frame.type != P.HEALTH || frame.podId == 0L) return
+        val health = try {
+            P.parseHealth(frame.payload)
+        } catch (_: P.PayloadException) {
+            return
+        }
+        if (health.confirmed == 1) confirmedHealth[meta.fromNode] = HeardPod(meta.fromNode, meta.arrivalMs, frame.podId)
+    }
+
+    /** Adopt only while idle, with nothing paired, on a READY link the user accepted. Sends nothing. */
+    private fun considerAdoption() {
+        if (pairedPod != null && !pairedFromHealth) return
+        if (adoptionSuppressed || pairing.step in ACTIVE_STEPS) return
+        if (link.phase != LinkPhase.READY || sender == null) return
+        if (podKeysOnThisLink) {
+            if (pairedPod != null) return
+            adoptFromTable()
+        } else {
+            adoptFromConfirmedHealth()
+        }
+    }
+
+    /** State 0 or 1, heard, non-zero pod_id. Most recently heard wins; a tie takes the lower node. */
+    private fun adoptFromTable() {
+        var best: HeardPod? = null
+        for (node in podChannels.keys) {
+            val heard = podHeard[node] ?: continue
+            if (heard.podId == 0L) continue
+            val chosen = best
+            if (chosen == null || heard.lastHeardMs > chosen.lastHeardMs ||
+                (heard.lastHeardMs == chosen.lastHeardMs && heard.node < chosen.node)
+            ) best = heard
+        }
+        val pick = best ?: return
+        adoptPod(pick.node, pick.podId, fromHealth = false)
+    }
+
+    /**
+     * No POD_KEYS on this link: adopt when exactly one node has a confirmed HEALTH inside
+     * [OTHER_POD_HEARD_MS]. Two or more is ambiguous, so a health-only adoption is dropped.
+     */
+    private fun adoptFromConfirmedHealth() {
+        val now = clock()
+        val live = confirmedHealth.values.filter { it.podId != 0L && now - it.lastHeardMs <= OTHER_POD_HEARD_MS }
+        if (live.size >= 2) {
+            if (pairedFromHealth && pairedPod != null) {
+                log.info("pairing: more than one confirmed Drone Pod is on the air; not using one as the paired pod")
+                clearPairedPodLocked(userInitiated = false)
+            }
+            return
+        }
+        if (pairedPod != null || live.size != 1) return
+        val only = live.single()
+        adoptPod(only.node, only.podId, fromHealth = true)
+    }
+
+    /** Read-only. dev_a and dev_b stay 0 unless the saved hint is this same node and pod id. */
+    private fun adoptPod(node: Long, podId: Long, fromHealth: Boolean) {
+        if (podId == 0L || pairedPod != null) return
+        val hint = pairedHint
+        val sameNode = hint != null && hint.node == node
+        val devA = if (hint != null && hint.node == node && hint.podId == podId) hint.devA else 0L
+        val devB = if (hint != null && hint.node == node && hint.podId == podId) hint.devB else 0L
+        val pod = PairedPod(node, podId, devA, devB)
+        steering.reset()
+        imuCal.reset()
+        savedIgnores.clear()
+        if (sameNode) savedIgnores += pairedHintIgnores
+        pairedPod = pod
+        pairedVia = localNode
+        pairedFromHealth = fromHealth
+        pairedSeenInTable = !fromHealth && node in podChannels
+        pairedHint = pod
+        pairedHintIgnores = savedIgnores.toList()
+        otherPods.clear()
+        podIdMismatches = 0
+        lastMismatchPodId = null
+        quietWatchSinceMs = clock()
+        lastPairedHeardMs = podHeard[node]?.lastHeardMs ?: clock()
+        val how = if (fromHealth) "confirmed HEALTH" else "the Desk Pod key table"
+        log.info("pairing: adopted Drone Pod ${BtrxClient.nodeName(node)} pod_id=%08x from $how".format(podId))
+        if (sameNode) onSavedIgnores(savedIgnores.toList())
+        onPaired(pod)
     }
 
     private fun trimDetects(now: Long) {
