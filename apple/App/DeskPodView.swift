@@ -58,6 +58,10 @@ struct DeskPodView: View {
 
                     Divider().padding(.vertical, 6)
                     section("Link health")
+                    Text(Text_.deskLinkDropoutLine(s))
+                    if let recent = Text_.deskLinkDropoutRecent(s) {
+                        Text(recent).font(.footnote)
+                    }
                     ForEach(Text_.healthLines(s), id: \.self) { Text($0) }
                     Text(Text_.liveFramesLine(s)).font(.footnote)
                     Text(Text_.countsLine("Backlog frames (old, display only)", s.backlogCounts)).font(.footnote)

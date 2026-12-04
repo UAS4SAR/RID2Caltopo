@@ -252,6 +252,12 @@ class BtrxDeskPodModel(
         val deskDeviceMetricsAtMs: Long? = null,
         /** The Desk Pod choice card, while this session is waiting for Yes, a row, or No/None. */
         val deskPodChoice: BtrxDeskPodChoice.Card? = null,
+        /** In-memory choice for this process. The Bluetooth link switch does not change it. */
+        val deskChoicePhase: BtrxDeskPodChoice.Phase = BtrxDeskPodChoice.Phase.NOT_ASKED,
+        /** Newest-kept dropouts this process (at most 20), oldest first. Not persisted. */
+        val deskLinkDrops: List<BtrxDeskLinkDrops.Drop> = emptyList(),
+        /** Completed dropouts this process. An open drop is not included. Not capped at 20. */
+        val deskLinkDropCount: Int = 0,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -288,6 +294,12 @@ class BtrxDeskPodModel(
     private var pairing = Pairing()
     private var deskChoice = BtrxDeskPodChoice.State()
     private var deskChoiceCard: BtrxDeskPodChoice.Card? = null
+    /** Dropouts of the accepted Desk Pod this process. Reset only when the choice is. */
+    private val deskLinkDrops = BtrxDeskLinkDrops { log.info(it) }
+    /** True once the choice is APPROVED or a USB debug link has been READY. */
+    private var dropTracking = false
+    /** [detach] reason, used when the next [setLink] has no failure text of its own. */
+    private var detachReason: String? = null
     private var stepDeadlineMs = 0L
     /** When the first PAIR_CONFIRM of this attempt was sent. Repeats do not change it. 0 = none yet. */
     private var confirmAtMs = 0L
@@ -376,8 +388,22 @@ class BtrxDeskPodModel(
 
     @Synchronized
     fun setLink(status: LinkStatus, bluetoothPausedForUsb: Boolean = false) {
+        val previous = link
         link = status
         pausedForUsb = bluetoothPausedForUsb
+        if (deskChoice.phase == BtrxDeskPodChoice.Phase.APPROVED) dropTracking = true
+        if (status.kind == LinkKind.USB && status.phase == LinkPhase.READY) dropTracking = true
+        if (dropTracking) {
+            // USB taking over from Bluetooth is the pause, not a dropout. A later leave of USB READY is.
+            val usbTakeover = bluetoothPausedForUsb && previous.kind != LinkKind.USB &&
+                status.kind == LinkKind.USB && status.phase != LinkPhase.READY
+            val phase = if (usbTakeover) LinkPhase.PAUSED_FOR_USB else status.phase
+            val raw = status.lastFailure?.takeIf { it.isNotBlank() }
+                ?: status.detail.takeIf { it.isNotBlank() }
+                ?: detachReason
+            deskLinkDrops.onPhase(phase, clock(), raw)
+        }
+        detachReason = null
         // READY is the user's accepted Desk Pod (a USB debug link counts too). Adoption waits for it.
         if (status.phase == LinkPhase.READY) considerAdoption()
     }
@@ -407,14 +433,26 @@ class BtrxDeskPodModel(
         val next = BtrxDeskPodChoice.answered(before, answer)
         deskChoice = next
         if (next.phase != BtrxDeskPodChoice.Phase.ASKING) deskChoiceCard = null
-        return BtrxDeskPodChoice.decision(before, next)
+        val decision = BtrxDeskPodChoice.decision(before, next)
+        val replaced = before.phase == BtrxDeskPodChoice.Phase.APPROVED &&
+            next.phase == BtrxDeskPodChoice.Phase.APPROVED && before.approvedId != next.approvedId
+        if (decision is BtrxDeskPodChoice.Decision.Decline || replaced) {
+            deskLinkDrops.reset()
+            detachReason = null
+        }
+        if (next.phase == BtrxDeskPodChoice.Phase.DECLINED) dropTracking = false
+        if (next.phase == BtrxDeskPodChoice.Phase.APPROVED) dropTracking = true
+        return decision
     }
 
-    /** Look for Desk Pods, Forget Desk Pod, or the Bluetooth link switch turned off. */
+    /** Look for Desk Pods or Forget Desk Pod. Not the in-app Bluetooth link switch. */
     @Synchronized
     fun resetDeskChoice() {
         deskChoice = BtrxDeskPodChoice.reset()
         deskChoiceCard = null
+        deskLinkDrops.reset()
+        dropTracking = false
+        detachReason = null
     }
 
     /** A new session (new [BtrxClient]) on the current link. Counters restart; the window and the paired pod do not. */
@@ -446,6 +484,7 @@ class BtrxDeskPodModel(
         synchronized(this) {
             if (this.sender !== sender) return
             this.sender = null
+            detachReason = reason
             log.debug(linkDropLine(reason, clock()))
             val now = clock()
             val powerOk = BtrxDeskPodPower.powerOkAtDrop(
@@ -1177,6 +1216,9 @@ class BtrxDeskPodModel(
             deskDeviceMetrics = power.metrics,
             deskDeviceMetricsAtMs = power.metricsAtMs,
             deskPodChoice = deskChoiceCard,
+            deskChoicePhase = deskChoice.phase,
+            deskLinkDrops = deskLinkDrops.drops,
+            deskLinkDropCount = deskLinkDrops.count,
         )
     }
 

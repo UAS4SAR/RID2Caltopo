@@ -27,8 +27,8 @@ import org.ncssar.rid2caltopo.data.CaltopoClient
  * - Bluetooth ([BtrxBleLink]) is the primary link. It runs only after the operator
  *   turns it on in the Desk Pod screen. It scans until the operator chooses a Desk Pod
  *   ([BtrxDeskPodChoice]); it never connects on its own. That choice lasts for this
- *   process and is what a dropout reconnects to. The remembered address is only the
- *   last-used marker.
+ *   process, including while the in-app Bluetooth switch is off, and is what a dropout
+ *   reconnects to. The remembered address is only the last-used marker.
  * - USB ([BtrxUsbLink]) is an opt-in debug link ("Use USB link (debug)", off by
  *   default). The Desk Pod has no battery, so a tablet's USB-C port is often just its
  *   power: with the switch off a plugged-in Desk Pod is never opened, the USB attach
@@ -397,11 +397,9 @@ object BtrxManager {
     // ---- Desk Pod screen actions (post to the worker; never block the caller) ----
 
     fun setBluetoothEnabled(enabled: Boolean) = worker.execute {
-        if (!enabled) {
-            // A new choice session the next time the link is turned on. Not cleared by a timer.
-            model.resetDeskChoice()
-            ble?.clearApproved()
-        }
+        // RC-26: the switch stops or starts the radio only. Do not call model.resetDeskChoice()
+        // or ble.clearApproved() here. Approval stays for this process, so turning the switch
+        // back on reconnects to that Desk Pod with no prompt.
         prefs().edit().putBoolean(KEY_BLE_ENABLED, enabled).apply()
         _bluetoothEnabled.value = enabled
         if (enabled) requestChipConnect() else forgetChipSession()

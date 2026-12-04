@@ -1,5 +1,7 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2899,5 +2901,130 @@ class BtrxDeskPodModelTest {
         podKeys(P.PodKey(pod, 1, 1, 0, 0))
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
         assertEquals(listOf(9), model.snapshot().savedIgnores)
+    }
+
+    // ---- RC-26: acceptance lasts the process; dropouts of that Desk Pod ----
+
+    private val deskMac = "AA:BB:CC:DD:EE:01"
+    private val pacific = ZoneId.of("America/Los_Angeles")
+
+    private fun seenPod(id: String = deskMac) = listOf(BtrxDeskPodChoice.Candidate(id, -50))
+
+    private fun offer(id: String = deskMac) {
+        model.offerDeskPods(seenPod(id), emptyMap(), emptyMap(), null, now)
+    }
+
+    private fun link(phase: BtrxDeskPodModel.LinkPhase, failure: String? = null, detail: String = "", kind: BtrxDeskPodModel.LinkKind = BtrxDeskPodModel.LinkKind.BLUETOOTH, paused: Boolean = false) {
+        model.setLink(BtrxDeskPodModel.LinkStatus(kind, phase, detail, lastFailure = failure), paused)
+    }
+
+    @Test
+    fun yesSurvivesADropoutAndDoesNotAskAgain() {
+        offer()
+        assertEquals(BtrxDeskPodChoice.Phase.ASKING, model.snapshot().deskChoicePhase)
+        model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        val at = ZonedDateTime.of(2026, 12, 4, 9, 58, 0, 0, pacific).toInstant().toEpochMilli()
+        now = at
+        link(BtrxDeskPodModel.LinkPhase.RETRY_WAIT, "disconnected (status 147)")
+        var s = model.snapshot()
+        assertEquals(BtrxDeskPodChoice.Phase.APPROVED, s.deskChoicePhase)
+        assertNull(s.deskPodChoice)
+        assertEquals(0, s.deskLinkDropCount)
+        assertEquals("disconnected (status 147)", s.deskLinkDrops.single().cause)
+        offer("11:22:33:44:55:66")
+        assertNull(model.snapshot().deskPodChoice)
+        now = at + 6_000
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        s = model.snapshot()
+        assertEquals(1, s.deskLinkDropCount)
+        assertEquals(BtrxDeskPodChoice.Phase.APPROVED, s.deskChoicePhase)
+        assertEquals(
+            "Desk Pod link dropped 1 time this session, last at 9:58 AM for 6 s",
+            BtrxDeskPodText.deskLinkDropLine(s, pacific),
+        )
+        assertTrue(logs.contains("Desk Pod link dropped (disconnected (status 147))"))
+        assertTrue(logs.contains("Desk Pod link recovered after 6 s (disconnected (status 147)); 1 drop(s) this session"))
+    }
+
+    @Test
+    fun detachReasonIsTheCauseWhenTheLinkStatusHasNone() {
+        offer(); model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        model.detach(sender, "disconnected (status 19)")
+        link(BtrxDeskPodModel.LinkPhase.RETRY_WAIT)
+        assertEquals("disconnected (status 19)", model.snapshot().deskLinkDrops.single().cause)
+    }
+
+    @Test
+    fun noAndLookForAndForgetResetTheChoiceAndTheDrops() {
+        offer()
+        model.answerDeskPod(BtrxDeskPodChoice.Answer.No)
+        assertEquals(BtrxDeskPodChoice.Phase.DECLINED, model.snapshot().deskChoicePhase)
+        offer()
+        assertNull(model.snapshot().deskPodChoice)
+        assertEquals(BtrxDeskPodChoice.Phase.DECLINED, model.snapshot().deskChoicePhase)
+
+        model.resetDeskChoice()
+        offer()
+        assertNotNull(model.snapshot().deskPodChoice)
+        model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        link(BtrxDeskPodModel.LinkPhase.RETRY_WAIT, "timeout")
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        assertEquals(1, model.snapshot().deskLinkDropCount)
+        model.resetDeskChoice()
+        assertEquals(BtrxDeskPodChoice.Phase.NOT_ASKED, model.snapshot().deskChoicePhase)
+        assertEquals(0, model.snapshot().deskLinkDropCount)
+        assertTrue(model.snapshot().deskLinkDrops.isEmpty())
+        offer()
+        assertEquals(BtrxDeskPodChoice.Phase.ASKING, model.snapshot().deskChoicePhase)
+    }
+
+    @Test
+    fun bluetoothSwitchOffKeepsApprovalPairedPodAndDropHistory() {
+        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, 1, 2, 3))
+        offer(); model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        link(BtrxDeskPodModel.LinkPhase.RETRY_WAIT, "timeout")
+        now += 1_000
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        link(BtrxDeskPodModel.LinkPhase.OFF, detail = "Bluetooth link is off.")
+        var s = model.snapshot()
+        assertEquals(BtrxDeskPodChoice.Phase.APPROVED, s.deskChoicePhase)
+        assertNull(s.deskPodChoice)
+        assertEquals(1, s.deskLinkDropCount)
+        assertNotNull(s.pairedPod)
+        link(BtrxDeskPodModel.LinkPhase.SCANNING)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        s = model.snapshot()
+        assertEquals(1, s.deskLinkDropCount)
+        assertEquals(BtrxDeskPodChoice.Phase.APPROVED, s.deskChoicePhase)
+        offer("11:22:33:44:55:66")
+        assertNull(model.snapshot().deskPodChoice)
+    }
+
+    @Test
+    fun usbPauseIsNotADropout() {
+        offer(); model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        link(BtrxDeskPodModel.LinkPhase.CONFIGURING, detail = "Attached by USB.", kind = BtrxDeskPodModel.LinkKind.USB, paused = true)
+        link(BtrxDeskPodModel.LinkPhase.READY, detail = "Attached by USB.", kind = BtrxDeskPodModel.LinkKind.USB, paused = true)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        assertEquals(0, model.snapshot().deskLinkDropCount)
+        assertTrue(model.snapshot().deskLinkDrops.isEmpty())
+        assertEquals(BtrxDeskPodChoice.Phase.APPROVED, model.snapshot().deskChoicePhase)
+    }
+
+    @Test
+    fun adapterOffWhileApprovedIsADropoutAndALaterPhaseKeepsTheCause() {
+        offer(); model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes)
+        link(BtrxDeskPodModel.LinkPhase.READY)
+        link(BtrxDeskPodModel.LinkPhase.UNAVAILABLE, "Bluetooth is off.", "Bluetooth is off.")
+        link(BtrxDeskPodModel.LinkPhase.CONNECTING, "connection timed out")
+        val drop = model.snapshot().deskLinkDrops.single()
+        assertEquals("adapter off", drop.cause)
+        assertNull(drop.endedMs)
+        assertEquals(0, model.snapshot().deskLinkDropCount)
     }
 }

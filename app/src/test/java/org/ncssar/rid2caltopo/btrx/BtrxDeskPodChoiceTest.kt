@@ -181,4 +181,24 @@ class BtrxDeskPodChoiceTest {
         assertEquals("Waiting for you to choose a Desk Pod.", BtrxDeskPodChoice.AWAITING_DETAIL)
         assertEquals("No Desk Pod chosen. Tap Look for Desk Pods to choose one.", BtrxDeskPodChoice.DECLINED_DETAIL)
     }
+
+    @Test
+    fun acceptanceHoldsUntilNoOrLookFor() {
+        val seen = listOf(Candidate(mac, -40))
+        val asking = BtrxDeskPodChoice.onCandidates(BtrxDeskPodChoice.State(), seen)
+        val approved = BtrxDeskPodChoice.answered(asking, Answer.Yes)
+        assertEquals(Phase.APPROVED, approved.phase)
+        val whileApproved = BtrxDeskPodChoice.onCandidates(approved, listOf(Candidate("11:22:33:44:55:66", -10)))
+        assertEquals(Phase.APPROVED, whileApproved.phase)
+        assertEquals(mac, whileApproved.approvedId)
+        assertNull(BtrxDeskPodChoice.cardFor(whileApproved, emptyMap(), emptyMap(), null, 0))
+
+        val declined = BtrxDeskPodChoice.answered(asking, Answer.No)
+        assertEquals(Phase.DECLINED, declined.phase)
+        assertEquals(Phase.DECLINED, BtrxDeskPodChoice.onCandidates(declined, seen).phase)
+
+        val forgotten = BtrxDeskPodChoice.reset()
+        assertEquals(Phase.NOT_ASKED, forgotten.phase)
+        assertEquals(Phase.ASKING, BtrxDeskPodChoice.onCandidates(forgotten, seen).phase)
+    }
 }

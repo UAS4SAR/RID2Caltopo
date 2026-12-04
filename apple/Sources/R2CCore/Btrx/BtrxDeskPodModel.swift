@@ -151,6 +151,8 @@ public final class BtrxDeskPodModel {
         public var link = LinkStatus()
         /// This app session's Desk Pod choice. Not persisted. Nil approval until the user answers.
         public var deskPodChoice = BtrxDeskPodChoice.State.notAsked
+        /// Dropouts of the accepted Desk Pod this process. Not persisted. Empty after a new choice.
+        public var deskLinkDrops = BtrxDeskLinkDrops()
         public var bluetoothPausedForUSB = false
         public var localNode: UInt32?
         public var role: BtrxProtocol.RoleReport?
@@ -297,6 +299,9 @@ public final class BtrxDeskPodModel {
     private weak var sender: BtrxFrameSender?
     private var link = LinkStatus()
     private var choice = BtrxDeskPodChoice.State.notAsked
+    private var deskLinkDrops = BtrxDeskLinkDrops()
+    /// ``detach`` reason, consumed by the next ``setLink`` when the status itself has no failure text.
+    private var pendingDetachReason: String?
     private var pausedForUSB = false
     private var localNode: UInt32?
     /// Latest POD_KEYS: node → channel for entries in state 0 or 1 (ch 0 included). Replaced whole on each table.
@@ -420,7 +425,12 @@ public final class BtrxDeskPodModel {
 
     /// Yes, No/None, or a picked address. The approved address when this answer approves one.
     public func answerDeskPodChoice(_ answer: BtrxDeskPodChoice.Answer) -> String? {
+        let before = choice
         choice = BtrxDeskPodChoice.answered(choice, answer)
+        if case .declined = choice, choice != before { deskLinkDrops.reset() }
+        if case .approved(let id) = choice, case .approved(let previous) = before, id != previous {
+            deskLinkDrops.reset()
+        }
         switch answer {
         case .yes, .pick:
             if case .approved(let id) = choice { return id }
@@ -432,12 +442,35 @@ public final class BtrxDeskPodModel {
 
     public func deskPodChoiceNow() -> BtrxDeskPodChoice.State { choice }
 
-    /// Look for Desk Pods, Forget Desk Pod, or the Bluetooth link switched off.
-    public func resetDeskPodChoice() { choice = BtrxDeskPodChoice.reset(choice) }
+    /// Look for Desk Pods or Forget Desk Pod. Not the Bluetooth link switch: that stops the
+    /// radio and leaves this choice, so the same Desk Pod reconnects without a prompt.
+    public func resetDeskPodChoice() {
+        choice = BtrxDeskPodChoice.reset(choice)
+        deskLinkDrops.reset()
+    }
 
     public func setLink(_ status: LinkStatus, bluetoothPausedForUSB: Bool = false) {
+        let previous = link
+        let detachReason = pendingDetachReason
+        pendingDetachReason = nil
         link = status
         pausedForUSB = bluetoothPausedForUSB
+        let accepted = deskPodAccepted(previous)
+        guard let event = deskLinkDrops.onLink(
+            previous: previous.phase, next: status.phase, accepted: accepted, nowMs: clock(),
+            lastFailure: status.lastFailure, detail: status.detail, detachReason: detachReason) else { return }
+        switch event {
+        case .dropped(let cause):
+            log.info(BtrxDeskLinkDrops.droppedLine(cause))
+        case .recovered(let cause, let durationMs, let completed):
+            log.info(BtrxDeskLinkDrops.recoveredLine(cause: cause, durationMs: durationMs, completed: completed))
+        }
+    }
+
+    /// A Desk Pod the user accepted, or a USB debug link that is up. Phase OFF does not clear this.
+    private func deskPodAccepted(_ previous: LinkStatus) -> Bool {
+        if case .approved = choice { return true }
+        return previous.kind == .usb && previous.phase == .ready
     }
 
     /// A new session on the current link. Counters restart; the window and the paired pod do not.
@@ -477,6 +510,7 @@ public final class BtrxDeskPodModel {
 
     public func detach(_ sender: BtrxFrameSender, reason: String) {
         guard self.sender === sender else { return }
+        pendingDetachReason = reason
         self.sender = nil
         log.debug(linkDropLine(reason: reason, nowMs: clock()))
         let now = clock()
@@ -1235,7 +1269,8 @@ public final class BtrxDeskPodModel {
         trimDetects(now)
         let heard = heardOnAir(now)
         var s = Snapshot()
-        s.nowMs = now; s.link = link; s.deskPodChoice = choice; s.bluetoothPausedForUSB = pausedForUSB; s.localNode = localNode; s.role = role
+        s.nowMs = now; s.link = link; s.deskPodChoice = choice; s.deskLinkDrops = deskLinkDrops
+        s.bluetoothPausedForUSB = pausedForUSB; s.localNode = localNode; s.role = role
         s.deskPhoneLost = deskPhoneLost; s.dronePodHealth = lastHealth
         s.otherPodNodes = heard.count; s.lastPairedHeardMs = lastPairedHeardMs; s.heardOtherPods = heard
         s.detectsLastMinute = detectTimes.count

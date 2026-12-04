@@ -406,6 +406,28 @@ public enum BtrxDeskPodText {
         return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
     }
 
+    /// 12-hour clock for the Desk Pod dropout line only. Example: 9:58 AM, 12:05 PM.
+    /// `en_US_POSIX`, unpadded hour. "silent since" stays on ``clockHm``.
+    public static func clockHma(_ ms: Int64, zone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "h:mm a"
+        f.amSymbol = "AM"
+        f.pmSymbol = "PM"
+        return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+    }
+
+    /// First line of Link health. `zone` is the device zone on screen; tests pass a fixed zone.
+    public static func deskLinkDropoutLine(_ s: Model.Snapshot, zone: TimeZone = .current) -> String {
+        s.deskLinkDrops.summary(nowMs: s.nowMs, zone: zone)
+    }
+
+    /// Newest dropouts, at most five. Nil when this session has none.
+    public static func deskLinkDropoutRecent(_ s: Model.Snapshot, zone: TimeZone = .current) -> String? {
+        s.deskLinkDrops.recentLine(nowMs: s.nowMs, zone: zone)
+    }
+
     /// Warnings under the paired pod: an unexpected pod_id from it, or the paired pod quiet.
     /// `zone` formats "silent since HH:mm". The device default on screen; tests pass a fixed zone.
     public static func pairedPodWarnings(_ s: Model.Snapshot, zone: TimeZone = .current) -> [String] {

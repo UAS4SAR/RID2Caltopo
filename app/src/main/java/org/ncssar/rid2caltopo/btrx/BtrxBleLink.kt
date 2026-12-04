@@ -57,8 +57,10 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
  * that sees a Desk Pod waits in [LinkPhase.AWAITING_CHOICE] until [approve] or [decline].
  * After a Yes, every connect, patient scan and reconnect targets only that address.
  * A bonded Desk Pod is not connected without that Yes. Approval survives a dropout,
- * Bluetooth toggled in the system, and a USB pause. It clears only from [clearApproved]
- * (the Bluetooth link switch off, or Forget Desk Pod) and [lookForDeskPods].
+ * Bluetooth toggled in the system, a USB pause, the app backgrounding, and the in-app
+ * Bluetooth link switch (that switch only stops the radio). It clears only from [decline],
+ * [clearApproved] (Forget Desk Pod, or Look for Desk Pods while the radio is not running),
+ * and [lookForDeskPods]. [stop] and [start] do not clear it.
  *
  * Patient reconnect (Nov 16 field test: after a drop the Desk Pod stopped advertising
  * for minutes and every 10 s direct connect failed with status 147): after
@@ -219,8 +221,9 @@ class BtrxBleLink(
     }
 
     /**
-     * Bluetooth link switch off, or Forget Desk Pod. Drops the in-memory approval.
-     * Does not itself start or stop the radio; the caller does that.
+     * Forget Desk Pod, or Look for Desk Pods while the radio is not running.
+     * Drops the in-memory approval. Does not itself start or stop the radio; the caller does that.
+     * The in-app Bluetooth link switch does not call this.
      */
     fun clearApproved() {
         handler.post {

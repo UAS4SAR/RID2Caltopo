@@ -247,6 +247,22 @@ object BtrxDeskPodText {
         DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(zone).format(Instant.ofEpochMilli(ms))
 
     /**
+     * 12-hour clock for the link-dropout line only. Leading hour is not padded.
+     * Example: 9:58 AM, 12:05 PM. A narrow no-break space from the formatter is a normal space.
+     */
+    fun clockHma(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        DateTimeFormatter.ofPattern("h:mm a", Locale.US).withZone(zone).format(Instant.ofEpochMilli(ms))
+            .replace('\u202F', ' ').replace('\u00A0', ' ')
+
+    /** First line of Link health. [clockHm] is not used here. */
+    fun deskLinkDropLine(s: BtrxDeskPodModel.Snapshot, zone: ZoneId = ZoneId.systemDefault()): String =
+        BtrxDeskLinkDrops.summary(s.deskLinkDrops, s.deskLinkDropCount, s.nowMs, zone)
+
+    /** Newest first, at most five. Null when this session has no dropouts. */
+    fun deskLinkDropRecent(s: BtrxDeskPodModel.Snapshot, zone: ZoneId = ZoneId.systemDefault()): String? =
+        BtrxDeskLinkDrops.recentLine(s.deskLinkDrops, s.nowMs, zone)
+
+    /**
      * Warnings under the paired pod: an unexpected pod_id from it, or the paired pod quiet.
      * [zone] formats "silent since HH:mm". The device default on screen; tests pass a fixed zone.
      */

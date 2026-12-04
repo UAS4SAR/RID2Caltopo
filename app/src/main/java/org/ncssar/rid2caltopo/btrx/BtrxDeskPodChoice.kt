@@ -6,6 +6,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
 /**
  * Which Desk Pod this tablet may connect to. The operator chooses; the app never picks one,
  * and the choice is not persisted. A new process starts at [Phase.NOT_ASKED].
+ * The in-app Bluetooth link switch does not reset this. [reset] is Look for Desk Pods
+ * or Forget Desk Pod. No/None is [Phase.DECLINED], which also lasts until [reset].
  *
  * Identifier, `0x` plus 8 lowercase hex digits (the same form as the Meshtastic node number):
  * - After this tablet has reached a READY session with that Desk Pod, the label is the node

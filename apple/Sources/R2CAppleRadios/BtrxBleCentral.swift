@@ -26,6 +26,10 @@ final class BtrxAppleLogger: BtrxLogger, @unchecked Sendable {
 /// There is no CoreBluetooth state restoration: a restored central would reconnect
 /// without a Yes. Do not add `CBCentralManagerOptionRestoreIdentifierKey`.
 ///
+/// That Yes lasts for this process. Turning the in-app Bluetooth link off, the system
+/// Bluetooth adapter off and on, or leaving the app stops or resumes the radio and does
+/// not ask again. Forget Desk Pod, Look for Desk Pods, and No/None clear it.
+///
 /// A role-3 board with pairing held is a faulted Drone Pod (cable or IMU), not a new
 /// Desk Pod. That link stays open. Only a role other than 3 is closed.
 ///
@@ -237,9 +241,9 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                     attempt()
                 }
             } else {
-                // The Bluetooth link switch starts a new session. Approval is not timed out.
-                approved = nil
-                model.resetDeskPodChoice()
+                // The switch stops the radio only. The Yes stays for this process, so turning
+                // it back on reconnects to that Desk Pod and does not scan-and-ask. Forget,
+                // Look for Desk Pods, and No/None still clear it. Do not call resetDeskPodChoice.
                 stop(reason: "turned off", phase: .off, detail: "Bluetooth link is off.")
             }
             publish()
@@ -760,6 +764,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         toRadio = nil; fromRadio = nil; fromNum = nil
     }
 
+    /// Stops the radio. Does not clear the accepted Desk Pod.
     private func stop(reason: String, phase: Model.LinkPhase, detail: String) {
         enabled = false
         attemptWork?.cancel(); attemptWork = nil
@@ -801,6 +806,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
 extension BtrxBleCentral: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         poweredOffLock.lock(); poweredOff = central.state == .poweredOff; poweredOffLock.unlock()
+        // System Bluetooth off/on keeps the Yes. Do not clear `approved` here.
         if central.state == .poweredOn {
             attempt()
         } else {

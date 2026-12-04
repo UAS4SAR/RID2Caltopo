@@ -142,6 +142,10 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
 
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     SectionTitle("Link health")
+                    Text(BtrxDeskPodText.deskLinkDropLine(s))
+                    BtrxDeskPodText.deskLinkDropRecent(s)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall)
+                    }
                     BtrxDeskPodText.healthLines(s).forEach { Text(it) }
                     Text(BtrxDeskPodText.liveFramesLine(s), style = MaterialTheme.typography.bodySmall)
                     Text(BtrxDeskPodText.countsLine("Backlog frames (old, display only)", s.backlogCounts), style = MaterialTheme.typography.bodySmall)

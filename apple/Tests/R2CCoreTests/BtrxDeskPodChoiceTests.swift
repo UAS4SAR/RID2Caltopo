@@ -146,6 +146,27 @@ final class BtrxDeskPodChoiceTests: XCTestCase {
         XCTAssertEqual(Choice.offer(asking, second), asking)
     }
 
+    /// The Yes holds for later scans. No/None, Look for Desk Pods, and Forget clear it.
+    /// The in-app Bluetooth switch is not a ``Choice/reset``; the model test covers phase OFF.
+    func testAcceptanceHoldsUntilTheUserChoosesAgain() {
+        let first = Choice.makePrompt(seen: [seen("a", rssi: -40, node: 0x1)], rememberedAddress: nil, nowMs: 0)
+        var state = Choice.answered(Choice.offer(.notAsked, first), .yes)
+        XCTAssertEqual(state, .approved("a"))
+        let other = Choice.makePrompt(seen: [seen("b", rssi: -10, node: 0x2)], rememberedAddress: nil, nowMs: 0)
+        state = Choice.offer(state, other)
+        XCTAssertEqual(state, .approved("a"))
+
+        var declined = Choice.answered(Choice.offer(.notAsked, first), .no)
+        XCTAssertEqual(declined, .declined)
+        declined = Choice.offer(declined, other)
+        XCTAssertEqual(declined, .declined)
+
+        let looked = Choice.reset(.approved("a"))
+        XCTAssertEqual(looked, .notAsked)
+        guard case .asking = Choice.offer(looked, first) else { return XCTFail("Look for Desk Pods asks again") }
+        XCTAssertEqual(Choice.reset(.approved("a")), .notAsked)
+    }
+
     func testMayConnect() {
         XCTAssertFalse(Choice.mayConnect(approved: nil, address: "AA"))
         XCTAssertFalse(Choice.mayConnect(approved: "AA", address: "BB"))

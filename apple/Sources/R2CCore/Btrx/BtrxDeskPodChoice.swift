@@ -3,6 +3,10 @@ import Foundation
 /// Which Desk Pod this app session may connect to. Pure: no Bluetooth, no storage.
 /// The link keeps the approved id and calls these functions; it never picks a Desk Pod itself.
 ///
+/// The Yes lasts until the process ends. It also ends when the user picks None, Forget Desk Pod,
+/// Look for Desk Pods (a new choice, even of the same Desk Pod), or a different Desk Pod.
+/// Turning the in-app Bluetooth link off does not clear it.
+///
 /// Identifier, before this tablet has connected (the label can change once, to the node
 /// number learned at READY):
 /// - Android has the BLE MAC. On these nRF52 boards the Meshtastic node number is the low
@@ -215,7 +219,8 @@ public enum BtrxDeskPodChoice {
         }
     }
 
-    /// Look for Desk Pods, Forget Desk Pod, or the Bluetooth link switch turned off: a new ask.
+    /// Look for Desk Pods, Forget Desk Pod, or No/None: a new ask.
+    /// The in-app Bluetooth link switch does not call this. Acceptance lasts the process.
     public static func reset(_: State) -> State { .notAsked }
 
     // MARK: persisted maps (address -> value), one line `address<TAB>value`

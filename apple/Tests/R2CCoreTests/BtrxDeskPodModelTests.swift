@@ -2669,6 +2669,98 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot().pairedPod?.node, pod, "a new link session may adopt again")
     }
 
+    // MARK: Desk Pod acceptance and link dropouts (RC-26)
+
+    /// Phase OFF is not a new choice. A dropout while approved does not open the card.
+    func testApprovedChoiceSurvivesADropoutAndLinkOff() {
+        approveDeskPod("pod-a")
+        now = 5_000_000
+        model.setLink(ble(.ready))
+        now = 6_000_000
+        model.setLink(ble(.retryWait, failure: "disconnected (status 147)"))
+        XCTAssertTrue(log.infos.contains("Desk Pod link dropped (disconnected (status 147))"))
+        now = 6_006_000
+        model.setLink(ble(.ready))
+        XCTAssertTrue(log.infos.contains("Desk Pod link recovered after 6 s (disconnected (status 147)); 1 drop(s) this session"))
+        XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-a"))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
+        model.offerDeskPodChoice(seen: [deskSeen("other", rssi: -20, node: 0x2)], rememberedAddress: nil)
+        XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-a"))
+
+        model.setLink(ble(.off, detail: "Bluetooth link is off."))
+        model.setLink(ble(.scanning))
+        model.setLink(ble(.ready))
+        XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-a"))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
+        XCTAssertEqual(log.infos.filter { $0.hasPrefix("Desk Pod link dropped") }.count, 1)
+        XCTAssertEqual(log.infos.filter { $0.hasPrefix("Desk Pod link recovered") }.count, 1)
+        model.offerDeskPodChoice(seen: [deskSeen("other", rssi: -20, node: 0x2)], rememberedAddress: nil)
+        if case .asking = model.deskPodChoiceNow() { XCTFail("link off offered a new card") }
+    }
+
+    func testNoLookForAndForgetResetDropoutHistory() {
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .retryWait, lastFailure: "timed out"))
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
+        model.offerDeskPodChoice(seen: [deskSeen("pod-a")], rememberedAddress: nil)
+        XCTAssertNil(model.answerDeskPodChoice(.no))
+        XCTAssertEqual(model.deskPodChoiceNow(), .declined)
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 0)
+        XCTAssertTrue(model.snapshot().deskLinkDrops.drops.isEmpty)
+        model.offerDeskPodChoice(seen: [deskSeen("pod-a")], rememberedAddress: nil)
+        XCTAssertEqual(model.deskPodChoiceNow(), .declined)
+
+        // Look for Desk Pods and Forget Desk Pod both call resetDeskPodChoice.
+        model.resetDeskPodChoice()
+        XCTAssertEqual(model.deskPodChoiceNow(), .notAsked)
+        model.offerDeskPodChoice(seen: [deskSeen("pod-a")], rememberedAddress: nil)
+        guard case .asking = model.deskPodChoiceNow() else { return XCTFail("Look for Desk Pods asks again") }
+        XCTAssertEqual(model.answerDeskPodChoice(.yes), "pod-a")
+        model.setLink(ble(.ready))
+        model.setLink(ble(.retryWait, failure: "disconnected (status 147)"))
+        model.setLink(ble(.ready))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
+        model.resetDeskPodChoice()
+        XCTAssertEqual(model.deskPodChoiceNow(), .notAsked)
+        XCTAssertTrue(model.snapshot().deskLinkDrops.drops.isEmpty)
+        model.offerDeskPodChoice(seen: [deskSeen("pod-b", rssi: -20, node: 0x2)], rememberedAddress: nil)
+        XCTAssertEqual(model.answerDeskPodChoice(.yes), "pod-b")
+        XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-b"))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.count, 0)
+    }
+
+    func testUsbPauseIsNotADropoutAndAdapterOffIs() {
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .pausedForUSB, detail: "paused"))
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        XCTAssertTrue(model.snapshot().deskLinkDrops.drops.isEmpty)
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .unavailable, detail: "Bluetooth is off."))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.drops.first?.cause, "adapter off")
+    }
+
+    func testDetachReasonIsTheCauseWhenTheStatusHasNoFailure() {
+        approveDeskPod("pod-a")
+        model.setLink(ble(.ready))
+        model.detach(sender, reason: "Bluetooth state 4")
+        model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .unavailable))
+        XCTAssertEqual(model.snapshot().deskLinkDrops.drops.first?.cause, "adapter off")
+        XCTAssertTrue(log.debugs.contains { $0.hasPrefix("link drop (Bluetooth state 4):") })
+    }
+
+    private func approveDeskPod(_ address: String) {
+        model.offerDeskPodChoice(seen: [deskSeen(address)], rememberedAddress: nil)
+        XCTAssertEqual(model.answerDeskPodChoice(.yes), address)
+    }
+
+    private func deskSeen(_ address: String, rssi: Int = -40, node: UInt32 = 1) -> BtrxDeskPodChoice.Seen {
+        BtrxDeskPodChoice.Seen(address: address, rssi: rssi, learnedNode: node)
+    }
+
+    private func ble(_ phase: Model.LinkPhase, failure: String? = nil, detail: String = "") -> Model.LinkStatus {
+        Model.LinkStatus(kind: .bluetooth, phase: phase, detail: detail, lastFailure: failure)
+    }
+
     private func cancelIfNeeded() {
         if Model.activeSteps.contains(step) { model.cancelPairing() }
     }
