@@ -71,6 +71,10 @@ final class BtrxMapStatusTests: XCTestCase {
 
     func testReasons() {
         XCTAssertEqual(text(ble(.scanning)), "BTRX: Inactive - Connecting")
+        XCTAssertEqual(text(ble(.awaitingChoice)), "BTRX: Inactive - Connecting")
+        XCTAssertEqual(text(ble(.declined)), "BTRX: Inactive - Connecting")
+        XCTAssertEqual(text(ble(.awaitingChoice, 2)), "BTRX: Inactive - BT Down")
+        XCTAssertEqual(text(ble(.declined, 1)), "BTRX: Inactive - BT Down")
         XCTAssertEqual(text(ble(.connecting)), "BTRX: Inactive - Connecting")
         XCTAssertEqual(text(ble(.configuring, 3)), "BTRX: Inactive - Connecting")
         XCTAssertEqual(text(ble(.retryWait, 1)), "BTRX: Inactive - BT Down")

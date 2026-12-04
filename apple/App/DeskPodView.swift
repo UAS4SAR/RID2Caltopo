@@ -26,6 +26,9 @@ struct DeskPodView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     // The map's button panel is behind this sheet: show it here too.
                     if let v = s.buttonConfirm { BtrxButtonConfirmCard(center: center, view: v).padding(.bottom, 8) }
+                    if case .asking(let prompt) = s.deskPodChoice {
+                        BtrxDeskPodChoiceCard(center: center, prompt: prompt).padding(.bottom, 8)
+                    }
                     // Opens in Safari (the system browser), like Android's ACTION_VIEW.
                     if let url = URL(string: Text_.learnMoreURL) {
                         Link(Text_.learnMore, destination: url)
@@ -41,6 +44,9 @@ struct DeskPodView: View {
                     Text(Text_.pinHint).font(.footnote).foregroundStyle(.secondary)
                     if center.bluetoothEnabled {
                         Button(Text_.replaceDesk) { replacing = .deskPod }.buttonStyle(.bordered)
+                    }
+                    if BtrxDeskPodChoice.showsLookForDeskPods(s.link.phase) {
+                        Button(BtrxDeskPodChoice.lookForDeskPods) { center.lookForDeskPods() }.buttonStyle(.bordered)
                     }
 
                     Divider().padding(.vertical, 6)
@@ -997,6 +1003,48 @@ extension Color {
     /// 0xRRGGBB.
     init(rgb: UInt32) {
         self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
+}
+
+/// "Which Desk Pod?" at the bottom of the map: not a dialog. The same card is at the top of the Desk Pod screen.
+struct BtrxDeskPodChoiceHost: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+
+    var body: some View {
+        if case .asking(let prompt) = center.snapshot.deskPodChoice {
+            BtrxDeskPodChoiceCard(center: center, prompt: prompt)
+                .frame(maxWidth: 460)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+        }
+    }
+}
+
+struct BtrxDeskPodChoiceCard: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    let prompt: BtrxDeskPodChoice.Prompt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let line = prompt.singleLine {
+                Text(line).font(.headline)
+                HStack(spacing: 10) {
+                    Button(BtrxDeskPodChoice.no) { center.answerDeskPodChoice(.no) }.buttonStyle(.bordered)
+                    Button(BtrxDeskPodChoice.yes) { center.answerDeskPodChoice(.yes) }.buttonStyle(.borderedProminent)
+                }
+            } else {
+                Text(BtrxDeskPodChoice.whichTitle).font(.headline)
+                ForEach(prompt.rows, id: \.address) { row in
+                    Button(row.text) { center.answerDeskPodChoice(.pick(row.address)) }
+                        .buttonStyle(.bordered)
+                }
+                Button(BtrxDeskPodChoice.none) { center.answerDeskPodChoice(.no) }.buttonStyle(.bordered)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 6)
     }
 }
 

@@ -88,7 +88,7 @@ class BtrxDeskPodModelTest {
         deskPair(1, backlog = true)
         deskPair(0, backlog = true)
         model.startPairing()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
         assertFalse(model.snapshot().windowOpen)
     }
 
@@ -98,7 +98,7 @@ class BtrxDeskPodModelTest {
         advance(60_000)
         assertFalse(model.snapshot().windowOpen)
         model.startPairing()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
     }
 
     @Test
@@ -156,17 +156,23 @@ class BtrxDeskPodModelTest {
     @Test
     fun fullPairingFlowSendsPairConfirmWithANonZeroPodId() {
         model.startPairing()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
+        assertEquals(BtrxDeskPodModel.OPENING_WINDOW, model.snapshot().pairing.message)
+        val open = sender.sent.single()
+        assertEquals(desk, open.first)
+        assertEquals(P.DESK_PAIR, P.decodeFrame(open.second).type)
+        assertEquals(0, P.decodeFrame(open.second).payload.size)
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_OPEN })
         deskPair(1)
         assertEquals(PairStep.WAIT_NOD, step)
         pairReq()
         val s = model.snapshot().pairing
         assertEquals(PairStep.POD_FOUND, s.step)
         assertEquals(pod, s.candidate!!.node)
-        assertTrue(sender.sent.isEmpty()) // nothing goes out until the operator confirms
+        assertEquals(1, sender.sent.size) // only the window-open DESK_PAIR until the operator confirms
         model.confirmPod()
         assertEquals(PairStep.CONFIRMING, step)
-        val (to, frame) = sender.sent.single()
+        val (to, frame) = sender.sent.last()
         assertEquals(pod, to)
         val f = P.decodeFrame(frame)
         assertEquals(P.PAIR_CONFIRM, f.type)
@@ -199,7 +205,7 @@ class BtrxDeskPodModelTest {
         pairReq()
         model.startPairing()
         pairReq()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
         assertTrue(logs.any { it.contains("no Desk Pod window open") })
     }
 
@@ -219,7 +225,7 @@ class BtrxDeskPodModelTest {
         val p = model.snapshot().pairing
         assertEquals(PairStep.FAILED, p.step)
         assertEquals(PairStep.WAIT_NOD, p.failedAt)
-        assertTrue(p.message.contains("closed its pairing window"))
+        assertEquals(BtrxDeskPodModel.WINDOW_CLOSED_EARLY, p.message)
         val steps = BtrxDeskPodText.steps(p)
         assertEquals(listOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.PENDING, StepStatus.PENDING, StepStatus.PENDING), steps.map { it.status })
     }
@@ -234,7 +240,7 @@ class BtrxDeskPodModelTest {
         assertFalse(model.snapshot().pairing.podStale)
         model.confirmPod()
         assertEquals(PairStep.CONFIRMING, step)
-        assertEquals(1, sender.sent.size)
+        assertEquals(1, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
     }
 
     @Test
@@ -249,14 +255,15 @@ class BtrxDeskPodModelTest {
         assertEquals(BtrxDeskPodModel.STALE_MESSAGE, p.message)
         assertTrue(BtrxDeskPodText.steps(p)[2].detail.endsWith(BtrxDeskPodText.POD_STALE_HINT))
         model.confirmPod()
-        assertTrue(sender.sent.isEmpty()) // no 30 s wait for a PAIR_ACK that cannot come
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_CONFIRM }) // no 30 s wait for a PAIR_ACK that cannot come
         assertEquals(PairStep.POD_FOUND, step)
         // Another nod: a fresh PAIR_REQ with a new nonce.
         pairReq(nonce = "0102030405060708")
         p = model.snapshot().pairing
         assertFalse(p.podStale)
         model.confirmPod()
-        assertEquals("0102030405060708", P.hex(P.decodeFrame(sender.sent.single().second).payload.copyOfRange(4, 12)))
+        val confirm = sender.sent.map { P.decodeFrame(it.second) }.single { it.type == P.PAIR_CONFIRM }
+        assertEquals("0102030405060708", P.hex(confirm.payload.copyOfRange(4, 12)))
     }
 
     @Test
@@ -264,7 +271,7 @@ class BtrxDeskPodModelTest {
         model.startPairing(); deskPair(1); pairReq()
         now += BtrxDeskPodModel.POD_REQUEST_STALE_MS + 1 // no tick yet
         model.confirmPod()
-        assertTrue(sender.sent.isEmpty())
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
         assertTrue(model.snapshot().pairing.podStale)
     }
 
@@ -300,7 +307,7 @@ class BtrxDeskPodModelTest {
         assertEquals(PairStep.FAILED, p.step)
         assertEquals(PairStep.POD_FOUND, p.failedAt)
         assertEquals(BtrxDeskPodModel.STALE_ENDED_MESSAGE, p.message)
-        assertTrue(p.message.contains("Tap the Desk Pod button and nod the drone pod twice again"))
+        assertTrue(p.message.contains("Tap Pair drone pod and nod the drone pod twice again"))
     }
 
     @Test
@@ -326,9 +333,9 @@ class BtrxDeskPodModelTest {
     fun repeatedPairReqIsAnsweredAgainUpToEightTimes() {
         model.startPairing(); deskPair(1); pairReq(); model.confirmPod()
         repeat(10) { pairReq() }
-        assertEquals(BtrxDeskPodModel.MAX_CONFIRM_TRIES, sender.sent.size)
+        assertEquals(BtrxDeskPodModel.MAX_CONFIRM_TRIES, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
         pairReq(nonce = "0102030405060708") // a different request is not answered
-        assertEquals(BtrxDeskPodModel.MAX_CONFIRM_TRIES, sender.sent.size)
+        assertEquals(BtrxDeskPodModel.MAX_CONFIRM_TRIES, sender.sent.count { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
     }
 
     @Test
@@ -337,6 +344,10 @@ class BtrxDeskPodModelTest {
         advance(BtrxDeskPodModel.ACK_TIMEOUT_MS)
         assertEquals(PairStep.FAILED, step)
         assertEquals(PairStep.CONFIRMING, model.snapshot().pairing.failedAt)
+        assertEquals(
+            "No PAIR_ACK from the Drone Pod within ${BtrxDeskPodModel.ACK_TIMEOUT_MS / 1000} s. Try Pair drone pod again.",
+            model.snapshot().pairing.message,
+        )
     }
 
     @Test
@@ -352,20 +363,56 @@ class BtrxDeskPodModelTest {
     }
 
     @Test
-    fun buttonNotTappedTimesOut() {
+    fun windowOpenTimesOut() {
         model.startPairing()
-        advance(BtrxDeskPodModel.BUTTON_WAIT_MS)
+        advance(BtrxDeskPodModel.WINDOW_OPEN_WAIT_MS)
         assertEquals(PairStep.FAILED, step)
-        assertEquals(PairStep.WAIT_BUTTON, model.snapshot().pairing.failedAt)
+        assertEquals(PairStep.OPEN_WINDOW, model.snapshot().pairing.failedAt)
+        assertEquals(BtrxDeskPodModel.WINDOW_NOT_OPEN, model.snapshot().pairing.message)
+    }
+
+    @Test
+    fun pairingUserTextDoesNotTellTheOperatorToPressTheButton() {
+        val samples = listOf(
+            BtrxDeskPodModel.STALE_ENDED_MESSAGE,
+            BtrxDeskPodModel.STALE_MESSAGE,
+            BtrxDeskPodModel.WINDOW_NOT_OPEN,
+            BtrxDeskPodModel.WINDOW_CLOSED_EARLY,
+            BtrxDeskPodModel.OPENING_WINDOW,
+            BtrxDeskPodModel.REPAIR_OPENING,
+            "No PAIR_ACK from the Drone Pod within ${BtrxDeskPodModel.ACK_TIMEOUT_MS / 1000} s. Try Pair drone pod again.",
+        )
+        val shown = samples + listOf(
+            BtrxDeskPodModel.Pairing(step = PairStep.OPEN_WINDOW, message = BtrxDeskPodModel.OPENING_WINDOW),
+            BtrxDeskPodModel.Pairing(step = PairStep.OPEN_WINDOW, repair = true, message = BtrxDeskPodModel.REPAIR_OPENING),
+            BtrxDeskPodModel.Pairing(step = PairStep.FAILED, failedAt = PairStep.OPEN_WINDOW, message = BtrxDeskPodModel.WINDOW_NOT_OPEN),
+            BtrxDeskPodModel.Pairing(step = PairStep.FAILED, failedAt = PairStep.WAIT_NOD, message = BtrxDeskPodModel.WINDOW_CLOSED_EARLY),
+            BtrxDeskPodModel.Pairing(step = PairStep.FAILED, failedAt = PairStep.POD_FOUND, message = BtrxDeskPodModel.STALE_ENDED_MESSAGE),
+            BtrxDeskPodModel.Pairing(step = PairStep.FAILED, failedAt = PairStep.CONFIRMING,
+                message = "No PAIR_ACK from the Drone Pod within ${BtrxDeskPodModel.ACK_TIMEOUT_MS / 1000} s. Try Pair drone pod again."),
+        ).flatMap { p ->
+            val pairing = p as? BtrxDeskPodModel.Pairing ?: return@flatMap emptyList()
+            listOf(pairing.message) + BtrxDeskPodText.steps(pairing).flatMap { listOf(it.title, it.detail) }
+        }
+        val blob = (samples + shown).joinToString("\n")
+        assertFalse(blob, blob.contains("button", ignoreCase = true))
+        assertEquals("Desk Pod opens its pairing window", BtrxDeskPodText.steps(
+            BtrxDeskPodModel.Pairing(step = PairStep.OPEN_WINDOW, message = BtrxDeskPodModel.OPENING_WINDOW),
+        )[0].title)
+        assertEquals("Asked over the link.", BtrxDeskPodText.steps(
+            BtrxDeskPodModel.Pairing(step = PairStep.OPEN_WINDOW),
+        )[0].detail)
     }
 
     @Test
     fun cancelEndsTheFlowAndSendsNothing() {
         model.startPairing(); deskPair(1); pairReq()
+        val sent = sender.sent.size
         model.cancelPairing()
         assertEquals(PairStep.CANCELLED, step)
         model.confirmPod()
-        assertTrue(sender.sent.isEmpty())
+        assertEquals(sent, sender.sent.size) // cancel sends nothing
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_CONFIRM })
         model.clearPairingResult()
         assertEquals(PairStep.IDLE, step)
     }
@@ -512,6 +559,8 @@ class BtrxDeskPodModelTest {
             line(BtrxDeskPodModel.LinkStatus(bt, BtrxDeskPodModel.LinkPhase.CONNECTING, failedAttempts = 9, lastFailure = "connection failed (status 147)")))
         assertEquals("Bluetooth: connected", line(BtrxDeskPodModel.LinkStatus(bt, BtrxDeskPodModel.LinkPhase.READY, failedAttempts = 0)))
         assertEquals("Bluetooth: off", line(BtrxDeskPodModel.LinkStatus(bt, BtrxDeskPodModel.LinkPhase.OFF, failedAttempts = 3, lastFailure = "x")))
+        assertEquals("Bluetooth: waiting for you to choose a Desk Pod", line(BtrxDeskPodModel.LinkStatus(bt, BtrxDeskPodModel.LinkPhase.AWAITING_CHOICE)))
+        assertEquals("Bluetooth: no Desk Pod chosen", line(BtrxDeskPodModel.LinkStatus(bt, BtrxDeskPodModel.LinkPhase.DECLINED)))
     }
 
     /**
@@ -707,7 +756,7 @@ class BtrxDeskPodModelTest {
         assertTrue(body.endsWith("Another Drone Pod !4a5cbdb0 is on the air. Nod that pod if it is the one you want to pair."))
         assertEquals(BtrxDeskPodText.repairPodMessage(s), BtrxDeskPodText.repairPodMessage(s, nameHeardPod = false))
         model.repairDronePod()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
         assertFalse(model.snapshot().canPairHeardPod)
         assertEquals(0xFFFFFFFFL, sender.sent[0].first)
         P.decodeFrame(sender.sent[0].second).let { assertEquals(P.PAIR_OPEN, it.type); assertEquals(0L, it.podId) }
@@ -832,9 +881,12 @@ class BtrxDeskPodModelTest {
         model.restorePairedPod(old)
         model.replacePairedPod()
         assertNull(model.snapshot().pairedPod) // unpaired first
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
         assertTrue(logs.any { it.contains("Drone Pod !0badf00d pod_id=11111111 unpaired in this app to replace it") })
-        assertTrue(sender.sent.isEmpty()) // firmware 0x0102 has no unpair message to send
+        // firmware 0x0102 has no unpair message; the only send is the window-open DESK_PAIR
+        assertEquals(listOf(P.DESK_PAIR), sender.sent.map { P.decodeFrame(it.second).type })
+        assertEquals(desk, sender.sent.single().first)
+        assertTrue(sender.sent.none { P.decodeFrame(it.second).type == P.PAIR_OPEN })
         deskPair(1)
         pairReq()
         model.confirmPod()
@@ -852,7 +904,7 @@ class BtrxDeskPodModelTest {
     @Test
     fun replaceWithNothingPairedJustStartsPairing() {
         model.replacePairedPod()
-        assertEquals(PairStep.WAIT_BUTTON, step)
+        assertEquals(PairStep.OPEN_WINDOW, step)
     }
 
     @Test
@@ -1153,8 +1205,9 @@ class BtrxDeskPodModelTest {
         assertEquals(desk, to2)
         assertEquals(P.DESK_PAIR, P.decodeFrame(f2).type)
         val p0 = model.snapshot().pairing
-        assertEquals(PairStep.WAIT_BUTTON, p0.step); assertTrue(p0.repair)
+        assertEquals(PairStep.OPEN_WINDOW, p0.step); assertTrue(p0.repair)
         assertEquals("Desk Pod opens its pairing window", BtrxDeskPodText.steps(p0)[0].title)
+        assertEquals("Asked over the link.", BtrxDeskPodText.steps(p0)[0].detail)
         assertEquals(pod0106, model.snapshot().pairedPod)   // still paired while re-pairing
         deskPair(1)                                       // the Desk Pod answers (source 2 in the field)
         assertEquals(PairStep.WAIT_NOD, step)

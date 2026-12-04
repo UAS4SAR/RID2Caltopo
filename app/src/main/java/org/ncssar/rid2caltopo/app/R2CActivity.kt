@@ -1975,6 +1975,8 @@ class R2CActivity :
                 }
                 // Desk Pod button Confirm/Cancel (BTRX 0x0108): a card over the map, below the alerts.
                 org.ncssar.rid2caltopo.ui.BtrxButtonConfirmHost()
+                // Which Desk Pod to connect to. A card at the bottom; nothing connects without a Yes.
+                org.ncssar.rid2caltopo.ui.BtrxDeskPodChoiceHost()
                 ProximityAlertHost(
                     onSuspend = { ProximityAlertCenter.suspendCurrentAlert() },
                     onMap = { alert ->

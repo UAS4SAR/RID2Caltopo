@@ -2,8 +2,12 @@ package org.ncssar.rid2caltopo.btrx
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkKind
+import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
+import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkStatus
 import org.ncssar.rid2caltopo.btrx.BtrxLinkArbiter.Action
 import org.ncssar.rid2caltopo.btrx.BtrxLinkArbiter.Link
 
@@ -71,6 +75,33 @@ class BtrxLinkPolicyTest {
         assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), List(6) { b.nextDelayMs() })
         b.reset()
         assertEquals(2_000L, b.nextDelayMs())
+    }
+
+    @Test
+    fun awaitingChoiceAndDeclinedAreNotAConnectedLink() {
+        for (phase in listOf(LinkPhase.AWAITING_CHOICE, LinkPhase.DECLINED)) {
+            val status = BtrxMapStatus.status(
+                true,
+                LinkStatus(LinkKind.BLUETOOTH, phase),
+                false,
+                false,
+                false,
+                readyEarlier = true,
+            )
+            assertNotNull(status)
+            assertFalse(status!!.active)
+            assertTrue(status.text.startsWith(BtrxMapStatus.INACTIVE_PREFIX))
+            assertEquals(BtrxMapStatus.INACTIVE_PREFIX + BtrxMapStatus.CONNECTING, status.text)
+        }
+        val retrying = BtrxMapStatus.status(
+            true,
+            LinkStatus(LinkKind.BLUETOOTH, LinkPhase.AWAITING_CHOICE, failedAttempts = 2),
+            false, false, false, readyEarlier = true,
+        )
+        assertEquals(BtrxMapStatus.INACTIVE_PREFIX + BtrxMapStatus.BT_DOWN, retrying!!.text)
+        assertFalse(BtrxDeskPodChoice.mayConnect(null, "AA:BB:CC:DD:EE:FF"))
+        assertTrue(BtrxDeskPodChoice.mayConnect("AA:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:FF"))
+        assertFalse(BtrxDeskPodChoice.mayConnect("AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"))
     }
 
     @Test

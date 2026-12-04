@@ -1495,6 +1495,10 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if !organizationAccessBlocked { BtrxButtonConfirmHost(center: deskPod) }
         }
+        // Choose a Desk Pod: a card at the bottom of the map. Not a dialog.
+        .overlay(alignment: .bottom) {
+            if !organizationAccessBlocked { BtrxDeskPodChoiceHost(center: deskPod) }
+        }
         // Keep the compact warning host above navigation, including Live View.
         .overlay(alignment: .topTrailing) {
             if !organizationAccessBlocked {

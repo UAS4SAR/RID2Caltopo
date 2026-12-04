@@ -13,15 +13,17 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  * deadlock with a UI action holding this one.
  *
  * Pairing (brief section 6):
- *  1. "Tap the Desk Pod button": wait for DESK_PAIR open=1 (a tap already seen, even
- *     in the connect backlog, counts while its window is open; see [BtrxDeskWindow]).
+ *  1. "Desk Pod opens its pairing window": DESK_PAIR open to the Desk Pod's own node,
+ *     the same frame Re-pair sends. A DESK_PAIR open=1 already seen (the app, or the
+ *     Desk Pod button on older firmware), even in the connect backlog, counts while
+ *     its window is open; see [BtrxDeskWindow].
  *  2. "Nod the drone pod twice": wait for a live PAIR_REQ while the window is open.
  *     PAIR_REQ outside an open window, or in the connect backlog, is never acted on.
  *  3. The operator confirms the pod shown (dev_a / dev_b, imu_ok, RSSI/SNR). The pod
  *     only takes PAIR_CONFIRM inside its own 60 s nod window, while it repeats PAIR_REQ
  *     every 2 s; the Desk Pod's window is advisory here. No PAIR_REQ for
  *     [POD_REQUEST_STALE_MS] marks the pod stale and asks for another nod. Only the
- *     same pod can revive a stale candidate; a different pod needs a new Desk Pod tap
+ *     same pod can revive a stale candidate; a different pod needs Pair drone pod again
  *     (a new DESK_PAIR open=1 goes back to step 2). A stale pod ends the flow once the
  *     Desk Pod window has closed or [POD_FOUND_MAX_MS] after it was found.
  *  4. PAIR_CONFIRM to that node, nonce echoed, non-zero pod_id ([P.podIdFor]);
@@ -79,7 +81,10 @@ class BtrxDeskPodModel(
 ) {
     enum class LinkKind { NONE, BLUETOOTH, USB }
 
-    enum class LinkPhase { OFF, UNAVAILABLE, NO_PERMISSION, SCANNING, BONDING, CONNECTING, CONFIGURING, READY, RETRY_WAIT, PAUSED_FOR_USB }
+    enum class LinkPhase {
+        OFF, UNAVAILABLE, NO_PERMISSION, SCANNING, AWAITING_CHOICE, DECLINED,
+        BONDING, CONNECTING, CONFIGURING, READY, RETRY_WAIT, PAUSED_FOR_USB,
+    }
 
     data class LinkStatus(
         val kind: LinkKind = LinkKind.NONE,
@@ -94,7 +99,7 @@ class BtrxDeskPodModel(
 
     data class PairedPod(val node: Long, val podId: Long, val devA: Long, val devB: Long)
 
-    enum class PairStep { IDLE, WAIT_BUTTON, WAIT_NOD, POD_FOUND, CONFIRMING, WAIT_KEY, PAIRED, FAILED, CANCELLED }
+    enum class PairStep { IDLE, OPEN_WINDOW, WAIT_NOD, POD_FOUND, CONFIRMING, WAIT_KEY, PAIRED, FAILED, CANCELLED }
 
     data class Candidate(
         val node: Long, val assignedPodId: Long, val devA: Long, val devB: Long, val buildA: Int, val buildB: Int,
@@ -229,6 +234,8 @@ class BtrxDeskPodModel(
         /** The Desk Pod's own standard DeviceMetrics, when it sent any. */
         val deskDeviceMetrics: MeshtasticSerial.DeviceMetrics? = null,
         val deskDeviceMetricsAtMs: Long? = null,
+        /** The Desk Pod choice card, while this session is waiting for Yes, a row, or No/None. */
+        val deskPodChoice: BtrxDeskPodChoice.Card? = null,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -263,6 +270,8 @@ class BtrxDeskPodModel(
     private var role: P.RoleReport? = null
     private val window = BtrxDeskWindow()
     private var pairing = Pairing()
+    private var deskChoice = BtrxDeskPodChoice.State()
+    private var deskChoiceCard: BtrxDeskPodChoice.Card? = null
     private var stepDeadlineMs = 0L
     /** When the first PAIR_CONFIRM of this attempt was sent. Repeats do not change it. 0 = none yet. */
     private var confirmAtMs = 0L
@@ -326,6 +335,41 @@ class BtrxDeskPodModel(
     fun setLink(status: LinkStatus, bluetoothPausedForUsb: Boolean = false) {
         link = status
         pausedForUsb = bluetoothPausedForUsb
+    }
+
+    /**
+     * A scan round saw one or more Desk Pods. The prompt opens once per session;
+     * a later list does not replace the snapshot the operator is looking at.
+     */
+    @Synchronized
+    fun offerDeskPods(
+        seen: List<BtrxDeskPodChoice.Candidate>,
+        nodes: Map<String, String>,
+        lastConnectedMs: Map<String, Long>,
+        remembered: String?,
+        nowMs: Long,
+    ) {
+        val next = BtrxDeskPodChoice.onCandidates(deskChoice, seen, nodes)
+        val opened = deskChoice.phase != BtrxDeskPodChoice.Phase.ASKING && next.phase == BtrxDeskPodChoice.Phase.ASKING
+        deskChoice = next
+        if (opened) deskChoiceCard = BtrxDeskPodChoice.cardFor(next, nodes, lastConnectedMs, remembered, nowMs)
+    }
+
+    /** Yes, No/None, or a row. The link acts on the [BtrxDeskPodChoice.Decision]. */
+    @Synchronized
+    fun answerDeskPod(answer: BtrxDeskPodChoice.Answer): BtrxDeskPodChoice.Decision {
+        val before = deskChoice
+        val next = BtrxDeskPodChoice.answered(before, answer)
+        deskChoice = next
+        if (next.phase != BtrxDeskPodChoice.Phase.ASKING) deskChoiceCard = null
+        return BtrxDeskPodChoice.decision(before, next)
+    }
+
+    /** Look for Desk Pods, Forget Desk Pod, or the Bluetooth link switch turned off. */
+    @Synchronized
+    fun resetDeskChoice() {
+        deskChoice = BtrxDeskPodChoice.reset()
+        deskChoiceCard = null
     }
 
     /** A new session (new [BtrxClient]) on the current link. Counters restart; the window and the paired pod do not. */
@@ -582,7 +626,7 @@ class BtrxDeskPodModel(
         if (dp.open == 1) {
             if (window.openedFromBacklog) log.debug("pairing: Desk Pod window open from a tap that arrived with the connect backlog (${window.secondsLeft(now)} s left)")
             // A new tap while waiting for the nod restarts the countdown on the new window.
-            if (pairing.step == PairStep.WAIT_BUTTON || pairing.step == PairStep.WAIT_NOD) enterWaitNod(now)
+            if (pairing.step == PairStep.OPEN_WINDOW || pairing.step == PairStep.WAIT_NOD) enterWaitNod(now)
             // A live tap while the found pod is stale starts over at the nod (any pod may answer).
             else if (pairing.step == PairStep.POD_FOUND && pairing.podStale && !meta.backlog) {
                 log.debug("pairing: new Desk Pod tap while ${pairing.candidate?.let { BtrxClient.nodeName(it.node) }} is stale; waiting for a nod")
@@ -591,8 +635,8 @@ class BtrxDeskPodModel(
             }
         } else {
             when (pairing.step) {
-                PairStep.WAIT_BUTTON -> Unit // an old close; keep waiting for the tap
-                PairStep.WAIT_NOD -> fail(PairStep.WAIT_NOD, "The Desk Pod closed its pairing window before a Drone Pod asked to pair. Tap the Desk Pod button and nod the drone pod again.")
+                PairStep.OPEN_WINDOW -> Unit // an old close; keep waiting for the window
+                PairStep.WAIT_NOD -> fail(PairStep.WAIT_NOD, WINDOW_CLOSED_EARLY)
                 // POD_FOUND: the pod's own window decides (see onPairReq / tick); the Desk Pod's is advisory.
                 else -> Unit
             }
@@ -633,7 +677,7 @@ class BtrxDeskPodModel(
                 } else {
                     // Only the same pod may revive a stale candidate; another pod needs a new Desk Pod tap.
                     log.debug("pairing: another Drone Pod ${BtrxClient.nodeName(meta.fromNode)} also asked to pair; ignored" +
-                        if (pairing.podStale) " (tap the Desk Pod button to pair a different pod)" else "")
+                        if (pairing.podStale) " (tap Pair drone pod to pair a different pod)" else "")
                 }
             }
             PairStep.CONFIRMING -> {
@@ -731,22 +775,27 @@ class BtrxDeskPodModel(
      * does nothing; the screen offers [replacePairedPod] instead.
      */
     fun startPairing() {
-        synchronized(this) {
+        val sends = synchronized(this) {
             val now = clock()
             pairedPod?.let {
                 log.debug("pairing: not started: Drone Pod ${BtrxClient.nodeName(it.node)} is paired; use Replace Drone Pod")
                 return
             }
             val s = sender
-            if (s == null || !s.isReady) {
-                pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.WAIT_BUTTON, message = "The Desk Pod is not connected.")
+            val local = localNode
+            if (s == null || !s.isReady || local == null) {
+                pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.OPEN_WINDOW, message = "The Desk Pod is not connected.")
                 return
             }
             confirmAtMs = 0L
-            pairing = Pairing(step = PairStep.WAIT_BUTTON, message = "Tap the Desk Pod button.")
-            stepDeadlineMs = now + BUTTON_WAIT_MS
+            log.debug("pairing: DESK_PAIR to the Desk Pod")
+            queueDeskPairOpen(local)
+            pairing = Pairing(step = PairStep.OPEN_WINDOW, message = OPENING_WINDOW)
+            stepDeadlineMs = now + WINDOW_OPEN_WAIT_MS
             if (window.isOpen(now)) enterWaitNod(now)
+            takeOutbox()
         }
+        deliver(sends)
     }
 
     /**
@@ -769,11 +818,11 @@ class BtrxDeskPodModel(
                     return
                 }
                 pod == null -> {
-                    pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.WAIT_BUTTON, repair = true, message = REPAIR_NOT_PAIRED)
+                    pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.OPEN_WINDOW, repair = true, message = REPAIR_NOT_PAIRED)
                     return
                 }
                 s == null || !s.isReady || local == null -> {
-                    pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.WAIT_BUTTON, repair = true,
+                    pairing = Pairing(step = PairStep.FAILED, failedAt = PairStep.OPEN_WINDOW, repair = true,
                         message = "The Desk Pod is not connected. $REPAIR_KEPT")
                     return
                 }
@@ -782,8 +831,8 @@ class BtrxDeskPodModel(
             confirmAtMs = 0L
             log.info("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=${seconds ?: "default"} (pod_id 0), DESK_PAIR to the Desk Pod")
             outbox += MeshtasticSerial.BROADCAST to { seq -> P.pairOpenFrame(seq, 0L, seconds) }
-            outbox += local to { seq -> P.deskPairOpenFrame(seq) }
-            pairing = Pairing(step = PairStep.WAIT_BUTTON, repair = true, message = REPAIR_OPENING)
+            queueDeskPairOpen(local)
+            pairing = Pairing(step = PairStep.OPEN_WINDOW, repair = true, message = REPAIR_OPENING)
             stepDeadlineMs = now + REPAIR_WINDOW_WAIT_MS
             if (window.isOpen(now)) enterWaitNod(now)
             takeOutbox()
@@ -846,9 +895,7 @@ class BtrxDeskPodModel(
         trimDetects(now)
         val open = window.isOpen(now)
         when (pairing.step) {
-            PairStep.WAIT_BUTTON -> if (now >= stepDeadlineMs) fail(PairStep.WAIT_BUTTON,
-                if (pairing.repair) "The Desk Pod did not open its pairing window. Tap the Desk Pod button, then try Re-pair again."
-                else "The Desk Pod button was not tapped. Tap it, then start again.")
+            PairStep.OPEN_WINDOW -> if (now >= stepDeadlineMs) fail(PairStep.OPEN_WINDOW, WINDOW_NOT_OPEN)
             // 0x010F: PAIR_REQ comes only after the nod, for up to 60 s. Wait for the whole
             // Desk Pod window, including a later DESK_PAIR that extends seconds_left.
             PairStep.WAIT_NOD -> if (!open) fail(PairStep.WAIT_NOD, windowEndedMessage("No Drone Pod asked to pair. Nod the drone pod twice within the window."))
@@ -862,7 +909,7 @@ class BtrxDeskPodModel(
                 val keyDeadline = if (confirmAtMs != 0L) confirmAtMs + KEY_WAIT_MS else null
                 when {
                     keyDeadline != null && now >= keyDeadline -> fail(PairStep.CONFIRMING, keyTimeoutMessage())
-                    now >= stepDeadlineMs -> fail(PairStep.CONFIRMING, "No PAIR_ACK from the Drone Pod within ${ACK_TIMEOUT_MS / 1000} s. Tap the Desk Pod button and try again.")
+                    now >= stepDeadlineMs -> fail(PairStep.CONFIRMING, noPairAckMessage())
                 }
             }
             PairStep.WAIT_KEY -> when {
@@ -979,6 +1026,7 @@ class BtrxDeskPodModel(
             deskRestart = power.restart,
             deskDeviceMetrics = power.metrics,
             deskDeviceMetricsAtMs = power.metricsAtMs,
+            deskPodChoice = deskChoiceCard,
         )
     }
 
@@ -1425,6 +1473,14 @@ class BtrxDeskPodModel(
         return true
     }
 
+    /** DESK_PAIR open to the Desk Pod's own node. Pair drone pod and Re-pair both use this. */
+    private fun queueDeskPairOpen(local: Long) {
+        outbox += local to { seq -> P.deskPairOpenFrame(seq) }
+    }
+
+    private fun noPairAckMessage(): String =
+        "No PAIR_ACK from the Drone Pod within ${ACK_TIMEOUT_MS / 1000} s. Try Pair drone pod again."
+
     private fun takeOutbox(): List<Pair<Long, (Int) -> ByteArray>> {
         if (outbox.isEmpty()) return emptyList()
         val out = ArrayList(outbox)
@@ -1446,7 +1502,7 @@ class BtrxDeskPodModel(
         const val BEARING_FROM_OTHER = 0
         const val BEARING_FROM_POD = 1
         const val BEARING_FROM_DESK = 2
-        const val BUTTON_WAIT_MS = 120_000L
+        const val WINDOW_OPEN_WAIT_MS = 20_000L
         const val ACK_TIMEOUT_MS = 30_000L
         /** KEY_ACK status 0 must arrive within this long of the first PAIR_CONFIRM. */
         const val KEY_WAIT_MS = 60_000L
@@ -1475,8 +1531,11 @@ class BtrxDeskPodModel(
         const val REPAIR_KEPT = "The Drone Pod stays paired as it was."
         const val REPAIR_NOT_PAIRED = "No Drone Pod is paired. Use Pair drone pod."
         const val REPAIR_OPENING = "Opening the pairing windows on the Desk Pod and the Drone Pod…"
-        const val STALE_ENDED_MESSAGE = "The Drone Pod stopped asking to pair and its pairing window is over. Tap the Desk Pod button and nod the drone pod twice again."
+        const val OPENING_WINDOW = "Opening the Desk Pod's pairing window."
+        const val WINDOW_NOT_OPEN = "The Desk Pod did not open its pairing window. Try again."
+        const val WINDOW_CLOSED_EARLY = "The Desk Pod closed its pairing window before a Drone Pod asked to pair. Tap Pair drone pod, then nod the drone pod again."
+        const val STALE_ENDED_MESSAGE = "The Drone Pod stopped asking to pair and its pairing window is over. Tap Pair drone pod and nod the drone pod twice again."
         const val STALE_MESSAGE = "The Drone Pod stopped asking to pair; its own pairing window has probably closed. Nod the drone pod twice again, then confirm."
-        val ACTIVE_STEPS = setOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
+        val ACTIVE_STEPS = setOf(PairStep.OPEN_WINDOW, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
     }
 }

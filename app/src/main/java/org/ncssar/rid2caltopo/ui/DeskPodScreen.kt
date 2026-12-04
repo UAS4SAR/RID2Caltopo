@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import org.ncssar.rid2caltopo.btrx.BtrxDeskPodChoice
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.PairStep
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodText
 import org.ncssar.rid2caltopo.btrx.BtrxImuCal
@@ -102,6 +103,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                 }
                 // The map's button panel is behind this dialog: show it here too.
                 s.buttonConfirm?.let { BtrxButtonConfirmCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
+                s.deskPodChoice?.let { BtrxDeskPodChoiceCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LearnMoreLink()
                     SectionTitle("Connection")
@@ -118,6 +120,11 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                     Text(BtrxDeskPodText.PIN_HINT, style = MaterialTheme.typography.bodySmall)
                     if (bluetoothOn) {
                         OutlinedButton(onClick = { replacing = Replacing.DESK_POD }) { Text(BtrxDeskPodText.REPLACE_DESK) }
+                    }
+                    if (BtrxDeskPodChoice.showLookFor(s.link.phase)) {
+                        OutlinedButton(onClick = { BtrxManager.lookForDeskPods() }) {
+                            Text(BtrxDeskPodChoice.LOOK_FOR)
+                        }
                     }
                     // Android only: the iPad has no USB link.
                     Row(verticalAlignment = Alignment.CenterVertically) {

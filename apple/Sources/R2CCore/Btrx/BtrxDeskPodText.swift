@@ -117,7 +117,7 @@ public enum BtrxDeskPodText {
     /// Body of the "Replace Desk Pod?" confirmation.
     public static func replaceDeskMessage(_ s: Model.Snapshot) -> String {
         let desk = s.link.deviceName.map { "Desk Pod \($0)" } ?? "The current Desk Pod"
-        return "\(desk) will be forgotten and the app will connect to the next Desk Pod it finds. The paired Drone Pod stays paired."
+        return "\(desk) will be forgotten and the app will ask you which Desk Pod to use. The paired Drone Pod stays paired."
     }
 
     // Steering overlay hide/show (only the card on the stream tile). Same as Android.
@@ -211,6 +211,8 @@ public enum BtrxDeskPodText {
         case .configuring: return "reading configuration"
         case .ready: return "connected"
         case .retryWait: return "waiting to retry"
+        case .awaitingChoice: return "waiting for you to choose a Desk Pod"
+        case .declined: return "no Desk Pod chosen"
         case .pausedForUSB: return "paused (USB attached)"
         }
     }
@@ -433,7 +435,7 @@ public enum BtrxDeskPodText {
     public static let waitingForNod = "Drone Pod is waiting for a nod."
 
     public static func steps(_ p: Model.Pairing, waitingForNod: Bool = false, staged: Bool = false) -> [Step] {
-        let order: [Model.PairStep] = [.waitButton, .waitNod, .podFound, .confirming, .waitKey]
+        let order: [Model.PairStep] = [.openWindow, .waitNod, .podFound, .confirming, .waitKey]
         let current: Model.PairStep?
         switch p.step {
         case .failed: current = p.failedAt
@@ -450,12 +452,9 @@ public enum BtrxDeskPodText {
             else if i == currentIndex { status = p.step == .failed ? .failed : .active }
             else { status = .pending }
             switch step {
-            case .waitButton:
-                if p.repair {
-                    return Step(title: "Desk Pod opens its pairing window", status: status,
-                                detail: status == .active ? "Asked over the link. If it does not open, tap the Desk Pod button." : "")
-                }
-                return Step(title: "Tap the Desk Pod button", status: status, detail: status == .active ? "Waiting for the tap." : "")
+            case .openWindow:
+                return Step(title: "Desk Pod opens its pairing window", status: status,
+                            detail: status == .active ? "Asked over the link." : "")
             case .waitNod:
                 var detail = ""
                 if status == .active {

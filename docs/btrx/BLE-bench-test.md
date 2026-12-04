@@ -87,19 +87,22 @@ how many frames were tagged backlog right after connecting.
 
 ## 3. Pair drone pod
 
-1. Tap **Pair drone pod**. Step 1 is active: *Tap the Desk Pod button*.
-2. Tap the Desk Pod button. Step 2 becomes active with a countdown.
+1. Tap **Pair drone pod**. The app sends DESK_PAIR to the Desk Pod. Step 1 is
+   active: *Desk Pod opens its pairing window*, detail *Asked over the link.*,
+   and the line *Opening the Desk Pod's pairing window.*
+2. When the window opens (the Desk Pod reports DESK_PAIR open=1; an old-firmware
+   button tap that was already seen still counts), step 2 becomes active with a countdown.
 3. Nod the drone pod twice (hold still 3 s, tip at least 25° and back, twice).
 4. Step 3 shows the pod (`!018968be`, dev_a, dev_b, imu_ok, RSSI, SNR) and
-   any warning (port board missing, motion sensor not OK). Nothing is sent yet.
+   any warning (port board missing, motion sensor not OK). No PAIR_CONFIRM is sent yet.
 5. Tap **Confirm pod** while the pod is still asking (its PAIR_REQ repeats every
    2 s inside its own 60 s nod window). Log:
    `pairing: PAIR_CONFIRM to !018968be nonce=... pod_id=<non-zero>`.
    If the pod stops asking for more than 7 s, step 3 says *Not asking any more:
    nod the drone pod twice again*, **Confirm pod** is hidden, and a new nod of
-   the same pod brings it back. A different pod is ignored until the Desk Pod
-   button is tapped again (back to step 2). A stale pod ends the flow (step 3
-   fails: *... Tap the Desk Pod button and nod the drone pod twice again.*) once
+   the same pod brings it back. A different pod is ignored until **Pair drone pod**
+   is tapped again (back to step 2). A stale pod ends the flow (step 3
+   fails: *... Tap Pair drone pod and nod the drone pod twice again.*) once
    the Desk Pod window has closed, or 2 min after the pod was found.
 6. Expect step 4 ✓ with `a_ok=1 b_ok=1` and *Drone Pod paired.* The panel
    shows *Paired Drone Pod: !018968be, pod_id ...*. It survives an app restart.
@@ -115,23 +118,23 @@ pod still for 10 s resets it to pod_id 0, unconfirmed, and it stops
 transmitting, so the second hint is what to expect after that.
 
 Also check, one at a time:
-- **Tap before connecting.** Turn Bluetooth off, tap the Desk Pod button, turn
-  Bluetooth on within about 30 s, then start pairing. The window opened by the
-  backlog tap still counts (*The Desk Pod pairing window is open*), and the
-  flow starts at step 2. Record whether the DESK_PAIR frame was tagged backlog.
-  This works only while the Desk Pod's queue has room: with the Drone Pod
-  running it fills about 90 s after the last disconnect and later frames,
-  including the tap, are dropped. If the window does not show, tap the Desk Pod
-  button again.
-- **Cancel.** Start pairing, nod, then **Cancel pairing** at step 3. Nothing is
+- **Open before connecting.** On older firmware, turn Bluetooth off, tap the Desk Pod
+  button (a hardware event the app still honours), turn Bluetooth on within about 30 s,
+  then start pairing. The window opened by that backlog open still counts (*The Desk Pod
+  pairing window is open*), and the flow starts at step 2. Record whether the DESK_PAIR
+  frame was tagged backlog. This works only while the Desk Pod's queue has room: with the
+  Drone Pod running it fills about 90 s after the last disconnect and later frames,
+  including that open, are dropped. If the window does not show, start pairing again.
+- **Cancel.** Start pairing, nod, then **Cancel pairing** at step 3. Nothing further is
   sent (no `pairing: PAIR_CONFIRM`); confirm=0 would unpair, so it is never sent.
   The pod keeps sending PAIR_REQ until its own window ends, and holds its
   DETECTs back for up to 60 s after the nod.
-- **Window runs out.** Tap the button and do not nod for 60 s: step 2 fails.
-  The Desk Pod's window-closed frame arrives just before the app's own 60 s
+- **Window runs out.** Start pairing, let the window open, and do not nod for 60 s:
+  step 2 fails. The Desk Pod's window-closed frame arrives just before the app's own 60 s
   timer, so the message is usually *The Desk Pod closed its pairing window…*
   rather than *The pairing window ran out.*
-- **Button not tapped.** Start pairing and wait 2 minutes: step 1 fails.
+- **Window did not open.** Start pairing and wait 20 s: step 1 fails with
+  *The Desk Pod did not open its pairing window. Try again.*
 - **Replace Drone Pod.** One app pairs one Drone Pod; there is no *Pair
   another*. With a pod paired the section offers only **Replace Drone Pod**. It
   asks first (*Replace Drone Pod?* names the pod and pod_id and says it will be

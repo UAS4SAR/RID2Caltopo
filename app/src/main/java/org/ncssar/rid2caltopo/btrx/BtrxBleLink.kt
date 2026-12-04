@@ -52,12 +52,20 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
  * alive, and the scan uses a service-UUID filter, which Android requires when the
  * screen is off.
  *
+ * The operator chooses the Desk Pod ([BtrxDeskPodChoice]). [approved] is null at
+ * process start and is never persisted: with it null the link only scans, and a round
+ * that sees a Desk Pod waits in [LinkPhase.AWAITING_CHOICE] until [approve] or [decline].
+ * After a Yes, every connect, patient scan and reconnect targets only that address.
+ * A bonded Desk Pod is not connected without that Yes. Approval survives a dropout,
+ * Bluetooth toggled in the system, and a USB pause. It clears only from [clearApproved]
+ * (the Bluetooth link switch off, or Forget Desk Pod) and [lookForDeskPods].
+ *
  * Patient reconnect (Nov 16 field test: after a drop the Desk Pod stopped advertising
  * for minutes and every 10 s direct connect failed with status 147): after
- * [DIRECT_TRIES] direct connects to the remembered Desk Pod fail, one background
+ * [DIRECT_TRIES] direct connects to the approved Desk Pod fail, one background
  * connectGatt(autoConnect = true) stays pending, with no timeout, until it connects or
- * the link stops. A Meshtastic-UUID scan every [PATIENT_SCAN_MS] still finds the Desk Pod
- * (or another one) and connects to it directly.
+ * the link stops. A Meshtastic-UUID scan every [PATIENT_SCAN_MS] connects only if that
+ * same address is advertising. Any other Desk Pod is ignored.
  *
  * The phase and the open GATT go to [BtrxRadioCoordinator], which holds off the Remote
  * ID scan's periodic restart while the link is busy and guards against adapter resets.
@@ -78,6 +86,10 @@ class BtrxBleLink(
         fun rememberedAddress(): String?
         fun rememberedName(): String?
         fun rememberDevice(address: String, name: String?)
+        /** A discovery scan saw at least one Desk Pod. The link is idle in [LinkPhase.AWAITING_CHOICE]. */
+        fun onCandidates(candidates: List<BtrxDeskPodChoice.Candidate>)
+        /** A READY session, every 60 s while it lasts, and when it ends. [nodeHex8] is 8 lowercase hex digits. */
+        fun noteDeskPodConnected(address: String, nodeHex8: String, atMs: Long)
         /**
          * A role-3 board with pairing held is not a Desk Pod. If [address] was just saved,
          * put the previous Desk Pod back, or forget it when there was none.
@@ -125,6 +137,19 @@ class BtrxBleLink(
     private val found = LinkedHashMap<String, Pair<BluetoothDevice, Int>>()
     private val foundNames = HashMap<String, String?>()
     private val rejected = mutableSetOf<String>()
+    /**
+     * The Desk Pod the operator said Yes to, this process only. Null means discovery:
+     * scan, never connect. Not cleared by a dropout, a system Bluetooth toggle, or USB pause.
+     */
+    private var approved: String? = null
+    /** Discovery found Desk Pods and is waiting for Yes or No. No further scans until that changes. */
+    private var awaitingChoice = false
+    /** The operator said No. No scan and no connect until Look for Desk Pods or a new link session. */
+    private var declined = false
+    /** This GATT session reached READY, so its end writes the last-connected time. */
+    private var reachedReady = false
+    /** Node number learned at READY, 8 lowercase hex digits. */
+    private var readyNodeHex: String? = null
     private var bondReceiver: BroadcastReceiver? = null
     private var sessionSerial = 0
 
@@ -152,6 +177,74 @@ class BtrxBleLink(
     }
     private val summary = object : Runnable {
         override fun run() { client?.let { log.info("ble summary: ${it.summary()}") }; handler.postDelayed(this, SUMMARY_MS) }
+    }
+    /** While READY: write the last-connected time every 60 s. */
+    private val connectedNote = object : Runnable {
+        override fun run() {
+            noteConnected(System.currentTimeMillis())
+            if (reachedReady && client != null) handler.postDelayed(this, CONNECTED_NOTE_MS)
+        }
+    }
+
+    /** The operator chose [address]. Later connects target only that Desk Pod. */
+    fun approve(address: String) {
+        handler.post {
+            approved = address
+            declined = false
+            awaitingChoice = false
+            directTries = 0
+            scanRound = 0
+            stopScan()
+            closeSession("operator chose a Desk Pod")
+            handler.removeCallbacks(attempt)
+            handler.removeCallbacks(nextScan)
+            handler.removeCallbacks(patientScan)
+            if (running) handler.post(attempt)
+        }
+    }
+
+    /** No for this session. Nothing scans or connects until the operator looks again. */
+    fun decline() {
+        handler.post {
+            approved = null
+            declined = true
+            awaitingChoice = false
+            stopScan()
+            closeSession("no Desk Pod chosen")
+            handler.removeCallbacks(attempt)
+            handler.removeCallbacks(nextScan)
+            handler.removeCallbacks(patientScan)
+            if (running) status(LinkPhase.DECLINED, BtrxDeskPodChoice.DECLINED_DETAIL, null)
+        }
+    }
+
+    /**
+     * Bluetooth link switch off, or Forget Desk Pod. Drops the in-memory approval.
+     * Does not itself start or stop the radio; the caller does that.
+     */
+    fun clearApproved() {
+        handler.post {
+            approved = null
+            declined = false
+            awaitingChoice = false
+        }
+    }
+
+    /** Clears the approval and any session, then scans again. The prompt can open when a Desk Pod is seen. */
+    fun lookForDeskPods() {
+        handler.post {
+            approved = null
+            declined = false
+            awaitingChoice = false
+            directTries = 0
+            scanRound = 0
+            stopScan()
+            closeSession("looking for Desk Pods")
+            handler.removeCallbacks(attempt)
+            handler.removeCallbacks(nextScan)
+            handler.removeCallbacks(patientScan)
+            if (running) handler.post(attempt)
+        }
     }
 
     /** Starts (or keeps) the reconnect loop. [delayMs] lets USB release the Desk Pod first. */
@@ -204,19 +297,34 @@ class BtrxBleLink(
         }
         if (!hasPermissions()) { retryLater(LinkPhase.NO_PERMISSION, "RID2Caltopo needs the Nearby devices permission."); return }
         if (!adapter.isEnabled) { retryLater(LinkPhase.UNAVAILABLE, "Bluetooth is off."); return }
-        val remembered = events.rememberedAddress()
-        if (remembered != null && remembered !in rejected && BluetoothAdapter.checkBluetoothAddress(remembered)) {
-            val dev = adapter.getRemoteDevice(remembered)
+        if (declined && approved == null) {
+            status(LinkPhase.DECLINED, BtrxDeskPodChoice.DECLINED_DETAIL, null)
+            return
+        }
+        if (awaitingChoice && approved == null) {
+            status(LinkPhase.AWAITING_CHOICE, BtrxDeskPodChoice.AWAITING_DETAIL, null)
+            return
+        }
+        val target = approved
+        if (target == null) {
+            // Discovery: scan only. A bonded Desk Pod is still not connected without a Yes.
+            directTries = 0
+            scan(adapter)
+            return
+        }
+        if (target !in rejected && BluetoothAdapter.checkBluetoothAddress(target)) {
+            val dev = adapter.getRemoteDevice(target)
             if (dev.bondState == BluetoothDevice.BOND_BONDED) {
                 if (directTries < DIRECT_TRIES) {
                     directTries++
-                    connect(dev, foundNames[remembered] ?: dev.name)
+                    connect(dev, foundNames[target] ?: dev.name)
                 } else {
-                    startPatient(dev, foundNames[remembered] ?: dev.name)
+                    startPatient(dev, foundNames[target] ?: dev.name)
                 }
                 return
             }
         }
+        // Not bonded yet: scan until that address is seen, then createBond. Never another Desk Pod.
         directTries = 0
         scan(adapter)
     }
@@ -275,7 +383,10 @@ class BtrxBleLink(
         if (dev.address !in found) log.debug("ble: found ${name ?: "unnamed"} ${dev.address.takeLast(5)} rssi=$rssi")
         found[dev.address] = dev to rssi
         foundNames[dev.address] = name
-        if (dev.address == events.rememberedAddress()) finishScan()
+        // Discovery waits for the whole round so the choice list is complete. An approved
+        // address can connect as soon as it is seen.
+        val target = approved
+        if (target != null && BtrxDeskPodChoice.mayConnect(target, dev.address)) finishScan()
     }
 
     private fun stopScan() {
@@ -291,34 +402,54 @@ class BtrxBleLink(
         patientScanning = false
         stopScan()
         if (!running) return
-        val remembered = events.rememberedAddress()
-        val pick = found[remembered]?.first ?: found.values.maxByOrNull { it.second }?.first
+        val target = approved
+        if (target == null) {
+            if (wasPatient) return
+            if (found.isEmpty()) {
+                if (scanRound < SCAN_ROUNDS) {
+                    // A single short scan sometimes missed the Desk Pod on the bench. Space the
+                    // rounds out: Android stops apps that start more than 5 scans in 30 s.
+                    handler.postDelayed(nextScan, SCAN_GAP_MS)
+                } else {
+                    scanRound = 0
+                    retryLater(LinkPhase.RETRY_WAIT, "No Desk Pod found. Check that it is powered and nearby.")
+                }
+                return
+            }
+            scanRound = 0
+            awaitingChoice = true
+            val seen = found.map { (address, devRssi) ->
+                BtrxDeskPodChoice.Candidate(address, devRssi.second, foundNames[address])
+            }
+            log.info("ble: ${seen.size} Desk Pod(s) found; waiting for a choice")
+            status(LinkPhase.AWAITING_CHOICE, BtrxDeskPodChoice.AWAITING_DETAIL, null)
+            events.onCandidates(seen)
+            return
+        }
+        val pick = found[target]?.first?.takeIf { BtrxDeskPodChoice.mayConnect(target, it.address) }
         if (wasPatient) {
             if (!patient || client != null) return
             if (pick == null) {
-                log.debug("ble: Desk Pod not advertising; the background connect keeps waiting")
+                log.debug("ble: approved Desk Pod not advertising; the background connect keeps waiting")
                 handler.postDelayed(patientScan, PATIENT_SCAN_MS)
                 return
             }
             // A direct connect is quicker than Android's background connect.
-            log.debug("ble: ${foundNames[pick.address] ?: "Desk Pod"} advertising again; connecting directly")
+            log.debug("ble: approved Desk Pod advertising again; connecting directly")
             closeSession("background connect replaced by a direct connect")
             connect(pick, foundNames[pick.address] ?: pick.name)
             return
         }
         if (pick == null) {
             if (scanRound < SCAN_ROUNDS) {
-                // A single short scan sometimes missed the Desk Pod on the bench. Space the
-                // rounds out: Android stops apps that start more than 5 scans in 30 s.
                 handler.postDelayed(nextScan, SCAN_GAP_MS)
             } else {
                 scanRound = 0
-                retryLater(LinkPhase.RETRY_WAIT, "No Desk Pod found. Check that it is powered and nearby.")
+                retryLater(LinkPhase.RETRY_WAIT, "The chosen Desk Pod was not found. Check that it is powered and nearby.")
             }
             return
         }
         scanRound = 0
-        if (found.size > 1) log.info("ble: ${found.size} Meshtastic devices found; using ${foundNames[pick.address] ?: "the strongest"}")
         connect(pick, foundNames[pick.address] ?: pick.name)
     }
 
@@ -538,7 +669,8 @@ class BtrxBleLink(
             framing = BtrxClient.Framing.PACKET,
             listener = object : BtrxClient.Listener {
                 override fun onConfigured(localNode: Long) {
-                    handler.post { self.onReady() }
+                    val hex = BtrxDeskPodChoice.nodeHex8(localNode)
+                    handler.post { self.onReady(hex) }
                     forward.onConfigured(localNode)
                 }
                 override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) {
@@ -571,10 +703,11 @@ class BtrxBleLink(
         handler.postDelayed(summary, SUMMARY_MS)
     }
 
-    private fun onReady() {
+    private fun onReady(nodeHex: String) {
         backoff.reset()
         directTries = 0
         val dev = device ?: return
+        readyNodeHex = nodeHex
         if (faultedAppearingAsDesk) {
             dropFaultedRemember()
             status(LinkPhase.READY, "Connected over Bluetooth.", dev.name)
@@ -586,7 +719,18 @@ class BtrxBleLink(
             capturedPriorRemember = true
         }
         events.rememberDevice(dev.address, dev.name)
+        reachedReady = true
+        noteConnected(System.currentTimeMillis())
+        handler.removeCallbacks(connectedNote)
+        handler.postDelayed(connectedNote, CONNECTED_NOTE_MS)
         status(LinkPhase.READY, "Connected over Bluetooth.", dev.name)
+    }
+
+    private fun noteConnected(atMs: Long) {
+        val address = device?.address ?: return
+        val hex = readyNodeHex ?: return
+        if (!reachedReady) return
+        events.noteDeskPodConnected(address, hex, atMs)
     }
 
     /** Do not keep a faulted Drone Pod (role 3, pairing held) as the saved Desk Pod. */
@@ -684,6 +828,10 @@ class BtrxBleLink(
         handler.removeCallbacks(patientScan)
         handler.removeCallbacks(heartbeat)
         handler.removeCallbacks(summary)
+        handler.removeCallbacks(connectedNote)
+        if (reachedReady) noteConnected(System.currentTimeMillis())
+        reachedReady = false
+        readyNodeHex = null
         patient = false
         if (patientScanning) stopScan()
         patientScanning = false
@@ -725,6 +873,8 @@ class BtrxBleLink(
         const val BOND_POLL_MS = 1_000L
         const val HEARTBEAT_MS = 300_000L
         const val SUMMARY_MS = 60_000L
+        /** Last-connected timestamp while a session stays READY. */
+        const val CONNECTED_NOTE_MS = 60_000L
         private const val GATT_INSUFFICIENT_AUTHENTICATION = 5
         private const val GATT_INSUFFICIENT_ENCRYPTION = 15
         private const val GATT_AUTH_FAIL = 137

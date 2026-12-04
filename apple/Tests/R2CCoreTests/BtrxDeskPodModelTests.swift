@@ -88,7 +88,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         deskPair(1, backlog: true)
         deskPair(0, backlog: true)
         model.startPairing()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
         XCTAssertFalse(model.snapshot().windowOpen)
     }
 
@@ -97,7 +97,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         advance(60_000)
         XCTAssertFalse(model.snapshot().windowOpen)
         model.startPairing()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
     }
 
     func testRepeatOfTheSameOpenFrameDoesNotExtendTheWindow() {
@@ -150,18 +150,20 @@ final class BtrxDeskPodModelTests: XCTestCase {
 
     func testFullPairingFlowSendsPairConfirmWithANonZeroPodId() throws {
         model.startPairing()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
         deskPair(1)
         XCTAssertEqual(.waitNod, step)
         pairReq()
         let s = model.snapshot().pairing
         XCTAssertEqual(.podFound, s.step)
         XCTAssertEqual(pod, s.candidate?.node)
-        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertEqual(1, sender.sent.count)
+        XCTAssertEqual(desk, sender.sent[0].0)
+        XCTAssertEqual(P.DESK_PAIR, try P.decodeFrame(sender.sent[0].1).type)
         model.confirmPod()
         XCTAssertEqual(.confirming, step)
-        XCTAssertEqual(1, sender.sent.count)
-        let (to, frame) = sender.sent[0]
+        XCTAssertEqual(2, sender.sent.count)
+        let (to, frame) = sender.sent[1]
         XCTAssertEqual(pod, to)
         let f = try P.decodeFrame(frame)
         XCTAssertEqual(P.PAIR_CONFIRM, f.type)
@@ -192,7 +194,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         pairReq()
         model.startPairing()
         pairReq()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
         XCTAssertTrue(log.debugs.contains { $0.contains("no Desk Pod window open") })
     }
 
@@ -222,7 +224,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertFalse(model.snapshot().pairing.podStale)
         model.confirmPod()
         XCTAssertEqual(.confirming, step)
-        XCTAssertEqual(1, sender.sent.count)
+        XCTAssertEqual(2, sender.sent.count)
     }
 
     func testPodThatStopsAskingIsMarkedStaleAndNotConfirmed() throws {
@@ -236,21 +238,21 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(Model.staleMessage, p.message)
         XCTAssertTrue(BtrxDeskPodText.steps(p)[2].detail.hasSuffix(BtrxDeskPodText.podStaleHint))
         model.confirmPod()
-        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertEqual(1, sender.sent.count)
         XCTAssertEqual(.podFound, step)
         pairReq(nonce: "0102030405060708")
         p = model.snapshot().pairing
         XCTAssertFalse(p.podStale)
         model.confirmPod()
-        XCTAssertEqual(1, sender.sent.count)
-        XCTAssertEqual("0102030405060708", P.hex(Array(try P.decodeFrame(sender.sent[0].1).payload[4..<12])))
+        XCTAssertEqual(2, sender.sent.count)
+        XCTAssertEqual("0102030405060708", P.hex(Array(try P.decodeFrame(sender.sent[1].1).payload[4..<12])))
     }
 
     func testConfirmRightAfterTheRequestsStopIsRefusedBeforeTheTick() {
         model.startPairing(); deskPair(1); pairReq()
         now += Model.podRequestStaleMs + 1
         model.confirmPod()
-        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertEqual(1, sender.sent.count)
         XCTAssertTrue(model.snapshot().pairing.podStale)
     }
 
@@ -284,7 +286,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(.failed, p.step)
         XCTAssertEqual(.podFound, p.failedAt)
         XCTAssertEqual(Model.staleEndedMessage, p.message)
-        XCTAssertTrue(p.message.contains("Tap the Desk Pod button and nod the drone pod twice again"))
+        XCTAssertTrue(p.message.contains("Tap Pair drone pod and nod the drone pod twice again"))
     }
 
     func testStaleCandidateEndsTheFlowTwoMinutesAfterItWasFound() {
@@ -307,9 +309,9 @@ final class BtrxDeskPodModelTests: XCTestCase {
     func testRepeatedPairReqIsAnsweredAgainUpToEightTimes() {
         model.startPairing(); deskPair(1); pairReq(); model.confirmPod()
         for _ in 0..<10 { pairReq() }
-        XCTAssertEqual(Model.maxConfirmTries, sender.sent.count)
+        XCTAssertEqual(Model.maxConfirmTries + 1, sender.sent.count)
         pairReq(nonce: "0102030405060708")
-        XCTAssertEqual(Model.maxConfirmTries, sender.sent.count)
+        XCTAssertEqual(Model.maxConfirmTries + 1, sender.sent.count)
     }
 
     func testNoPairAckTimesOut() {
@@ -327,11 +329,75 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual("The Drone Pod did not take the pairing (a_ok=0). flags=none", BtrxDeskPodText.steps(model.snapshot().pairing)[3].detail)
     }
 
-    func testButtonNotTappedTimesOut() {
+    func testWindowOpenTimesOutAfter20s() {
         model.startPairing()
-        advance(Model.buttonWaitMs)
+        advance(Model.windowOpenWaitMs - 1)
+        XCTAssertEqual(.openWindow, step)
+        advance(1)
         XCTAssertEqual(.failed, step)
-        XCTAssertEqual(.waitButton, model.snapshot().pairing.failedAt)
+        XCTAssertEqual(.openWindow, model.snapshot().pairing.failedAt)
+        XCTAssertEqual(Model.windowDidNotOpenMessage, model.snapshot().pairing.message)
+    }
+
+    func testStartPairingSendsOneDeskPairAndADeskPairReportMovesToTheNod() throws {
+        sender.sent.removeAll()
+        model.startPairing()
+        XCTAssertEqual(.openWindow, step)
+        XCTAssertEqual(Model.openingWindowMessage, model.snapshot().pairing.message)
+        XCTAssertEqual(1, sender.sent.count)
+        XCTAssertEqual(desk, sender.sent[0].0)
+        let frame = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(P.DESK_PAIR, frame.type)
+        XCTAssertFalse(sender.sent.contains { (try? P.decodeFrame($0.1))?.type == P.PAIR_OPEN })
+        let step0 = BtrxDeskPodText.steps(model.snapshot().pairing)[0]
+        XCTAssertEqual("Desk Pod opens its pairing window", step0.title)
+        XCTAssertEqual("Asked over the link.", step0.detail)
+        deskPair(1)
+        XCTAssertEqual(.waitNod, step)
+    }
+
+    func testPairingFailureTextDoesNotAskForTheDeskPodButton() {
+        let messages = [
+            Model.staleEndedMessage,
+            Model.waitNodClosedEarlyMessage,
+            Model.windowDidNotOpenMessage,
+            Model.noPairAckMessage,
+            Model.openingWindowMessage,
+            Model.repairOpening,
+            Model.repairNotPaired,
+            Model.repairKept,
+            "The Desk Pod is not connected.",
+            "The Desk Pod is not connected. \(Model.repairKept)",
+        ]
+        for message in messages {
+            XCTAssertFalse(message.localizedCaseInsensitiveContains("button"), message)
+        }
+        for repair in [false, true] {
+            var pairing = Model.Pairing()
+            pairing.step = .openWindow
+            pairing.repair = repair
+            for step in BtrxDeskPodText.steps(pairing) {
+                XCTAssertFalse((step.title + " " + step.detail).localizedCaseInsensitiveContains("button"), "\(step.title) \(step.detail)")
+            }
+        }
+        model.restorePairedPod(pod0106)
+        model.repairDronePod()
+        advance(Model.repairWindowWaitMs)
+        XCTAssertFalse(model.snapshot().pairing.message.localizedCaseInsensitiveContains("button"), model.snapshot().pairing.message)
+        XCTAssertTrue(model.snapshot().pairing.message.hasPrefix(Model.windowDidNotOpenMessage))
+        model.clearPairingResult()
+        model.forgetPairedPod()
+        model.startPairing()
+        deskPair(1)
+        deskPair(0)
+        XCTAssertEqual(Model.waitNodClosedEarlyMessage, model.snapshot().pairing.message)
+        model.clearPairingResult()
+        model.startPairing()
+        deskPair(1)
+        pairReq()
+        model.confirmPod()
+        advance(Model.ackTimeoutMs)
+        XCTAssertEqual(Model.noPairAckMessage, model.snapshot().pairing.message)
     }
 
     func testCancelEndsTheFlowAndSendsNothing() {
@@ -339,7 +405,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.cancelPairing()
         XCTAssertEqual(.cancelled, step)
         model.confirmPod()
-        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertEqual(1, sender.sent.count)
         model.clearPairingResult()
         XCTAssertEqual(.idle, step)
     }
@@ -671,7 +737,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertTrue(body.hasSuffix("Another Drone Pod !4a5cbdb0 is on the air. Nod that pod if it is the one you want to pair."))
         XCTAssertEqual(BtrxDeskPodText.repairPodMessage(s), BtrxDeskPodText.repairPodMessage(s, nameHeardPod: false))
         model.repairDronePod()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
         XCTAssertFalse(model.snapshot().canPairHeardPod)
         XCTAssertEqual(0xFFFF_FFFF, sender.sent[0].0)
         let open = try P.decodeFrame(sender.sent[0].1)
@@ -786,9 +852,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.restorePairedPod(Model.PairedPod(node: 0x0BAD_F00D, podId: 0x1111_1111, devA: 0x4C8C_125B, devB: 0x351C_2971))
         model.replacePairedPod()
         XCTAssertNil(model.snapshot().pairedPod) // unpaired first
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
         XCTAssertTrue(log.debugs.contains { $0.contains("Drone Pod !0badf00d pod_id=11111111 unpaired in this app to replace it") })
-        XCTAssertTrue(sender.sent.isEmpty) // firmware 0x0102 has no unpair message to send
+        XCTAssertEqual(1, sender.sent.count) // firmware 0x0102 has no unpair message; DESK_PAIR opens the window
+        XCTAssertEqual(P.DESK_PAIR, try! P.decodeFrame(sender.sent[0].1).type)
         deskPair(1)
         pairReq()
         model.confirmPod()
@@ -807,7 +874,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
 
     func testReplaceWithNothingPairedJustStartsPairing() {
         model.replacePairedPod()
-        XCTAssertEqual(.waitButton, step)
+        XCTAssertEqual(.openWindow, step)
     }
 
     func testReplaceTextNamesThePodAndWhatThePodStillHolds() {
@@ -1108,7 +1175,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(sender.sent[1].0, desk)
         XCTAssertEqual(try P.decodeFrame(sender.sent[1].1).type, P.DESK_PAIR)
         let p0 = model.snapshot().pairing
-        XCTAssertEqual(p0.step, .waitButton); XCTAssertTrue(p0.repair)
+        XCTAssertEqual(p0.step, .openWindow); XCTAssertTrue(p0.repair)
         XCTAssertEqual(BtrxDeskPodText.steps(p0)[0].title, "Desk Pod opens its pairing window")
         XCTAssertEqual(model.snapshot().pairedPod, pod0106)
         deskPair(1)

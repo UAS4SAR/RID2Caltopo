@@ -21,6 +21,11 @@ final class BtrxAppleLogger: BtrxLogger, @unchecked Sendable {
 /// messages as Android's BtrxBleLink.kt + BtrxManager.kt. The iPad has no USB link, so
 /// there is no USB/Bluetooth arbiter here.
 ///
+/// The link never connects until the user chooses a Desk Pod this app session
+/// (``BtrxDeskPodChoice``). The saved peripheral is only the last-used marker.
+/// There is no CoreBluetooth state restoration: a restored central would reconnect
+/// without a Yes. Do not add `CBCentralManagerOptionRestoreIdentifierKey`.
+///
 /// A role-3 board with pairing held is a faulted Drone Pod (cable or IMU), not a new
 /// Desk Pod. That link stays open. Only a role other than 3 is closed.
 ///
@@ -42,6 +47,14 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         var paired: @Sendable (Model.PairedPod) -> Void
         /// The saved-ignore src ids changed (build 0x0106; persisted with the paired pod).
         var savedIgnores: @Sendable ([Int]) -> Void = { _ in }
+        /// Learned node number for this peripheral, if a session here has reached READY.
+        var learnedNode: @Sendable (UUID) -> UInt32? = { _ in nil }
+        /// Last READY contact, epoch ms, or nil when this tablet has never connected to it.
+        var lastConnectedMs: @Sendable (UUID) -> Int64? = { _ in nil }
+        /// READY, every 60 s while READY, and when that session ends. `node` is the learned node number.
+        var noteDeskPodContact: @Sendable (UUID, UInt32?, Int64) -> Void = { _, _, _ in }
+        /// Forget Desk Pod: drop the learned node and last-connected time for this peripheral.
+        var forgetDeskPodContact: @Sendable (UUID) -> Void = { _ in }
     }
 
     private enum Op {
@@ -76,7 +89,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var manager: CBCentralManager?
 
     private var enabled = false
+    /// Last-used marker only. Never a connect target by itself. Not cleared by a dropout.
     private var remembered: UUID?
+    /// The Desk Pod the user said Yes to this process. Nil at every launch. Not persisted.
+    private var approved: UUID?
+    /// Forget is clearing the saved contact; the session-end write must not put it back.
+    private var suppressContact = false
     private var rejected = Set<UUID>()
     private var backoff = BtrxReconnectBackoff()
     private var directTriesUsed = 0
@@ -209,11 +227,15 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 backoff.reset()
                 if manager == nil {
                     // Creating the manager shows the Bluetooth permission prompt the first time.
+                    // No restore identifier: state restoration would connect without a Yes.
                     manager = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
                 } else {
                     attempt()
                 }
             } else {
+                // The Bluetooth link switch starts a new session. Approval is not timed out.
+                approved = nil
+                model.resetDeskPodChoice()
                 stop(reason: "turned off", phase: .off, detail: "Bluetooth link is off.")
             }
             publish()
@@ -222,12 +244,57 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
 
     func forgetDeskPod() {
         queue.async { [self] in
+            if let id = remembered { events.forgetDeskPodContact(id) }
             remembered = nil
+            approved = nil
             rejected.removeAll()
-            log.info("Desk Pod forgotten; the next Bluetooth connection scans for any Desk Pod")
+            model.resetDeskPodChoice()
+            log.info("Desk Pod forgotten; scanning so a Desk Pod can be chosen")
             if enabled {
+                suppressContact = true
                 stop(reason: "Desk Pod forgotten", phase: .scanning, detail: "")
+                suppressContact = false
                 enabled = true
+                attempt()
+            }
+            publish()
+        }
+    }
+
+    /// "Look for Desk Pods": drop the choice and any pending connect, then scan again.
+    func lookForDeskPods() {
+        queue.async { [self] in
+            approved = nil
+            rejected.removeAll()
+            model.resetDeskPodChoice()
+            log.info("Look for Desk Pods")
+            guard enabled else { publish(); return }
+            attemptWork?.cancel(); attemptWork = nil
+            stopScan()
+            scanRound = 0
+            directTriesUsed = 0
+            closeSession("Look for Desk Pods")
+            attempt()
+            publish()
+        }
+    }
+
+    func answerDeskPodChoice(_ answer: BtrxDeskPodChoice.Answer) {
+        queue.async { [self] in
+            switch answer {
+            case .no:
+                _ = model.answerDeskPodChoice(answer)
+                approved = nil
+                attemptWork?.cancel(); attemptWork = nil
+                stopScan()
+                if peripheral != nil || client != nil { closeSession("Desk Pod choice declined") }
+                status(.declined, BtrxDeskPodChoice.declinedDetail)
+            case .yes, .pick:
+                guard let id = model.answerDeskPodChoice(answer), let uuid = UUID(uuidString: id) else { publish(); return }
+                approved = uuid
+                directTriesUsed = 0
+                attemptWork?.cancel(); attemptWork = nil
+                log.info("Desk Pod chosen \(id)")
                 attempt()
             }
             publish()
@@ -290,8 +357,29 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             status(.unavailable, "Waiting for Bluetooth.")
             return
         }
-        if let id = remembered, !rejected.contains(id),
-           let p = manager.retrievePeripherals(withIdentifiers: [id]).first {
+        if approved == nil {
+            switch model.deskPodChoiceNow() {
+            case .asking:
+                status(.awaitingChoice, BtrxDeskPodChoice.awaitingChoiceDetail)
+                return
+            case .declined:
+                status(.declined, BtrxDeskPodChoice.declinedDetail)
+                return
+            case .notAsked, .approved:
+                break
+            }
+            directTriesUsed = 0
+            scan()
+            return
+        }
+        let id = approved!
+        if rejected.contains(id) {
+            // Still only this Desk Pod. Never a different one.
+            let why = backoff.lastFailure ?? "Not a Desk Pod."
+            retryLater(.retryWait, why, failure: why)
+            return
+        }
+        if let p = knownPeripheral(id) {
             if directTriesUsed < Self.directTries {
                 directTriesUsed += 1
                 connect(p, name: foundNames[id] ?? p.name)
@@ -305,6 +393,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         }
         directTriesUsed = 0
         scan()
+    }
+
+    /// A peripheral already seen this session, or one the system can retrieve for a direct connect.
+    private func knownPeripheral(_ id: UUID) -> CBPeripheral? {
+        if let p = found[id]?.0 { return p }
+        return manager?.retrievePeripherals(withIdentifiers: [id]).first
     }
 
     /// `patientRound`: one scan while a patient connect is pending; it keeps the CONNECTING
@@ -339,12 +433,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         patientScanning = false
         stopScan()
         guard enabled else { return }
-        let pick = remembered.flatMap { found[$0]?.0 } ?? found.values.max(by: { $0.1 < $1.1 })?.0
         if wasPatient {
-            guard patient else { return }
-            guard let pick else {
-                log.debug("ble: Desk Pod not advertising; the patient connect keeps waiting")
-                schedulePatientScan()
+            guard patient, let id = approved, let pick = found[id]?.0 else {
+                if patient {
+                    log.debug("ble: Desk Pod not advertising; the patient connect keeps waiting")
+                    schedulePatientScan()
+                }
                 return
             }
             log.debug("ble: \(foundNames[pick.identifier] ?? "Desk Pod") advertising again; connecting directly")
@@ -352,7 +446,23 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             connect(pick, name: foundNames[pick.identifier] ?? pick.name)
             return
         }
-        guard let pick else {
+        if let id = approved {
+            guard let pick = found[id]?.0 else {
+                if scanRound < Self.scanRounds {
+                    let w = DispatchWorkItem { [weak self] in self?.scan() }
+                    scanWork = w
+                    queue.asyncAfter(deadline: .now() + Self.scanGapSeconds, execute: w)
+                } else {
+                    scanRound = 0
+                    retryLater(.retryWait, "The chosen Desk Pod was not found. Check that it is powered and nearby.")
+                }
+                return
+            }
+            scanRound = 0
+            connect(pick, name: foundNames[pick.identifier] ?? pick.name)
+            return
+        }
+        if found.isEmpty {
             if scanRound < Self.scanRounds {
                 let w = DispatchWorkItem { [weak self] in self?.scan() }
                 scanWork = w
@@ -364,14 +474,30 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             return
         }
         scanRound = 0
-        if found.count > 1 { log.info("ble: \(found.count) Meshtastic devices found; using \(foundNames[pick.identifier] ?? "the strongest")") }
-        connect(pick, name: foundNames[pick.identifier] ?? pick.name)
+        let seen = found.map { id, pair in
+            BtrxDeskPodChoice.Seen(address: id.uuidString, rssi: pair.1, advertisedName: foundNames[id],
+                                   learnedNode: events.learnedNode(id), lastConnectedMs: events.lastConnectedMs(id))
+        }
+        model.offerDeskPodChoice(seen: seen, rememberedAddress: remembered?.uuidString)
+        switch model.deskPodChoiceNow() {
+        case .asking:
+            log.info("ble: \(found.count) Desk Pod(s) found; waiting for a choice")
+            status(.awaitingChoice, BtrxDeskPodChoice.awaitingChoiceDetail)
+        case .declined:
+            status(.declined, BtrxDeskPodChoice.declinedDetail)
+        case .notAsked, .approved:
+            status(.awaitingChoice, BtrxDeskPodChoice.awaitingChoiceDetail)
+        }
     }
 
     /// `patientWait`: no timeout (an iOS connect stays pending until the peripheral
     /// advertises), with a scan every `patientScanSeconds`.
     private func connect(_ p: CBPeripheral, name: String?, patientWait: Bool = false) {
         guard let manager else { return }
+        guard BtrxDeskPodChoice.mayConnect(approved: approved?.uuidString, address: p.identifier.uuidString) else {
+            log.warn("ble: not connecting to \(p.identifier.uuidString); no Desk Pod was chosen")
+            return
+        }
         peripheral = p
         p.delegate = self
         handshakeWritten = false
@@ -491,7 +617,19 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         remembered = p.identifier
         events.rememberPeripheral(p.identifier, p.name)
         status(.ready, "Connected over Bluetooth.")
+        recordContactIfReady()
+        let serial = sessionSerial
+        scheduleRepeating(60, serial) { [weak self] in self?.recordContactIfReady() }
     }
+
+    /// Writes the last-connected time (and the learned node, once known) for the live Desk Pod.
+    private func recordContactIfReady() {
+        guard !suppressContact, !faultedAppearingAsDesk else { return }
+        guard model.snapshot().link.phase == .ready, let id = peripheral?.identifier else { return }
+        events.noteDeskPodContact(id, model.snapshot().localNode, Self.nowMs())
+    }
+
+    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     /// Do not keep a faulted Drone Pod (role 3, pairing held) as the saved Desk Pod.
     private func dropFaultedRemember() {
@@ -500,6 +638,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         let restoreName = restore != nil ? savedNameBeforeSession : nil
         if remembered == id { remembered = restore }
         events.forgetFaultedPeripheral(id, restore, restoreName)
+        events.forgetDeskPodContact(id)
     }
 
     /// The ROLE_REPORT wait (timing in ``BtrxClient/roleCheck(retried:)``: from ROLE_GET, after the connect backlog).
@@ -590,6 +729,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     }
 
     private func closeSession(_ reason: String) {
+        recordContactIfReady()
         opWork?.cancel(); opWork = nil
         connectWork?.cancel(); connectWork = nil
         patientWork?.cancel(); patientWork = nil
@@ -672,7 +812,7 @@ extension BtrxBleCentral: CBCentralManagerDelegate {
         if found[p.identifier] == nil { log.debug("ble: found \(name ?? "unnamed") rssi=\(rssi.intValue)") }
         found[p.identifier] = (p, rssi.intValue)
         if let name { foundNames[p.identifier] = name }
-        if p.identifier == remembered { finishScan() }
+        if let id = approved, p.identifier == id { finishScan() }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
@@ -804,9 +944,39 @@ private struct DeskPodMemory: @unchecked Sendable {
     let defaults: UserDefaults
     let keyPeripheral: String
     let keyName: String
+    let keyLastConnected: String
+    let keyNodes: String
 
     func id() -> UUID? { defaults.string(forKey: keyPeripheral).flatMap(UUID.init(uuidString:)) }
     func name() -> String? { defaults.string(forKey: keyName) }
+
+    func learnedNode(_ id: UUID) -> UInt32? {
+        let hex = BtrxDeskPodChoice.parseMap(defaults.string(forKey: keyNodes))[id.uuidString]
+        return hex.flatMap(BtrxDeskPodChoice.nodeNumber)
+    }
+
+    func lastConnectedMs(_ id: UUID) -> Int64? {
+        BtrxDeskPodChoice.parseEpochMs(defaults.string(forKey: keyLastConnected))[id.uuidString]
+    }
+
+    func noteContact(_ id: UUID, node: UInt32?, atMs: Int64) {
+        var stamps = BtrxDeskPodChoice.parseEpochMs(defaults.string(forKey: keyLastConnected))
+        stamps[id.uuidString] = atMs
+        defaults.set(BtrxDeskPodChoice.serializeEpochMs(stamps), forKey: keyLastConnected)
+        guard let node else { return }
+        var nodes = BtrxDeskPodChoice.parseMap(defaults.string(forKey: keyNodes))
+        nodes[id.uuidString] = String(format: "%08x", node)
+        defaults.set(BtrxDeskPodChoice.serializeMap(nodes), forKey: keyNodes)
+    }
+
+    func forgetContact(_ id: UUID) {
+        var stamps = BtrxDeskPodChoice.parseEpochMs(defaults.string(forKey: keyLastConnected))
+        stamps = BtrxDeskPodChoice.forgetEpochMs(stamps, address: id.uuidString)
+        defaults.set(BtrxDeskPodChoice.serializeEpochMs(stamps), forKey: keyLastConnected)
+        var nodes = BtrxDeskPodChoice.parseMap(defaults.string(forKey: keyNodes))
+        nodes.removeValue(forKey: id.uuidString)
+        defaults.set(BtrxDeskPodChoice.serializeMap(nodes), forKey: keyNodes)
+    }
 
     /// True when the saved Desk Pod changed.
     func remember(_ id: UUID, _ name: String?) -> Bool {
@@ -850,6 +1020,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     private static let keyOverlayShown = "btrx.steer_overlay_shown"
     private static let keyPeripheral = "btrx.desk_pod.peripheral"
     private static let keyName = "btrx.desk_pod.name"
+    private static let keyLastConnected = "btrx.desk_pod.last_connected"
+    private static let keyNodes = "btrx.desk_pod.learned_nodes"
     private static let keyPaired = "btrx.desk_pod.paired_pod"
     /// src ids the paired Drone Pod saved on its ignore list (build 0x0106). Same as Android.
     private static let keySavedIgnores = "btrx.desk_pod.paired_pod_saved_ignores"
@@ -869,7 +1041,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
         bearingLagTrace = defaults.bool(forKey: Self.keyBearingLagTrace)
         bearingDisplay = (defaults.data(forKey: Self.keyBearingDisplay).flatMap { try? JSONDecoder().decode(BtrxBearingDisplay.self, from: $0) } ?? BtrxBearingDisplay()).clamped()
         let paired = defaults.data(forKey: Self.keyPaired).flatMap { try? JSONDecoder().decode(Model.PairedPod.self, from: $0) }
-        let memory = DeskPodMemory(defaults: defaults, keyPeripheral: Self.keyPeripheral, keyName: Self.keyName)
+        let memory = DeskPodMemory(defaults: defaults, keyPeripheral: Self.keyPeripheral, keyName: Self.keyName,
+                                   keyLastConnected: Self.keyLastConnected, keyNodes: Self.keyNodes)
         let events = BtrxBleCentral.Events(
             snapshot: { [weak self] s in Task { @MainActor in self?.apply(s) } },
             rememberPeripheral: { [weak self] id, name in
@@ -887,7 +1060,11 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 }
             },
             paired: { [weak self] pod in Task { @MainActor in self?.savePaired(pod) } },
-            savedIgnores: { [weak self] ids in Task { @MainActor in self?.saveSavedIgnores(ids) } }
+            savedIgnores: { [weak self] ids in Task { @MainActor in self?.saveSavedIgnores(ids) } },
+            learnedNode: { memory.learnedNode($0) },
+            lastConnectedMs: { memory.lastConnectedMs($0) },
+            noteDeskPodContact: { memory.noteContact($0, node: $1, atMs: $2) },
+            forgetDeskPodContact: { memory.forgetContact($0) }
         )
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
         central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores)
@@ -993,6 +1170,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
     }
 
     public func startPairing() { requestChipConnect(); central.startPairing() }
+    /// Yes, No, or one row on the Desk Pod choice card.
+    public func answerDeskPodChoice(_ answer: BtrxDeskPodChoice.Answer) { central.answerDeskPodChoice(answer) }
+    /// Clears the choice and scans again. Shown when there is no READY session.
+    public func lookForDeskPods() { central.lookForDeskPods() }
     public func confirmPod() { requestChipConnect(); central.confirmPod() }
     /// "Re-pair Drone Pod" after its confirmation: PAIR_OPEN plus the Desk Pod window (build 0x0106).
     public func repairDronePod() { requestChipConnect(); central.repairDronePod() }

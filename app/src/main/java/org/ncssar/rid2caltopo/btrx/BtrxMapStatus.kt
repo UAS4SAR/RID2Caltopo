@@ -115,9 +115,14 @@ object BtrxMapStatus {
         link.phase == LinkPhase.NO_PERMISSION -> NO_PERMISSION
         link.phase == LinkPhase.UNAVAILABLE -> UNAVAILABLE
         link.phase == LinkPhase.CONFIGURING -> CONNECTING
-        // RETRY_WAIT, SCANNING, BONDING, CONNECTING after the Desk Pod stopped answering.
+        // RETRY_WAIT, SCANNING, BONDING, CONNECTING, and a choice that is not a connection yet,
+        // after the Desk Pod stopped answering.
         deskPodSilent && link.kind == LinkKind.BLUETOOTH -> if (powerOk) DESK_POD_LINK_DROPPED else DESK_POD_SILENT
         link.phase == LinkPhase.RETRY_WAIT -> BT_DOWN
+        // Waiting for a Yes, or the operator declined: not connected. Same chip as a link that
+        // has not reached READY (Connecting, or BT Down once a connect has already failed).
+        link.phase == LinkPhase.AWAITING_CHOICE || link.phase == LinkPhase.DECLINED ->
+            if (link.failedAttempts > 0) BT_DOWN else CONNECTING
         // SCANNING, BONDING, CONNECTING: the first connect, or reconnecting after a drop.
         link.failedAttempts > 0 -> BT_DOWN
         else -> CONNECTING

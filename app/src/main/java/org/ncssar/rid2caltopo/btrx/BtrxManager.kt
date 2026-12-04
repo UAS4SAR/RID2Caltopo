@@ -25,7 +25,10 @@ import org.ncssar.rid2caltopo.data.CaltopoClient
  * Owns the Desk Pod link and the [BtrxDeskPodModel] behind the Desk Pod screen.
  *
  * - Bluetooth ([BtrxBleLink]) is the primary link. It runs only after the operator
- *   turns it on in the Desk Pod screen (remembered), then reconnects by itself.
+ *   turns it on in the Desk Pod screen. It scans until the operator chooses a Desk Pod
+ *   ([BtrxDeskPodChoice]); it never connects on its own. That choice lasts for this
+ *   process and is what a dropout reconnects to. The remembered address is only the
+ *   last-used marker.
  * - USB ([BtrxUsbLink]) is an opt-in debug link ("Use USB link (debug)", off by
  *   default). The Desk Pod has no battery, so a tablet's USB-C port is often just its
  *   power: with the switch off a plugged-in Desk Pod is never opened, the USB attach
@@ -46,6 +49,10 @@ object BtrxManager {
     private const val KEY_BLE_ENABLED = "ble_enabled"
     private const val KEY_ADDRESS = "ble_address"
     private const val KEY_NAME = "ble_name"
+    /** address -> Meshtastic node number, 8 lowercase hex digits. Written at READY. */
+    private const val KEY_DESK_NODES = "desk_nodes"
+    /** address -> last-connected epoch ms. "Never paired" is a missing entry. */
+    private const val KEY_DESK_SEEN = "desk_last_connected"
     private const val KEY_PAIRED = "paired_pod"
     /** src ids the paired Drone Pod saved on its ignore list (build 0x0106), hex, comma separated. */
     private const val KEY_SAVED_IGNORES = "paired_pod_saved_ignores"
@@ -388,6 +395,11 @@ object BtrxManager {
     // ---- Desk Pod screen actions (post to the worker; never block the caller) ----
 
     fun setBluetoothEnabled(enabled: Boolean) = worker.execute {
+        if (!enabled) {
+            // A new choice session the next time the link is turned on. Not cleared by a timer.
+            model.resetDeskChoice()
+            ble?.clearApproved()
+        }
         prefs().edit().putBoolean(KEY_BLE_ENABLED, enabled).apply()
         _bluetoothEnabled.value = enabled
         if (enabled) requestChipConnect() else forgetChipSession()
@@ -435,7 +447,15 @@ object BtrxManager {
      * connection scans for any Desk Pod. One app uses one Desk Pod at a time.
      */
     fun forgetDeskPod() = worker.execute {
-        prefs().edit().remove(KEY_ADDRESS).remove(KEY_NAME).apply()
+        val address = prefs().getString(KEY_ADDRESS, null)
+        val edit = prefs().edit().remove(KEY_ADDRESS).remove(KEY_NAME)
+        if (address != null) {
+            edit.putString(KEY_DESK_NODES, BtrxDeskPodChoice.serializeNodes(BtrxDeskPodChoice.forgetAddress(loadDeskNodes(), address)))
+            edit.putString(KEY_DESK_SEEN, BtrxDeskPodChoice.serializeTimes(BtrxDeskPodChoice.forgetAddress(loadDeskSeen(), address)))
+        }
+        edit.apply()
+        model.resetDeskChoice()
+        ble?.clearApproved()
         forgetChipSession()
         logger.info("Desk Pod forgotten; the next Bluetooth connection scans for any Desk Pod")
         if (arbiter.active == BtrxLinkArbiter.Link.BLUETOOTH) {
@@ -443,6 +463,40 @@ object BtrxManager {
             ble?.start()
         }
         publish()
+    }
+
+    /** Yes on the one-Desk-Pod card. */
+    fun acceptDeskPod() = worker.execute {
+        applyDeskChoice(model.answerDeskPod(BtrxDeskPodChoice.Answer.Yes))
+        publish()
+    }
+
+    /** A row on the several-Desk-Pods card. */
+    fun chooseDeskPod(address: String) = worker.execute {
+        applyDeskChoice(model.answerDeskPod(BtrxDeskPodChoice.Answer.Pick(address)))
+        publish()
+    }
+
+    /** No, or None. Nothing connects again until Look for Desk Pods. */
+    fun declineDeskPod() = worker.execute {
+        applyDeskChoice(model.answerDeskPod(BtrxDeskPodChoice.Answer.No))
+        publish()
+    }
+
+    /** Clears the choice and scans again. The prompt opens when a Desk Pod is seen. */
+    fun lookForDeskPods() = worker.execute {
+        model.resetDeskChoice()
+        if (_bluetoothEnabled.value && arbiter.active == BtrxLinkArbiter.Link.BLUETOOTH) ble?.lookForDeskPods()
+        else ble?.clearApproved()
+        publish()
+    }
+
+    private fun applyDeskChoice(decision: BtrxDeskPodChoice.Decision) {
+        when (decision) {
+            is BtrxDeskPodChoice.Decision.Connect -> ble?.approve(decision.id)
+            BtrxDeskPodChoice.Decision.Decline -> ble?.decline()
+            BtrxDeskPodChoice.Decision.None -> Unit
+        }
     }
 
     fun forgetPairedPod() = worker.execute {
@@ -565,13 +619,37 @@ object BtrxManager {
             if (prefs().getString(KEY_ADDRESS, null) != address) requestChipConnect()
             prefs().edit().putString(KEY_ADDRESS, address).putString(KEY_NAME, name).apply()
         }
+        override fun onCandidates(candidates: List<BtrxDeskPodChoice.Candidate>) {
+            model.offerDeskPods(candidates, loadDeskNodes(), loadDeskSeen(), prefs().getString(KEY_ADDRESS, null), System.currentTimeMillis())
+            publish()
+        }
+        override fun noteDeskPodConnected(address: String, nodeHex8: String, atMs: Long) {
+            val nodes = loadDeskNodes().toMutableMap()
+            val seen = loadDeskSeen().toMutableMap()
+            nodes[address] = nodeHex8
+            seen[address] = atMs
+            prefs().edit()
+                .putString(KEY_DESK_NODES, BtrxDeskPodChoice.serializeNodes(nodes))
+                .putString(KEY_DESK_SEEN, BtrxDeskPodChoice.serializeTimes(seen))
+                .apply()
+        }
         override fun forgetFaultedDevice(address: String, restoreAddress: String?, restoreName: String?) {
             if (prefs().getString(KEY_ADDRESS, null) != address) return
+            val nodes = BtrxDeskPodChoice.forgetAddress(loadDeskNodes(), address)
+            val seen = BtrxDeskPodChoice.forgetAddress(loadDeskSeen(), address)
             if (restoreAddress != null) {
-                prefs().edit().putString(KEY_ADDRESS, restoreAddress).putString(KEY_NAME, restoreName).apply()
+                prefs().edit()
+                    .putString(KEY_ADDRESS, restoreAddress).putString(KEY_NAME, restoreName)
+                    .putString(KEY_DESK_NODES, BtrxDeskPodChoice.serializeNodes(nodes))
+                    .putString(KEY_DESK_SEEN, BtrxDeskPodChoice.serializeTimes(seen))
+                    .apply()
                 logger.info("pairing held: not saving this board as the Desk Pod; restored the previous one")
             } else {
-                prefs().edit().remove(KEY_ADDRESS).remove(KEY_NAME).apply()
+                prefs().edit()
+                    .remove(KEY_ADDRESS).remove(KEY_NAME)
+                    .putString(KEY_DESK_NODES, BtrxDeskPodChoice.serializeNodes(nodes))
+                    .putString(KEY_DESK_SEEN, BtrxDeskPodChoice.serializeTimes(seen))
+                    .apply()
                 logger.info("pairing held: not saving this board as the Desk Pod")
             }
         }
@@ -669,6 +747,10 @@ object BtrxManager {
     // ---- persistence ----
 
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun loadDeskNodes(): Map<String, String> = BtrxDeskPodChoice.parseNodes(prefs().getString(KEY_DESK_NODES, null))
+
+    private fun loadDeskSeen(): Map<String, Long> = BtrxDeskPodChoice.parseTimes(prefs().getString(KEY_DESK_SEEN, null))
 
     private fun savePairedPod(pod: BtrxDeskPodModel.PairedPod) {
         prefs().edit().putString(KEY_PAIRED, "%08x,%08x,%08x,%08x".format(pod.node, pod.podId, pod.devA, pod.devB)).apply()

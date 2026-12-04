@@ -114,7 +114,8 @@ public enum BtrxMapStatus {
         // retryWait, scanning, bonding, connecting after the Desk Pod stopped answering.
         case _ where silent && link.kind == .bluetooth: return powerOk ? deskPodLinkDropped : deskPodSilent
         case .retryWait: return btDown
-        // scanning, bonding, connecting: the first connect, or reconnecting after a drop.
+        // scanning, bonding, connecting, awaitingChoice, declined: not connected.
+        // The first connect, or reconnecting after a drop, uses the same wording.
         default: return link.failedAttempts > 0 ? btDown : connecting
         }
     }

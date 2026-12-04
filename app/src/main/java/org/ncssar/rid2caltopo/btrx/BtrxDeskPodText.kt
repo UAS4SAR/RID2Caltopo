@@ -42,7 +42,9 @@ object BtrxDeskPodText {
 
     /** Bluetooth connects failing in a row: "; reconnecting, attempt N (last failure: ...)". */
     fun reconnectSuffix(link: BtrxDeskPodModel.LinkStatus): String {
-        if (link.failedAttempts <= 0 || link.phase == LinkPhase.READY || link.phase == LinkPhase.OFF || link.phase == LinkPhase.PAUSED_FOR_USB) return ""
+        if (link.failedAttempts <= 0 || link.phase == LinkPhase.READY || link.phase == LinkPhase.OFF ||
+            link.phase == LinkPhase.PAUSED_FOR_USB || link.phase == LinkPhase.AWAITING_CHOICE ||
+            link.phase == LinkPhase.DECLINED) return ""
         val last = link.lastFailure?.let { " (last failure: $it)" } ?: ""
         return "; reconnecting, attempt ${link.failedAttempts + 1}$last"
     }
@@ -52,6 +54,8 @@ object BtrxDeskPodText {
         LinkPhase.UNAVAILABLE -> "unavailable"
         LinkPhase.NO_PERMISSION -> "permission needed"
         LinkPhase.SCANNING -> "looking for the Desk Pod"
+        LinkPhase.AWAITING_CHOICE -> "waiting for you to choose a Desk Pod"
+        LinkPhase.DECLINED -> "no Desk Pod chosen"
         LinkPhase.BONDING -> "pairing with the Desk Pod (enter the PIN)"
         LinkPhase.CONNECTING -> "connecting"
         LinkPhase.CONFIGURING -> "reading configuration"
@@ -366,7 +370,7 @@ object BtrxDeskPodText {
     /** Body of the "Replace Desk Pod?" confirmation. */
     fun replaceDeskMessage(s: BtrxDeskPodModel.Snapshot): String {
         val desk = s.link.deviceName?.let { "Desk Pod $it" } ?: "The current Desk Pod"
-        return "$desk will be forgotten and the app will connect to the next Desk Pod it finds. The paired Drone Pod stays paired."
+        return "$desk will be forgotten and the app will ask you which Desk Pod to use. The paired Drone Pod stays paired."
     }
 
     // Steering overlay hide/show (only the card on the stream tile).
@@ -426,7 +430,7 @@ object BtrxDeskPodText {
     const val WAITING_FOR_NOD = "Drone Pod is waiting for a nod."
 
     fun steps(p: BtrxDeskPodModel.Pairing, waitingForNod: Boolean = false, staged: Boolean = false): List<Step> {
-        val order = listOf(PairStep.WAIT_BUTTON, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
+        val order = listOf(PairStep.OPEN_WINDOW, PairStep.WAIT_NOD, PairStep.POD_FOUND, PairStep.CONFIRMING, PairStep.WAIT_KEY)
         val current = when (p.step) {
             PairStep.FAILED -> p.failedAt
             PairStep.CANCELLED, PairStep.IDLE -> null
@@ -444,9 +448,10 @@ object BtrxDeskPodText {
                 else -> StepStatus.PENDING
             }
             when (step) {
-                PairStep.WAIT_BUTTON -> if (p.repair) Step("Desk Pod opens its pairing window", status,
-                    if (status == StepStatus.ACTIVE) "Asked over the link. If it does not open, tap the Desk Pod button." else "")
-                    else Step("Tap the Desk Pod button", status, if (status == StepStatus.ACTIVE) "Waiting for the tap." else "")
+                PairStep.OPEN_WINDOW -> Step(
+                    "Desk Pod opens its pairing window", status,
+                    if (status == StepStatus.ACTIVE) "Asked over the link." else "",
+                )
                 PairStep.WAIT_NOD -> Step("Nod the drone pod twice", status, when (status) {
                     StepStatus.ACTIVE -> buildString {
                         append("${p.windowSecondsLeft} s left in the pairing window. Hold the pod still for 3 s, then tip it at least 25° and back, twice.")
