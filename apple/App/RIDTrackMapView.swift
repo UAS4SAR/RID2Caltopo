@@ -699,8 +699,6 @@ struct RIDTrackMapView: View {
     /// "Focus this source": handed to the map once (zoom).
     @State private var btrxFocusRequest: BtrxFocusRequest?
     @State private var showDeskPodFromMap = false
-    /// Session dismiss of the RC-31 map banner. Cleared when ready, or when a dismissed fail id leaves.
-    @State private var btrxReadinessDismiss = BtrxReadiness.BannerDismiss()
     let onReturnToMain: () -> Void
     let onConfirmPairedDrone: (RidAircraftIdentity) -> Void
     @State private var mapSettingsOpen = false
@@ -1633,17 +1631,9 @@ struct RIDTrackMapView: View {
                 btrxFocusRequest: inset ? nil : btrxFocusRequest,
                 btrxCrosshairKey: inset ? nil : btrxInspect
             )
-            // Why the bearing layer draws nothing, and the RC-31 readiness banner (main map only; 2D overlay).
+            // Why the bearing layer draws nothing (main map only). Readiness fails use the strip under the chips.
             .overlay(alignment: .top) {
-                if !inset, let btrxCenter {
-                    VStack(spacing: 4) {
-                        BtrxReadinessMapBanner(center: btrxCenter, dismiss: $btrxReadinessDismiss) {
-                            btrxCenter.openDeskPodScreenFromStatus()
-                            showDeskPodFromMap = true
-                        }
-                        if btrxOnMap { BtrxBearingStatusChip(center: btrxCenter) }
-                    }
-                }
+                if !inset, btrxOnMap, let btrxCenter { BtrxBearingStatusChip(center: btrxCenter) }
             }
             // Double tap while the Desk Pod is talking opens its view (Ken, Nov 13).
             .sheet(isPresented: $showDeskPodFromMap) {
@@ -1682,8 +1672,8 @@ struct RIDTrackMapView: View {
                     // Compact: a live stream is not recorded because Capture Streams is off (Nov 18).
                     if !inset { NotCapturingStreamBanner() }
                     if !inset, btrxOnMap, let btrxCenter {
-                        BtrxNewSourceChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) })
                         BtrxFocusChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) })
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
                 }
                 .padding(.top, 48)
@@ -2526,14 +2516,17 @@ struct RIDTrackMapView: View {
     }
 
     private var androidLiveViewStatusBar: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) { liveViewStatusItems }
+        VStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) { liveViewStatusItems }
+            }
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(onAppear: true)
+            .font(.caption.monospacedDigit())
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            if let btrxCenter { BtrxFailStripView(center: btrxCenter) }
         }
-        .scrollIndicators(.visible)
-        .scrollIndicatorsFlash(onAppear: true)
-        .font(.caption.monospacedDigit())
-        .padding(.horizontal)
-        .padding(.vertical, 6)
         .background(.regularMaterial)
     }
 
@@ -8317,17 +8310,24 @@ struct BtrxReadinessMapBanner: View {
 /// Map status (field test, Nov 13): why the bearing layer draws nothing. Not tappable. Same as Android.
 struct BtrxBearingStatusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
+    @ObservedObject private var ui = BtrxRc33Model.shared
     var body: some View {
         // Hidden until the Desk Pod link is READY (mapShows requires that).
+        let report = center.snapshot.readiness
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let strip = Set(BtrxFailStrip.display(state: ui.strip, fails: report.fails.map { (id: $0.id, text: $0.text) }, nowMs: now).ids)
+        let texts = Set((report.fails + report.advisories).map(\.text))
         if BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow,
                                        deskPodReady: center.mapStatus?.active == true),
-           let line = center.bearingStatus?.line {
+           let line = BtrxBearingChipLine.line(statusLine: center.bearingStatus?.line, stripIds: strip, readinessTexts: texts) {
             Text(line)
                 .font(.footnote)
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(Color(white: 0.125).opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-                .frame(maxWidth: 560)
+                .frame(maxWidth: BtrxRc33.bearingWidthPt)
                 .padding(.top, 8).padding(.horizontal, 56)
                 .allowsHitTesting(false)
         }
@@ -8339,20 +8339,30 @@ struct BtrxBearingStatusChip: View {
 /// Desk Pod view. Same as Android.
 struct BtrxMapStatusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
+    @ObservedObject private var ui = BtrxRc33Model.shared
     @State private var showDeskPod = false
     var body: some View {
-        if let status = BtrxReadiness.chip(existing: center.mapStatus, report: center.snapshot.readiness) {
-            Button {
+        Group {
+            if let status = BtrxReadiness.chip(existing: center.mapStatus, report: center.snapshot.readiness) {
+                Button {
+                    center.bearing.logDebug(BtrxRc33.chipTap(status.text))
+                    ui.statusSheet = true
+                } label: {
+                    AppleOperationalStatusChipLabel(title: status.text, tone: status.active && !status.warning ? .normal : .caution)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(status.text)
+            }
+        }
+        .sheet(isPresented: $ui.statusSheet) {
+            BtrxStatusSheet(center: center) {
+                ui.statusSheet = false
                 center.openDeskPodScreenFromStatus()
                 showDeskPod = true
-            } label: {
-                AppleOperationalStatusChipLabel(title: status.text, tone: status.active && !status.warning ? .normal : .caution)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(status.text)
-            .sheet(isPresented: $showDeskPod) {
-                DeskPodView(center: center, onDismiss: { showDeskPod = false })
-            }
+        }
+        .sheet(isPresented: $showDeskPod) {
+            DeskPodView(center: center, onDismiss: { showDeskPod = false })
         }
     }
 }

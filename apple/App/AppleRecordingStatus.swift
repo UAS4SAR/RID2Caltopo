@@ -96,15 +96,19 @@ final class AppleRecordingStatus: ObservableObject {
         let streams = sessions.map {
             RecordingConnectWarningPolicy.Stream(key: Self.key($0), designator: $0.id, marker: marker(for: $0))
         }
-        let warnings = policy.evaluate(streams)
+        let outcome = policy.evaluate(streams, now: clock)
         let liveKeys = Set(streams.filter { $0.marker.state != .hidden }.map(\.key))
         var next = prompts.filter { $0.fromTap || liveKeys.contains($0.key) }
-        for warning in warnings {
-            AppleLog.warning("MediaMTX", "Live stream \(warning.designator) is not being recorded reason=\(warning.reason)")
+        for warning in outcome.warnings {
+            AppleLog.debug("MediaMTX", RecordingMarkerPolicy.notRecordingLog(designator: warning.designator, reason: warning.reason))
+            guard warning.showPrompt else { continue }
             AppleSpokenWarningCenter.shared.speak(RecordingMarkerPolicy.spokenPhrase)
             if !next.contains(where: { $0.key == warning.key }) {
                 next.append(AppleRecordingPrompt(key: warning.key, designator: warning.designator, reason: warning.reason))
             }
+        }
+        for started in outcome.started {
+            AppleLog.debug("MediaMTX", RecordingMarkerPolicy.recordingStartedLog(designator: started.designator, afterS: started.afterS))
         }
         if next != prompts { prompts = next }
     }

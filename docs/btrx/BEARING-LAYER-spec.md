@@ -1921,3 +1921,35 @@ Debug, both platforms:
 - `BBUI disabled id=<id> reason="<exact on-screen reason>"` when an IMU or compass button becomes disabled or its reason changes. The same sentence is the grey line under the button. An identical disabled line is not repeated. `BBUI enabled id=<id>` when it is enabled again.
 
 `BBREADY` and `BBMUTE` are debug, not info, so the default log level keeps them. `BBDRAW` is at most one line per source per 1000 ms: the first line always prints, an identical line stays suppressed, and a changed line inside 1000 ms is suppressed. The throttle does not subtract `Long.MIN_VALUE`. Ages use `ageMs(now, at)`, which treats a missing time as null.
+
+## RC-33
+
+Flight-screen cleanup, honest recording-start text, and a 10 s IMU dropout hold (December 5 2026). Android and iOS share the ids, numbers, strings, and log lines. Nothing blocks takeoff. New lines are debug.
+
+### Recording
+
+Android queues "Recorder preparation" on `mediamtx-recorder-prep`. Leftover recovery and orphan remux stay on `mediamtx-recording-sync`. `awaitRecordingFinalization` drains both. Preparation calls `recordingStagingDirOrTemporary`, which does not enter `MediaMTXRecordingSync`'s remux monitor. `recorderPrepare` is held only while recorder state is prepared, not during the remux.
+
+`recorderPreparing` is true from server start until that job finishes. After the 10 s grace, not ready and still preparing is `RECORDER_STARTING`: "Recording is starting: the app is still preparing recording storage. This video is not saved yet; it will record automatically when ready." No spoken prompt. Debug: `RecordingWarning Live stream <d> is not being recorded reason=RECORDER_STARTING`, then `RecordingWarning Live stream <d> recording started after <n> s` when it records. Not ready after preparation finished is `RECORDER_NOT_READY`: "Recording storage could not be prepared, so this video is not being saved. Check Manage Storage."
+
+### IMU hold
+
+`HOLD_MS` is 10 s. After the IMU was ok and the mount was known true, `imu_ok` going false, or the mount evidence going missing, keeps the last true mount and does not fail `imu_ok`, `imu_mount`, or the uncalibrated `imu_roll` sentence until the dropout has lasted 10 s. Recovery inside the hold logs one `BBREADY hold imu_ok dropout <n> ms` and shows no fail. An explicit false mount (ACK/HEALTH or STEER bit 6 clear) is never held.
+
+### Flight screen
+
+The status-row chip opens a sheet titled "BTRX status": fail texts (red), advisory texts, the launch muted line with "Show", "Restore ignored (n)" when n > 0, "Signals list" with "Show signals list" or "Hide signals list", and "Open Desk Pod screen". Tap logs `BBUI tap id=btrx_chip state=<badge>` and `BBUI tap id=btrx_sheet_<action>`.
+
+Advisories have no flight-screen banner. The dismissible map banner is a one-line fail strip: the first fail text, ` (+N more)` when there are more, × to dismiss, tap opens the sheet. It clears when no fail remains. An id that was shown and then cleared or dismissed stays off the strip for `STRIP_SUPPRESS_MS` (300000 ms). The chip still shows it. `BBUI strip show ids=<ids>`, `BBUI strip suppress id=<id> left_s=<n>`, `BBUI tap id=strip_dismiss`.
+
+`BtrxBearingStatusChip` draws only a single ellipsized "Bearing layer: …" line (max 420 dp), and only when the current fails do not already cover that cause.
+
+The new-source cue is a toast "New signal: <label>" with "Focus" and "×", visible 4 s, at most one per 20 s, from the focus-chip slot (max 360 dp, centered). × silences new-source cues for the session. `BBUI toast new_source key=<id> label=<label>`, `BBUI tap id=new_source_dismiss scope=session`, `BBUI tap id=new_source_focus`.
+
+The focus row is only `<swatch> <name> · Clear focus` while a source is focused. The muted line and "Restore ignored (n)" are in the signals list header and the sheet. "Ignore all except this" stays on the pinned card and in the signals-list row menu.
+
+The signals list is drawn by `BtrxFocusChip` (composed last, so it is above the other BTRX overlays). It is at the start edge, 8 dp in, 320 dp wide, at most half the available height, rows scroll. Header "Nearby signals (N)" and ×. × hides it for the session; a "Signals (N)" pill and the sheet show it again. `BBUI panel signals hidden`, `BBUI panel signals shown via=<pill|sheet>`. Rows: swatch, name, RSSI with a trend arrow (latest versus a sample at least 10 s older: ↑ / ↓ at ±3 dB, else →, or ·), "heard N s ago", "Focus", "Ignore". The loudest source heard in the last 10 s is tagged "strongest". Sort is RSSI among sources heard in the last 30 s, then older sources (30–120 s) dimmed by last heard. Re-sort at most every 3 s and not while a finger is down. A focused source shows "Where next: <cue>" or, with an estimate, "Where next: <bearing>° <distance> m from the drone" using the latest ray's centre bearing and range.
+
+"Ignore" ignores that source and every source with the same logical id, now and later. The loudest row ignores take Drone Pod mute slots first, then the loudest rule-hidden sources, still at most 8, behind own aircraft. `BBIGN row src=<shortId> logical=<id> pod=<1|0>`.
+
+Hide rules (toggles, persisted): `hide_apple`, `hide_samsung`, `hide_appliances`, `android_search`, `iphone_search`. Labels: "Hide Apple", "Hide Samsung", "Hide chargers, cameras and appliances", "Searching for an Android: hide Apple", "Searching for an iPhone: hide Android". Apple is company 0x004C or a name starting "Apple". Samsung is 0x0075 or a name starting "Samsung". Appliances match a name containing charger, connie, ring, rngssl, camera, cam-, doorbell, refrigerator, fridge, washer, dryer, oven, dishwasher, tv, roku, victron, otodata, mocreo, or thermostat, or company 0x02E1 or 0x03B1. iPhone search matches Samsung, Google 0x00E0, or service 0xFE2C, 0xFEF3, or 0xFCF1. Those three service ids are not in a SIG table in this repo. Appearance category is `value ushr 6`; no preset sets one. A focused source is not hidden by a rule (`BBIGN rule skip src=<shortId> logical=<id> reason=focus`). Row ignores and rule toggles persist with the prefix `btrx.ignore.`. "Restore ignored (n)" (n = row ignores + rules on) asks "Restore all ignored signals?" with "Restore" and "Cancel". `BBIGN rule on=<id>`, `BBIGN rule off=<id>`, `BBIGN restore rows=<n> rules=<n>`.

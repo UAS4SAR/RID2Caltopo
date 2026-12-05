@@ -17,7 +17,11 @@ object BtrxPodMuteSync {
     const val NO_MUTES_STREAK = 5
 
     const val PRIO_OWN = "own"
+    /** RC-33 row ignore. Ahead of rule-hidden sources, still behind own aircraft. */
+    const val PRIO_ROW = "row"
     const val PRIO_USER = "user"
+    /** RC-33 category rule. After row ignores, ahead of launch auto-mutes. */
+    const val PRIO_RULE = "rule"
     const val PRIO_LAUNCH = "launch"
 
     const val REASON_NEW = "new"
@@ -43,6 +47,8 @@ object BtrxPodMuteSync {
         val ageMs: Long,
         val firstHeardUs: Long,
         val prio: String?,
+        /** Latest RSSI. Row and rule slots keep the loudest sources. */
+        val rssiDbm: Int? = null,
     )
 
     data class Send(val op: Int, val srcId: Int, val label: String, val prio: String, val reason: String) {
@@ -62,7 +68,12 @@ object BtrxPodMuteSync {
 
     fun desired(sources: List<Source>): Desired {
         val ranked = sources.filter { it.srcId != 0 && it.prio != null }
-            .sortedWith(compareBy<Source> { prioRank(it.prio) }.thenBy { it.firstHeardUs }.thenBy { it.srcId })
+            .sortedWith(
+                compareBy<Source> { prioRank(it.prio) }
+                    .thenByDescending { if (it.prio == PRIO_ROW || it.prio == PRIO_RULE) it.rssiDbm ?: Int.MIN_VALUE else 0 }
+                    .thenBy { it.firstHeardUs }
+                    .thenBy { it.srcId },
+            )
         val seen = HashSet<Int>()
         val unique = ArrayList<Source>()
         for (s in ranked) if (seen.add(s.srcId)) unique += s
@@ -72,8 +83,10 @@ object BtrxPodMuteSync {
 
     private fun prioRank(prio: String?) = when (prio) {
         PRIO_OWN -> 0
-        PRIO_USER -> 1
-        else -> 2
+        PRIO_ROW -> 1
+        PRIO_RULE -> 2
+        PRIO_USER -> 3
+        else -> 4
     }
 
     /**
@@ -89,20 +102,28 @@ object BtrxPodMuteSync {
         userKeys: Set<Long>,
         userSrc: Set<Int>,
         userLogical: Set<Int>,
+        rowSrc: Set<Int> = emptySet(),
+        rowLogical: Set<Int> = emptySet(),
+        ruleSrc: Set<Int> = emptySet(),
+        ruleLogical: Set<Int> = emptySet(),
     ): List<Source> = sources.filter { it.srcId != 0 && !it.superseded }.map { s ->
         val user = s.key in userKeys || (s.srcId != 0 && s.srcId in userSrc) ||
             (s.logicalId != 0 && s.logicalId in userLogical)
+        val row = (s.srcId != 0 && s.srcId in rowSrc) || (s.logicalId != 0 && s.logicalId in rowLogical)
+        val rule = (s.srcId != 0 && s.srcId in ruleSrc) || (s.logicalId != 0 && s.logicalId in ruleLogical)
         val own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
         val prio = when {
             own -> PRIO_OWN
+            row -> PRIO_ROW
+            rule -> PRIO_RULE
             user -> PRIO_USER
-            s.launch && s.muted && !user && !own -> PRIO_LAUNCH
+            s.launch && s.muted && !user && !own && !row && !rule -> PRIO_LAUNCH
             else -> null
         }
         Source(
             srcId = s.srcId, logicalId = s.logicalId, label = s.uiName,
             ageMs = ((nowUs - s.lastHeardUs) / 1_000L).coerceAtLeast(0L),
-            firstHeardUs = s.firstHeardUs, prio = prio,
+            firstHeardUs = s.firstHeardUs, prio = prio, rssiDbm = s.lastRssiDbm,
         )
     }
 }

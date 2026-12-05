@@ -49,6 +49,38 @@ class RecordingMarkerPolicyTest {
         assertEquals(RecordingMarkerState.NOT_RECORDING, late.state)
         assertEquals(NotRecordingReason.RECORDER_NOT_STARTED, late.reason)
         assertEquals(NotRecordingReason.RECORDER_NOT_READY, marker(inputs = ready.copy(recorderReady = false)).reason)
+        assertEquals(
+            NotRecordingReason.RECORDER_STARTING,
+            marker(inputs = ready.copy(recorderReady = false, recorderPreparing = true)).reason,
+        )
+        assertEquals(
+            NotRecordingReason.RECORDER_NOT_READY,
+            marker(
+                inputs = ready.copy(recorderReady = false, recorderPreparing = false),
+                waitingMs = RecordingMarkerPolicy.START_GRACE_MS,
+            ).reason,
+        )
+    }
+
+    @Test fun startingReasonIsHonestAndDoesNotPrompt() {
+        assertEquals(
+            "Recording is starting: the app is still preparing recording storage. This video is not saved yet; it will record automatically when ready.",
+            RecordingMarkerPolicy.reasonText(NotRecordingReason.RECORDER_STARTING),
+        )
+        assertEquals(
+            "Recording storage could not be prepared, so this video is not being saved. Check Manage Storage.",
+            RecordingMarkerPolicy.reasonText(NotRecordingReason.RECORDER_NOT_READY),
+        )
+        val policy = RecordingConnectWarningPolicy()
+        val starting = RecordingMarker(RecordingMarkerState.NOT_RECORDING, NotRecordingReason.RECORDER_STARTING)
+        assertTrue(policy.evaluate(listOf(RecordingConnectWarningPolicy.Stream("a#1", "Alpha", starting)), nowMs = 1_000L).isEmpty())
+        assertEquals(
+            listOf("Live stream Alpha is not being recorded reason=RECORDER_STARTING"),
+            policy.takeDebugLines(),
+        )
+        val recording = RecordingMarker(RecordingMarkerState.RECORDING, null)
+        assertTrue(policy.evaluate(listOf(RecordingConnectWarningPolicy.Stream("a#1", "Alpha", recording)), nowMs = 4_500L).isEmpty())
+        assertEquals(listOf("Live stream Alpha recording started after 3 s"), policy.takeDebugLines())
     }
 
     @Test fun reasonTextsNeverEmpty() {

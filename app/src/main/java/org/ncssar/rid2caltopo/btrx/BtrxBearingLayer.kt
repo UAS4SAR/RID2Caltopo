@@ -818,12 +818,52 @@ class BtrxBearingLayer(
         }
     }
 
-    /** Sources for [BtrxPodMutePlanner]: own, then user mutes, then launch mutes. */
-    fun podMuteSources(snapshot: BtrxBearingSnapshot? = _snapshot.value): List<BtrxPodMuteSync.Source> {
+    /** Sources for [BtrxPodMutePlanner]: own, row ignores, rule hides, user mutes, then launch mutes. */
+    fun podMuteSources(
+        snapshot: BtrxBearingSnapshot? = _snapshot.value,
+        rowSrc: Set<Int> = emptySet(),
+        rowLogical: Set<Int> = emptySet(),
+        ruleSrc: Set<Int> = emptySet(),
+        ruleLogical: Set<Int> = emptySet(),
+    ): List<BtrxPodMuteSync.Source> {
         val snap = snapshot ?: return emptyList()
         return BtrxPodMuteSync.classify(
             snap.sources, snap.tUs, _ownAnswers.value, userMutedKeys, userMutedSrc, userMutedLogical,
+            rowSrc, rowLogical, ruleSrc, ruleLogical,
         )
+    }
+
+    private val rc33Hidden = HashSet<Long>()
+
+    /**
+     * Worker: hide RC-33 row and rule matches from map shading. Does not clear an own-aircraft
+     * ignore or an "Ignore all except this" ignore.
+     */
+    fun applyRc33Hides(hide: Set<Long>) {
+        val snap = _snapshot.value
+        val answers = _ownAnswers.value
+        val byAll = _ignoredByAll.value
+        val remove = ArrayList<Long>()
+        for (key in rc33Hidden) {
+            if (key in hide) continue
+            if (key in byAll) continue
+            val source = snap?.sources?.firstOrNull { it.key == key }
+            if (source != null && answers.answered(source) && !source.ownCleared) continue
+            remove += key
+        }
+        val add = hide.filter { it !in rc33Hidden }
+        if (add.isNotEmpty()) {
+            withHandle(Unit) { h ->
+                engine.setSourceFlags(h, add.toLongArray(), BtrxBearingNative.SRC_IGNORED, BtrxBearingNative.SRC_IGNORED)
+            }
+        }
+        if (remove.isNotEmpty()) {
+            withHandle(Unit) { h ->
+                engine.setSourceFlags(h, remove.toLongArray(), BtrxBearingNative.SRC_IGNORED, 0)
+            }
+        }
+        rc33Hidden.removeAll(remove.toSet())
+        rc33Hidden.addAll(add)
     }
 
     private fun decodeStats(m: DoubleArray, q: Int): BtrxBearingStats {

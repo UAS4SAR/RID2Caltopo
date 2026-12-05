@@ -7,7 +7,19 @@ import Foundation
 public enum RecordingMarkerState: Equatable, Sendable { case hidden, recording, starting, notRecording }
 
 public enum NotRecordingReason: CaseIterable, Equatable, Sendable {
-    case captureOff, storageBlocked, archiveNotWritable, recorderNotReady, recorderNotStarted
+    case captureOff, storageBlocked, archiveNotWritable, recorderStarting, recorderNotReady, recorderNotStarted
+
+    /// Stable log token shared with Android (`RECORDER_STARTING`, …).
+    public var logToken: String {
+        switch self {
+        case .captureOff: return "CAPTURE_OFF"
+        case .storageBlocked: return "STORAGE_BLOCKED"
+        case .archiveNotWritable: return "ARCHIVE_NOT_WRITABLE"
+        case .recorderStarting: return "RECORDER_STARTING"
+        case .recorderNotReady: return "RECORDER_NOT_READY"
+        case .recorderNotStarted: return "RECORDER_NOT_STARTED"
+        }
+    }
 }
 
 public struct RecordingMarker: Equatable, Sendable {
@@ -32,10 +44,12 @@ public struct RecordingInputs: Equatable, Sendable {
     public var storageBlocked: Bool
     public var recorderReady: Bool
     public var archiveWritable: Bool
+    /// True from server start until recording-storage preparation finishes, success or failure.
+    public var recorderPreparing: Bool
     public init(serverRunning: Bool = false, captureEnabled: Bool = true, storageBlocked: Bool = false,
-                recorderReady: Bool = false, archiveWritable: Bool = true) {
+                recorderReady: Bool = false, archiveWritable: Bool = true, recorderPreparing: Bool = false) {
         self.serverRunning = serverRunning; self.captureEnabled = captureEnabled; self.storageBlocked = storageBlocked
-        self.recorderReady = recorderReady; self.archiveWritable = archiveWritable
+        self.recorderReady = recorderReady; self.archiveWritable = archiveWritable; self.recorderPreparing = recorderPreparing
     }
 }
 
@@ -61,6 +75,7 @@ public enum RecordingMarkerPolicy {
         else if inputs.storageBlocked && !inputs.archiveWritable { reason = .archiveNotWritable }
         else if inputs.storageBlocked { reason = .storageBlocked }
         else if waitingFor < startGraceSeconds { return RecordingMarker(.starting) }
+        else if !inputs.recorderReady && inputs.recorderPreparing { reason = .recorderStarting }
         else if !inputs.recorderReady { reason = .recorderNotReady }
         else { reason = .recorderNotStarted }
         return RecordingMarker(.notRecording, reason: reason)
@@ -76,9 +91,18 @@ public enum RecordingMarkerPolicy {
         case .captureOff: return "Capture Streams is off, so this video is not being saved."
         case .storageBlocked: return "Flight storage is full or at its limit, so recording is paused. Free space in Manage Storage."
         case .archiveNotWritable: return "The archive folder cannot be written and tablet storage is low, so recording is paused. Free space or choose another folder in Manage Storage."
-        case .recorderNotReady: return "Recording storage is not ready, so this video is not being saved. Check Manage Storage."
+        case .recorderStarting: return "Recording is starting: the app is still preparing recording storage. This video is not saved yet; it will record automatically when ready."
+        case .recorderNotReady: return "Recording storage could not be prepared, so this video is not being saved. Check Manage Storage."
         case .recorderNotStarted: return "The media server has not started recording this stream. Close and reopen the stream, or restart the media server."
         }
+    }
+
+    public static func notRecordingLog(designator: String, reason: NotRecordingReason) -> String {
+        "RecordingWarning Live stream \(designator) is not being recorded reason=\(reason.logToken)"
+    }
+
+    public static func recordingStartedLog(designator: String, afterS: Int) -> String {
+        "RecordingWarning Live stream \(designator) recording started after \(afterS) s"
     }
 
     public static func promptText(designator: String, reason: NotRecordingReason) -> String {
@@ -139,25 +163,62 @@ public struct RecordingConnectWarningPolicy: Sendable {
     }
     public struct Warning: Equatable, Sendable {
         public let key: String; public let designator: String; public let reason: NotRecordingReason
-        public init(key: String, designator: String, reason: NotRecordingReason) { self.key = key; self.designator = designator; self.reason = reason }
+        /// False for `RECORDER_STARTING`: keep the amber marker and the log, with no prompt.
+        public var showPrompt: Bool
+        public init(key: String, designator: String, reason: NotRecordingReason, showPrompt: Bool = true) {
+            self.key = key; self.designator = designator; self.reason = reason; self.showPrompt = showPrompt
+        }
+    }
+
+    public struct Started: Equatable, Sendable {
+        public let key: String
+        public let designator: String
+        public let afterS: Int
+        public init(key: String, designator: String, afterS: Int) {
+            self.key = key; self.designator = designator; self.afterS = afterS
+        }
+    }
+
+    public struct Outcome: Equatable, Sendable {
+        public var warnings: [Warning]
+        public var started: [Started]
+        public init(warnings: [Warning], started: [Started]) { self.warnings = warnings; self.started = started }
     }
 
     private var settled: Set<String> = []
+    private var startingAt: [String: TimeInterval] = [:]
     public init() {}
 
-    public mutating func evaluate(_ streams: [Stream]) -> [Warning] {
+    public mutating func evaluate(_ streams: [Stream], now: TimeInterval = 0) -> Outcome {
         let liveKeys = Set(streams.filter { $0.marker.state != .hidden }.map(\.key))
         settled.formIntersection(liveKeys)
+        startingAt = startingAt.filter { liveKeys.contains($0.key) }
         var warnings: [Warning] = []
+        var started: [Started] = []
         for stream in streams where !settled.contains(stream.key) {
             switch stream.marker.state {
-            case .recording: settled.insert(stream.key)
+            case .recording:
+                settled.insert(stream.key)
+                if let began = startingAt.removeValue(forKey: stream.key) {
+                    started.append(Started(key: stream.key, designator: stream.designator, afterS: max(0, Int((now - began).rounded(.down)))))
+                }
             case .notRecording:
                 settled.insert(stream.key)
-                warnings.append(Warning(key: stream.key, designator: stream.designator, reason: stream.marker.reason ?? .recorderNotStarted))
+                let reason = stream.marker.reason ?? .recorderNotStarted
+                if reason == .recorderStarting {
+                    if startingAt[stream.key] == nil { startingAt[stream.key] = now }
+                    warnings.append(Warning(key: stream.key, designator: stream.designator, reason: reason, showPrompt: false))
+                } else {
+                    warnings.append(Warning(key: stream.key, designator: stream.designator, reason: reason, showPrompt: true))
+                }
             case .starting, .hidden: break
             }
         }
-        return warnings
+        for stream in streams where stream.marker.state == .recording && settled.contains(stream.key) {
+            if let began = startingAt.removeValue(forKey: stream.key) {
+                started.append(Started(key: stream.key, designator: stream.designator, afterS: max(0, Int((now - began).rounded(.down)))))
+            }
+        }
+        return Outcome(warnings: warnings, started: started)
     }
 }

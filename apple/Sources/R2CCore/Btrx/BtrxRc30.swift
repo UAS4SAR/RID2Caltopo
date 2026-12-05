@@ -12,7 +12,9 @@ public enum BtrxPodMuteSync {
     public static let noMuteFrames = 5
 
     public static let prioOwn = "own"
+    public static let prioRow = "row"
     public static let prioUser = "user"
+    public static let prioRule = "rule"
     public static let prioLaunch = "launch"
 
     public static let reasonNew = "new"
@@ -39,9 +41,11 @@ public enum BtrxPodMuteSync {
         public var ageMs: Int64
         public var firstHeardUs: Int64
         public var prio: String?
-        public init(srcId: Int, logicalId: Int, label: String, ageMs: Int64, firstHeardUs: Int64, prio: String?) {
+        /// Latest RSSI. Row and rule slots keep the louder sources. -128 when unknown.
+        public var rssiDbm: Int
+        public init(srcId: Int, logicalId: Int, label: String, ageMs: Int64, firstHeardUs: Int64, prio: String?, rssiDbm: Int = -128) {
             self.srcId = srcId; self.logicalId = logicalId; self.label = label
-            self.ageMs = ageMs; self.firstHeardUs = firstHeardUs; self.prio = prio
+            self.ageMs = ageMs; self.firstHeardUs = firstHeardUs; self.prio = prio; self.rssiDbm = rssiDbm
         }
     }
 
@@ -82,6 +86,7 @@ public enum BtrxPodMuteSync {
         let ranked = sources.filter { $0.srcId != 0 && $0.prio != nil }.sorted { a, b in
             let pa = rank(a.prio), pb = rank(b.prio)
             if pa != pb { return pa < pb }
+            if (a.prio == prioRow || a.prio == prioRule), a.rssiDbm != b.rssiDbm { return a.rssiDbm > b.rssiDbm }
             if a.firstHeardUs != b.firstHeardUs { return a.firstHeardUs < b.firstHeardUs }
             return a.srcId < b.srcId
         }
@@ -95,8 +100,10 @@ public enum BtrxPodMuteSync {
     private static func rank(_ prio: String?) -> Int {
         switch prio {
         case prioOwn: return 0
-        case prioUser: return 1
-        default: return 2
+        case prioRow: return 1
+        case prioUser: return 2
+        case prioRule: return 3
+        default: return 4
         }
     }
 
@@ -105,14 +112,21 @@ public enum BtrxPodMuteSync {
     /// A "Not mine" answer is own-cleared and not ignored, so it is never `prioOwn`. Undo of an auto-resolve
     /// un-ignores the source, which drops it from own the same way.
     public static func classify(_ sources: [BtrxBearingSource], nowUs: Int64, answers: BtrxOwnAnswers,
-                                userKeys: Set<UInt64>, userSrc: Set<Int>, userLogical: Set<Int>) -> [Source] {
+                                userKeys: Set<UInt64>, userSrc: Set<Int>, userLogical: Set<Int>,
+                                rowKeys: Set<UInt64> = [], rowSrc: Set<Int> = [], rowLogical: Set<Int> = [],
+                                ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = []) -> [Source] {
         sources.filter { $0.srcId != 0 && !$0.superseded }.map { s in
             let user = userKeys.contains(s.key) || (s.srcId != 0 && userSrc.contains(s.srcId))
                 || (s.logicalId != 0 && userLogical.contains(s.logicalId))
+            let row = rowKeys.contains(s.key) || (s.srcId != 0 && rowSrc.contains(s.srcId))
+                || (s.logicalId != 0 && rowLogical.contains(s.logicalId))
+            let rule = ruleKeys.contains(s.key) || (s.srcId != 0 && ruleSrc.contains(s.srcId))
+                || (s.logicalId != 0 && ruleLogical.contains(s.logicalId))
             let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
-            let prio: String? = own ? prioOwn : user ? prioUser : (s.launch && s.muted && !user && !own ? prioLaunch : nil)
+            let prio: String? = own ? prioOwn : row ? prioRow : user ? prioUser : rule ? prioRule : (s.launch && s.muted && !user && !own && !row && !rule ? prioLaunch : nil)
             let age = max(Int64(0), (nowUs - s.lastHeardUs) / 1_000)
-            return Source(srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, ageMs: age, firstHeardUs: s.firstHeardUs, prio: prio)
+            return Source(srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, ageMs: age, firstHeardUs: s.firstHeardUs,
+                          prio: prio, rssiDbm: s.lastRssiDbm ?? -128)
         }
     }
 }

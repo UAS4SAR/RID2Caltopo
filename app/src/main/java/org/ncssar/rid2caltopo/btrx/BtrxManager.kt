@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkKind
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkStatus
@@ -148,7 +149,12 @@ object BtrxManager {
     init {
         bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
         bearing.onPublished = { snap ->
-            model.notePodMuteSources(bearing.podMuteSources(snap))
+            val decision = hideSession.decide(rc33Subjects(snap), _ignores.value, snap.focusKey)
+            decision.logs.forEach { logger.debug(it) }
+            bearing.applyRc33Hides(decision.hideKeys)
+            model.notePodMuteSources(bearing.podMuteSources(
+                snap, decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
+            ))
             bearing.setStatusNotices(model.snapshot().podMuteWarnings)
         }
     }
@@ -411,6 +417,11 @@ object BtrxManager {
                 p.getBoolean(KEY_BEARING_LAUNCH_MUTE, true),
             ).clamped()
             bearing.setLaunchAutoMute(_bearingDisplay.value.launchAutoMute)
+            val loaded = BtrxRc33.loadIgnores(p.getString(BtrxRc33.KEY_RULES, null), p.getString(BtrxRc33.KEY_ROWS, null))
+            // A toggle can land before this worker block. Do not replace that choice with prefs.
+            _ignores.update { current ->
+                if (current.rules.isEmpty() && current.rows.isEmpty() && current.sessionKeys.isEmpty()) loaded else current
+            }
             setAttachActivityEnabled(usbDebug)
             if (usbHost && usbDebug) scanAttached()
             applyArbiter(arbiter.update(bluetoothEnabled = enabled, usbDebugEnabled = usbDebug))
@@ -589,6 +600,100 @@ object BtrxManager {
     fun logUiTap(id: String, state: String) {
         worker.execute { logger.debug(BtrxUiLog.tap(id, state)) }
     }
+
+    /** Debug line, off the UI thread. The text is the log line itself. */
+    fun logDebug(line: String) {
+        worker.execute { logger.debug(line) }
+    }
+
+    private val hideSession = BtrxRc33.HideSession()
+    private val imuHold = BtrxImuDropoutHold()
+    private val failStrip = BtrxRc33.FailStrip()
+    private val _failStrip = MutableStateFlow<BtrxRc33.Strip?>(null)
+    val failStripState: StateFlow<BtrxRc33.Strip?> = _failStrip.asStateFlow()
+    private val _statusSheet = MutableStateFlow(false)
+    val statusSheetOpen: StateFlow<Boolean> = _statusSheet.asStateFlow()
+    private val _signalsHidden = MutableStateFlow(false)
+    /** In-memory for this process. The signals list starts visible. */
+    val signalsHidden: StateFlow<Boolean> = _signalsHidden.asStateFlow()
+    private val _ignores = MutableStateFlow(BtrxRc33.IgnoreState())
+    val ignores: StateFlow<BtrxRc33.IgnoreState> = _ignores.asStateFlow()
+
+    fun openStatusSheet() { _statusSheet.value = true }
+    fun closeStatusSheet() { _statusSheet.value = false }
+
+    fun setSignalsHidden(hidden: Boolean, via: String?) {
+        if (_signalsHidden.value == hidden) return
+        _signalsHidden.value = hidden
+        logDebug(if (hidden) "BBUI panel signals hidden" else "BBUI panel signals shown via=${via ?: "-"}")
+    }
+
+    fun toggleIgnoreRule(id: String) {
+        if (BtrxRc33.preset(id) == null) return
+        val current = _ignores.value
+        val on = id !in current.rules
+        _ignores.value = current.copy(rules = if (on) current.rules + id else current.rules - id)
+        logDebug(if (on) BtrxRc33.ruleOn(id) else BtrxRc33.ruleOff(id))
+        worker.execute { persistIgnores() }
+    }
+
+    fun ignoreSignalRow(source: BtrxBearingSource, sources: List<BtrxBearingSource>) {
+        val current = _ignores.value
+        val token = BtrxRc33.rowToken(source.srcId, source.logicalId)
+        val next = if (token == null) current.copy(sessionKeys = current.sessionKeys + source.key)
+        else current.copy(rows = current.rows + token)
+        _ignores.value = next
+        val decision = BtrxRc33.decide(rc33Subjects(sources, 0L), next, 0L)
+        val classified = BtrxPodMuteSync.classify(
+            sources, 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(),
+            decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
+        )
+        val pod = source.srcId != 0 && BtrxPodMuteSync.desired(classified).kept.any {
+            it.srcId == source.srcId && it.prio == BtrxPodMuteSync.PRIO_ROW
+        }
+        logDebug(BtrxRc33.rowLog(source.shortId, source.logicalId, pod))
+        worker.execute { persistIgnores() }
+    }
+
+    fun restoreRc33Ignores() {
+        val current = _ignores.value
+        val rows = current.rows.size
+        val rules = current.rules.size
+        _ignores.value = BtrxRc33.IgnoreState()
+        logDebug(BtrxRc33.restoreLog(rows, rules))
+        worker.execute { persistIgnores() }
+    }
+
+    fun dismissFailStrip() {
+        val logs = synchronized(failStrip) { failStrip.dismiss(System.currentTimeMillis()) }
+        _failStrip.value = null
+        logs.forEach { logDebug(it) }
+    }
+
+    private fun persistIgnores() {
+        if (!installed) return
+        val state = _ignores.value
+        prefs().edit()
+            .putString(BtrxRc33.KEY_RULES, BtrxRc33.rulesPref(state.rules))
+            .putString(BtrxRc33.KEY_ROWS, BtrxRc33.rowsPref(state.rows))
+            .apply()
+    }
+
+    private fun rc33Subjects(snap: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, focusOverride: Long? = null): List<BtrxRc33.Subject> =
+        rc33Subjects(snap.sources, focusOverride ?: snap.focusKey)
+
+    private fun rc33Subjects(sources: List<BtrxBearingSource>, focusKey: Long): List<BtrxRc33.Subject> =
+        sources.map { source ->
+            val info = bearing.deviceInfoFor(source, sources)
+            BtrxRc33.subject(
+                source, source.key == focusKey,
+                BtrxRc33.Advertised(
+                    name = info?.name,
+                    serviceIds = info?.serviceData?.map { it.uuid16 }?.toSet() ?: emptySet(),
+                    appearance = info?.appearance,
+                ),
+            )
+        }
     /** Debug: steering roll correction (off until the bench roll check). */
     fun setSteeringRollCorrection(on: Boolean) = worker.execute { model.setSteeringRollCorrection(on); publish() }
 
@@ -646,8 +751,13 @@ object BtrxManager {
             liveStreams = bearing.liveStreamCount,
             airborne = bearing.airborne,
         )
-        bearing.statusMountCalibrated = input.mountCalibrated
-        val report = BtrxReadiness.evaluate(input)
+        val (adjusted, holdLine) = synchronized(imuHold) { imuHold.apply(input) }
+        if (holdLine != null) logger.debug(holdLine)
+        bearing.statusMountCalibrated = adjusted.mountCalibrated
+        val report = BtrxReadiness.evaluate(adjusted)
+        val (strip, stripLogs) = synchronized(failStrip) { failStrip.update(report.fails, input.nowMs) }
+        stripLogs.forEach { logger.debug(it) }
+        _failStrip.value = strip
         BtrxFieldLog.debugAll(logger, report.logTransitions(loggedReadiness))
         loggedReadiness = report
         _readiness.value = report

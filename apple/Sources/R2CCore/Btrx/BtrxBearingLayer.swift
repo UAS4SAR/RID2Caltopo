@@ -971,6 +971,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         snap = stampLabels(snap)
         snap = autoResolveOwn(snap)
         snap = guardFocus(snap)
+        snap = applyRc33(snap)
         logDrawn(snap)
         snapLock.lock(); current = snap; haveSnap = true; snapLock.unlock()
         onSnapshot?(snap)
@@ -1270,13 +1271,57 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         return keys.count
     }
 
-    /// Sources for the pod-mute planner: own, then user mutes, then launch mutes.
+    /// Sources for the pod-mute planner: own, then row ignores, then user mutes, then rule hides, then launch mutes.
     public func podMuteSources(_ snap: BtrxBearingSnapshot) -> [BtrxPodMuteSync.Source] {
         stateLock.lock()
         let answers = _ownAnswers
         let keys = userMutedKeys, srcs = userMutedSrc, logical = userMutedLogical
         stateLock.unlock()
-        return BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical)
+        let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
+        let groups = BtrxIgnoreStore.shared.groups(subjects, focusKey: snap.focusKey)
+        return BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
+                                        rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
+                                        ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical)
+    }
+
+    /// Debug line for RC-33 UI (the bearing logger is already debug).
+    public func logDebug(_ line: String) { debugLog(line) }
+
+    private var rc33Hidden = Set<UInt64>()
+
+    /// App-enforced row ignores and hide-rules: off the shading, including future rotation partners.
+    private func applyRc33(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
+        let plan = BtrxIgnoreStore.shared.plan(subjects, focusKey: snap.focusKey)
+        for line in plan.logs { debugLog(line) }
+        let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
+        stateLock.lock(); let keptByAll = _ignoredByAll; stateLock.unlock()
+        var add: [UInt64] = []
+        var remove: [UInt64] = []
+        for i in snap.sources.indices {
+            let key = snap.sources[i].key
+            let should = plan.hideKeys.contains(key)
+            let applied = rc33Hidden.contains(key)
+            if should {
+                if !applied { add.append(key) }
+                snap.sources[i].flags |= mask
+            } else if applied {
+                rc33Hidden.remove(key)
+                if !keptByAll.contains(key) {
+                    remove.append(key)
+                    snap.sources[i].flags &= ~mask
+                }
+            }
+        }
+        if !add.isEmpty {
+            withHandle(()) { h in _ = add.withUnsafeBufferPointer { btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mask, mask) } }
+        }
+        if !remove.isEmpty {
+            withHandle(()) { h in _ = remove.withUnsafeBufferPointer { btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mask, 0) } }
+        }
+        rc33Hidden.formUnion(add)
+        return snap
     }
 
     /// Pod-mute warnings for the map status line. BTRX queue.

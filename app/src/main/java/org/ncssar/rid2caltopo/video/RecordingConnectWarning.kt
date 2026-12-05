@@ -63,7 +63,8 @@ object RecordingConnectWarning {
             )
         }
         val liveKeys = candidates.filter { it.marker.state != RecordingMarkerState.HIDDEN }.map { it.key }.toSet()
-        val warnings = policy.evaluate(candidates)
+        val warnings = policy.evaluate(candidates, nowMs)
+        policy.takeDebugLines().forEach { CaltopoClient.CTDebug(TAG, it) }
         val kept = _prompts.value.filter { it.fromTap || it.key in liveKeys }
         if (warnings.isEmpty()) {
             if (kept.size != _prompts.value.size) _prompts.value = kept

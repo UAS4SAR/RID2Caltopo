@@ -1,0 +1,623 @@
+import Foundation
+
+/// RC-33 pure helpers. Same numbers, ids, sentences, and log lines as Android's BtrxRc33.kt.
+/// No radio, disk, or UI. Google 16-bit service UUIDs 0xFE2C, 0xFEF3, and 0xFCF1 are not in any
+/// SIG table in this repo (company ids are; those UUIDs are unverified here).
+public enum BtrxRc33 {
+    public static let holdMs: Int64 = 10_000
+    public static let stripSuppressMs: Int64 = 300_000
+    public static let newToastMs: Int64 = 4_000
+    public static let newToastGapMs: Int64 = 20_000
+    public static let podMuteLimit = 8
+    public static let panelWidthPt: CGFloat = 340
+    public static let toastWidthPt: CGFloat = 360
+    public static let bearingWidthPt: CGFloat = 420
+    public static let recentUs: Int64 = 30_000_000
+    public static let keepUs: Int64 = 120_000_000
+    public static let strongUs: Int64 = 10_000_000
+    public static let resortUs: Int64 = 3_000_000
+    public static let trendUs: Int64 = 10_000_000
+    public static let trendDb = 3
+
+    public static let hideApple = "hide_apple"
+    public static let hideSamsung = "hide_samsung"
+    public static let hideAppliances = "hide_appliances"
+    public static let androidSearch = "android_search"
+    public static let iphoneSearch = "iphone_search"
+    public static let ruleIds = [hideApple, hideSamsung, hideAppliances, androidSearch, iphoneSearch]
+
+    public static let companyApple = 0x004C
+    public static let companySamsung = 0x0075
+    public static let companyGoogle = 0x00E0
+    public static let companyVictron = 0x02E1
+    public static let companyOtodata = 0x03B1
+    /// Unverified against a SIG assigned-numbers table in this repo.
+    public static let googleServiceIds: Set<Int> = [0xFE2C, 0xFEF3, 0xFCF1]
+
+    public static let applianceNeedles = [
+        "charger", "connie", "ring", "rngssl", "camera", "cam-", "doorbell", "refrigerator", "fridge",
+        "washer", "dryer", "oven", "dishwasher", "tv", "roku", "victron", "otodata", "mocreo", "thermostat",
+    ]
+
+    public static let sheetTitle = "BTRX status"
+    public static let openDesk = "Open Desk Pod screen"
+    public static let signalsList = "Signals list"
+    public static let showSignals = "Show signals list"
+    public static let hideSignals = "Hide signals list"
+    public static let hideMenu = "Hide…"
+    public static let nearby = "Nearby signals"
+    public static let signalsPill = "Signals"
+    public static let focus = "Focus"
+    public static let ignore = "Ignore"
+    public static let strongest = "strongest"
+    public static let restoreTitle = "Restore all ignored signals?"
+    public static let restore = "Restore"
+    public static let cancel = "Cancel"
+    public static let presetTitles: [String: String] = [
+        hideApple: "Hide Apple",
+        hideSamsung: "Hide Samsung",
+        hideAppliances: "Hide chargers, cameras and appliances",
+        androidSearch: "Searching for an Android: hide Apple",
+        iphoneSearch: "Searching for an iPhone: hide Android",
+    ]
+
+    public static func nearbyTitle(_ n: Int) -> String { "\(nearby) (\(n))" }
+    public static func signalsPillTitle(_ n: Int) -> String { "\(signalsPill) (\(n))" }
+    public static func newSignal(_ label: String) -> String { "New signal: \(label)" }
+    public static func whereNext(_ body: String) -> String { "Where next: \(body)" }
+    public static func stripMore(_ first: String, extra: Int) -> String { extra > 0 ? "\(first) (+\(extra) more)" : first }
+    public static func heard(_ seconds: Int64) -> String { "heard \(seconds) s ago" }
+    public static func rssi(_ dbm: Int?) -> String { dbm.map { "\($0) dBm" } ?? "-" }
+    public static func fromDrone(bearing: Int, meters: Int) -> String { "\(bearing)° \(meters) m from the drone" }
+
+    public static func chipTap(_ badge: String) -> String { "BBUI tap id=btrx_chip state=\(badge)" }
+    public static func sheetTap(_ action: String) -> String { "BBUI tap id=btrx_sheet_\(action)" }
+    public static func stripShow(_ ids: [String]) -> String { "BBUI strip show ids=\(ids.joined(separator: ","))" }
+    public static func stripSuppress(id: String, leftS: Int) -> String { "BBUI strip suppress id=\(id) left_s=\(leftS)" }
+    public static let stripDismiss = "BBUI tap id=strip_dismiss"
+    public static let panelHidden = "BBUI panel signals hidden"
+    public static func panelShown(_ via: String) -> String { "BBUI panel signals shown via=\(via)" }
+    public static func toastLog(key: UInt64, label: String) -> String { "BBUI toast new_source key=\(key) label=\(label)" }
+    public static let toastDismiss = "BBUI tap id=new_source_dismiss scope=session"
+    public static let toastFocus = "BBUI tap id=new_source_focus"
+    public static func ruleOn(_ id: String) -> String { "BBIGN rule on=\(id)" }
+    public static func ruleOff(_ id: String) -> String { "BBIGN rule off=\(id)" }
+    public static func restoreLog(rows: Int, rules: Int) -> String { "BBIGN restore rows=\(rows) rules=\(rules)" }
+    public static func rowLog(src: String, logical: Int, pod: Bool) -> String { "BBIGN row src=\(src) logical=\(logical) pod=\(pod ? 1 : 0)" }
+    public static func keepFocus(src: String, rule: String) -> String { "BBIGN rule keep focus src=\(src) rule=\(rule)" }
+    public static func holdLog(_ ms: Int64) -> String { "BBREADY hold imu_ok dropout \(ms) ms" }
+
+    public static func appearanceCategory(_ value: Int) -> Int { value >> 6 }
+}
+
+/// Keeps a known-good IMU and mount calibration through a short dropout.
+/// An ACK or HEALTH that says not calibrated (`explicitUncalibrated`) is never held.
+public enum BtrxImuDropoutHold {
+    public struct State: Equatable, Sendable {
+        public var armed = false
+        public var holding = false
+        public var dropStart: Int64?
+        public init() {}
+    }
+
+    public struct Result: Equatable, Sendable {
+        public var input: BtrxReadiness.Input
+        public var state: State
+        public var log: String?
+        public init(input: BtrxReadiness.Input, state: State, log: String?) {
+            self.input = input; self.state = state; self.log = log
+        }
+    }
+
+    public static func apply(_ input: BtrxReadiness.Input, state: State, explicitUncalibrated: Bool) -> Result {
+        var state = state
+        var input = input
+        if explicitUncalibrated {
+            state.armed = false
+            state.holding = false
+            state.dropStart = nil
+            return Result(input: input, state: state, log: nil)
+        }
+        let good = imuGood(input) && input.mountCalibrated == true
+        let lost = state.armed && !good
+        if lost {
+            if state.dropStart == nil { state.dropStart = input.nowMs }
+            let elapsed = input.nowMs - (state.dropStart ?? input.nowMs)
+            if elapsed < BtrxRc33.holdMs {
+                input.steerImuOk = true
+                input.healthImuOk = true
+                input.healthImuMissing = false
+                input.mountCalibrated = true
+                input.rollDistrusted = false
+                state.holding = true
+                return Result(input: input, state: state, log: nil)
+            }
+            state.holding = false
+            return Result(input: input, state: state, log: nil)
+        }
+        var log: String?
+        if state.holding, let start = state.dropStart {
+            let elapsed = input.nowMs - start
+            if elapsed < BtrxRc33.holdMs { log = BtrxRc33.holdLog(elapsed) }
+        }
+        state.holding = false
+        state.dropStart = nil
+        if good { state.armed = true }
+        return Result(input: input, state: state, log: log)
+    }
+
+    private static func imuGood(_ input: BtrxReadiness.Input) -> Bool {
+        let steerBad = input.steerAgeS != nil && input.steerImuOk == false
+        let healthBad = input.healthImuOk == false || input.healthImuMissing
+        if steerBad || healthBad { return false }
+        let steerGood = input.steerAgeS != nil && input.steerImuOk == true
+        let healthGood = input.healthImuOk == true && !input.healthImuMissing
+        return steerGood || healthGood
+    }
+}
+
+/// Fail strip under the chip row. A shown id stays off the strip for five minutes after it
+/// clears or the pilot dismisses it. The chip is unaffected.
+public enum BtrxFailStrip {
+    public struct State: Equatable, Sendable {
+        public var until: [String: Int64] = [:]
+        public var shown: [String] = []
+        public init() {}
+    }
+
+    public struct Step: Equatable, Sendable {
+        public var ids: [String]
+        public var text: String?
+        public var logs: [String]
+        public var state: State
+        public init(ids: [String], text: String?, logs: [String], state: State) {
+            self.ids = ids; self.text = text; self.logs = logs; self.state = state
+        }
+    }
+
+    public static func display(state: State, fails: [(id: String, text: String)], nowMs: Int64) -> (ids: [String], text: String?) {
+        var seen = Set<String>()
+        let visible = fails.filter { fail in
+            let until = state.until[fail.id] ?? 0
+            return until <= nowMs && seen.insert(fail.id).inserted
+        }
+        let ids = visible.map(\.id)
+        return (ids, visible.first.map { BtrxRc33.stripMore($0.text, extra: visible.count - 1) })
+    }
+
+    public static func step(state: State, fails: [(id: String, text: String)], nowMs: Int64, dismiss: Bool) -> Step {
+        var state = state
+        var logs: [String] = []
+        let failIds = fails.map(\.id)
+        if dismiss {
+            for id in state.shown where state.until[id] == nil || (state.until[id] ?? 0) <= nowMs {
+                state.until[id] = nowMs + BtrxRc33.stripSuppressMs
+                logs.append(BtrxRc33.stripSuppress(id: id, leftS: Int(BtrxRc33.stripSuppressMs / 1000)))
+            }
+            state.shown = []
+        } else {
+            for id in state.shown where !failIds.contains(id) {
+                state.until[id] = nowMs + BtrxRc33.stripSuppressMs
+                logs.append(BtrxRc33.stripSuppress(id: id, leftS: Int(BtrxRc33.stripSuppressMs / 1000)))
+            }
+        }
+        var seen = Set<String>()
+        let visible = fails.filter { fail in
+            let until = state.until[fail.id] ?? 0
+            return until <= nowMs && seen.insert(fail.id).inserted
+        }
+        let ids = visible.map(\.id)
+        if !dismiss && ids != state.shown && !ids.isEmpty {
+            logs.append(BtrxRc33.stripShow(ids))
+        }
+        state.shown = ids
+        let text = visible.first.map { BtrxRc33.stripMore($0.text, extra: visible.count - 1) }
+        return Step(ids: ids, text: text, logs: logs, state: state)
+    }
+}
+
+/// One new-source toast. Session silence is in-memory and stays set once the pilot dismisses.
+public enum BtrxNewToast {
+    public struct State: Equatable, Sendable {
+        public var silenced = false
+        public var key: UInt64?
+        public var label = ""
+        public var untilMs: Int64 = 0
+        public var nextMs: Int64 = 0
+        public var loggedKey: UInt64?
+        public init() {}
+    }
+
+    public struct Step: Equatable, Sendable {
+        public var text: String?
+        public var key: UInt64?
+        public var label: String?
+        public var log: String?
+        public var state: State
+        public init(text: String?, key: UInt64?, label: String?, log: String?, state: State) {
+            self.text = text; self.key = key; self.label = label; self.log = log; self.state = state
+        }
+    }
+
+    /// `candidate` is the newest source `BtrxNewSourceChip.pick` would choose, or nil.
+    public static func step(state: State, nowMs: Int64, candidate: (key: UInt64, label: String)?) -> Step {
+        var state = state
+        if state.silenced {
+            state.key = nil
+            return Step(text: nil, key: nil, label: nil, log: nil, state: state)
+        }
+        if let key = state.key, nowMs < state.untilMs {
+            return Step(text: BtrxRc33.newSignal(state.label), key: key, label: state.label, log: nil, state: state)
+        }
+        state.key = nil
+        guard let candidate, nowMs >= state.nextMs else {
+            return Step(text: nil, key: nil, label: nil, log: nil, state: state)
+        }
+        state.key = candidate.key
+        state.label = candidate.label
+        state.untilMs = nowMs + BtrxRc33.newToastMs
+        state.nextMs = nowMs + BtrxRc33.newToastGapMs
+        let log = state.loggedKey == candidate.key ? nil : BtrxRc33.toastLog(key: candidate.key, label: candidate.label)
+        state.loggedKey = candidate.key
+        return Step(text: BtrxRc33.newSignal(candidate.label), key: candidate.key, label: candidate.label, log: log, state: state)
+    }
+
+    public static func silence(_ state: State) -> State {
+        var state = state
+        state.silenced = true
+        state.key = nil
+        return state
+    }
+}
+
+public struct BtrxIgnoreSubject: Equatable, Sendable {
+    public var key: UInt64
+    public var srcId: Int
+    public var logicalId: Int
+    public var shortId: String
+    public var companyId: Int
+    public var uiName: String
+    public var name: String?
+    public var serviceIds: [Int]
+    public var appearance: Int?
+    public var rssi: Int?
+    public var focus: Bool
+
+    public init(key: UInt64, srcId: Int, logicalId: Int, shortId: String, companyId: Int, uiName: String,
+                name: String?, serviceIds: [Int], appearance: Int?, rssi: Int?, focus: Bool = false) {
+        self.key = key; self.srcId = srcId; self.logicalId = logicalId; self.shortId = shortId
+        self.companyId = companyId; self.uiName = uiName; self.name = name; self.serviceIds = serviceIds
+        self.appearance = appearance; self.rssi = rssi; self.focus = focus
+    }
+
+    public init(source: BtrxBearingSource, info: BtrxDeviceInfo?) {
+        self.init(key: source.key, srcId: source.srcId, logicalId: source.logicalId, shortId: source.shortID,
+                  companyId: source.companyId != 0 ? source.companyId : source.make, uiName: source.uiName, name: info?.name,
+                  serviceIds: info?.serviceData.map(\.uuid16) ?? [], appearance: info?.appearance, rssi: source.lastRssiDbm,
+                  focus: false)
+    }
+}
+
+public enum BtrxIgnoreMatch {
+    /// `appearanceCategory` is `value >> 6`. Nil means the rule does not care (every preset).
+    public static func matches(rule: String, subject: BtrxIgnoreSubject, appearanceCategory: Int? = nil) -> Bool {
+        if !appearanceOk(appearanceCategory, subject.appearance) { return false }
+        switch rule {
+        case BtrxRc33.hideApple, BtrxRc33.androidSearch:
+            return subject.companyId == BtrxRc33.companyApple || starts(subject.uiName, "apple") || starts(subject.name, "apple")
+        case BtrxRc33.hideSamsung:
+            return subject.companyId == BtrxRc33.companySamsung || starts(subject.uiName, "samsung") || starts(subject.name, "samsung")
+        case BtrxRc33.hideAppliances:
+            if subject.companyId == BtrxRc33.companyVictron || subject.companyId == BtrxRc33.companyOtodata { return true }
+            let hay = ((subject.name ?? "") + "\n" + subject.uiName).lowercased()
+            return BtrxRc33.applianceNeedles.contains { hay.contains($0) }
+        case BtrxRc33.iphoneSearch:
+            if subject.companyId == BtrxRc33.companySamsung || subject.companyId == BtrxRc33.companyGoogle { return true }
+            return subject.serviceIds.contains { BtrxRc33.googleServiceIds.contains($0) }
+        default:
+            return false
+        }
+    }
+
+    public static func appearanceOk(_ category: Int?, _ appearance: Int?) -> Bool {
+        guard let category else { return true }
+        guard let appearance else { return false }
+        return BtrxRc33.appearanceCategory(appearance) == category
+    }
+
+    private static func starts(_ text: String?, _ prefix: String) -> Bool {
+        guard let text else { return false }
+        return text.lowercased().hasPrefix(prefix)
+    }
+}
+
+public struct BtrxIgnoreRow: Codable, Equatable, Sendable {
+    public var src: Int?
+    public var addr: String?
+    public var logical: Int?
+    public init(src: Int?, addr: String?, logical: Int?) {
+        self.src = src; self.addr = addr; self.logical = logical
+    }
+
+    public static func identity(_ s: BtrxIgnoreSubject) -> BtrxIgnoreRow {
+        BtrxIgnoreRow(src: s.srcId != 0 ? s.srcId : nil, addr: String(format: "%016llx", s.key), logical: s.logicalId != 0 ? s.logicalId : nil)
+    }
+
+    public func matches(_ s: BtrxIgnoreSubject) -> Bool {
+        if let src, s.srcId == src { return true }
+        if let addr, addr.caseInsensitiveCompare(String(format: "%016llx", s.key)) == .orderedSame { return true }
+        if let logical, logical != 0, s.logicalId == logical { return true }
+        return false
+    }
+}
+
+/// Row ignores and rule toggles. Persisted under `btrx.ignore.`.
+public final class BtrxIgnoreStore: @unchecked Sendable {
+    public static let rulesKey = "btrx.ignore.rules"
+    public static let rowsKey = "btrx.ignore.rows"
+    public static let shared = BtrxIgnoreStore(defaults: .standard)
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+    private var rows: [BtrxIgnoreRow]
+    private var rules: Set<String>
+    private var loggedSkips: Set<String> = []
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.rowsKey), let decoded = try? JSONDecoder().decode([BtrxIgnoreRow].self, from: data) {
+            rows = decoded
+        } else { rows = [] }
+        if let data = defaults.data(forKey: Self.rulesKey), let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            rules = Set(decoded)
+        } else { rules = [] }
+    }
+
+    public var rowCount: Int { lock.lock(); defer { lock.unlock() }; return rows.count }
+    public var ruleCount: Int { lock.lock(); defer { lock.unlock() }; return rules.count }
+    public func ruleOn(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return rules.contains(id) }
+
+    public struct Plan: Equatable, Sendable {
+        public var hideKeys: Set<UInt64>
+        public var logs: [String]
+        public init(hideKeys: Set<UInt64>, logs: [String]) { self.hideKeys = hideKeys; self.logs = logs }
+    }
+
+    public struct Groups: Equatable, Sendable {
+        public var rowKeys = Set<UInt64>()
+        public var rowSrc = Set<Int>()
+        public var rowLogical = Set<Int>()
+        public var ruleKeys = Set<UInt64>()
+        public var ruleSrc = Set<Int>()
+        public var ruleLogical = Set<Int>()
+    }
+
+    public func hides(_ s: BtrxIgnoreSubject, focusKey: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if rows.contains(where: { $0.matches(s) }) { return true }
+        if s.key == focusKey { return false }
+        return rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
+    }
+
+    public func plan(_ subjects: [BtrxIgnoreSubject], focusKey: UInt64) -> Plan {
+        lock.lock(); defer { lock.unlock() }
+        var hide = Set<UInt64>()
+        var logs: [String] = []
+        var skips = Set<String>()
+        for s in subjects {
+            let row = rows.contains { $0.matches(s) }
+            let hit = rules.filter { BtrxIgnoreMatch.matches(rule: $0, subject: s) }.sorted()
+            if row { hide.insert(s.key); continue }
+            if s.key == focusKey && !hit.isEmpty {
+                for rule in hit {
+                    let token = "\(s.key)|\(rule)"
+                    skips.insert(token)
+                    if !loggedSkips.contains(token) { logs.append(BtrxRc33.keepFocus(src: s.shortId, rule: rule)) }
+                }
+                continue
+            }
+            if !hit.isEmpty { hide.insert(s.key) }
+        }
+        loggedSkips = skips
+        return Plan(hideKeys: hide, logs: logs)
+    }
+
+    public func groups(_ subjects: [BtrxIgnoreSubject], focusKey: UInt64) -> Groups {
+        lock.lock(); defer { lock.unlock() }
+        var g = Groups()
+        for s in subjects {
+            if rows.contains(where: { $0.matches(s) }) {
+                g.rowKeys.insert(s.key)
+                if s.srcId != 0 { g.rowSrc.insert(s.srcId) }
+                if s.logicalId != 0 { g.rowLogical.insert(s.logicalId) }
+            }
+            let rule = rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
+            if rule && s.key != focusKey {
+                g.ruleKeys.insert(s.key)
+                if s.srcId != 0 { g.ruleSrc.insert(s.srcId) }
+                if s.logicalId != 0 { g.ruleLogical.insert(s.logicalId) }
+            }
+        }
+        return g
+    }
+
+    /// Ignore this source and every current rotation partner (same logical id). Returns log lines.
+    @discardableResult
+    public func ignoreRow(_ subject: BtrxIgnoreSubject, among subjects: [BtrxIgnoreSubject]) -> [String] {
+        lock.lock()
+        let linked = subjects.filter { partner in
+            partner.key == subject.key || (subject.logicalId != 0 && partner.logicalId == subject.logicalId)
+        }
+        for s in linked {
+            let row = BtrxIgnoreRow.identity(s)
+            if !rows.contains(where: { $0.matches(s) && $0.src == row.src && $0.addr == row.addr }) { rows.append(row) }
+        }
+        let snapshot = rows
+        let on = rules
+        lock.unlock()
+        save(rows: snapshot, rules: on)
+        let candidates = linked.map { (srcId: $0.srcId, rssi: $0.rssi ?? Int.min) }
+        return linked.map { s in
+            BtrxRc33.rowLog(src: s.shortId, logical: s.logicalId, pod: Self.podSlot(s.srcId, candidates))
+        }
+    }
+
+    public static func podSlot(_ srcId: Int, _ candidates: [(srcId: Int, rssi: Int)]) -> Bool {
+        guard srcId != 0 else { return false }
+        let top = candidates.filter { $0.srcId != 0 }.sorted { a, b in
+            if a.rssi != b.rssi { return a.rssi > b.rssi }
+            return a.srcId < b.srcId
+        }
+        var seen = Set<Int>()
+        var kept: [Int] = []
+        for c in top where seen.insert(c.srcId).inserted { kept.append(c.srcId) }
+        return kept.prefix(BtrxRc33.podMuteLimit).contains(srcId)
+    }
+
+    /// Returns the log line, or nil when the set did not change.
+    @discardableResult
+    public func setRule(_ id: String, on: Bool) -> String? {
+        lock.lock()
+        let changed = on ? rules.insert(id).inserted : rules.remove(id) != nil
+        let snapshot = rows
+        let enabled = rules
+        lock.unlock()
+        guard changed else { return nil }
+        save(rows: snapshot, rules: enabled)
+        return on ? BtrxRc33.ruleOn(id) : BtrxRc33.ruleOff(id)
+    }
+
+    /// Clears row ignores and turns every rule off. `rows` and `rules` are the counts removed.
+    @discardableResult
+    public func restore() -> (rows: Int, rules: Int, log: String) {
+        lock.lock()
+        let nRows = rows.count
+        let nRules = rules.count
+        rows = []
+        rules = []
+        loggedSkips = []
+        lock.unlock()
+        save(rows: [], rules: [])
+        return (nRows, nRules, BtrxRc33.restoreLog(rows: nRows, rules: nRules))
+    }
+
+    private func save(rows: [BtrxIgnoreRow], rules: Set<String>) {
+        if let data = try? JSONEncoder().encode(rows) { defaults.set(data, forKey: Self.rowsKey) }
+        if let data = try? JSONEncoder().encode(Array(rules).sorted()) { defaults.set(data, forKey: Self.rulesKey) }
+    }
+}
+
+public enum BtrxRssiTrend {
+    public static func note(_ samples: inout [(Int64, Int)], tUs: Int64, rssi: Int) {
+        if let last = samples.last, tUs >= last.0, tUs - last.0 < 1_000_000 {
+            samples[samples.count - 1] = (tUs, rssi)
+        } else {
+            samples.append((tUs, rssi))
+        }
+        if samples.count > 16 { samples.removeFirst(samples.count - 16) }
+    }
+
+    /// Latest versus the sample recorded at least 10 s earlier. No such sample is "·".
+    public static func arrow(_ samples: [(Int64, Int)]) -> String {
+        guard let last = samples.last else { return "·" }
+        guard let prior = samples.last(where: { last.0 - $0.0 >= BtrxRc33.trendUs }) else { return "·" }
+        let delta = last.1 - prior.1
+        if delta >= BtrxRc33.trendDb { return "↑" }
+        if delta <= -BtrxRc33.trendDb { return "↓" }
+        return "→"
+    }
+}
+
+/// Nearby-signals order: loudest of the last 30 s, then 30–120 s by last heard. Re-sort at most
+/// every 3 s and never while a finger is down.
+public final class BtrxSignalsOrder {
+    private var keys: [UInt64] = []
+    private var sortedAt: Int64?
+    public init() {}
+
+    public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, hidden: (BtrxBearingSource) -> Bool) -> [BtrxBearingSource] {
+        let pool = sources.filter { s in
+            !s.ignored && !s.superseded && !hidden(s) && nowUs - s.lastHeardUs <= BtrxRc33.keepUs && nowUs >= s.lastHeardUs
+        }
+        let byKey = Dictionary(pool.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let due = sortedAt.map { nowUs < $0 || nowUs - $0 >= BtrxRc33.resortUs } ?? true
+        if due && (!holding || sortedAt == nil) {
+            keys = Self.rank(pool, nowUs: nowUs).map(\.key)
+            sortedAt = nowUs
+        } else {
+            let kept = keys.filter { byKey[$0] != nil }
+            let keptSet = Set(kept)
+            let newcomers = Self.rank(pool.filter { !keptSet.contains($0.key) }, nowUs: nowUs).map(\.key)
+            keys = kept + newcomers
+        }
+        return keys.compactMap { byKey[$0] }
+    }
+
+    public static func rank(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {
+        sources.sorted { a, b in
+            let ar = nowUs - a.lastHeardUs <= BtrxRc33.recentUs
+            let br = nowUs - b.lastHeardUs <= BtrxRc33.recentUs
+            if ar != br { return ar }
+            if ar {
+                let ra = a.lastRssiDbm ?? Int.min
+                let rb = b.lastRssiDbm ?? Int.min
+                if ra != rb { return ra > rb }
+            }
+            if a.lastHeardUs != b.lastHeardUs { return a.lastHeardUs > b.lastHeardUs }
+            return a.key < b.key
+        }
+    }
+
+    public static func strongestKey(_ sources: [BtrxBearingSource], nowUs: Int64) -> UInt64? {
+        sources.filter { nowUs - $0.lastHeardUs <= BtrxRc33.strongUs && nowUs >= $0.lastHeardUs && $0.lastRssiDbm != nil }
+            .max { a, b in
+                if a.lastRssiDbm != b.lastRssiDbm { return (a.lastRssiDbm ?? Int.min) < (b.lastRssiDbm ?? Int.min) }
+                return a.key > b.key
+            }?.key
+    }
+}
+
+public enum BtrxWhereNext {
+    public static func line(_ source: BtrxBearingSource, droneLat: Double?, droneLon: Double?, yawDeg: Double?, nowUs: Int64) -> String {
+        if let estimate = source.estimate {
+            let lat = droneLat ?? source.latestRay?.apexLat
+            let lon = droneLon ?? source.latestRay?.apexLon
+            if let lat, let lon {
+                let fix = geodesic(fromLat: lat, fromLon: lon, toLat: estimate.lat, toLon: estimate.lon)
+                return BtrxRc33.whereNext(BtrxRc33.fromDrone(bearing: fix.bearing, meters: fix.meters))
+            }
+        }
+        let cue = BtrxDirectionCue.line(source, yawDeg: yawDeg, nowUs: nowUs) ?? "No direction yet"
+        return BtrxRc33.whereNext(cue)
+    }
+
+    public static func geodesic(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) -> (bearing: Int, meters: Int) {
+        let r = 6_371_000.0
+        let p1 = fromLat * .pi / 180, p2 = toLat * .pi / 180
+        let dp = (toLat - fromLat) * .pi / 180, dl = (toLon - fromLon) * .pi / 180
+        let a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+        let meters = Int((r * 2 * atan2(sqrt(a), sqrt(max(0, 1 - a)))).rounded())
+        let y = sin(dl) * cos(p2)
+        let x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
+        var deg = atan2(y, x) * 180 / .pi
+        if deg < 0 { deg += 360 }
+        return (Int(deg.rounded()) % 360, meters)
+    }
+}
+
+/// The grey bearing chip keeps a "Bearing layer:" reason only when the fail strip is not
+/// already covering that cause, and never a readiness sentence.
+public enum BtrxBearingChipLine {
+    public static func line(statusLine: String?, stripIds: Set<String>, readinessTexts: Set<String>) -> String? {
+        guard let statusLine else { return nil }
+        guard let bearing = statusLine.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            .first(where: { $0.hasPrefix("Bearing layer:") }) else { return nil }
+        if readinessTexts.contains(bearing) { return nil }
+        if stripIds.contains("heading"), bearing.contains("heading") || bearing.contains("drone video") || bearing.contains("Drone Pod is on this drone") || bearing.contains("Remote ID position") {
+            return nil
+        }
+        if !stripIds.isDisjoint(with: ["link", "desk_link", "pod_pair"]), bearing.contains("no reports") { return nil }
+        if stripIds.contains("imu_roll"), bearing.contains("roll") { return nil }
+        return bearing
+    }
+}

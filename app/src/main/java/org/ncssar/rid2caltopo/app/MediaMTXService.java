@@ -59,9 +59,22 @@ public class MediaMTXService extends Service {
     private static final String ACTION_RESTART_SERVICE = "RESTART_SERVICE";
     private static final String CHANNEL_ID = "streaming";
     private static final int MEDIA_MTX_NOTIFICATION_ID = 2;
-    private static final ExecutorService recordingSyncExecutor =
+    static final ExecutorService recordingSyncExecutor =
             Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "mediamtx-recording-sync");
+                thread.setDaemon(true);
+                return thread;
+            });
+    /**
+     * Recorder-root preparation. Separate from [recordingSyncExecutor] so a leftover remux
+     * (minutes, on the sync thread, holding MediaMTXRecordingSync's monitor) cannot delay
+     * turning recording on. Preparation calls recordingStagingDirOrTemporary, which does not
+     * enter that monitor; OperationalStorage.recorderPrepare is only held while preparing
+     * recorder state, not during the remux/copy.
+     */
+    static final ExecutorService recorderPrepExecutor =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "mediamtx-recorder-prep");
                 thread.setDaemon(true);
                 return thread;
             });
@@ -96,7 +109,8 @@ public class MediaMTXService extends Service {
                             new org.ncssar.rid2caltopo.video.RecordingInputs(
                                     inputs.getServerRunning(), inputs.getCaptureEnabled(),
                                     inputs.getStorageBlocked(), inputs.getRecorderReady(),
-                                    current.getArchiveWritable())));
+                                    current.getArchiveWritable(),
+                                    inputs.getServerRunning() && current.getRecorderPreparing())));
     private static boolean listenersRegistered = false;
     private static boolean recordingListenerRegistered = false;
     private static int processPid = 0;
@@ -185,12 +199,22 @@ public class MediaMTXService extends Service {
         return true;
     }
 
-    /** Waits for queued and running recording syncs. Never call on the recording sync thread. */
+    /** True from server start until the preparation job finishes (success or failure). */
+    private static void setRecorderPreparing(boolean preparing) {
+        org.ncssar.rid2caltopo.video.RecordingStatus.INSTANCE.updateInputs(current ->
+                new org.ncssar.rid2caltopo.video.RecordingInputs(
+                        current.getServerRunning(), current.getCaptureEnabled(),
+                        current.getStorageBlocked(), current.getRecorderReady(),
+                        current.getArchiveWritable(), preparing));
+    }
+
+    /** Waits for queued and running recording syncs and recorder preparation. Never call on either of those threads. */
     static void awaitRecordingFinalization() {
         // A completion reported while draining queues another sync, so drain until idle.
         for (int round = 0; round < 10_000; round++) {
             try {
                 recordingSyncExecutor.submit(() -> { }).get();
+                recorderPrepExecutor.submit(() -> { }).get();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -683,17 +707,24 @@ public class MediaMTXService extends Service {
                 stopSelf();
                 return;
             }
+            if (!recorderReady) setRecorderPreparing(true);
             recordingReconciler.onServerStarted(
                     new org.ncssar.rid2caltopo.data.MediaMTXRecordingState(recordNow, recordingRoot),
                     captureEnabled, storageCaptureBlocked, recorderReady ? recordingRoot : null);
             // Housekeeping after the listener is open: confirm storage, prepare the recorder
-            // (then recording can go on), and normalize leftovers.
+            // (then recording can go on), and normalize leftovers. Preparation is its own
+            // thread so it does not wait behind leftover recovery or orphan remux.
             FlightStorage.requestRecordingStartCheck(appContext);
             if (!recorderReady) {
                 // Retained state on a missing or failing card must not crash start-up: fall back to
                 // temporary staging (recordingStagingDirOrTemporary never throws).
-                recordingSyncExecutor.execute(guardedStorageJob("Recorder preparation", () ->
-                        recordingReconciler.updateRecorderRoot(MediaMTXRecordingSync.recordingStagingDirOrTemporary(appContext))));
+                try {
+                    recorderPrepExecutor.execute(guardedStorageJob("Recorder preparation", () ->
+                            prepareRecorderRoot(appContext)));
+                } catch (RuntimeException error) {
+                    setRecorderPreparing(false);
+                    CaltopoClient.CTError(TAG, "Unable to queue recorder preparation", error);
+                }
             }
             if (!orphans.isEmpty()) {
                 CTDebug(TAG, "Syncing " + orphans.size() + " orphaned recording path(s) after server start");
@@ -714,6 +745,22 @@ public class MediaMTXService extends Service {
             synchronized (nativeControlLock) {
                 preparingFreshStart = false;
             }
+        }
+    }
+
+    /** Runs on mediamtx-recorder-prep. Never takes the remux monitor. */
+    private void prepareRecorderRoot(Context appContext) {
+        CTDebug(TAG, "MediaMTXService Recorder preparation started");
+        long started = android.os.SystemClock.elapsedRealtime();
+        File root = null;
+        try {
+            root = MediaMTXRecordingSync.recordingStagingDirOrTemporary(appContext);
+            recordingReconciler.updateRecorderRoot(root);
+        } finally {
+            long elapsed = android.os.SystemClock.elapsedRealtime() - started;
+            CTDebug(TAG, "MediaMTXService Recorder preparation finished elapsedMs=" + elapsed
+                    + " root=" + (root == null ? "null" : root.getAbsolutePath()));
+            setRecorderPreparing(false);
         }
     }
 

@@ -242,6 +242,9 @@ final class MediaMTXViewModel: ObservableObject {
                     status = "Configuration missing"
                     return
                 }
+                // True only while RecordingRootChoice.resolve runs. Leftover recovery is a
+                // separate SerialTaskChain started after the server, so it does not block this.
+                AppleRecordingStatus.shared.updateInputs { $0.recorderPreparing = true }
                 let (baseConfiguration, rootChoice) = try await Task.detached(priority: .userInitiated) {
                     (try Data(contentsOf: url), RecordingRootChoice.resolve(
                         durable: { try Self.capturedStreamsDirectory() },
@@ -257,6 +260,7 @@ final class MediaMTXViewModel: ObservableObject {
                     $0.captureEnabled = captureStreams
                     $0.storageBlocked = storage.blocked
                     $0.recorderReady = rootChoice.recordable
+                    $0.recorderPreparing = false
                 }
                 reportStoragePressure(storage)
                 // No day-level "recorder" owner: it pinned the start day after
@@ -300,6 +304,7 @@ final class MediaMTXViewModel: ObservableObject {
                 startStorageMonitor()
                 }
             } catch {
+                AppleRecordingStatus.shared.updateInputs { $0.recorderPreparing = false }
                 AppleLog.error("MediaMTX", "Start failed: \(error)")
                 eventTask?.cancel()
                 eventTask = nil

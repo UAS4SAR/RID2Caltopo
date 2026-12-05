@@ -1074,90 +1074,358 @@ struct BtrxPinnedInspectCard: View {
     }
 }
 
-/// The focus chip at the top of the map. While a source is focused: its display name, "Ignore all
-/// except this" and "Clear focus"; while a class/maker focus is on: what it shows. Always (with
-/// sources on the map) "Focus…": the kinds and makers on the map, and "Hide the others"
-/// (Nov 20). Also "n muted at takeoff · Show" for sources the layer muted at the launch point,
-/// and "Restore ignored (n)" while "Ignore all except this" has ignores to undo. Same as Android.
+/// Session UI for RC-33: the status sheet, the signals list, the fail strip and the new-source toast.
+@MainActor
+final class BtrxRc33Model: ObservableObject {
+    static let shared = BtrxRc33Model()
+    @Published var statusSheet = false
+    @Published var signalsHidden = false
+    @Published var strip = BtrxFailStrip.State()
+    @Published var toast = BtrxNewToast.State()
+    @Published var restoreAsk = false
+    let order = BtrxSignalsOrder()
+    var rssi: [UInt64: [(Int64, Int)]] = [:]
+
+    func syncStrip(fails: [(id: String, text: String)], nowMs: Int64, dismiss: Bool) -> [String] {
+        let step = BtrxFailStrip.step(state: strip, fails: fails, nowMs: nowMs, dismiss: dismiss)
+        if step.state != strip { strip = step.state }
+        return step.logs
+    }
+
+    func syncToast(nowMs: Int64, candidate: (key: UInt64, label: String)?) -> String? {
+        let step = BtrxNewToast.step(state: toast, nowMs: nowMs, candidate: candidate)
+        if step.state != toast { toast = step.state }
+        return step.log
+    }
+
+    func silenceToast() { toast = BtrxNewToast.silence(toast) }
+
+    func trend(for key: UInt64, tUs: Int64, rssi value: Int?) -> String {
+        guard let value else { return "·" }
+        var samples = rssi[key] ?? []
+        BtrxRssiTrend.note(&samples, tUs: tUs, rssi: value)
+        rssi[key] = samples
+        return BtrxRssiTrend.arrow(samples)
+    }
+}
+
+/// One line under the status chips. Advisories never get a banner. × or a cleared id suppresses
+/// that id for five minutes; the chip still shows it.
+struct BtrxFailStripView: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    @ObservedObject private var ui = BtrxRc33Model.shared
+
+    var body: some View {
+        let fails = center.snapshot.readiness.fails.map { (id: $0.id, text: $0.text) }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let shown = BtrxFailStrip.display(state: ui.strip, fails: fails, nowMs: now)
+        Group {
+            if let text = shown.text {
+                HStack(spacing: 8) {
+                    Text(text).font(.caption).lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            center.bearing.logDebug(BtrxRc33.sheetTap("strip"))
+                            ui.statusSheet = true
+                        }
+                    Button {
+                        center.bearing.logDebug(BtrxRc33.stripDismiss)
+                        log(ui.syncStrip(fails: fails, nowMs: now, dismiss: true))
+                    } label: {
+                        Image(systemName: "xmark").font(.caption.weight(.bold))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(BtrxBearingText.dismiss)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .foregroundStyle(.white)
+                .background(Color(white: 0.125).opacity(0.92))
+            }
+        }
+        .onChange(of: center.snapshot.readiness.failIds, initial: true) { _, _ in
+            log(ui.syncStrip(fails: fails, nowMs: Int64(Date().timeIntervalSince1970 * 1000), dismiss: false))
+        }
+    }
+
+    private func log(_ lines: [String]) { lines.forEach { center.bearing.logDebug($0) } }
+}
+
+/// "BTRX status" sheet: fails, advisories, the muted line, restore, the signals list, Desk Pod.
+struct BtrxStatusSheet: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    var onOpenDesk: () -> Void
+    @ObservedObject private var ui = BtrxRc33Model.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let report = center.snapshot.readiness
+        let snap = center.bearingSnapshot
+        let counts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
+        let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
+        let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
+        let restoreN = BtrxIgnoreStore.shared.rowCount + BtrxIgnoreStore.shared.ruleCount
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(report.fails, id: \.text) { item in
+                        Text(item.text).font(.body).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(report.advisories, id: \.text) { item in
+                        Text(item.text).font(.body).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let muted {
+                        HStack {
+                            Text(muted).font(.body).foregroundStyle(.secondary)
+                            Button(counts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
+                                center.bearing.logDebug(BtrxRc33.sheetTap("show"))
+                                if counts.muted > 0 { center.bearing.unmuteLaunch() }
+                                else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
+                            }
+                        }
+                    }
+                    if restoreN > 0 {
+                        Button(BtrxBearingText.restoreLabel(restoreN)) {
+                            center.bearing.logDebug(BtrxRc33.sheetTap("restore"))
+                            ui.restoreAsk = true
+                        }
+                    }
+                    HStack {
+                        Text(BtrxRc33.signalsList).font(.body)
+                        Spacer()
+                        Button(ui.signalsHidden ? BtrxRc33.showSignals : BtrxRc33.hideSignals) {
+                            center.bearing.logDebug(BtrxRc33.sheetTap("signals"))
+                            if ui.signalsHidden {
+                                ui.signalsHidden = false
+                                center.bearing.logDebug(BtrxRc33.panelShown("sheet"))
+                            } else {
+                                ui.signalsHidden = true
+                                center.bearing.logDebug(BtrxRc33.panelHidden)
+                            }
+                        }
+                    }
+                    Button(BtrxRc33.openDesk) {
+                        center.bearing.logDebug(BtrxRc33.sheetTap("open_desk_pod"))
+                        onOpenDesk()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            .navigationTitle(BtrxRc33.sheetTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(BtrxBearingText.done) { dismiss() } } }
+        }
+        .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
+            Button(BtrxRc33.restore) {
+                let restored = BtrxIgnoreStore.shared.restore()
+                center.bearing.logDebug(restored.log)
+            }
+            Button(BtrxRc33.cancel, role: .cancel) {}
+        }
+    }
+}
+
+/// Map slot composed last among the BTRX overlays: a centered focus line and toast, and the
+/// nearby-signals panel at the leading edge (or the "Signals (N)" pill once the pilot hides it).
 struct BtrxFocusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
-    @State private var menu = false
+    @ObservedObject private var ui = BtrxRc33Model.shared
+    @GestureState private var holding = false
+
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
-        let src = snap.flatMap { BtrxBearingView.focusedSource($0.sources, focusKey: $0.focusKey) }
-        let restore = !center.ignoredByAll.isEmpty || (center.snapshot.ignoreAll?.saved.isEmpty == false)
-        let launchCounts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
-        let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
-        let warning = center.snapshot.ignoreWarning
-        let scanWarning = center.snapshot.scanWarning
-        let showChip = center.bearingOn && snap != nil && (!(snap?.sources.isEmpty ?? true) || restore)
-        if showChip || warning != nil || scanWarning != nil {
-            VStack(alignment: .leading, spacing: 4) {
-                if showChip, let snap {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            if let src {
-                                RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-                                Text(src.uiName).font(.footnote)
-                                BtrxIgnoreAllExceptButton(center: center, source: src).font(.footnote)
+        if let snap {
+            let src = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
+            let rows = ui.order.arrange(snap.sources, nowUs: snap.tUs, holding: holding) { hidden($0, snap) }
+            let strongest = BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs)
+            let candidate = toastCandidate(snap)
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            GeometryReader { geo in
+                VStack(alignment: .leading, spacing: 6) {
+                    if src != nil || toastText(nowMs) != nil {
+                        VStack(spacing: 4) {
+                            if let text = toastText(nowMs), let key = ui.toast.key, let found = snap.sources.first(where: { $0.key == key }) {
+                                toast(text, source: found)
                             }
-                            if let text = BtrxBearingView.filterText(snap.focusFilter) {
-                                Text((src != nil ? "· " : "") + text).font(.footnote)
-                            }
-                            if snap.focusActive {
-                                Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
-                            }
-                            Button(BtrxBearingView.focusMenu) { menu = true }.font(.footnote)
-                                .popover(isPresented: $menu) { BtrxFocusMenu(center: center, onFocus: onFocus) }
-                            if let text = BtrxBearingView.launchChipText(mutedCount: launchCounts.muted, flaggedCount: launchCounts.flagged) {
-                                Text(text).font(.footnote)
-                                Button(launchCounts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
-                                    if launchCounts.muted > 0 { center.bearing.unmuteLaunch() }
-                                    else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
-                                }.font(.footnote)
-                            }
-                            BtrxRestoreIgnoredButton(center: center).font(.footnote)
+                            if let src { focusLine(src) }
                         }
-                        if let src, let cue = BtrxDirectionCue.line(src, yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs) {
-                            Text(cue).font(.footnote).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let quiet = quietReason(snap) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(quiet).font(.footnote).lineLimit(1)
-                            }
-                        }
-                        ForEach(center.snapshot.podMuteWarnings, id: \.self) { line in
-                            Text(line).font(.footnote).foregroundStyle(.yellow).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let src, let line = btrxDeviceInfoLine(center, src, snap) {
-                            BtrxOneLineScroll(text: line)
-                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .frame(maxWidth: 520)
-                    .background(Color(white: 0.125).opacity(0.9), in: Capsule())
+                    if ui.signalsHidden {
+                        Button(BtrxRc33.signalsPillTitle(rows.count)) {
+                            ui.signalsHidden = false
+                            center.bearing.logDebug(BtrxRc33.panelShown("pill"))
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .foregroundStyle(.white)
+                        .background(Color(white: 0.125).opacity(0.92), in: Capsule())
+                    } else {
+                        panel(snap, rows: rows, strongest: strongest, maxHeight: geo.size.height * 0.5)
+                    }
+                    if let warning = center.snapshot.ignoreWarning {
+                        BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+                    }
+                    if let scanWarning = center.snapshot.scanWarning {
+                        BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
+                    }
                 }
-                if let warning {
-                    BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+            }
+            .onChange(of: snap.tUs, initial: true) { _, _ in
+                if let log = ui.syncToast(nowMs: nowMs, candidate: candidate) { center.bearing.logDebug(log) }
+            }
+            .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
+                Button(BtrxRc33.restore) {
+                    let restored = BtrxIgnoreStore.shared.restore()
+                    center.bearing.logDebug(restored.log)
                 }
-                if let scanWarning {
-                    BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
-                }
+                Button(BtrxRc33.cancel, role: .cancel) {}
             }
         }
     }
 
-    private func quietReason(_ snap: BtrxBearingSnapshot) -> String? {
-        guard BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) != nil else { return nil }
-        let health = center.snapshot.dronePodHealth
-        return BtrxQuietReason.fromSnapshots(
-            snap.sources, focusKey: snap.focusKey,
-            nowMonoUs: center.bearing.nowUs(), nowWallMs: Int64(Date().timeIntervalSince1970 * 1000),
-            lastPodFrameWallMs: center.snapshot.lastPairedHeardMs,
-            healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
-            healthAtWallMs: health?.arrivalMs, othersIgnored: !center.ignoredByAll.isEmpty)
+    private func toastText(_ nowMs: Int64) -> String? {
+        guard !ui.toast.silenced, let _ = ui.toast.key, nowMs < ui.toast.untilMs else { return nil }
+        return BtrxRc33.newSignal(ui.toast.label)
+    }
+
+    private func toastCandidate(_ snap: BtrxBearingSnapshot) -> (key: UInt64, label: String)? {
+        let masked = snap.sources.filter { !hidden($0, snap) }
+        guard let chip = R2CCore.BtrxNewSourceChip.pick(masked, nowUs: snap.tUs, dismissed: center.bearing.newChipDismissed, focusKey: snap.focusKey, labelOf: { $0.uiName }) else { return nil }
+        return (chip.key, chip.label)
+    }
+
+    private func hidden(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> Bool {
+        let info = center.bearing.deviceInfoFor(source: s, sources: snap.sources)
+        return BtrxIgnoreStore.shared.hides(BtrxIgnoreSubject(source: s, info: info), focusKey: snap.focusKey)
+    }
+
+    private func toast(_ text: String, source: BtrxBearingSource) -> some View {
+        HStack(spacing: 8) {
+            Text(text).font(.footnote.weight(.semibold)).lineLimit(1)
+            Button(BtrxRc33.focus) {
+                center.bearing.logDebug(BtrxRc33.toastFocus)
+                onFocus(source)
+            }.font(.footnote.weight(.semibold))
+            Button {
+                center.bearing.logDebug(BtrxRc33.toastDismiss)
+                ui.silenceToast()
+            } label: { Image(systemName: "xmark").font(.caption) }
+            .accessibilityLabel(BtrxBearingText.dismiss)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .foregroundStyle(.white)
+        .frame(maxWidth: BtrxRc33.toastWidthPt)
+        .background(Color(white: 0.125).opacity(0.92), in: Capsule())
+    }
+
+    private func focusLine(_ src: BtrxBearingSource) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
+            Text(src.uiName).font(.footnote).lineLimit(1)
+            Text("·").font(.footnote)
+            Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(white: 0.125).opacity(0.9), in: Capsule())
+    }
+
+    private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, maxHeight: CGFloat) -> some View {
+        let counts = BtrxShowLaunch.counts(snap.sources, answers: center.bearing.ownAnswers)
+        let launchShow = BtrxShowLaunch.eligible(snap.sources, answers: center.bearing.ownAnswers)
+        let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
+        let restoreN = BtrxIgnoreStore.shared.rowCount + BtrxIgnoreStore.shared.ruleCount
+        let focused = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(BtrxRc33.nearbyTitle(rows.count)).font(.caption.weight(.semibold))
+                Spacer(minLength: 4)
+                Button {
+                    ui.signalsHidden = true
+                    center.bearing.logDebug(BtrxRc33.panelHidden)
+                } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(BtrxBearingText.dismiss)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let muted {
+                        Text(muted).font(.caption2)
+                        Button(counts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
+                            if counts.muted > 0 { center.bearing.unmuteLaunch() }
+                            else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
+                        }.font(.caption2)
+                    }
+                    if restoreN > 0 {
+                        Button(BtrxBearingText.restoreLabel(restoreN)) { ui.restoreAsk = true }.font(.caption2)
+                    }
+                    Menu(BtrxRc33.hideMenu) {
+                        ForEach(BtrxRc33.ruleIds, id: \.self) { id in
+                            Button {
+                                let on = !BtrxIgnoreStore.shared.ruleOn(id)
+                                if let line = BtrxIgnoreStore.shared.setRule(id, on: on) { center.bearing.logDebug(line) }
+                            } label: {
+                                if BtrxIgnoreStore.shared.ruleOn(id) {
+                                    Label(BtrxRc33.presetTitles[id] ?? id, systemImage: "checkmark")
+                                } else {
+                                    Text(BtrxRc33.presetTitles[id] ?? id)
+                                }
+                            }
+                        }
+                    }
+                    .font(.caption2)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let focused {
+                        Text(BtrxWhereNext.line(focused, droneLat: focused.latestRay?.apexLat, droneLon: focused.latestRay?.apexLon,
+                                                yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs))
+                            .font(.caption2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(rows) { src in
+                        row(src, snap: snap, strongest: src.key == strongest)
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .frame(width: BtrxRc33.panelWidthPt, alignment: .leading)
+        .frame(maxHeight: max(120, maxHeight), alignment: .top)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
+    }
+
+    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool) -> some View {
+        let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
+        let dim = snap.tUs - src.lastHeardUs > BtrxRc33.recentUs
+        let arrow = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
+        return HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(src.uiName).font(.caption.weight(.semibold)).lineLimit(1)
+                    if strongest { Text(BtrxRc33.strongest).font(.caption2).foregroundStyle(.secondary) }
+                }
+                Text("\(BtrxRc33.rssi(src.lastRssiDbm)) \(arrow) · \(BtrxRc33.heard(age))")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button(BtrxRc33.focus) { onFocus(src) }.font(.caption2)
+            Button(BtrxRc33.ignore) { ignore(src, snap) }.font(.caption2)
+        }
+        .opacity(dim ? 0.45 : 1)
+    }
+
+    private func ignore(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) {
+        let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources)) }
+        guard let subject = subjects.first(where: { $0.key == src.key }) else { return }
+        BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
     }
 }
 

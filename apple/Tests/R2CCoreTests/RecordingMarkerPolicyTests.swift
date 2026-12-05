@@ -46,6 +46,19 @@ final class RecordingMarkerPolicyTests: XCTestCase {
         XCTAssertEqual(marker(inputs: with { $0.recorderReady = false }).reason, .recorderNotReady)
     }
 
+    func testRecorderPreparingAfterGraceIsStartingNotAFailure() {
+        let preparing = with { $0.recorderReady = false; $0.recorderPreparing = true }
+        XCTAssertEqual(marker(inputs: preparing, waiting: 2).state, .starting)
+        let late = marker(inputs: preparing, waiting: RecordingMarkerPolicy.startGraceSeconds)
+        XCTAssertEqual(late.state, .notRecording)
+        XCTAssertEqual(late.reason, .recorderStarting)
+        XCTAssertEqual(RecordingMarkerPolicy.reasonText(.recorderStarting),
+                       "Recording is starting: the app is still preparing recording storage. This video is not saved yet; it will record automatically when ready.")
+        XCTAssertEqual(RecordingMarkerPolicy.reasonText(.recorderNotReady),
+                       "Recording storage could not be prepared, so this video is not being saved. Check Manage Storage.")
+        XCTAssertEqual(NotRecordingReason.recorderStarting.logToken, "RECORDER_STARTING")
+    }
+
     func testTextsMatchAndroid() {
         XCTAssertEqual(RecordingMarkerPolicy.spokenPhrase, "Video not recording")
         XCTAssertEqual(RecordingMarkerPolicy.turnOn, "Turn on")
@@ -67,17 +80,32 @@ final class RecordingMarkerPolicyTests: XCTestCase {
     func testConnectWarningFiresOncePerPublishAndWaitsForGrace() {
         var policy = RecordingConnectWarningPolicy()
         let off = RecordingMarker(.notRecording, reason: .captureOff)
-        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.starting))]).isEmpty)
-        XCTAssertEqual(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: off)]),
+        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.starting))]).warnings.isEmpty)
+        XCTAssertEqual(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: off)]).warnings,
                        [.init(key: "a#1", designator: "Alpha", reason: .captureOff)])
-        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: off)]).isEmpty)
-        XCTAssertEqual(policy.evaluate([.init(key: "a#2", designator: "Alpha", marker: off)]).count, 1)
+        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: off)]).warnings.isEmpty)
+        XCTAssertEqual(policy.evaluate([.init(key: "a#2", designator: "Alpha", marker: off)]).warnings.count, 1)
     }
 
     func testConnectWarningSilentWhenRecordingStartsFirst() {
         var policy = RecordingConnectWarningPolicy()
-        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.recording))]).isEmpty)
-        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.notRecording, reason: .recorderNotStarted))]).isEmpty)
+        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.recording))]).warnings.isEmpty)
+        XCTAssertTrue(policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.notRecording, reason: .recorderNotStarted))]).warnings.isEmpty)
+    }
+
+    func testRecorderStartingLogsWithoutPromptThenRecordingStarted() {
+        var policy = RecordingConnectWarningPolicy()
+        let starting = RecordingMarker(.notRecording, reason: .recorderStarting)
+        let warned = policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: starting)], now: 10)
+        XCTAssertEqual(warned.warnings, [.init(key: "a#1", designator: "Alpha", reason: .recorderStarting, showPrompt: false)])
+        XCTAssertTrue(warned.started.isEmpty)
+        XCTAssertEqual(RecordingMarkerPolicy.notRecordingLog(designator: "Alpha", reason: .recorderStarting),
+                       "RecordingWarning Live stream Alpha is not being recorded reason=RECORDER_STARTING")
+        let recording = policy.evaluate([.init(key: "a#1", designator: "Alpha", marker: RecordingMarker(.recording))], now: 17)
+        XCTAssertTrue(recording.warnings.isEmpty)
+        XCTAssertEqual(recording.started, [.init(key: "a#1", designator: "Alpha", afterS: 7)])
+        XCTAssertEqual(RecordingMarkerPolicy.recordingStartedLog(designator: "Alpha", afterS: 7),
+                       "RecordingWarning Live stream Alpha recording started after 7 s")
     }
 
     func testSnapshotFollowsRecorderStartAndStop() {

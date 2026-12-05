@@ -12,6 +12,13 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-33 flight screen, recording start, IMU dropout hold (December 5, 2026)
+
+- **A.** Android: recorder preparation runs on `mediamtx-recorder-prep`, not behind leftover recovery on `mediamtx-recording-sync`. Quit waits for both. `recordingStagingDirOrTemporary` does not take the remux monitor.
+- **B.** Both: after the 10 s recorder grace, `recorderPreparing` is `RECORDER_STARTING` ("Recording is starting: the app is still preparing recording storage. This video is not saved yet; it will record automatically when ready.") with no spoken prompt. When preparation has finished and the root is still missing, `RECORDER_NOT_READY` is "Recording storage could not be prepared, so this video is not being saved. Check Manage Storage."
+- **C.** Both: a known-good IMU and known-true mount hold `imu_ok`, mount, and the uncalibrated roll sentence for 10 s. Recovery inside the hold logs `BBREADY hold imu_ok dropout <n> ms`. An explicit not-calibrated result is never held.
+- **D.** Both: one BTRX chip opens a "BTRX status" sheet. The flight screen has no advisory banner. A one-line fail strip can be dismissed per id for 5 minutes. The grey "Bearing layer:" line stays only when that cause is not already a fail. New signals are a 4 s toast at most every 20 s. The signals list is the left-edge panel from the focus-chip slot (320 dp, half height), hideable for the session. Row ignores and the five hide rules persist under `btrx.ignore.` Pod mute slots: own, then row ignores, then rule-hidden, then user, then launch, still at most 8. Google service UUIDs 0xFE2C, 0xFEF3, and 0xFCF1 are not checked against a SIG table in this repo.
+
 ### Unreleased — RC-32 BTRX in-flight roll, compass trust, calibration card (December 5, 2026)
 
 - **A.** Both: `imu_roll` is an advisory `pod roll ignored` when the mount is calibrated and the aircraft is airborne (AGL at least 3.0 m, landing hold 10 s below 1.0 m, stale after 60 s). On the ground with a calibrated mount it fails with the ground sentence. The "IMU not calibrated?" sentence remains only when the mount is not known calibrated. The map chip is `BTRX: pod roll ignored` or `BTRX: compass disturbed` while airborne and otherwise ready; on the ground a compass advisory leaves `BTRX ready`. Advisories with no fails use the title `BTRX advisory`.
