@@ -170,7 +170,8 @@ class BtrxBearingMapOverlay(
             }
             val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
-            val wantLabel = !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
+            // Own aircraft and own-suspect sources never get a map label (RC-30).
+            val wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
             val labelText = BtrxBearingView.mapLabel(s, snap.tUs)
             if (est != null) {
                 for (k in 1..2) {
@@ -203,6 +204,7 @@ class BtrxBearingMapOverlay(
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
         // "Strongest here" for the focused source, on top.
         BtrxBearingView.focusedSource(snap.sources, snap.focusKey)?.let { f ->
+            if (f.ownSuspect || f.ignored) return@let
             if (BtrxBearingView.drawMode(f, snap) == BtrxBearingDrawMode.LAST_HEARD) return@let
             val lat = f.strongestLat ?: return@let
             val lon = f.strongestLon ?: return@let
@@ -232,8 +234,10 @@ class BtrxBearingMapOverlay(
         val rgb = s.rgb
         lastHeardPaint.color = android.graphics.Color.argb(153, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         c.drawCircle(x, y, 14f * density, lastHeardPaint)
-        val text = BtrxBearingView.lastHeardLabel(s, snap.tUs)
-        addLabel(s.key, text, x, y, BtrxBearingView.labelPriority(s, snap))
+        if (!s.ownSuspect) {
+            val text = BtrxBearingView.lastHeardLabel(s, snap.tUs)
+            addLabel(s.key, text, x, y, BtrxBearingView.labelPriority(s, snap))
+        }
     }
 
     /** A label to place: its box is the text plus padding, as [drawLabel] draws it. */

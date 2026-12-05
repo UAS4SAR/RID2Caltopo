@@ -1600,7 +1600,7 @@ final class AppleVideoFrameSource: ObservableObject {
                 if let yaw = OperationalClueGeometry.djiAircraftYawTrueNorthDegrees(seiCameraAzimuthDegrees: djiAzimuthDegrees) {
                     let tMs = Int64(Date().timeIntervalSince1970 * 1000)
                     BtrxYawLog.noteSei(tMs: tMs, yawTrueDeg: yaw, stream: streamDesignator)
-                    BtrxBearingFeed.sink?.onYaw(designator: streamDesignator, yawTrueDeg: yaw, decodedAtWallMs: tMs)
+                    BtrxBearingFeed.sink?.onYaw(designator: streamDesignator, yawTrueDeg: yaw, decodedAtWallMs: tMs, rawCamYawDeg: djiAzimuthDegrees)
                 }
             }
             var gimbalPitchDegrees = 0.0

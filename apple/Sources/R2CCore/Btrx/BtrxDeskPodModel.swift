@@ -249,6 +249,8 @@ public final class BtrxDeskPodModel {
         /// The Desk Pod's own standard DeviceMetrics, when it sent any.
         public var deskDeviceMetrics: MeshtasticPhoneAPI.DeviceMetrics?
         public var deskDeviceMetricsAtMs: Int64?
+        /// Drone Pod mute sync warnings (RC-30), also on the map status line.
+        public var podMuteWarnings: [String] = []
         public init() {}
         /// An op 3 / 4 for `srcId` is waiting for its FILTER_ACK.
         public func filterPendingFor(_ srcId: Int) -> Bool { filterPending.contains { $0.srcId == srcId } }
@@ -413,6 +415,9 @@ public final class BtrxDeskPodModel {
     /// Start of the current wait for the paired pod's HEALTH (session start, pairing, restore).
     private var quietWatchSinceMs: Int64 = 0
     private let steering = BtrxSteering()
+    private var mutePlanner = BtrxPodMutePlanner()
+    private var podMuteWarnings: [String] = []
+    private var dronePodUptimeS: UInt32?
     private let imuCal = BtrxImuCal()
     private lazy var buttonConfirm = BtrxButtonConfirm(log: log)
     /// The panel host is on screen (app in front); set by the UI.
@@ -655,6 +660,9 @@ public final class BtrxDeskPodModel {
         podIdMismatches = 0; lastMismatchPodId = nil
         steering.reset()
         imuCal.reset()
+        mutePlanner = BtrxPodMutePlanner()
+        podMuteWarnings = []
+        dronePodUptimeS = nil
     }
 
     // MARK: client listener
@@ -902,6 +910,10 @@ public final class BtrxDeskPodModel {
         switch frame.type {
         case BtrxProtocol.HEALTH:
             let h = try BtrxProtocol.parseHealth(frame.payload)
+            if pairedPod != nil, let previous = dronePodUptimeS, h.uptimeS < previous {
+                noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+            }
+            if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
             refreshWaitNodMessage()
             if pairedPod != nil {
@@ -920,7 +932,10 @@ public final class BtrxDeskPodModel {
                 let st = try BtrxProtocol.parseSteer(frame.payload)
                 if steering.onSteer(st, nowMs: meta.arrivalMs) {
                     log.info("steering: window_end_ms went back to \(st.windowEndMs): the Drone Pod restarted; src ids, colors and mutes reset")
+                    noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
                 }
+                let step = mutePlanner.onSteer(nowMs: meta.arrivalMs, mutedBit: st.muted, fresh: Self.freshMuteSrcs(st))
+                applyMuteStep(step)
                 imuCal.onSteer(imuOk: st.imuOk, imuCal: st.imuCal)
             }
         case BtrxProtocol.FILTER_ACK:
@@ -1370,6 +1385,7 @@ public final class BtrxDeskPodModel {
         s.deskRestart = power.restart
         s.deskDeviceMetrics = power.metrics
         s.deskDeviceMetricsAtMs = power.metricsAtMs
+        s.podMuteWarnings = podMuteWarnings
         return s
     }
 
@@ -1581,6 +1597,7 @@ public final class BtrxDeskPodModel {
     private func noteScanPodAdopted() {
         scanAckRetries = 0
         sendScan(reason: "pod adopted")
+        noteMuteSession(BtrxPodMuteSync.reasonReconnect)
     }
 
     /// Each time the link to the paired Drone Pod becomes READY.
@@ -1588,6 +1605,7 @@ public final class BtrxDeskPodModel {
         guard pairedPod != nil else { return }
         scanAckRetries = 0
         sendScan(reason: "link ready")
+        noteMuteSession(BtrxPodMuteSync.reasonReconnect)
     }
 
     /// A send still in flight is sent again on the next READY. No warning.
@@ -1834,6 +1852,36 @@ public final class BtrxDeskPodModel {
         guard let s = sender, s.isReady else { log.warn("steering: Clear mutes not sent: the Desk Pod is not connected"); return }
         log.info("steering: STEER_MUTE clear to \(BtrxClient.nodeName(pod.node))")
         s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: BtrxProtocol.MUTE_CLEAR), channel: channel(for: pod.node))
+        applyMuteStep(mutePlanner.onManualClear(nowMs: clock()))
+    }
+
+    /// Bearing snapshot (≤ 1 Hz): recompute the pod mute list and send the diff. Returns the warning lines.
+    public func noteBearingMutes(_ sources: [BtrxPodMuteSync.Source]) -> [String] {
+        let step = mutePlanner.push(nowMs: clock(), sources: sources)
+        applyMuteStep(step)
+        return step.warnings
+    }
+
+    private func noteMuteSession(_ reason: String) {
+        mutePlanner.noteSession(reason)
+    }
+
+    private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {
+        podMuteWarnings = step.warnings
+        for line in step.logs { log.info(line) }
+        guard let pod = pairedPod, let s = sender, s.isReady else { return }
+        let channel = channel(for: pod.node)
+        for f in step.frames {
+            s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: f.op, srcId: f.srcId),
+                        channel: channel)
+        }
+    }
+
+    private static func freshMuteSrcs(_ st: BtrxProtocol.Steer) -> Set<Int> {
+        var ids = Set<Int>()
+        if st.target && st.srcId != 0 && st.hitsPort + st.hitsStbd > 0 { ids.insert(st.srcId) }
+        for x in st.extras where x.srcId != 0 && x.hitsPort + x.hitsStbd > 0 { ids.insert(x.srcId) }
+        return ids
     }
 
     private func pairedQuiet(_ now: Int64) -> Bool {

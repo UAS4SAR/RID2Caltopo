@@ -142,9 +142,15 @@ data class BtrxBearingSource(
     val logicalReportsInWindow: Int = 0,
     /** Resolved company short name from the bundled table, or null. */
     val makeName: String? = null,
+    /** Fade-weighted evidence (ABI 6). The direction cue's "need ~k more reports" uses it. */
+    val effectiveReports: Float = 0f,
+    /** RC-30 short label: advertised name, else the make/model rule, unique for this snapshot. */
+    val shortLabel: String = "",
 ) {
     val muted: Boolean get() = flags and BtrxBearingNative.SRC_MUTED != 0
     val ignored: Boolean get() = flags and BtrxBearingNative.SRC_IGNORED != 0
+    /** "Not mine": the suggestion was cleared. Not an own-aircraft mute. */
+    val ownCleared: Boolean get() = flags and BtrxBearingNative.SRC_OWN_CLEARED != 0
     /** The layer suggests "Own aircraft": strong while the drone moved. Estimate hidden until decided. */
     val ownSuspect: Boolean get() = flags and BtrxBearingNative.SRC_OWN_SUSPECT != 0
     val className: String get() = BtrxBearingText.className(devClass)
@@ -158,6 +164,8 @@ data class BtrxBearingSource(
         srcId, shortId.ifEmpty { null },
     )
     val superseded: Boolean get() = linkState == BtrxIdentText.LINK_SUPERSEDED
+    /** Chip, dialog, banner and log name. [shortLabel] once the layer has stamped it. */
+    val uiName: String get() = shortLabel.ifEmpty { displayName }
 }
 
 data class BtrxBearingLag(val count: Int, val p50Ms: Int, val p90Ms: Int, val p99Ms: Int, val maxMs: Int, val lateDrops: Int)
@@ -171,6 +179,10 @@ data class BtrxBearingStats(
     val podOffsetMs: Int, val podOffsetErrMs: Int, val offsetSource: Int, val podSession: Long, val displayLagMs: Int,
     /** By btrx_bearing_stage_t. */
     val lag: List<BtrxBearingLag>,
+    /** ABI 6: IMU-ok reports whose roll was saturated or implausible. Default so fakes still compile. */
+    val rollImplausible: Int = 0,
+    /** ABI 6: the roll-trust window is at or above the distrust fraction. */
+    val rollDistrusted: Boolean = false,
 )
 
 class BtrxBearingSnapshot(
@@ -217,6 +229,8 @@ data class BtrxBearingStatusInput(
     val drawing: Boolean,
     /** Shading exists but every source with it is hidden (muted or ignored). */
     val allHidden: Boolean,
+    /** Pod-mute warnings appended to the line (RC-30). */
+    val notices: List<String> = emptyList(),
 )
 
 /**
@@ -524,6 +538,7 @@ class BtrxBearingLayer(
      * "Drone Pod is on this drone" feeds the layer.
      */
     fun onYaw(designator: String, yawTrueDeg: Double, decodedAtWallMs: Long) {
+        if (yawTrueDeg.isFinite() && sameDrone(designator)) latestYawTrueDeg = yawTrueDeg
         if (handle == 0L || !yawTrueDeg.isFinite() || !sameDrone(designator)) return
         val now = monoUs()
         val t = hostUsOfWall(decodedAtWallMs, now, MAX_YAW_BACK_MS)
@@ -600,6 +615,7 @@ class BtrxBearingLayer(
             stats = stats, designator = steeringDesignator, liveStreams = liveStreamCount,
             steerAgeS = ageS(lastSteerUs, now), yawAgeS = ageS(lastYawUs, now), positionAgeS = ageS(lastPositionUs, now),
             drawing = drawing, allHidden = shaded.isNotEmpty() && !drawing,
+            notices = statusNotices,
         )
         val next = BtrxBearingStatus(BtrxBearingText.statusLine(input), stats)
         val prev = _status.value
@@ -610,17 +626,129 @@ class BtrxBearingLayer(
     private fun copySnapshot() {
         val buf = rgbaBuffer ?: ByteBuffer.allocateDirect(MAX_RGBA_BYTES).order(ByteOrder.nativeOrder()).also { rgbaBuffer = it }
         val fbuf = fineBuffer ?: ByteBuffer.allocateDirect(FINE_RGBA_BYTES).order(ByteOrder.nativeOrder()).also { fineBuffer = it }
-        synchronized(snapLock) {
+        val published = synchronized(snapLock) {
             val n = withHandle(-1) { h -> engine.copySnapshot(h, buf, fbuf, trailBuf, keys, shortIds, meta) }
-            if (n < 0) return
-            val snap = decode(buf, fbuf, n)
+            if (n < 0) return@synchronized null
+            var snap = stampLabels(decode(buf, fbuf, n))
+            snap = autoResolveOwn(snap)
+            snap = guardFocus(snap)
+            logDrawn(snap)
             _snapshot.value = snap
             if (lastPodSession >= 0 && snap.stats.podSession != lastPodSession) {
                 log("bearing: Drone Pod session ${snap.stats.podSession} (pod restart); TIME_PING burst")
                 startBurst(monoUs())
             }
             lastPodSession = snap.stats.podSession
+            snap
         }
+        published?.let { onPublished?.invoke(it) }
+    }
+
+    /** Worker, after each published snapshot: pod-mute sync. Must not do slow work. */
+    var onPublished: ((BtrxBearingSnapshot) -> Unit)? = null
+
+    private fun stampLabels(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
+        val names = BtrxSourceLabel.assign(snap.sources) { advertisedName(it, snap.sources) }
+        if (names.isEmpty()) return snap
+        return snap.revised(snap.sources.map { it.copy(shortLabel = names[it.key] ?: it.uiName) })
+    }
+
+    private fun advertisedName(source: BtrxBearingSource, sources: List<BtrxBearingSource>): String? =
+        deviceInfo.lookupFor(source, sources)?.name
+
+    private fun autoResolveOwn(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
+        val now = snap.tUs
+        val answers = _ownAnswers.value
+        val blocked = _ownBlocked.value
+        var changed = false
+        for (s in snap.sources) {
+            if (!s.ownSuspect || s.ignored || answers.answered(s)) {
+                ownSuspectSinceUs.remove(s.key)
+                continue
+            }
+            val since = ownSuspectSinceUs.getOrPut(s.key) { now }
+            if (now < since) ownSuspectSinceUs[s.key] = now
+            val held = now - ownSuspectSinceUs.getValue(s.key)
+            val blockedThis = blocked.answered(s)
+            val why = BtrxOwnResolve.reason(advertisedName(s, snap.sources), s.companyId, held, blockedThis) ?: continue
+            _ownAnswers.update { it.plus(s.key, s.srcId) }
+            setIgnored(s.key, true)
+            val label = s.uiName
+            _ownAutoNote.value = BtrxOwnAutoNote(s.key, s.srcId, s.shortId, label, wallMs() + BtrxOwnResolve.NOTE_MS)
+            log(BtrxOwnResolve.log(s.shortId, why))
+            changed = true
+        }
+        return if (!changed) snap else snap.revised(snap.sources.map { src ->
+            if (_ownAnswers.value.answered(src) && src.ownSuspect) src.copy(flags = (src.flags and BtrxBearingNative.SRC_OWN_SUSPECT.inv()) or BtrxBearingNative.SRC_IGNORED)
+            else src
+        })
+    }
+
+    /**
+     * Show must not move the focus onto a source it just unmuted (rc30, @G3NE4U).
+     * Own aircraft and own-suspect sources never become the focus unless the user focused that device.
+     */
+    private fun guardFocus(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
+        var key = snap.focusKey
+        var active = snap.focusActive
+        val pin = showPinKey
+        val shown = showUnmutedKeys
+        if (pin != null) {
+            if (key != pin && key in shown) {
+                val who = snap.sources.firstOrNull { it.key == key }?.shortId ?: key.toString()
+                log("bearing: Show kept the focus off $who")
+                pinFocus(pin)
+                key = pin
+                active = pin != 0L || snap.focusFilter.active
+            }
+            showPinKey = null
+            showUnmutedKeys = emptySet()
+        }
+        val focused = snap.sources.firstOrNull { it.key == key }
+        if (focused != null && BtrxShowLaunch.isOwn(focused, _ownAnswers.value) && !userFocused(focused, snap.sources)) {
+            log("bearing: own aircraft is not focused automatically (${focused.shortId})")
+            pinFocus(0L)
+            key = 0L
+            active = snap.focusFilter.active
+        }
+        return if (key == snap.focusKey && active == snap.focusActive) snap else snap.revised(focusKey = key, focusActive = active)
+    }
+
+    private fun userFocused(source: BtrxBearingSource, sources: List<BtrxBearingSource>): Boolean {
+        if (explicitFocusKey == 0L) return false
+        if (source.key == explicitFocusKey) return true
+        val explicit = sources.firstOrNull { it.key == explicitFocusKey } ?: return false
+        return explicit.logicalId != 0 && explicit.logicalId == source.logicalId
+    }
+
+    private fun pinFocus(key: Long) {
+        withHandle(Unit) { h -> engine.setFocus(h, key) }
+    }
+
+    private val lastDrawLine = HashMap<Long, String>()
+    private val lastDrawMs = HashMap<Long, Long>()
+
+    private fun logDrawn(snap: BtrxBearingSnapshot) {
+        val now = wallMs()
+        val yaw = latestYawTrueDeg
+        for (s in snap.sources) {
+            if (!BtrxBearingDrawLog.included(s, snap.focusKey)) continue
+            val line = BtrxBearingDrawLog.line(s, s.uiName, s.key == snap.focusKey && snap.focusKey != 0L, yaw, snap.stats.rollDistrusted, snap.tUs)
+            val prev = lastDrawLine[s.key]
+            val at = lastDrawMs[s.key] ?: Long.MIN_VALUE
+            if (line == prev || now - at < 1_000L) continue
+            lastDrawLine[s.key] = line
+            lastDrawMs[s.key] = now
+            log(line)
+        }
+    }
+
+    /** Sources for [BtrxPodMutePlanner]: own, then user mutes, then launch mutes. */
+    fun podMuteSources(snapshot: BtrxBearingSnapshot? = _snapshot.value): List<BtrxPodMuteSync.Source> {
+        val snap = snapshot ?: return emptyList()
+        return BtrxPodMuteSync.classify(
+            snap.sources, snap.tUs, _ownAnswers.value, userMutedKeys, userMutedSrc, userMutedLogical,
+        )
     }
 
     private fun decodeStats(m: DoubleArray, q: Int): BtrxBearingStats {
@@ -638,6 +766,7 @@ class BtrxBearingLayer(
             tilesInUse = st(18).toInt(), tilesTotal = st(19).toInt(), fadeTotalS = st(20).toFloat(), fadeShapeP = st(21).toFloat(),
             podOffsetMs = st(22).toInt(), podOffsetErrMs = st(23).toInt(), offsetSource = st(24).toInt(), podSession = st(25).toLong(),
             displayLagMs = st(26).toInt(), lag = lag,
+            rollImplausible = st(87).toInt(), rollDistrusted = st(88) != 0.0,
         )
     }
 
@@ -667,6 +796,7 @@ class BtrxBearingLayer(
                 rgb = (v(2).toInt() shl 16) or (v(3).toInt() shl 8) or v(4).toInt(), flags = v(5).toInt(),
                 firstHeardUs = v(6).toLong(), lastHeardUs = v(7).toLong(), reportsIn = v(8).toInt(), reportsUsed = v(9).toInt(),
                 reportsInWindow = v(10).toInt(), peakAlpha = v(12).toFloat(), estimate = est, latestRay = ray,
+                effectiveReports = v(11).toFloat(),
                 srcId = v(31).toInt(), srcKeyed = v(32) != 0.0,
                 lastRssiDbm = rssi(35), maxRssiDbm = rssi(36),
                 strongestLat = if (v(37) != 0.0) v(38) else null, strongestLon = if (v(37) != 0.0) v(39) else null,
@@ -706,6 +836,15 @@ class BtrxBearingLayer(
             focusFilter = filter, focusActive = bits and 1 != 0)
     }
 
+    /** Same snapshot with stamped labels or a corrected focus key (RC-30). */
+    private fun BtrxBearingSnapshot.revised(
+        sources: List<BtrxBearingSource> = this.sources,
+        focusKey: Long = this.focusKey,
+        focusActive: Boolean = this.focusActive,
+    ) = BtrxBearingSnapshot(
+        seq, tUs, width, height, north, south, east, west, rgba, sources, stats, focusKey, fine, trail, focusFilter, focusActive,
+    )
+
     // ---- UI ----
 
     /** UI thread, microseconds: sources with shading within [radiusM] (muted included), by contribution. */
@@ -716,14 +855,32 @@ class BtrxBearingLayer(
         (0 until n).mapNotNull { snap.sources.getOrNull(out[it]) }
     }
 
-    /** UI thread: panel checkboxes and "Mute all"/"Unmute all" (shown at the next tick). */
+    /** UI thread: panel checkboxes, "Mute all"/"Unmute all" and the launch chip's Hide (shown at the next tick). */
     fun setMuted(keys: List<Long>, muted: Boolean) {
         if (keys.isEmpty()) return
         val now = monoUs()
         withHandle(Unit) { h ->
             engine.setSourceFlags(h, keys.toLongArray(), BtrxBearingNative.SRC_MUTED, if (muted) BtrxBearingNative.SRC_MUTED else 0)
         }
+        rememberUserMute(keys, muted)
         if (lagTrace) keys.forEach { traceLog("BBv1 M $now ${"%016x".format(it)} ${if (muted) 1 else 0}") }
+    }
+
+    private fun rememberUserMute(keys: List<Long>, muted: Boolean) {
+        val known = _snapshot.value?.sources?.filter { it.key in keys }.orEmpty()
+        if (muted) {
+            userMutedKeys.addAll(keys)
+            known.forEach {
+                if (it.srcId != 0) userMutedSrc.add(it.srcId)
+                if (it.logicalId != 0) userMutedLogical.add(it.logicalId)
+            }
+        } else {
+            userMutedKeys.removeAll(keys.toSet())
+            known.forEach {
+                userMutedSrc.remove(it.srcId)
+                userMutedLogical.remove(it.logicalId)
+            }
+        }
     }
 
     /** BTRX pane: own aircraft (never accumulated). */
@@ -761,6 +918,7 @@ class BtrxBearingLayer(
 
     /** UI thread: "Focus this source" (0 = clear). Applied at the next tick, which publishes. */
     fun setFocus(key: Long) {
+        explicitFocusKey = key
         withHandle(Unit) { h -> engine.setFocus(h, key) }
     }
 
@@ -772,6 +930,7 @@ class BtrxBearingLayer(
 
     /** UI thread: "Clear focus": the focused source and the class/maker filter. */
     fun clearFocus() {
+        explicitFocusKey = 0L
         withHandle(Unit) { h ->
             engine.setFocus(h, 0L)
             engine.setFocusFilter(h, 0, -1, false)
@@ -787,10 +946,18 @@ class BtrxBearingLayer(
         withHandle(Unit) { h -> engine.setLaunchAutoMute(h, on) }
     }
 
-    /** UI thread: "Show launch sources": unmute every source muted at the launch point. */
+    /**
+     * UI thread: "Show". Unmutes launch-site sources except own aircraft and own-suspect
+     * sources (those stay muted here and on the pod). Does not move the focus onto a
+     * source it just revealed.
+     */
     fun unmuteLaunch(): Int {
-        val keys = _snapshot.value?.sources?.filter { it.launch && it.muted }?.map { it.key }.orEmpty()
+        val snap = _snapshot.value
+        val keys = BtrxShowLaunch.unmuteKeys(snap?.sources.orEmpty(), _ownAnswers.value)
+        showPinKey = snap?.focusKey ?: 0L
+        showUnmutedKeys = keys.toSet()
         setMuted(keys, false)
+        pinFocus(showPinKey ?: 0L)
         if (keys.isNotEmpty()) log("bearing: ${keys.size} launch-point source(s) unmuted")
         return keys.size
     }
@@ -802,6 +969,34 @@ class BtrxBearingLayer(
     // comes back for that source. A StateFlow so the card hides before the next tick.
     private val _ownAnswers = MutableStateFlow(BtrxOwnAnswers())
     val ownAnswers: StateFlow<BtrxOwnAnswers> = _ownAnswers.asStateFlow()
+    /** Banner × : hidden for this source this session, without an answer. */
+    private val _ownDismissed = MutableStateFlow(BtrxOwnAnswers())
+    val ownDismissed: StateFlow<BtrxOwnAnswers> = _ownDismissed.asStateFlow()
+    /** Undo of an automatic own-aircraft mute: do not auto-resolve this source again. */
+    private val _ownBlocked = MutableStateFlow(BtrxOwnAnswers())
+    private val _ownAutoNote = MutableStateFlow<BtrxOwnAutoNote?>(null)
+    val ownAutoNote: StateFlow<BtrxOwnAutoNote?> = _ownAutoNote.asStateFlow()
+    private val ownSuspectSinceUs = HashMap<Long, Long>()
+    private val userMutedKeys = HashSet<Long>()
+    private val userMutedSrc = HashSet<Int>()
+    private val userMutedLogical = HashSet<Int>()
+    private var explicitFocusKey = 0L
+    private var showPinKey: Long? = null
+    private var showUnmutedKeys = emptySet<Long>()
+    /** Newest-source chip the pilot dismissed. */
+    private val _newChipDismissed = MutableStateFlow<Set<Long>>(emptySet())
+    val newChipDismissed: StateFlow<Set<Long>> = _newChipDismissed.asStateFlow()
+    /** Latest true-north yaw fed for the Drone Pod's stream. */
+    @Volatile var latestYawTrueDeg: Double? = null
+        private set
+    @Volatile private var statusNotices: List<String> = emptyList()
+
+    /** Pod-mute warnings for the map status line. Worker. */
+    fun setStatusNotices(lines: List<String>) {
+        if (statusNotices == lines) return
+        statusNotices = lines
+        if (handle != 0L) updateStatus(monoUs())
+    }
 
     /**
      * UI thread: the own-aircraft suggestion answered. [own] = "Own aircraft": ignored on this
@@ -813,6 +1008,29 @@ class BtrxBearingLayer(
         _ownAnswers.update { it.plus(src.key, src.srcId) }
         if (own) setIgnored(src.key, true) else clearOwnSuspect(src.key)
         log("BBOWN ${src.shortId} answered ${if (own) "own aircraft" else "not mine"}" + if (src.srcId != 0) " (id ${src.srcId})" else "")
+    }
+
+    /** UI thread: banner × hides that source's suggestion for this session, without answering. */
+    fun dismissOwnSuggestion(src: BtrxBearingSource) {
+        _ownDismissed.update { it.plus(src.key, src.srcId) }
+        log(BtrxOwnResolve.dismissed(src.shortId))
+    }
+
+    /**
+     * UI thread: Undo on the automatic-mute note. Un-ignores, clears the answer, and does not
+     * auto-resolve this source again. The pod mute drops on the next snapshot (op 2).
+     */
+    fun undoAutoOwn(note: BtrxOwnAutoNote) {
+        _ownAnswers.update { it.minus(note.key, note.srcId) }
+        _ownBlocked.update { it.plus(note.key, note.srcId) }
+        _ownAutoNote.value = null
+        ownSuspectSinceUs.remove(note.key)
+        setIgnored(note.key, false)
+    }
+
+    /** UI thread: × on the new-source chip. */
+    fun dismissNewChip(key: Long) {
+        _newChipDismissed.update { it + key }
     }
 
     // "Ignore all except this" (Nov 17): the keys it ignored here, so "Restore ignored" undoes
@@ -892,16 +1110,31 @@ object BtrxBearingFeed {
     @Volatile var sink: BtrxBearingLayer? = null
 }
 
+/** Ten-second note after an automatic own-aircraft mute (RC-30). */
+data class BtrxOwnAutoNote(
+    val key: Long,
+    val srcId: Int,
+    val shortId: String,
+    val label: String,
+    val untilWallMs: Long,
+)
+
 /** Own-aircraft suggestion answers, by address key and by src_id (an address that rotates keeps its src_id). */
 data class BtrxOwnAnswers(val keys: Set<Long> = emptySet(), val srcIds: Set<Int> = emptySet()) {
     fun plus(key: Long, srcId: Int) = BtrxOwnAnswers(keys + key, if (srcId != 0) srcIds + srcId else srcIds)
+    fun minus(key: Long, srcId: Int) = BtrxOwnAnswers(keys - key, if (srcId != 0) srcIds - srcId else srcIds)
     fun answered(s: BtrxBearingSource): Boolean = s.key in keys || (s.srcId != 0 && s.srcId in srcIds)
+    operator fun plus(other: BtrxOwnAnswers) = BtrxOwnAnswers(keys + other.keys, srcIds + other.srcIds)
 }
 
-/** Which source the own-aircraft card shows: the first suspect not ignored and not answered. Same as the iPad. */
+/** Which source the own-aircraft card shows: the first suspect not ignored, not answered and not dismissed. */
 object BtrxOwnSuggestion {
-    fun pick(sources: List<BtrxBearingSource>, answers: BtrxOwnAnswers): BtrxBearingSource? =
-        sources.firstOrNull { it.ownSuspect && !it.ignored && !answers.answered(it) }
+    fun pick(
+        sources: List<BtrxBearingSource>,
+        answers: BtrxOwnAnswers,
+        dismissed: BtrxOwnAnswers = BtrxOwnAnswers(),
+    ): BtrxBearingSource? =
+        sources.firstOrNull { it.ownSuspect && !it.ignored && !answers.answered(it) && !dismissed.answered(it) }
 }
 
 /**
@@ -942,13 +1175,14 @@ object BtrxIgnoreAllExcept {
             others.filter { it.srcId != 0 && nowUs - it.lastHeardUs <= POD_HEARD_US }.map { it.srcId }.distinct()
         val room = (POD_LIST_MAX - (podStored ?: saved.size)).coerceAtLeast(0)
         val pod = eligible.take(room)
-        return BtrxIgnoreAllPlan(keep.key, keep.displayName, others.map { it.key }, pod, room, eligible.size - pod.size)
+        return BtrxIgnoreAllPlan(keep.key, keep.uiName, others.map { it.key }, pod, room, eligible.size - pod.size)
     }
 }
 
 /** Panel and pane wording, identical to the iPad (BtrxBearingText in BtrxBearingLayer.swift). */
 object BtrxBearingText {
     const val PANEL_TITLE = "BTRX sources here"
+    const val RECENT = "Recent"
     const val MUTE_ALL = "Mute all"
     const val UNMUTE_ALL = "Unmute all"
     const val DONE = "Done"
@@ -1001,10 +1235,10 @@ object BtrxBearingText {
     const val DISMISS = "Dismiss"
 
     /** Own-aircraft suggestion banner (Nov 17: one line; it was a three-line card over the map). */
-    fun ownSuggestion(s: BtrxBearingSource): String = "${s.displayName} (${s.className}) on the drone?"
+    fun ownSuggestion(s: BtrxBearingSource): String = "${s.uiName} (${s.className}) on the drone?"
 
     /** The banner collapsed to a chip. */
-    fun ownSuggestionCollapsed(s: BtrxBearingSource): String = "${s.displayName} on drone?"
+    fun ownSuggestionCollapsed(s: BtrxBearingSource): String = "${s.uiName} on drone?"
 
     /** Why it is suggested (the banner's accessibility description). */
     const val OWN_SUGGEST_WHY = "Stronger than -40 dBm for a minute while the drone moved. No estimate is drawn for it until you decide."
@@ -1016,7 +1250,7 @@ object BtrxBearingText {
         val makePart = if (s.make == 0) "Make ?" else "Make $makeHex" + (s.makeName?.let { " ($it)" } ?: "")
         val ident = "$makePart · model ${BtrxIdentText.modelDesc(s.modelKind, s.model)} · addr ${BtrxIdentText.addrTypeName(s.addrType)} · logical #${s.logicalId}"
         return listOfNotNull(
-            "Source ${s.displayName}" + (if (s.srcId != 0) " (id ${s.srcId})" else "") + " · ${s.className}",
+            "Source ${s.uiName}" + (if (s.srcId != 0) " (id ${s.srcId})" else "") + " · ${s.className}",
             ident,
             if (s.linkState == BtrxIdentText.LINK_TENTATIVE)
                 "continues an earlier address (confidence %.2f)".format(java.util.Locale.US, s.linkConfidence)
@@ -1068,7 +1302,7 @@ object BtrxBearingText {
      */
     fun label(s: BtrxBearingSource): String {
         val rssi = s.lastRssiDbm?.let { " · $it dBm" } ?: ""
-        var base = "${s.displayName} · ${s.logicalReportsInWindow}$rssi"
+        var base = "${s.uiName} · ${s.logicalReportsInWindow}$rssi"
         if (s.ownSuspect) base += " · $OWN_SUSPECT_TAG"
         val est = s.estimate ?: return base
         return base + " · ±${est.plusMinus2sM.roundToInt()} m" + if (est.ambiguous) " · ambiguous" else ""
@@ -1099,9 +1333,8 @@ object BtrxBearingText {
      * missing input, then the report counts; null while shading is on screen.
      */
     fun statusLine(i: BtrxBearingStatusInput): String? {
-        if (i.drawing) return null
         fun stale(age: Float?, limit: Float) = age == null || age > limit
-        val reason = when {
+        val reason = if (i.drawing) null else when {
             stale(i.steerAgeS, STATUS_STEER_STALE_S) -> "Bearing layer: no reports from the paired Drone Pod"
             i.designator == null && i.liveStreams == 0 ->
                 "Bearing layer: no drone video. The heading comes from the live stream of the drone carrying the Drone Pod"
@@ -1112,10 +1345,22 @@ object BtrxBearingText {
             (i.stats?.used ?: 0) == 0 -> "Bearing layer: no report placed yet"
             else -> "Bearing layer: shading still too faint to show"
         }
-        val st = i.stats ?: return reason
-        if (st.reportsIn == 0) return reason
-        return reason + "\nReports ${st.reportsIn}: placed ${st.used}, no heading ${st.noHeading}, " +
-            "no position ${st.noPosition}, late ${st.lateDropped}, gated ${st.gated}"
+        val base = when {
+            reason == null -> null
+            i.stats == null || i.stats.reportsIn == 0 -> reason
+            else -> reason + "\nReports ${i.stats.reportsIn}: placed ${i.stats.used}, no heading ${i.stats.noHeading}, " +
+                "no position ${i.stats.noPosition}, late ${i.stats.lateDropped}, gated ${i.stats.gated}"
+        }
+        val extras = buildList {
+            if (i.stats?.rollDistrusted == true) add(BtrxDirectionCue.ROLL_WARNING)
+            i.notices.forEach { if (it.isNotEmpty()) add(it) }
+        }
+        return when {
+            base == null && extras.isEmpty() -> null
+            base == null -> extras.joinToString("\n")
+            extras.isEmpty() -> base
+            else -> base + "\n" + extras.joinToString("\n")
+        }
     }
 
     fun clockLine(st: BtrxBearingStats): String = when (st.offsetSource) {

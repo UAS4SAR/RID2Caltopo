@@ -29,8 +29,8 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->max_yaw_rate_hz = 60; c->max_pos_rate_hz = 2;
     c->yaw_latency_ms = 0; c->default_agl_m = 30; c->sync_window_ms = 120000;
     c->lag_trace = false; c->lag_history = 600;
-    c->est_min_reports = 10; c->est_min_yaw_span_deg = 60; c->est_min_baseline_m = 50;
-    c->est_max_axis_2s_m = 100; c->second_peak_mass = 0.25f;
+    c->est_min_reports = 8; c->est_min_yaw_span_deg = 60; c->est_min_baseline_m = 50;
+    c->est_max_axis_2s_m = 160; c->second_peak_mass = 0.25f;
     c->max_reports_per_tick = 4; c->publish_interval_ms = 1000;
     c->extra_min_sightings = 2; c->extra_sighting_window_ms = 60000;
     c->range_ref_dbm = -38; c->range_exponent = 2.2f; c->range_margin = 3; c->range_min_m = 30;
@@ -60,6 +60,10 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->link_confirm_s = 20;
     c->link_rssi_conflict_db = 12;
     c->ident_wait_s = 6;
+    c->roll_plausible_deg = 45;
+    c->roll_trust_window = 30;
+    c->roll_distrust_frac = 0.20f;
+    c->roll_untrusted_weight = 0.8f;
 }
 
 int32_t btrx_bearing_fine_cells(const btrx_bearing_config_t *c) {
@@ -113,6 +117,9 @@ static bool config_ok(const btrx_bearing_config_t *c) {
     if (!(c->link_open_s >= 0) || !(c->link_min_score >= 0 && c->link_min_score <= 1)) return false;
     if (!(c->link_confirm_conf >= 0 && c->link_confirm_conf <= 1) || c->link_confirm_reports < 1) return false;
     if (!(c->link_confirm_s >= 0) || !(c->link_rssi_conflict_db > 0) || !(c->ident_wait_s >= 0)) return false;
+    if (!(c->roll_plausible_deg > 0) || c->roll_trust_window < 1 || c->roll_trust_window > BB_ROLL_TRUST_CAP) return false;
+    if (!(c->roll_distrust_frac > 0 && c->roll_distrust_frac <= 1)) return false;
+    if (!(c->roll_untrusted_weight > 0 && c->roll_untrusted_weight <= 1)) return false;
     return true;
 }
 
@@ -615,6 +622,38 @@ static void near_note(btrx_bearing_t *h, bb_source_t *s, int64_t t, const bb_pos
     s->near_rssi = best; s->near_t = t;
 }
 
+/* IMU-ok reports only. The flag waits until the window is full, then follows the fraction. */
+static void bb_roll_trust_note(btrx_bearing_t *h, bool implausible) {
+    int32_t cap = h->cfg.roll_trust_window;
+    if (cap < 1) cap = 1;
+    if (cap > BB_ROLL_TRUST_CAP) cap = BB_ROLL_TRUST_CAP;
+    if (h->roll_win_n == cap) {
+        if (h->roll_win[h->roll_win_i]) h->roll_win_bad--;
+    } else {
+        h->roll_win_n++;
+    }
+    h->roll_win[h->roll_win_i] = implausible ? 1 : 0;
+    if (implausible) {
+        h->roll_win_bad++;
+        h->stats.roll_implausible++;
+    }
+    h->roll_win_i++;
+    if (h->roll_win_i >= cap) h->roll_win_i = 0;
+    bool was = h->roll_distrusted;
+    bool now = false;
+    if (h->roll_win_n >= cap) {
+        float frac = (float)h->roll_win_bad / (float)h->roll_win_n;
+        now = frac + 1e-6f >= h->cfg.roll_distrust_frac;
+    }
+    h->roll_distrusted = now;
+    h->stats.roll_distrusted = now;
+    if (now == was) return;
+    if (now)
+        bb_log(h, 1, "bearing: pod roll distrusted (%d/%d implausible)", h->roll_win_bad, h->roll_win_n);
+    else
+        bb_log(h, 1, "bearing: pod roll trusted again");
+}
+
 static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
     const btrx_bearing_report_t *r = &p->r;
     bb_lagrec_t *rec = bb_lag_new(h, p);
@@ -631,18 +670,26 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
      * weight beyond roll_full_weight_deg; pitch is ignored (no left/right bias on track). */
     const bool imu_ok = (r->flags & 0x10) != 0;
     const float roll = imu_ok ? 0.5f * (float)r->roll_x2 : 0.0f;
+    /* Saturated int8 (127 / -128) or |roll| past roll_plausible_deg. Not the !imu_ok path. */
+    const bool implausible = imu_ok && (r->roll_x2 == 127 || r->roll_x2 == -128
+            || fabsf(roll) > h->cfg.roll_plausible_deg);
+    if (imu_ok) bb_roll_trust_note(h, implausible);
+    const bool roll_unknown = !imu_ok || implausible || h->roll_distrusted;
     bool frame_gated;
     float att_w = 1.0f;
     if (h->cfg.gate_on_attitude_flag) {
         frame_gated = !imu_ok || (r->flags & 0x08);
+    } else if (!imu_ok) {
+        frame_gated = false;
+        att_w = 0.5f;                                   /* roll unknown: no correction */
+    } else if (roll_unknown) {
+        frame_gated = false;                            /* not gated by roll */
+        att_w = h->cfg.roll_untrusted_weight;
     } else {
         frame_gated = false;
-        if (!imu_ok) att_w = 0.5f;                      /* roll unknown: no correction */
-        else {
-            float a = fabsf(roll), full = h->cfg.roll_full_weight_deg, mx = h->cfg.roll_max_deg;
-            if (a > mx) frame_gated = true;
-            else if (a > full && mx > full) att_w = 1.0f - 0.75f * (a - full) / (mx - full);
-        }
+        float a = fabsf(roll), full = h->cfg.roll_full_weight_deg, mx = h->cfg.roll_max_deg;
+        if (a > mx) frame_gated = true;
+        else if (a > full && mx > full) att_w = 1.0f - 0.75f * (a - full) / (mx - full);
     }
     if (!f && (pose.yaw_rate > h->cfg.max_yaw_rate_dps || pose.yaw_change > h->cfg.max_yaw_change_deg)) frame_gated = true;
     if (!f && frame_gated) { h->stats.gated++; rec->fate = BB_FATE_GATED; }
@@ -704,7 +751,8 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
         if (s->win_n > 0 && s->win[0].t == t_rep) s->win_n = 0;   /* same window again: restart */
         memmove(&s->win[1], &s->win[0], sizeof s->win[0] * 3);
         s->win[0].t = t_rep; s->win[0].rp = rs->rssi_port; s->win[0].rs = rs->rssi_stbd;
-        s->win[0].hp = hp0 ? rs->hits_port : 0; s->win[0].hs = hs0 ? rs->hits_stbd : 0; s->win[0].roll = roll;
+        s->win[0].hp = hp0 ? rs->hits_port : 0; s->win[0].hs = hs0 ? rs->hits_stbd : 0;
+        s->win[0].roll = roll_unknown ? 0.0f : roll;
         if (s->win_n < 4) s->win_n++;
         int nwin = 0, hits_p = 0, hits_s = 0;
         float sum_p = 0, sum_s = 0, sum_roll = 0;
@@ -721,7 +769,10 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
         bb_geom_t g;
         memset(&g, 0, sizeof g);
         g.de = pose.e; g.dn = pose.n; g.agl = pose.agl; g.yaw = pose.yaw;
-        g.roll_deg = h->cfg.roll_correct && hits_p + hits_s > 0 ? sum_roll / (float)(hits_p + hits_s) : 0.0f;
+        /* Implausible or distrusted: this evaluation applies no roll, even if an older
+         * window in the average still has one. A trusted plausible report keeps the average. */
+        g.roll_deg = h->cfg.roll_correct && !roll_unknown && hits_p + hits_s > 0
+                ? sum_roll / (float)(hits_p + hits_s) : 0.0f;
         float sd2;
         if (hp && hs) {
             g.censored = false;

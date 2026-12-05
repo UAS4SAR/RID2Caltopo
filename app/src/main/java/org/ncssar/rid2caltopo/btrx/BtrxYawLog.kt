@@ -21,12 +21,27 @@ object BtrxYawLog {
 
     private val lock = Any()
     private var lastSeiLogMs = Long.MIN_VALUE / 2
+    private val lastHeadingLogMs = HashMap<String, Long>()
 
     fun resetForTest() {
         synchronized(lock) {
             latestSei = null
             lastSeiLogMs = Long.MIN_VALUE / 2
+            lastHeadingLogMs.clear()
         }
+    }
+
+    /** RC-30 heading input, 1 Hz per stream, from the same place the yaw is fed to the layer. */
+    fun noteHeading(tMs: Long, rawCamYawDeg: Double, yawTrueDeg: Double, stream: String) {
+        if (!rawCamYawDeg.isFinite() || !yawTrueDeg.isFinite()) return
+        val emit = synchronized(lock) {
+            val key = stream.trim()
+            val prev = lastHeadingLogMs[key] ?: Long.MIN_VALUE / 2
+            if (tMs - prev < 1_000L && tMs >= prev) return
+            lastHeadingLogMs[key] = tMs
+            BtrxHeadingLog.line(tMs, rawCamYawDeg, yawTrueDeg, stream)
+        }
+        sink?.invoke(emit)
     }
 
     fun steerFields(st: P.Steer): String {

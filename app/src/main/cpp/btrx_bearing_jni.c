@@ -10,7 +10,8 @@
  *   [0] seq [1] t_us [2] width [3] height [4] north [5] south [6] east [7] west [8] source_count
  *   [9] focused source index (-1 none) [10] fine_valid [11] fine cells (square)
  *   [12] fine north [13] fine south [14] fine east [15] fine west
- *   [16..] stats (BBN_STATS_* below, 87 used), [112] trail point count (focused source),
+ *   [16..] stats (BBN_STATS_* below, 89 used; ABI 6 appends roll_implausible, roll_distrusted),
+ *   [112] trail point count (focused source),
  *   [113] focus bits (1 = active, 2 = hide others) [114] focus class mask [115] focus company id (-1 none),
  *   [116 + 56*i ..] source i (bbn_meta below). Per source (ABI 4 indices 47..55):
  *   47 make, 48 model_kind, 49 model, 50 addr_type, 51 instance, 52 link_state,
@@ -371,10 +372,12 @@ static void bbn_stats(const btrx_bearing_stats_t *t, double *q) {
     q[i++] = t->pod_a_queue_lost; q[i++] = t->tiles_in_use; q[i++] = t->tiles_total;
     q[i++] = t->fade_total_s; q[i++] = t->fade_shape_p; q[i++] = t->pod_offset_ms; q[i++] = t->pod_offset_err_ms;
     q[i++] = t->offset_source; q[i++] = t->pod_session; q[i++] = t->display_lag_ms;
-    for (int k = 0; k < BTRX_BEARING_STAGE_COUNT; k++) {        /* 27 + 6 * 10 = 87 < 100 */
+    for (int k = 0; k < BTRX_BEARING_STAGE_COUNT; k++) {        /* 27 + 6 * 10 = 87; ABI 6 adds 2 */
         q[i++] = t->lag[k].count; q[i++] = t->lag[k].p50_ms; q[i++] = t->lag[k].p90_ms;
         q[i++] = t->lag[k].p99_ms; q[i++] = t->lag[k].max_ms; q[i++] = t->lag[k].late_drops;
     }
+    q[i++] = t->roll_implausible;                 /* 87 */
+    q[i++] = t->roll_distrusted ? 1 : 0;          /* 88 */
 }
 
 static void bbn_meta(const btrx_bearing_snapshot_t *s, double *m) {

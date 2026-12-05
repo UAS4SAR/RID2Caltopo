@@ -118,7 +118,7 @@ public enum BtrxBearingView {
     public static func lastHeardLabel(_ s: BtrxBearingSource, nowUs: Int64) -> String {
         let clock = BtrxQuietReason.clockSeconds(BtrxStaleness.ageS(nowUs: nowUs, thenUs: s.lastHeardUs))
         let dbm = s.maxRssiDbm.map { " · \($0) dBm" } ?? ""
-        return "\(s.displayName) · last heard \(clock) ago\(dbm)"
+        return "\(s.uiName) · last heard \(clock) ago\(dbm)"
     }
 
     /// Ring position: strongest point, else the estimate, else the label point.

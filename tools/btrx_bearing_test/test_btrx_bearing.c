@@ -1347,7 +1347,7 @@ static void test_watch_fixes(void) {
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
     CHECK(c.max_sources >= 16 && c.max_sources <= BTRX_BEARING_MAX_SOURCES && BTRX_BEARING_MAX_SOURCES == 32, "16-32 sources (%d)", c.max_sources);
-    CHECK(btrx_bearing_abi_version() == 5, "ABI 5");
+    CHECK(btrx_bearing_abi_version() == 6, "ABI 6");
 
     /* 1. eviction by least evidence, not least recent; colour follows the device */
     btrx_bearing_config_t c3 = c; c3.max_sources = 3; c3.extra_min_sightings = 1;
@@ -1440,8 +1440,8 @@ static void test_watch_fixes(void) {
     btrx_bearing_report_source_t er = entry(0x1, 1, -60, -66, 5);
     inject_r(h, &s, 10000000, 0, 0, 0, 30, &er, 1, 0x19, 24);     /* bit 3 set, roll 12 (0x0109 gate is 10) */
     inject_r(h, &s, 11000000, 5, 0, 0, 30, &er, 1, 0x19, 60);     /* roll 30 */
-    inject_r(h, &s, 12000000, 10, 0, 0, 30, &er, 1, 0x19, 100);   /* roll 50: gated */
-    CHECK(h->stats.used == 2 && h->stats.gated == 1, "bit 3 is advice: rolls 12 and 30 used, 50 gated (%u used, %u gated)", h->stats.used, h->stats.gated);
+    inject_r(h, &s, 12000000, 10, 0, 0, 30, &er, 1, 0x19, 100);   /* roll 50: implausible (RC-30), used, not gated */
+    CHECK(h->stats.used == 3 && h->stats.gated == 0, "bit 3 is advice; roll 50 is implausible so used, not gated (%u used, %u gated)", h->stats.used, h->stats.gated);
     btrx_bearing_destroy(h);
 
     /* 5. averaging: one sample per patch per window, alternating patches */
@@ -1843,7 +1843,7 @@ static const btrx_bearing_source_t *snap_src_now(btrx_bearing_t *h, const btrx_b
 static void test_nov20_units(void) {
     printf("Nov 20 focus filter, launch, range cap\n");
     btrx_bearing_config_t c; btrx_bearing_config_default(&c);
-    CHECK(c.max_sources == 32 && c.est_max_axis_2s_m == 100, "defaults: 32 sources, 2 sigma 100 m");
+    CHECK(c.max_sources == 32 && c.est_max_axis_2s_m == 160, "defaults: 32 sources, 2 sigma 160 m");
     CHECK(c.range_cap_dbm == -55 && c.launch_auto_mute, "defaults: range cap -55 dBm, launch auto mute on");
     CHECK(bb_class_from_pod(5) == BTRX_BEARING_CLASS_COMPUTER, "pod class 5 = computer");
     btrx_bearing_t *hx = mk(NULL);
@@ -2767,7 +2767,7 @@ static int parse_json_string(const char **pp, uint8_t *out, int cap, int *out_n)
 
 static void test_rc28_name(void) {
     printf("RC-28 advertised name\n");
-    CHECK(btrx_bearing_abi_version() == 5, "ABI 5");
+    CHECK(btrx_bearing_abi_version() == 6, "ABI 6");
     CHECK(sizeof(btrx_bearing_advert_t) == 72, "advert size %zu", sizeof(btrx_bearing_advert_t));
     CHECK(offsetof(btrx_bearing_advert_t, name_len) == offsetof(btrx_bearing_advert_t, rssi_stbd) + 1,
             "name_len appended (%zu)", offsetof(btrx_bearing_advert_t, name_len));
@@ -3042,6 +3042,118 @@ static void test_rc28_name(void) {
     }
 }
 
+static float bucket_eff(btrx_bearing_t *h, uint64_t key) {
+    bb_source_t *s = src_of(h, key);
+    if (!s) return -1;
+    float e = 0;
+    for (int i = 0; i < h->cfg.buckets_per_source; i++) if (s->buckets[i].used) e += s->buckets[i].eff;
+    return e;
+}
+
+static char rc30_log[32][BB_LOG_LINE];
+static int rc30_log_n;
+static void rc30_cap(void *ctx, int level, const char *msg) {
+    (void)ctx; (void)level;
+    if (rc30_log_n < 32) {
+        strncpy(rc30_log[rc30_log_n], msg, BB_LOG_LINE - 1);
+        rc30_log[rc30_log_n][BB_LOG_LINE - 1] = 0;
+        rc30_log_n++;
+    }
+}
+static int rc30_log_count(const char *s) {
+    int n = 0;
+    for (int i = 0; i < rc30_log_n; i++) if (strstr(rc30_log[i], s)) n++;
+    return n;
+}
+
+/* One IMU-ok (or not) report. want_eff is the attitude weight: diversity is 1 on the first report. */
+static void rc30_one(int8_t roll_x2, uint8_t flags, const char *what,
+        float want_roll, float want_eff, uint32_t want_impl, float *ray_out) {
+    btrx_bearing_t *h = mk(NULL);
+    inj_t s = { 0, 0, 0 };
+    btrx_bearing_report_source_t e = entry(0x30, 1, -60, -66, 5);
+    inject_r(h, &s, 10000000, 0, 0, 0, 30, &e, 1, flags, roll_x2);
+    bb_source_t *src = src_of(h, 0x30);
+    CHECK(src && h->stats.used == 1 && h->stats.gated == 0, "%s used, not gated (%u used %u gated)",
+        what, h->stats.used, h->stats.gated);
+    if (src) {
+        NEAR(src->win[0].roll, want_roll, 1e-3, what);
+        NEAR(bucket_eff(h, 0x30), want_eff, 1e-3, what);
+        if (ray_out) *ray_out = src->ray.centre_true_deg;
+    }
+    CHECK(h->stats.roll_implausible == want_impl && !h->stats.roll_distrusted, "%s implausible %u", what, h->stats.roll_implausible);
+    btrx_bearing_stats_t st;
+    CHECK(btrx_bearing_stats_copy(h, &st) == BTRX_BEARING_OK && st.roll_implausible == want_impl && !st.roll_distrusted,
+        "%s stats_copy", what);
+    btrx_bearing_destroy(h);
+}
+
+/* RC-30: roll trust (B1) and the estimate thresholds (B2). */
+static void test_rc30_roll(void) {
+    printf("RC-30 roll trust and thresholds\n");
+    btrx_bearing_config_t c;
+    btrx_bearing_config_default(&c);
+    CHECK(btrx_bearing_abi_version() == 6 && c.abi_version == 6, "ABI 6");
+    NEAR(c.roll_plausible_deg, 45, 0, "roll_plausible_deg 45");
+    CHECK(c.roll_trust_window == 30, "roll_trust_window 30");
+    NEAR(c.roll_distrust_frac, 0.20, 1e-6, "roll_distrust_frac 0.20");
+    NEAR(c.roll_untrusted_weight, 0.8, 1e-6, "roll_untrusted_weight 0.8");
+    CHECK(c.est_max_axis_2s_m == 160 && c.est_min_reports == 8, "axis 160 m, min reports 8");
+
+    float ray0 = 0, ray30 = 0, ray50 = 0, ray127 = 0, ray128 = 0;
+    const float w30 = 1.0f - 0.75f * (30.0f - 10.0f) / (45.0f - 10.0f);
+    rc30_one(0, 0x10, "roll 0", 0, 1, 0, &ray0);
+    rc30_one(60, 0x10, "roll 30 trusted", 30, w30, 0, &ray30);
+    rc30_one(100, 0x10, "roll 50", 0, 0.8f, 1, &ray50);
+    rc30_one(127, 0x10, "roll_x2 127", 0, 0.8f, 1, &ray127);
+    rc30_one(-128, 0x10, "roll_x2 -128", 0, 0.8f, 1, &ray128);
+    rc30_one(127, 0x01, "imu not ok", 0, 0.5f, 0, NULL);
+    CHECK(fabsf(bb_wrap180(ray30 - ray0)) > 2.0f, "30 deg roll moves the ray (%.2f vs %.2f)", ray30, ray0);
+    CHECK(fabsf(bb_wrap180(ray50 - ray0)) < 0.05f, "50 deg not corrected (%.2f vs %.2f)", ray50, ray0);
+    CHECK(fabsf(bb_wrap180(ray127 - ray0)) < 0.05f && fabsf(bb_wrap180(ray128 - ray0)) < 0.05f, "saturated rolls not corrected");
+
+    /* Diversity off so each report's evidence is exactly the attitude weight. */
+    c.log = rc30_cap;
+    c.diversity_cap = 0;
+    rc30_log_n = 0;
+    btrx_bearing_t *h = mk(&c);
+    inj_t s = { 0, 0, 0 };
+    btrx_bearing_report_source_t e = entry(0x31, 2, -60, -66, 5);
+    for (int i = 0; i < 24; i++)
+        inject_r(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 0);
+    for (int i = 0; i < 5; i++)
+        inject_r(h, &s, 10000000 + (int64_t)(24 + i) * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 127);
+    CHECK(!h->roll_distrusted && h->stats.roll_implausible == 5 && h->roll_win_bad == 5 && h->roll_win_n == 29,
+        "5 of 29 does not distrust (%d/%d)", h->roll_win_bad, h->roll_win_n);
+    inject_r(h, &s, 10000000 + 29LL * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 127);
+    CHECK(h->roll_distrusted && h->stats.roll_distrusted && h->roll_win_bad == 6 && h->roll_win_n == 30
+            && h->stats.roll_implausible == 6, "6 of 30 distrusts (%d/%d flag %d)", h->roll_win_bad, h->roll_win_n, h->roll_distrusted);
+    const btrx_bearing_snapshot_t *sn = btrx_bearing_snapshot_acquire(h);
+    CHECK(sn && sn->stats.roll_implausible == 6 && sn->stats.roll_distrusted, "snapshot stats");
+    if (sn) btrx_bearing_snapshot_release(h, sn);
+    CHECK(rc30_log_count("bearing: pod roll distrusted (6/30 implausible)") == 1, "distrust log once");
+
+    float before = bucket_eff(h, 0x31);
+    inject_r(h, &s, 10000000 + 30LL * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 60);
+    bb_source_t *src = src_of(h, 0x31);
+    CHECK(src && src->win[0].roll == 0.0f && h->roll_distrusted && h->roll_win_bad == 6,
+        "30 deg while distrusted is not corrected");
+    NEAR(bucket_eff(h, 0x31) - before, 0.8, 1e-3, "untrusted weight 0.8");
+    for (int i = 0; i < 23; i++)
+        inject_r(h, &s, 10000000 + (int64_t)(31 + i) * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 0);
+    CHECK(h->roll_distrusted && h->roll_win_bad == 6, "still 6 of 30 (%d)", h->roll_win_bad);
+    inject_r(h, &s, 10000000 + 54LL * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 0);
+    CHECK(!h->roll_distrusted && !h->stats.roll_distrusted && h->roll_win_bad == 5, "5 of 30 trusts again (%d)", h->roll_win_bad);
+    CHECK(rc30_log_count("bearing: pod roll trusted again") == 1, "trusted log once");
+    before = bucket_eff(h, 0x31);
+    inject_r(h, &s, 10000000 + 55LL * 1000000, 0, 0, 0, 30, &e, 1, 0x10, 60);
+    src = src_of(h, 0x31);
+    CHECK(src && fabsf(src->win[0].roll - 30.0f) < 1e-3f && !h->roll_distrusted, "30 deg trusted again is corrected");
+    NEAR(bucket_eff(h, 0x31) - before, w30, 1e-3, "trusted weight ramp");
+    CHECK(h->stats.roll_implausible == 6, "implausible count stays 6 (%u)", h->stats.roll_implausible);
+    btrx_bearing_destroy(h);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -3070,6 +3182,7 @@ int main(int argc, char **argv) {
     test_ident();
     test_rc27();
     test_rc28_name();
+    test_rc30_roll();
     test_threads();
     test_worker_and_abi();
     scenarios();

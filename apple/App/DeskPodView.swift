@@ -654,6 +654,7 @@ struct BtrxBearingSourceRow: View {
     let onShownChange: (Bool) -> Void
 
     var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 3)
                 .fill(Color(rgb: source.rgb))
@@ -664,7 +665,7 @@ struct BtrxBearingSourceRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(source.muted ? "Show \(source.displayName)" : "Hide \(source.displayName)")
-            Text(source.displayName).fontWeight(.semibold).lineLimit(1)
+            Text(source.uiName).fontWeight(.semibold).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             // Nov 23: a source first heard in the last 10 s is tagged "new". Same as Android.
             if BtrxStaleness.isNew(source, nowUs: nowUs) {
                 Text(BtrxStaleness.newTag).font(.caption2.weight(.semibold)).foregroundStyle(.white)
@@ -672,13 +673,18 @@ struct BtrxBearingSourceRow: View {
             }
             // Two lines (Nov 20 A5 test: in a narrow panel "136 rpt" wrapped one letter per line). Same as Android.
             VStack(alignment: .leading, spacing: 0) {
-                Text(source.className).lineLimit(1)
+                Text(source.className).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Text(BtrxBearingView.panelHeard(source, nowUs: nowUs, focusKey: focusKey) + " · " + BtrxBearingText.reports(source.reportsInWindow)
                      + (source.lastRssiDbm.map { " · \($0) dBm" } ?? ""))
-                    .font(.footnote).lineLimit(1)
+                    .font(.footnote).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 if let deviceInfoLine { BtrxOneLineScroll(text: deviceInfoLine) }
-                if source.ownSuspect { Text(BtrxBearingText.ownSuspectTag).font(.footnote).foregroundStyle(.red) }
+                if source.ownSuspect {
+                    Text(BtrxBearingText.ownSuspectTag).font(.footnote).foregroundStyle(.red)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
             }
+        }
+        .fixedSize(horizontal: true, vertical: false)
         }
     }
 }
@@ -778,6 +784,16 @@ struct BtrxBearingPanel: View {
             // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
             BtrxPopupHeader(onDismiss: onDismiss) { Text(BtrxBearingText.panelTitle).font(.headline) }
             BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 4) {
+                ForEach(center.snapshot.podMuteWarnings, id: \.self) { line in
+                    Text(line).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                }
+                let recent = BtrxRecentSources.list(snap.sources, nowUs: snap.tUs)
+                if !recent.isEmpty {
+                    Text(BtrxRecentSources.title).font(.caption.weight(.semibold))
+                    ForEach(recent) { src in
+                        BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src) }
+                    }
+                }
                 if listed.isEmpty { Text(BtrxBearingText.panelAllStale).font(.footnote) }
                 ForEach(listed) { src in
                     HStack {
@@ -824,17 +840,20 @@ func btrxSaveOwnAircraft(_ center: BtrxDeskPodCenter, _ src: BtrxBearingSource) 
 /// for that source. Same as Android.
 struct BtrxOwnAircraftSuggestion: View {
     @ObservedObject var center: BtrxDeskPodCenter
-    @State private var collapsedKey: UInt64?
     var body: some View {
-        if BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true), let sources = center.bearingSnapshot?.sources,
-           let src = BtrxOwnSuggestion.pick(sources, answers: center.ownAnswers) {
-            if collapsedKey == src.key {
-                Button { collapsedKey = nil } label: {
-                    Text(BtrxBearingText.ownSuggestionCollapsed(src)).font(.caption)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color.black.opacity(0.85), in: Capsule()).foregroundStyle(.white)
-                }.buttonStyle(.plain)
-            } else {
+        if BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            if let note = center.bearing.ownAutoNote(nowWallMs: nowMs) {
+                HStack(spacing: 10) {
+                    Text(note.text).font(.caption).lineLimit(1).truncationMode(.middle)
+                    Button("Undo") { center.bearing.undoAutoOwn(note) }
+                        .font(.caption.weight(.semibold)).foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.97))
+                }
+                .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8)
+                .foregroundStyle(.white)
+                .background(Color.black.opacity(0.85), in: Capsule())
+            } else if let sources = center.bearingSnapshot?.sources,
+                      let src = BtrxOwnSuggestion.pick(sources, answers: center.bearing.ownAnswers, dismissed: center.bearing.ownDismissed) {
                 HStack(spacing: 10) {
                     Text(BtrxBearingText.ownSuggestion(src)).font(.caption).lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: 220, alignment: .leading)
@@ -842,8 +861,8 @@ struct BtrxOwnAircraftSuggestion: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.97))
                     Button(BtrxBearingText.ownSuggestKeep) { center.answerOwnSuggestion(src, own: false) }
                         .font(.caption).foregroundStyle(.white)
-                    Button { collapsedKey = src.key } label: { Image(systemName: "xmark").font(.caption) }
-                        .foregroundStyle(.white).accessibilityLabel(BtrxBearingText.ownSuggestCollapse)
+                    Button { center.bearing.dismissOwnSuggestion(src) } label: { Image(systemName: "xmark").font(.caption) }
+                        .foregroundStyle(.white).accessibilityLabel(BtrxBearingText.dismiss)
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8)
@@ -852,6 +871,53 @@ struct BtrxOwnAircraftSuggestion: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityHint(BtrxBearingText.ownSuggestWhy)
             }
+        }
+    }
+}
+
+/// Recent row: label, age, report count, and a large Focus target (RC-30).
+struct BtrxRecentRow: View {
+    let source: BtrxBearingSource
+    let nowUs: Int64
+    let onFocus: () -> Void
+    var body: some View {
+        let heard = BtrxRecentSources.heard(nowUs: nowUs, lastUs: source.lastHeardUs)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(source.uiName).font(.footnote.weight(.semibold)).lineLimit(1)
+                Text(heard.text).font(.caption).foregroundStyle(heard.dimmed ? .secondary : .primary).lineLimit(1)
+                Text(BtrxBearingText.reports(source.reportsIn)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(BtrxBearingText.focus, action: onFocus)
+                .buttonStyle(.bordered)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+    }
+}
+
+/// Sticky chip for the newest source, so a pilot can let go of the sticks and tap Focus.
+struct BtrxNewSourceChip: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    var onFocus: (BtrxBearingSource) -> Void = { _ in }
+    var body: some View {
+        if let snap = center.bearingSnapshot,
+           BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true),
+           let chip = center.bearing.newSourceChip(in: snap.sources, nowUs: snap.tUs, focusKey: snap.focusKey),
+           let src = snap.sources.first(where: { $0.key == chip.key }) {
+            HStack(spacing: 8) {
+                Button(chip.text) { onFocus(src) }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+                Button { center.bearing.dismissNewChip(chip.key) } label: {
+                    Image(systemName: "xmark").font(.caption).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(BtrxBearingText.dismiss)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .foregroundStyle(.white)
+            .background(Color(white: 0.125).opacity(0.92), in: Capsule())
         }
     }
 }
@@ -897,13 +963,14 @@ struct BtrxPinnedInspectCard: View {
 /// and "Restore ignored (n)" while "Ignore all except this" has ignores to undo. Same as Android.
 struct BtrxFocusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
+    var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @State private var menu = false
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
         let src = snap.flatMap { BtrxBearingView.focusedSource($0.sources, focusKey: $0.focusKey) }
         let restore = !center.ignoredByAll.isEmpty || (center.snapshot.ignoreAll?.saved.isEmpty == false)
-        let launch = (snap?.sources ?? []).filter { $0.launch && !$0.ignored }
-        let launchMuted = launch.filter(\.muted).count
+        let launchCounts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
+        let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
         let warning = center.snapshot.ignoreWarning
         let scanWarning = center.snapshot.scanWarning
         let showChip = center.bearingOn && snap != nil && (!(snap?.sources.isEmpty ?? true) || restore)
@@ -914,7 +981,7 @@ struct BtrxFocusChip: View {
                         HStack(spacing: 6) {
                             if let src {
                                 RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-                                Text(src.displayName).font(.footnote)
+                                Text(src.uiName).font(.footnote)
                                 BtrxIgnoreAllExceptButton(center: center, source: src).font(.footnote)
                             }
                             if let text = BtrxBearingView.filterText(snap.focusFilter) {
@@ -924,19 +991,26 @@ struct BtrxFocusChip: View {
                                 Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
                             }
                             Button(BtrxBearingView.focusMenu) { menu = true }.font(.footnote)
-                                .popover(isPresented: $menu) { BtrxFocusMenu(center: center) }
-                            if let text = BtrxBearingView.launchChipText(mutedCount: launchMuted, flaggedCount: launch.count) {
+                                .popover(isPresented: $menu) { BtrxFocusMenu(center: center, onFocus: onFocus) }
+                            if let text = BtrxBearingView.launchChipText(mutedCount: launchCounts.muted, flaggedCount: launchCounts.flagged) {
                                 Text(text).font(.footnote)
-                                Button(launchMuted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
-                                    if launchMuted > 0 { center.bearing.unmuteLaunch() } else { center.bearing.setMuted(launch.map(\.key), muted: true) }
+                                Button(launchCounts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
+                                    if launchCounts.muted > 0 { center.bearing.unmuteLaunch() }
+                                    else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
                                 }.font(.footnote)
                             }
                             BtrxRestoreIgnoredButton(center: center).font(.footnote)
+                        }
+                        if let src, let cue = BtrxDirectionCue.line(src, yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs) {
+                            Text(cue).font(.footnote).fixedSize(horizontal: false, vertical: true)
                         }
                         if let quiet = quietReason(snap) {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 Text(quiet).font(.footnote).lineLimit(1)
                             }
+                        }
+                        ForEach(center.snapshot.podMuteWarnings, id: \.self) { line in
+                            Text(line).font(.footnote).foregroundStyle(.yellow).fixedSize(horizontal: false, vertical: true)
                         }
                         if let src, let line = btrxDeviceInfoLine(center, src, snap) {
                             BtrxOneLineScroll(text: line)
@@ -1013,13 +1087,22 @@ struct BtrxIgnoreWarningRow: View {
 /// others", "Clear focus". Applied at once (next tick). Same as Android.
 struct BtrxFocusMenu: View {
     @ObservedObject var center: BtrxDeskPodCenter
+    var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         let snap = center.bearingSnapshot
         let f = snap?.focusFilter ?? .none
         let options = BtrxBearingView.focusOptions(snap?.sources ?? [])
+        let recent = BtrxRecentSources.list(snap?.sources ?? [], nowUs: snap?.tUs ?? 0)
         NavigationStack {
             List {
+                if !recent.isEmpty, let snap {
+                    Section(BtrxRecentSources.title) {
+                        ForEach(recent) { src in
+                            BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src); dismiss() }
+                        }
+                    }
+                }
                 if options.isEmpty { Text(BtrxBearingView.focusNoneOnMap).font(.footnote) }
                 let kinds = options.filter(\.isClass), makers = options.filter { !$0.isClass }
                 if !kinds.isEmpty {

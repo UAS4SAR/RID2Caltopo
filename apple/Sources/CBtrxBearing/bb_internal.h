@@ -37,6 +37,7 @@
 #define BB_LAUNCH_KEYS 64                /* keys flagged at the launch point (survive eviction) */
 #define BB_COVER_STEP_M 5.0f             /* track decimation for the coverage term */
 #define BB_COVER_CAP 8192
+#define BB_ROLL_TRUST_CAP 128            /* ABI 6: largest roll_trust_window config_ok accepts */
 
 /* ---------- tiles and buckets (bb_tiles.c) ---------- */
 typedef struct {
@@ -345,6 +346,10 @@ struct btrx_bearing {
              uint8_t name_len, name_flags; uint8_t name[BTRX_BEARING_ADV_NAME_MAX]; } adv[BB_ADV_MEMORY];
     struct { uint16_t make; uint8_t kind; uint16_t model; int32_t next; } groups[BB_IDENT_GROUPS];
     int32_t groups_n;
+    /* ABI 6: last roll_trust_window IMU-ok reports, 1 = implausible. */
+    uint8_t roll_win[BB_ROLL_TRUST_CAP];
+    int32_t roll_win_n, roll_win_i, roll_win_bad;
+    bool roll_distrusted;
 };
 
 /* helpers */

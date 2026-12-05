@@ -1,0 +1,346 @@
+package org.ncssar.rid2caltopo.btrx
+
+/**
+ * Which app mutes the Drone Pod should hold (RC-30). Pure: the Desk Pod model sends the
+ * frames this plans, on the same queue as SCAN_CFG. The pod keeps at most [POD_MUTE_LIMIT]
+ * src ids, in memory, with no ack for op 1 / 2.
+ *
+ * Priority, then first-heard order: own aircraft, then the user's mutes, then launch-site
+ * auto mutes. A rotation link follows the device's current src id (op 2 on the old id).
+ */
+object BtrxPodMuteSync {
+    const val POD_MUTE_LIMIT = 8
+    const val MAX_FRAMES_PER_SEC = 4
+    const val GONE_MS = 120_000L
+    const val TAKE_GRACE_MS = 3_000L
+    const val TAKE_HITS = 2
+    const val NO_MUTES_STREAK = 5
+
+    const val PRIO_OWN = "own"
+    const val PRIO_USER = "user"
+    const val PRIO_LAUNCH = "launch"
+
+    const val REASON_NEW = "new"
+    const val REASON_RESEND = "resend"
+    const val REASON_RECONNECT = "reconnect"
+    const val REASON_POD_RESTART = "pod_restart"
+    const val REASON_UNMUTE = "unmute"
+    const val REASON_GONE = "gone"
+    const val REASON_LINK = "link"
+
+    fun notTakenWarning(label: String) = "Drone Pod did not take the mute for $label."
+    fun noMutesWarning(n: Int) = "Drone Pod reports no mutes; the app is still muting $n source(s)."
+    fun overflowWarning(n: Int) = "Drone Pod mute list full (8): $n lower-priority source(s) muted in the app only."
+
+    fun sendLog(op: String, srcId: Int, label: String, prio: String, reason: String) =
+        "BBMUTE send op=$op src=$srcId label=$label prio=$prio reason=$reason"
+
+    /** One source the snapshot still knows. [prio] null = heard, not a desired mute. */
+    data class Source(
+        val srcId: Int,
+        val logicalId: Int,
+        val label: String,
+        val ageMs: Long,
+        val firstHeardUs: Long,
+        val prio: String?,
+    )
+
+    data class Send(val op: Int, val srcId: Int, val label: String, val prio: String, val reason: String) {
+        val opName: String
+            get() = when (op) {
+                BtrxProtocol.MUTE_CLEAR -> "clear"
+                BtrxProtocol.MUTE_REMOVE -> "remove"
+                else -> "add"
+            }
+        val log: String get() = sendLog(opName, srcId, label.ifEmpty { "-" }, prio.ifEmpty { "-" }, reason)
+    }
+
+    data class Step(val frames: List<Send>, val logs: List<String>, val warnings: List<String>)
+
+    /** Desired mutes in priority order, deduped by src id, capped at [POD_MUTE_LIMIT]. */
+    data class Desired(val kept: List<Source>, val overflow: Int)
+
+    fun desired(sources: List<Source>): Desired {
+        val ranked = sources.filter { it.srcId != 0 && it.prio != null }
+            .sortedWith(compareBy<Source> { prioRank(it.prio) }.thenBy { it.firstHeardUs }.thenBy { it.srcId })
+        val seen = HashSet<Int>()
+        val unique = ArrayList<Source>()
+        for (s in ranked) if (seen.add(s.srcId)) unique += s
+        val kept = unique.take(POD_MUTE_LIMIT)
+        return Desired(kept, (unique.size - kept.size).coerceAtLeast(0))
+    }
+
+    private fun prioRank(prio: String?) = when (prio) {
+        PRIO_OWN -> 0
+        PRIO_USER -> 1
+        else -> 2
+    }
+
+    /**
+     * Own, then user, then launch-only. Superseded addresses are left out (the live src id carries the mute).
+     * Own is an ignored answer ("Own aircraft" or auto-resolved, and not own-cleared) or a muted own-suspect.
+     * A "Not mine" answer is own-cleared and not ignored, so it is never [PRIO_OWN]. Undo of an auto-resolve
+     * un-ignores the source, which drops it from own the same way.
+     */
+    fun classify(
+        sources: List<BtrxBearingSource>,
+        nowUs: Long,
+        answers: BtrxOwnAnswers,
+        userKeys: Set<Long>,
+        userSrc: Set<Int>,
+        userLogical: Set<Int>,
+    ): List<Source> = sources.filter { it.srcId != 0 && !it.superseded }.map { s ->
+        val user = s.key in userKeys || (s.srcId != 0 && s.srcId in userSrc) ||
+            (s.logicalId != 0 && s.logicalId in userLogical)
+        val own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
+        val prio = when {
+            own -> PRIO_OWN
+            user -> PRIO_USER
+            s.launch && s.muted && !user && !own -> PRIO_LAUNCH
+            else -> null
+        }
+        Source(
+            srcId = s.srcId, logicalId = s.logicalId, label = s.uiName,
+            ageMs = ((nowUs - s.lastHeardUs) / 1_000L).coerceAtLeast(0L),
+            firstHeardUs = s.firstHeardUs, prio = prio,
+        )
+    }
+}
+
+/**
+ * Diff, rate limit and take-checks for [BtrxPodMuteSync]. One instance per Desk Pod model.
+ * [push] at each bearing snapshot (≤ 1 Hz). [onSessionReset] is reconnect or a pod restart.
+ * [onManualClear] follows the Desk Pod screen's Clear mutes (that button already sent op 0).
+ */
+class BtrxPodMutePlanner {
+    private val pending = ArrayDeque<BtrxPodMuteSync.Send>()
+    private val sentAt = ArrayDeque<Long>()
+    private val applied = LinkedHashMap<Int, Applied>()
+    private var desired = emptyList<BtrxPodMuteSync.Source>()
+    private var present = emptyList<BtrxPodMuteSync.Source>()
+    private var lastOverflow = -1
+    private var clearStreak = 0
+    private var noMutesResent = false
+    private var noMutesWarned = false
+    private var graceFromMs = 0L
+    private val notTakenLabels = LinkedHashMap<Int, String>()
+
+    private class Applied(
+        val srcId: Int,
+        var label: String,
+        var prio: String,
+        var logicalId: Int,
+        var sentMs: Long,
+        var resent: Boolean,
+        var hits: Int,
+        var taken: Boolean,
+        var notTaken: Boolean,
+    )
+
+    /** Remember the set without queueing frames (the link is down; a reconnect sends it). */
+    fun remember(sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
+        present = sources.filter { it.srcId != 0 }
+        val pick = BtrxPodMuteSync.desired(sources)
+        desired = pick.kept
+        val logs = ArrayList<String>()
+        noteOverflow(pick.overflow, logs)
+        return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
+    }
+
+    /** Latest desired set, and any frames due at [nowMs] (at most 4 in the last second). */
+    fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
+        present = sources.filter { it.srcId != 0 }
+        val pick = BtrxPodMuteSync.desired(sources)
+        desired = pick.kept
+        val logs = ArrayList<String>()
+        noteOverflow(pick.overflow, logs)
+        queueDiff()
+        return finish(nowMs, logs)
+    }
+
+    /**
+     * Forget what the pod was told. Queue op 0, then the desired adds.
+     * [reason] is `reconnect` or `pod_restart` (also used on each add).
+     */
+    fun onSessionReset(nowMs: Long, reason: String): BtrxPodMuteSync.Step {
+        applied.clear()
+        pending.clear()
+        sentAt.clear()
+        clearStreak = 0
+        noMutesResent = false
+        noMutesWarned = false
+        notTakenLabels.clear()
+        graceFromMs = nowMs
+        val logs = ArrayList<String>()
+        pending += BtrxPodMuteSync.Send(BtrxProtocol.MUTE_CLEAR, 0, "-", "-", reason)
+        for (s in desired) pending += sendAdd(s, reason)
+        noteOverflow(BtrxPodMuteSync.desired(present).overflow, logs)
+        return finish(nowMs, logs)
+    }
+
+    /** Frames already queued, at most 4 per second. Used by the Desk Pod model's tick. */
+    fun drainDue(nowMs: Long): BtrxPodMuteSync.Step = finish(nowMs, ArrayList())
+
+    /** Op 0 was just sent by Clear mutes. Forget the applied set and send the desired adds (`resend`). */
+    fun onManualClear(nowMs: Long): BtrxPodMuteSync.Step {
+        applied.clear()
+        pending.clear()
+        sentAt.clear()
+        clearStreak = 0
+        noMutesResent = false
+        noMutesWarned = false
+        notTakenLabels.clear()
+        graceFromMs = nowMs
+        for (s in desired) pending += sendAdd(s, BtrxPodMuteSync.REASON_RESEND)
+        return finish(nowMs, ArrayList())
+    }
+
+    /**
+     * One STEER. [mutedFlag] is flags bit 5. [freshSrcIds] are the target and extras with hits
+     * in this frame. After 3 s, a mute that stays out of STEER is taken. Two appearances resend
+     * op 1 once; two more after another 3 s mark it not taken. Five frames with bit 5 clear
+     * (applied set non-empty, after the grace) resend every mute once, then warn.
+     */
+    fun onSteer(nowMs: Long, mutedFlag: Boolean, freshSrcIds: Set<Int>): BtrxPodMuteSync.Step {
+        val logs = ArrayList<String>()
+        if (applied.isNotEmpty() && nowMs >= graceFromMs + BtrxPodMuteSync.TAKE_GRACE_MS) {
+            if (mutedFlag) {
+                clearStreak = 0
+            } else {
+                clearStreak++
+                if (clearStreak >= BtrxPodMuteSync.NO_MUTES_STREAK && !noMutesResent) {
+                    clearStreak = 0
+                    noMutesResent = true
+                    noMutesWarned = true
+                    logs += "BBMUTE pod_no_mutes applied=${applied.size}"
+                    for (a in applied.values) pending += sendAdd(a.toSource(), BtrxPodMuteSync.REASON_RESEND)
+                    graceFromMs = nowMs
+                }
+            }
+            for (a in applied.values.toList()) noteTake(nowMs, a, a.srcId in freshSrcIds, logs)
+        }
+        return finish(nowMs, logs)
+    }
+
+    fun warnings(): List<String> {
+        val out = ArrayList<String>()
+        val overflow = BtrxPodMuteSync.desired(present).overflow
+        if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow)
+        if (noMutesWarned && applied.isNotEmpty()) out += BtrxPodMuteSync.noMutesWarning(applied.size)
+        notTakenLabels.values.forEach { out += BtrxPodMuteSync.notTakenWarning(it) }
+        return out
+    }
+
+    private fun noteTake(nowMs: Long, a: Applied, presentNow: Boolean, logs: MutableList<String>) {
+        if (a.notTaken || a.taken || nowMs < a.sentMs + BtrxPodMuteSync.TAKE_GRACE_MS) return
+        if (presentNow) {
+            a.hits++
+            if (a.hits < BtrxPodMuteSync.TAKE_HITS) return
+            a.hits = 0
+            if (!a.resent) {
+                a.resent = true
+                a.sentMs = nowMs
+                graceFromMs = nowMs
+                pending += sendAdd(a.toSource(), BtrxPodMuteSync.REASON_RESEND)
+            } else {
+                a.notTaken = true
+                notTakenLabels[a.srcId] = a.label.ifEmpty { a.srcId.toString() }
+                logs += "BBMUTE not_taken src=${a.srcId}"
+            }
+        } else if (a.hits == 0) {
+            a.taken = true
+            notTakenLabels.remove(a.srcId)
+            logs += "BBMUTE taken src=${a.srcId}"
+        }
+    }
+
+    private fun queueDiff() {
+        val want = desired.associateBy { it.srcId }
+        val removals = ArrayList<BtrxPodMuteSync.Send>()
+        for (a in applied.values.toList()) {
+            if (a.srcId in want) {
+                want[a.srcId]?.let {
+                    a.label = it.label
+                    a.prio = it.prio ?: a.prio
+                    a.logicalId = it.logicalId
+                }
+                continue
+            }
+            removals += BtrxPodMuteSync.Send(
+                BtrxProtocol.MUTE_REMOVE, a.srcId, a.label, a.prio, removalReason(a),
+            )
+        }
+        val adds = ArrayList<BtrxPodMuteSync.Send>()
+        for (s in desired) if (applied[s.srcId] == null) adds += sendAdd(s, BtrxPodMuteSync.REASON_NEW)
+        val queued = pending.map { it.op to it.srcId }.toMutableSet()
+        for (f in removals) if (queued.add(f.op to f.srcId)) pending += f
+        for (f in adds) if (queued.add(f.op to f.srcId)) pending += f
+    }
+
+    private fun removalReason(a: Applied): String {
+        if (a.logicalId != 0 && desired.any { it.logicalId == a.logicalId && it.srcId != a.srcId }) {
+            return BtrxPodMuteSync.REASON_LINK
+        }
+        val row = present.firstOrNull { it.srcId == a.srcId }
+        if (row == null || row.ageMs > BtrxPodMuteSync.GONE_MS) return BtrxPodMuteSync.REASON_GONE
+        return BtrxPodMuteSync.REASON_UNMUTE
+    }
+
+    private fun sendAdd(s: BtrxPodMuteSync.Source, reason: String) = BtrxPodMuteSync.Send(
+        BtrxProtocol.MUTE_ADD, s.srcId, s.label, s.prio ?: BtrxPodMuteSync.PRIO_USER, reason,
+    )
+
+    private fun noteOverflow(n: Int, logs: MutableList<String>) {
+        if (n == lastOverflow) return
+        lastOverflow = n
+        if (n > 0) logs += "BBMUTE overflow n=$n"
+    }
+
+    private fun finish(nowMs: Long, logs: MutableList<String>): BtrxPodMuteSync.Step {
+        val frames = drain(nowMs)
+        for (f in frames) {
+            logs += f.log
+            when (f.op) {
+                BtrxProtocol.MUTE_ADD -> {
+                    val prev = applied[f.srcId]
+                    val logical = desired.firstOrNull { it.srcId == f.srcId }?.logicalId ?: prev?.logicalId ?: 0
+                    if (prev == null) {
+                        applied[f.srcId] = Applied(
+                            f.srcId, f.label, f.prio, logical, nowMs,
+                            resent = false, hits = 0, taken = false, notTaken = false,
+                        )
+                    } else {
+                        prev.sentMs = nowMs
+                        prev.hits = 0
+                        prev.label = f.label
+                        prev.prio = f.prio
+                        prev.logicalId = logical
+                        prev.taken = false
+                    }
+                    graceFromMs = nowMs
+                }
+                BtrxProtocol.MUTE_REMOVE -> {
+                    applied.remove(f.srcId)
+                    notTakenLabels.remove(f.srcId)
+                }
+                BtrxProtocol.MUTE_CLEAR -> {
+                    applied.clear()
+                    notTakenLabels.clear()
+                }
+            }
+        }
+        return BtrxPodMuteSync.Step(frames, logs, warnings())
+    }
+
+    private fun drain(nowMs: Long): List<BtrxPodMuteSync.Send> {
+        while (sentAt.isNotEmpty() && nowMs - sentAt.first() >= 1_000L) sentAt.removeFirst()
+        val out = ArrayList<BtrxPodMuteSync.Send>()
+        while (pending.isNotEmpty() && sentAt.size < BtrxPodMuteSync.MAX_FRAMES_PER_SEC) {
+            out += pending.removeFirst()
+            sentAt.addLast(nowMs)
+        }
+        return out
+    }
+
+    private fun Applied.toSource() = BtrxPodMuteSync.Source(srcId, logicalId, label, 0L, 0L, prio)
+}

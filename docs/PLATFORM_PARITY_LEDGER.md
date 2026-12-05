@@ -12,6 +12,14 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-30 pod mutes, roll trust, labels, recent sources, direction cue (December 5, 2026)
+
+- **A.** Both: app mutes (own aircraft, user, launch) are sent to the paired Drone Pod as STEER_MUTE op 1/2, at most 8, op 0 on reconnect or pod restart. Same planner rules, warning strings and `BBMUTE` lines. Firmware still has no ack or list readback and only 8 slots.
+- **B.** Both: when the engine reports `roll_distrusted`, the BTRX status line is `Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings.` Heading value is unchanged (camera yaw minus 90). `BBHDG` at 1 Hz and `BBDRAW` at each snapshot (≤ 1 Hz per source, skipped when unchanged).
+- **C.** Both: clear own-aircraft matches auto-resolve for the session (no saved-list op 3) with a 10 s Undo note; banner × dismisses for the session. One label helper (advertised name, 20 characters, `#2` by first heard). Sources-dialog tags stay one line and scroll. Show leaves own and own-suspect muted and does not move focus onto a source it just revealed.
+- **D.** Both: a Recent list (last heard 120 s, or first heard within 3 min) at the top of the Focus picker and the sources dialog, and one sticky `New:` chip for 60 s after the newest eligible source was last heard.
+- **E.** Both: the focus chip's second line is a direction cue from the latest ray and the current heading when there is no valid estimate (`Direction: …`, ambiguous front/back, or `No direction yet: …`), including `need ~k more reports`. The same text is the BBDRAW `cue=` field. Ellipse and ray drawing are unchanged.
+
 ### Unreleased — Stream double-tap opens the BTRX panel (November 25, 2026)
 
 - Both: a double tap on the primary or full-size stream opens the Desk Pod

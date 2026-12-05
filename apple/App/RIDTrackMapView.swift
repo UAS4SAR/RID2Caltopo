@@ -1671,7 +1671,10 @@ struct RIDTrackMapView: View {
                 VStack(spacing: 6) {
                     // Compact: a live stream is not recorded because Capture Streams is off (Nov 18).
                     if !inset { NotCapturingStreamBanner() }
-                    if !inset, btrxOnMap, let btrxCenter { BtrxFocusChip(center: btrxCenter) }
+                    if !inset, btrxOnMap, let btrxCenter {
+                        BtrxNewSourceChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) })
+                        BtrxFocusChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) })
+                    }
                 }
                 .padding(.top, 48)
                 .padding(.horizontal, 8)
@@ -7788,7 +7791,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let wantLabel = !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
+            let wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
             let labelText = BtrxBearingView.mapLabel(s, nowUs: snap.tUs)
             ctx.saveGState()
             defer { ctx.restoreGState() }
@@ -7922,6 +7925,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             }
         }
         guard let f = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey),
+              !f.ownSuspect, !f.ignored,
               BtrxBearingView.drawMode(f, snap) != .lastHeard,
               let lat = f.strongestLat, let lon = f.strongestLon else { return nil }
         let p = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))

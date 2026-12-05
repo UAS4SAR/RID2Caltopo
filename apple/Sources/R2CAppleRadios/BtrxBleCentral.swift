@@ -164,6 +164,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             }, activeScan: activeScan, onActiveScanChanged: { events.onActiveScanChanged($0) })
             model = m
             layer.sendDetectAck = { [weak m] op, entries in m?.sendDetectAck(op: op, entries: entries) ?? false }
+            layer.onPublished = { [weak self] snap in
+                guard let self else { return }
+                let warnings = self.model.noteBearingMutes(self.bearing.podMuteSources(snap))
+                self.bearing.setStatusNotices(warnings)
+                self.publish()
+            }
             // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
             m.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
             m.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))

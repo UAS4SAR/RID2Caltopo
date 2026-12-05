@@ -102,7 +102,7 @@ object BtrxBearingView {
     fun lastHeardLabel(s: BtrxBearingSource, nowUs: Long): String {
         val clock = BtrxQuietReason.clockSeconds(BtrxStaleness.ageS(nowUs, s.lastHeardUs))
         val dbm = s.maxRssiDbm?.let { " · $it dBm" } ?: ""
-        return "${s.displayName} · last heard $clock ago$dbm"
+        return "${s.uiName} · last heard $clock ago$dbm"
     }
 
     /** Ring position: strongest point, else the estimate, else the label point. */

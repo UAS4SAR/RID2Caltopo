@@ -1694,3 +1694,91 @@ Confidence is 0.4 times the opening score, plus 0.6 times the share of new repor
 Missing a name on either side changes nothing. The tentative log line ends with `name=none`. Two complete names match only when the bytes are equal. If either name is shortened, they match when the shortened bytes are a prefix of the other (or equal); if both are shortened, either may be the prefix. Anything else is a mismatch. Comparison is case-sensitive, with no case folding.
 
 A mismatch makes the pair incompatible, so no link opens, and a tentative link breaks. That break is logged as `name_mismatch`, checked before the other identity reasons. A match adds 0.15 to the opening score (capped at 1), the same weight as the old pod-linked bonus, and adds 0.10 to confidence on each later tick (capped at 1). A match also lets a pair open when the linker would still be waiting because a make or model is missing, provided the address types are known and equal and any make or model that both sides have agrees. The tentative log line then ends with `name=match`. The word only: the name itself is not logged.
+
+## RC-30
+
+Field test December 5 2026, 08:03–08:21 PT. Replay through the engine shipped before this change: `reports_in 1009, used 713, gated 480`. 404 of 1009 STEER reports had an impossible pod roll (`|roll| > 45°` or `roll_x2` 127 / −128). STEER flags bit 6 (IMU calibrated) was never set; bit 4 (IMU ok) was set on 1001. Those reports were gated by `roll_max_deg` 45 and the rest were roll-corrected with a bad roll, so focused sources never reached a valid estimate (src 16663 effective 5.3 and 2σ major ≥ 150 m; src 60811 effective 10.6 and 2σ ≥ 154 m). The drone's own DJI beacon (src 50203) was the STEER target in 1008 of 1009 reports, and no STEER_MUTE was sent: app mutes were app-only, so muted sources kept a pod report slot.
+
+Android and iOS use the same rules, numbers, strings and log lines. Android wins if they disagree.
+
+### Pod mute sync
+
+`STEER_MUTE` (0x74) ops 0 (unmute all), 1 (mute by src_id) and 2 (unmute by src_id) go to the paired Drone Pod. The pod keeps at most 8 mutes, in memory only (cleared at power-up), and does not reply. STEER flags bit 5 means at least one source is muted. A muted source is never the target and never an extra. A mute is by src_id, so it does not follow an address change by itself. Ops 3 and 4 (saved ignore list, FILTER_ACK) are unchanged.
+
+`BtrxPodMuteSync` / `BtrxPodMutePlanner` (and the Swift twin) runs from the Desk Pod model, on the same queue as SCAN_CFG, to the paired Drone Pod node (`channel0 = false`). The desired set is recomputed at every bearing snapshot (≤ 1 Hz) from sources with a non-zero src_id, in order:
+
+1. Own aircraft: answered "Own aircraft", auto-resolved own aircraft, and own / own-suspect sources that Show left muted.
+2. User mutes (panel, Mute all, focus-chip mute) that are not launch-only.
+3. Launch mutes (`launch && muted` and not a user mute).
+
+A tentative or confirmed rotation moves the mute to the device's current src_id (op 2 on the old id, reason `link`; the new id is reason `new`). Dedup by src_id. The first 8 (`POD_MUTE_LIMIT`) are sent; the rest stay app-only.
+
+Diff: op 1 for each desired id not applied, op 2 for each applied id no longer desired (user unmute, Show, or gone — missing from the snapshot or last heard more than 120 s). At most 4 frames per second. Removals first, then adds by priority.
+
+Re-send on the same triggers as SCAN_CFG: Desk Pod BLE connect, pod adopted / pairing change, and a Drone Pod restart (STEER `window_end_ms` lower than the previous one, or HEALTH uptime going down). On a trigger the applied set is forgotten, op 0 is sent once, then the desired adds (`reason=reconnect` or `reason=pod_restart`). The Desk Pod screen's Mute and Clear mutes still work. After Clear mutes the planner forgets its applied set and re-sends the desired adds with `reason=resend` (no second op 0).
+
+There is no ack for op 1/2. An id is taken when, after 3 s from its op 1, it does not appear as the target or an extra with fresh hits. If it appears in 2 STEER frames after that grace, op 1 is sent once more; if it appears in 2 more after another 3 s, it is not taken. With a non-empty applied set, 5 consecutive STEER frames after the 3 s grace with bit 5 clear means the pod reports no mutes: every applied mute is re-sent once, then the warning is shown.
+
+Warnings, on the BTRX status line (map and BTRX pane) and in the sources panel:
+
+- `Drone Pod did not take the mute for <label>.`
+- `Drone Pod reports no mutes; the app is still muting <n> source(s).`
+- `Drone Pod mute list full (8): <n> lower-priority source(s) muted in the app only.`
+
+Logs:
+
+- `BBMUTE send op=<add|remove|clear> src=<id> label=<label> prio=<own|user|launch> reason=<new|resend|reconnect|pod_restart|unmute|gone|link>`
+- `BBMUTE taken src=<id>`
+- `BBMUTE not_taken src=<id>`
+- `BBMUTE overflow n=<n>`
+- `BBMUTE pod_no_mutes applied=<n>`
+
+**Firmware (not in this app):** an ack or list readback for STEER_MUTE op 1/2, and a mute list larger than 8. Until then take/not-taken is inferred from STEER, and sources past 8 are muted only in the app.
+
+### Roll trust and thresholds
+
+ABI 6. A report's roll is implausible when IMU ok (flags bit 4) and (`roll_x2` is 127 or −128, or `|roll| > roll_plausible_deg`). `roll_plausible_deg` is 45. Over the last `roll_trust_window` (30) IMU-ok reports, `roll_distrusted` is set when at least `roll_distrust_frac` (0.20) are implausible, and it clears when the fraction falls below 0.20. While distrusted, or for an implausible report, roll is unknown: no roll correction, not gated by roll, attitude weight `roll_untrusted_weight` 0.8. The existing `!imu_ok` path (weight 0.5) is unchanged. Snapshot stats add `roll_implausible` and `roll_distrusted`. The engine logs `bearing: pod roll distrusted (<k>/<n> implausible)` and `bearing: pod roll trusted again` once per change.
+
+While `roll_distrusted`, the BTRX status line includes `Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings.`
+
+Estimate gates, from the same replay: `est_max_axis_2s_m` 100 → 160 and `est_min_reports` 10 → 8. Focused weak sources at 100–180 m had a 2σ axis of 140–155 m and never qualified at 100 m / 10 reports. With roll distrusted and these gates, src 60811 and 48121 get a valid estimate. The November 20 200 m slide concern stays limited by keeping 160 m and the second-peak test.
+
+The heading value is unchanged: DJI SEI tag-4 bytes 3–6 (signed deg×1e7) minus 90. `djiAttitudeAnglesDeg[0]` is the same bytes as an unsigned full turn and is diagnostic only.
+
+`BBHDG`, 1 Hz, from the same place the yaw is fed to the layer:
+
+`BBHDG t_ms=<wall ms> raw_cam_yaw=<deg, 3 dp> rule=cam_minus_90 yaw_true=<deg, 3 dp> stream=<designator>`
+
+`BBDRAW`, at each snapshot, ≤ 1 Hz per source, only for sources that are not muted or ignored and have a valid latest ray or estimate, and always for the focused source. A source's line is skipped when nothing in it changed:
+
+`BBDRAW src=<id> label=<label> focus=<0|1> hdg=<latest yaw used, 1 dp> ray=<centre_true 1 dp>/<half 1 dp>/<len m 0 dp>/<amb 0|1>/<mirror or -> est=<0|1> maj2s=<m 0 dp> min2s=<m 0 dp> axis=<deg 0 dp> eff=<1 dp> rssi=<last> roll=<trusted|distrusted> cue="<focus cue text or ->"`
+
+### Own aircraft, labels, Show
+
+An own-suspect source is resolved automatically when its advertised name starts with `DJI` (case-insensitive, after trim), or its company id is 0x08AA, or it has been own-suspect continuously for ≥ 120 s. That is the same as answering "Own aircraft" for this session (ignored here, recorded in `ownAnswers`) and does not save it on the pod list (no op 3). The pod mute is STEER_MUTE op 1. The banner is replaced for 10 s by `Own aircraft muted automatically: <label>. Undo`. Undo un-ignores, clears the answer, sends op 2 through the planner, and does not auto-resolve that source again this session. Log: `BBOWN <short> auto-resolved (<dji_name|dji_company|held_120s>)`. Name wins over company id, which wins over the 120 s hold.
+
+The banner's × hides that source for the session without answering (`BBOWN <short> dismissed`). It does not collapse to a chip that can come back.
+
+`BtrxSourceLabel` (and the Swift twin) is the label for the map, the sources dialog, the focus chip, the Focus picker, banners, warnings, and BBMUTE / BBDRAW. An advertised name (DETECT2, cached per source) has characters below U+0020 and U+007F removed (a tab or newline does not become a space), remaining whitespace collapsed to a single space, is trimmed, and is cut at 20 characters plus `…`. Otherwise the make/model rule is unchanged. When two current sources would show the same label, ` #2`, ` #3`, … are appended in first-heard order for that snapshot. The short id stays on the inspect lines.
+
+In the sources dialog, `own aircraft?` and the other tags on that row stay on one line (`maxLines = 1`, no soft wrap). A row that is too wide scrolls horizontally.
+
+Show unmutes launch-muted sources except own aircraft and own-suspect sources. Those stay muted in the app and on the pod. The chip counts only the sources Show is about. Own and own-suspect sources do not become the focus unless the user focused that device, and they do not get the "strongest here" marker or a map label. Show re-asserts the focus it had before the unmute. If the next snapshot's focus landed on a source Show just unmuted, that focus is put back (`bearing: Show kept the focus off <shortId>`).
+
+### Recent sources and the new-source chip
+
+The Focus picker and "BTRX sources here" start with Recent: every non-ignored source last heard within 120 s (including ones the map has faded), plus every source first heard within the last 3 min, newest last-heard first. Each row is the label, `heard <n> s ago` (dimmed when n > 5), the report count, and a Focus target at least 48 dp / 44 pt.
+
+One sticky chip, the newest eligible source: `New: <label> · <n> s ago · Focus`. It appears when a non-muted, non-own, non-launch source is first heard, and it stays for 60 s after that source was last heard, or until it is focused or dismissed with ×. Focusing a quiet source keeps the focus (RC-27) and shows the last-heard marker.
+
+### Direction cue
+
+The focus chip always has a second line. A valid estimate keeps the existing estimate text. Otherwise, when the latest ray is valid and its report is ≤ 30 s old:
+
+`Direction: <LEFT|RIGHT|AHEAD|BEHIND|LEFT-AHEAD|LEFT-BEHIND|RIGHT-AHEAD|RIGHT-BEHIND> (<n> s ago)`
+
+`rel = wrap180(ray.centre_true − current heading)`. `|rel| ≤ 22.5` is AHEAD, `|rel| ≥ 157.5` is BEHIND, 22.5–67.5 and 112.5–157.5 are the diagonals, and the rest is LEFT or RIGHT (negative is LEFT). An ambiguous front/back ray reports only the side: `Direction: LEFT side, front or back unsure (<n> s ago)` (or RIGHT). An ambiguous AHEAD/BEHIND ray is `Direction: ahead or behind (<n> s ago)`.
+
+While there is no valid estimate that line also ends with ` · need ~<k> more reports: fly a slow turn`, where `k = ceil(8 − effective_reports)` and at least 1. With no ray yet: `No direction yet: need ~<k> more reports. Fly a slow turn near where it was heard.`
+
+The same text is the BBDRAW `cue=` field (`cue="-"` when the source is not the focused one, or it has a valid estimate). Drawing of ellipses and rays is unchanged; the cue is text on the chip and in the log.

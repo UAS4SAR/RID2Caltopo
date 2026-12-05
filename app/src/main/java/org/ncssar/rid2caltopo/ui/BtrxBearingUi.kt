@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -60,7 +61,12 @@ import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllExcept
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllPlan
 import org.ncssar.rid2caltopo.btrx.BtrxDeviceInfoText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
+import org.ncssar.rid2caltopo.btrx.BtrxDirectionCue
+import org.ncssar.rid2caltopo.btrx.BtrxNewSourceChip
+import org.ncssar.rid2caltopo.btrx.BtrxOwnResolve
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
+import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
+import org.ncssar.rid2caltopo.btrx.BtrxShowLaunch
 import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.btrx.BtrxScan
 
@@ -272,6 +278,33 @@ fun BtrxPopupHost(
     }
 }
 
+/** Recent sources at the top of the Focus picker and the sources dialog (RC-30). */
+@Composable
+private fun BtrxRecentList(
+    sources: List<BtrxBearingSource>,
+    nowUs: Long,
+    onFocus: (BtrxBearingSource) -> Unit,
+) {
+    val recent = BtrxRecentSources.list(sources, nowUs)
+    if (recent.isEmpty()) return
+    Text(BtrxBearingText.RECENT, fontWeight = FontWeight.SemiBold)
+    recent.forEach { src ->
+        val (heard, dim) = BtrxRecentSources.heard(nowUs, src.lastHeardUs)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).alpha(if (dim) 0.55f else 1f)) {
+                Text(src.uiName, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "$heard · ${BtrxBearingText.reports(src.reportsInWindow)}",
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
+                )
+            }
+            TextButton(onClick = { onFocus(src) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(BtrxBearingText.FOCUS)
+            }
+        }
+    }
+}
+
 /** Map status (field test, Nov 13): why the bearing layer draws nothing. Not tappable. */
 @Composable
 fun BtrxBearingStatusChip(line: String, modifier: Modifier = Modifier) {
@@ -289,24 +322,35 @@ fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, focusKey: Long = 0
                 .border(1.dp, Color.Black.copy(alpha = 0.4f), RoundedCornerShape(3.dp)),
         )
         Checkbox(checked = !src.muted, onCheckedChange = onShownChange)
-        Text(src.displayName, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(src.uiName, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         // Nov 23: a source first heard in the last 10 s is tagged "new".
         if (BtrxStaleness.isNew(src, nowUs)) {
             Text(
                 BtrxStaleness.NEW_TAG, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall,
+                maxLines = 1, softWrap = false,
                 modifier = Modifier.background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             )
         }
-        // Two lines (Nov 20 A5 test: in a narrow panel "136 rpt" wrapped one letter per line).
-        Column {
-            Text(src.className, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Tags stay on one line and scroll sideways (RC-30). A narrow panel must not wrap one letter per line.
+        Column(Modifier.weight(1f)) {
+            Text(src.className, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Text(
                 BtrxBearingView.panelHeard(src, nowUs, focusKey) + " · " + BtrxBearingText.reports(src.reportsInWindow) +
                     (src.lastRssiDbm?.let { " · $it dBm" } ?: ""),
-                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
             )
             BtrxDeviceInfoLine(src)
-            if (src.ownSuspect) Text(BtrxBearingText.OWN_SUSPECT_TAG, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (src.ownSuspect) {
+                Text(
+                    BtrxBearingText.OWN_SUSPECT_TAG,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }
@@ -324,6 +368,7 @@ fun BtrxBearingPanel(
     onFocus: (BtrxBearingSource) -> Unit = {},
 ) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
+    val pod by BtrxManager.snapshot.collectAsState()
     val s = snap ?: return
     val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
     val here = rows.mapNotNull { byKey[it] }
@@ -354,6 +399,14 @@ fun BtrxBearingPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            pod.podMuteWarnings.forEach { line ->
+                Text(
+                    line, Modifier.horizontalScroll(rememberScrollState()),
+                    color = Color(0xFFFFA726), maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            BtrxRecentList(s.sources, s.tUs, onFocus)
             if (listed.isEmpty()) Text(BtrxBearingText.PANEL_ALL_STALE, style = MaterialTheme.typography.bodySmall)
             listed.forEach { src ->
                 val presence = BtrxStaleness.presence(src, s.tUs)
@@ -421,31 +474,47 @@ fun btrxAnswerOwnAircraft(src: BtrxBearingSource, own: Boolean) {
  */
 @Composable
 fun BtrxOwnAircraftSuggestion(modifier: Modifier = Modifier) {
-    val snap by BtrxManager.bearing.snapshot.collectAsState()
-    val answers by BtrxManager.bearing.ownAnswers.collectAsState()
-    val src = snap?.sources?.let { BtrxOwnSuggestion.pick(it, answers) } ?: return
-    var collapsed by rememberSaveable(src.key) { mutableStateOf(false) }
+    val bearing = BtrxManager.bearing
+    val snap by bearing.snapshot.collectAsState()
+    val answers by bearing.ownAnswers.collectAsState()
+    val dismissed by bearing.ownDismissed.collectAsState()
+    val note by bearing.ownAutoNote.collectAsState()
     val bg = Color(0xE6202020)
-    if (collapsed) {
-        Surface(modifier.clickable { collapsed = false }, shape = RoundedCornerShape(16.dp), color = bg, contentColor = Color.White) {
-            Text(BtrxBearingText.ownSuggestionCollapsed(src), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall)
+    val now = System.currentTimeMillis()
+    val auto = note?.takeIf { now < it.untilWallMs }
+    val src = snap?.sources?.let { BtrxOwnSuggestion.pick(it, answers, dismissed) }
+    if (auto == null && src == null) return
+    Column(modifier) {
+        auto?.let { n ->
+            Surface(shape = RoundedCornerShape(20.dp), color = bg, contentColor = Color.White) {
+                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        BtrxOwnResolve.note(n.label),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
+                        modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                    )
+                    TextButton(onClick = { bearing.undoAutoOwn(n) }) {
+                        Text("Undo", color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
-        return
-    }
-    Surface(modifier.semantics { contentDescription = BtrxBearingText.ownSuggestion(src) + " " + BtrxBearingText.OWN_SUGGEST_WHY },
-        shape = RoundedCornerShape(20.dp), color = bg, contentColor = Color.White) {
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(BtrxBearingText.ownSuggestion(src), style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
-            TextButton(onClick = { btrxAnswerOwnAircraft(src, own = true) }) {
-                Text(BtrxBearingText.OWN_SUGGEST_SAVE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = { btrxAnswerOwnAircraft(src, own = false) }) {
-                Text(BtrxBearingText.OWN_SUGGEST_KEEP, color = Color.White, style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = { collapsed = true }, modifier = Modifier.semantics { contentDescription = BtrxBearingText.OWN_SUGGEST_COLLAPSE }) {
-                Text("×", color = Color.White)
+        if (src == null) return
+        Surface(modifier.semantics { contentDescription = BtrxBearingText.ownSuggestion(src) + " " + BtrxBearingText.OWN_SUGGEST_WHY },
+            shape = RoundedCornerShape(20.dp), color = bg, contentColor = Color.White) {
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(BtrxBearingText.ownSuggestion(src), style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                TextButton(onClick = { btrxAnswerOwnAircraft(src, own = true) }) {
+                    Text(BtrxBearingText.OWN_SUGGEST_SAVE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { btrxAnswerOwnAircraft(src, own = false) }) {
+                    Text(BtrxBearingText.OWN_SUGGEST_KEEP, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(
+                    onClick = { bearing.dismissOwnSuggestion(src) },
+                    modifier = Modifier.semantics { contentDescription = BtrxBearingText.OWN_SUGGEST_COLLAPSE },
+                ) { Text("×", color = Color.White) }
             }
         }
     }
@@ -496,18 +565,34 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
     val byAll by BtrxManager.bearing.ignoredByAll.collectAsState()
+    val answers by BtrxManager.bearing.ownAnswers.collectAsState()
+    val dismissedNew by BtrxManager.bearing.newChipDismissed.collectAsState()
     val s = snap
     val warning = pod.ignoreWarning
     val scanWarning = pod.scanWarning
     if ((s == null || (s.sources.isEmpty() && byAll.isEmpty())) && warning == null && scanWarning == null) return
     var menu by remember { mutableStateOf(false) }
     Column(modifier) {
+        if (s != null) {
+            val chip = BtrxNewSourceChip.pick(s.sources, s.tUs, dismissedNew, s.focusKey) { it.uiName }
+            chip?.let { c ->
+                Surface(shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.text, Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { BtrxManager.bearing.setFocus(c.key) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(BtrxBearingText.FOCUS, color = Color(0xFF8AB4F8))
+                        }
+                        TextButton(onClick = { BtrxManager.bearing.dismissNewChip(c.key) }) { Text("×", color = Color.White) }
+                    }
+                }
+            }
+        }
         if (s != null && (s.sources.isNotEmpty() || byAll.isNotEmpty())) {
             val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
             val filterText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.filterText(s.focusFilter)
-            val launch = s.sources.filter { it.launch && !it.ignored }
-            val launchMuted = launch.count { it.muted }
-            val launchText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(launchMuted, launch.size)
+            val launchCounts = BtrxShowLaunch.counts(s.sources, answers)
+            val launchMuted = launchCounts.first
+            val launchText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(launchMuted, launchCounts.second)
             val quiet = src?.let {
                 val health = pod.dronePodHealth
                 org.ncssar.rid2caltopo.btrx.BtrxQuietReason.fromSnapshots(
@@ -523,7 +608,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                     Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (src != null) {
                             Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
-                            Text(" ${src.displayName}", style = MaterialTheme.typography.bodySmall)
+                            Text(" ${src.uiName}", style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false)
                             BtrxIgnoreAllExceptButton(src, color = Color.White)
                         }
                         filterText?.let { Text((if (src != null) " · " else "") + it, style = MaterialTheme.typography.bodySmall) }
@@ -537,7 +622,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                             Text(t, style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = {
                                 if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
-                                else BtrxManager.bearing.setMuted(launch.map { it.key }, true)
+                                else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(s.sources, answers).map { it.key }, true)
                             }) {
                                 Text(
                                     if (launchMuted > 0) org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW else org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_HIDE,
@@ -547,7 +632,9 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                         }
                         BtrxRestoreIgnoredButton(color = Color(0xFF8AB4F8))
                     }
-                    quiet?.let {
+                    val cue = src?.let { BtrxDirectionCue.line(it, BtrxManager.bearing.latestYawTrueDeg, s.tUs) }
+                    val second = cue ?: quiet
+                    second?.let {
                         // One line; scrolls sideways instead of wrapping or cutting off.
                         Text(
                             it, Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp),
@@ -614,6 +701,10 @@ private fun BtrxFocusMenu(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, on
         title = { Text(V.FOCUS_MENU_TITLE) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                BtrxRecentList(s.sources, s.tUs) { src ->
+                    BtrxManager.bearing.setFocus(src.key)
+                    onDismiss()
+                }
                 if (options.isEmpty()) Text(V.FOCUS_NONE_ON_MAP, style = MaterialTheme.typography.bodySmall)
                 val kinds = options.filter { it.isClass }
                 val makers = options.filter { !it.isClass }

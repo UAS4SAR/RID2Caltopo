@@ -15,7 +15,8 @@
 extern "C" {
 #endif
 
-#define BTRX_BEARING_ABI_VERSION 5u
+/* ABI 6 (RC-30): stats gain roll_implausible and roll_distrusted; roll-trust config. */
+#define BTRX_BEARING_ABI_VERSION 6u
 /* Nov 23 staleness shared by Android and the iPad (test-fixtures/btrx/staleness.tsv). */
 #define BTRX_BEARING_STALE_FADE_START_S 25
 #define BTRX_BEARING_STALE_HIDE_S 60
@@ -117,9 +118,13 @@ typedef struct {
     bool lag_trace;                  /* BBLAG/BBRND lines through log() */
     int32_t lag_history;             /* 600 reports */
     /* estimate */
-    int32_t est_min_reports;         /* 10 */
+    /* RC-30 replay (Dec 5 2026, reports_in 1009): focused weak sources never qualified.
+       Samsung src 16663 effective 5.3, 2σ ≥ 150 m; src 60811 effective 10.6, 2σ ≥ 154 m,
+       at about 100–180 m range. 8 and 160 let those through. Nov 20's ~200 m slide along
+       the ray stays limited by keeping the cap at 160 and the second-peak test. */
+    int32_t est_min_reports;         /* 8 (was 10) */
     float est_min_yaw_span_deg, est_min_baseline_m; /* 60, 50 */
-    float est_max_axis_2s_m;         /* 100 (was 200 before Nov 20: weak sources slid ~200 m along the ray) */
+    float est_max_axis_2s_m;         /* 160 (was 100; 200 before Nov 20) */
     float second_peak_mass;          /* 0.25 */
     /* work */
     int32_t max_reports_per_tick;    /* 4 frames */
@@ -187,7 +192,7 @@ typedef struct {
     bool gate_on_attitude_flag;      /* false: STEER flags bit 3 is advice; true = old reject */
     bool roll_correct;               /* true: port-stbd + k(depression) * roll, no pitch term */
     float roll_full_weight_deg;      /* 10: full weight up to this |roll| */
-    float roll_max_deg;              /* 45: weight falls to 0.25 here; beyond, gated */
+    float roll_max_deg;              /* 45: weight falls to 0.25 here; a plausible trusted roll beyond this is gated */
     int32_t avg_windows;             /* 3: average a source over up to 3 STEER windows */
     int32_t avg_span_ms;             /* 2600: ... whose window ends lie within this span */
     btrx_bearing_now_us_fn now_us;   /* own-worker mode only; may be NULL */
@@ -210,6 +215,19 @@ typedef struct {
     float link_rssi_conflict_db;     /* 12: mean RSSI apart by more than this (4+ reports each) breaks */
     float ident_wait_s;              /* 6: a source with no make/model waits this long for DETECT
                                         before it is numbered as "?/?" */
+    /* ABI 6 (RC-30): pod roll trust. An IMU-ok roll (flags bit 4) is implausible when
+       roll_x2 is saturated (127 or -128) or |roll| > roll_plausible_deg. The last
+       roll_trust_window IMU-ok reports set roll_distrusted once that window is full and
+       at least roll_distrust_frac of them are implausible; it clears when the fraction
+       falls below that. While distrusted, or for an implausible report, roll is unknown:
+       no correction, not gated by roll, attitude weight roll_untrusted_weight.
+       A plausible report while trusted is unchanged (correction, weight ramp, gate above
+       roll_max_deg). !imu_ok stays weight 0.5 with no correction. Before the window
+       fills, the pod stays trusted and each implausible report is still untrusted alone. */
+    float roll_plausible_deg;        /* 45 */
+    int32_t roll_trust_window;       /* 30 */
+    float roll_distrust_frac;        /* 0.20 */
+    float roll_untrusted_weight;     /* 0.8 */
 } btrx_bearing_config_t;
 
 /* Pose: fields valid per mask; position and yaw may arrive separately. */
@@ -562,6 +580,9 @@ typedef struct {
     uint32_t pod_session;
     int32_t display_lag_ms;          /* now - newest accumulated report time */
     btrx_bearing_lag_t lag[BTRX_BEARING_STAGE_COUNT];  /* last lag_history reports */
+    /* ABI 6, appended. */
+    uint32_t roll_implausible;       /* IMU-ok reports with a saturated or implausible roll */
+    bool roll_distrusted;            /* roll-trust window is at or above roll_distrust_frac */
 } btrx_bearing_stats_t;
 
 typedef struct {

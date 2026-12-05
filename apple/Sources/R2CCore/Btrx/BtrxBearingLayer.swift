@@ -116,7 +116,7 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     public let devClass: Int
     /// 0xRRGGBB.
     public let rgb: UInt32
-    public let flags: UInt32
+    public var flags: UInt32
     public let firstHeardUs: Int64, lastHeardUs: Int64
     public let reportsIn: Int, reportsUsed: Int, reportsInWindow: Int
     public let peakAlpha: Float
@@ -153,6 +153,12 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     public var logicalReportsInWindow: Int = 0
     /// Resolved company short name from the bundled table, or nil.
     public var makeName: String? = nil
+    /// Effective reports the engine counted toward an estimate (ABI 6).
+    public var effectiveReports: Float = 0
+    /// RC-30 label once the layer has stamped it. Empty until then.
+    public var shortLabel: String = ""
+    /// Chip, dialog, banner and log name. ``shortLabel`` once the layer has stamped it.
+    public var uiName: String { shortLabel.isEmpty ? displayName : shortLabel }
     /// Strong at the launch point before takeoff (Nov 20); muted by the layer while launch auto mute is on.
     public var launch: Bool { flags & UInt32(BTRX_BEARING_SRC_LAUNCH) != 0 }
     /// Short maker name, "0x1234" when not in ``BtrxMakers``, nil when unknown.
@@ -168,6 +174,8 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     /// Looks like it rides on the drone (a suggestion; Ken decides).
     public var ownSuspect: Bool { flags & UInt32(BTRX_BEARING_SRC_OWN_SUSPECT) != 0 }
     public var ignored: Bool { flags & UInt32(BTRX_BEARING_SRC_IGNORED) != 0 }
+    /// "Not mine": the suggestion was cleared. Not an own-aircraft mute.
+    public var ownCleared: Bool { flags & UInt32(BTRX_BEARING_SRC_OWN_CLEARED) != 0 }
     public var className: String { BtrxBearingText.className(devClass) }
 }
 
@@ -184,6 +192,10 @@ public struct BtrxBearingStats: Sendable, Equatable {
     public let podOffsetMs: Int, podOffsetErrMs: Int, offsetSource: Int, podSession: UInt32, displayLagMs: Int
     /// By btrx_bearing_stage_t.
     public let lag: [BtrxBearingLag]
+    /// ABI 6: IMU-ok reports whose roll was saturated or implausible. Default so existing call sites compile.
+    public var rollImplausible: Int = 0
+    /// ABI 6: the roll-trust window is at or above the distrust fraction.
+    public var rollDistrusted: Bool = false
 }
 
 public struct BtrxBearingSnapshot: Sendable, Equatable {
@@ -191,7 +203,7 @@ public struct BtrxBearingSnapshot: Sendable, Equatable {
     public let north: Double, south: Double, east: Double, west: Double
     /// width * height * 4, premultiplied RGBA, row 0 north.
     public let rgba: Data
-    public let sources: [BtrxBearingSource]
+    public var sources: [BtrxBearingSource]
     public let stats: BtrxBearingStats
     /// Focused source key, 0 = none.
     public var focusKey: UInt64 = 0
@@ -224,10 +236,13 @@ public struct BtrxBearingStatusInput: Sendable, Equatable {
     public var drawing: Bool
     /// Shading exists but every source with it is hidden (muted or ignored).
     public var allHidden: Bool
+    /// Pod-mute warnings and any other line appended after the reason (RC-30).
+    public var notices: [String] = []
     public init(stats: BtrxBearingStats?, designator: String?, liveStreams: Int, steerAgeS: Float?, yawAgeS: Float?,
-                positionAgeS: Float?, drawing: Bool, allHidden: Bool) {
+                positionAgeS: Float?, drawing: Bool, allHidden: Bool, notices: [String] = []) {
         self.stats = stats; self.designator = designator; self.liveStreams = liveStreams; self.steerAgeS = steerAgeS
         self.yawAgeS = yawAgeS; self.positionAgeS = positionAgeS; self.drawing = drawing; self.allHidden = allHidden
+        self.notices = notices
     }
 }
 
@@ -284,6 +299,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// Called on the BTRX queue with each new snapshot (nil when the layer stops).
     public var onSnapshot: ((BtrxBearingSnapshot?) -> Void)?
+    /// Called on the BTRX queue after each published snapshot, for the pod-mute planner.
+    public var onPublished: ((BtrxBearingSnapshot) -> Void)?
     /// Called on the BTRX queue about once a second with the map status (nil when the layer stops).
     public var onStatus: ((BtrxBearingStatus?) -> Void)?
     public static let statusIntervalUs: Int64 = 1_000_000
@@ -693,8 +710,19 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// DJI aircraft yaw, true north (`djiAircraftYawTrueNorthDegrees`), for stream `designator`
     /// decoded at `decodedAtWallMs`. Only the "Drone Pod is on this drone" stream feeds the layer.
-    public func onYaw(designator: String, yawTrueDeg: Double, decodedAtWallMs: Int64) {
+    /// `rawCamYawDeg` is the SEI azimuth before the minus-90 rule (BBHDG, 1 Hz).
+    public func onYaw(designator: String, yawTrueDeg: Double, decodedAtWallMs: Int64, rawCamYawDeg: Double? = nil) {
+        if yawTrueDeg.isFinite && sameDrone(designator) {
+            stateLock.lock(); _latestYawTrueDeg = yawTrueDeg; stateLock.unlock()
+        }
         guard yawTrueDeg.isFinite, isRunning, sameDrone(designator) else { return }
+        if let rawCamYawDeg, rawCamYawDeg.isFinite {
+            stateLock.lock()
+            let due = decodedAtWallMs - lastHdgLogMs >= 1_000 || lastHdgLogMs > decodedAtWallMs
+            if due { lastHdgLogMs = decodedAtWallMs }
+            stateLock.unlock()
+            if due { log(BtrxHeadingLog.line(tMs: decodedAtWallMs, rawCamYawDeg: rawCamYawDeg, yawTrueDeg: yawTrueDeg, stream: designator)) }
+        }
         let now = monoUs()
         let t = hostUs(ofWall: decodedAtWallMs, now: now, maxBackMs: Self.maxYawBackMs)
         var p = btrx_bearing_pose_t()
@@ -780,7 +808,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         stateLock.lock()
         let input = BtrxBearingStatusInput(stats: stats, designator: _steeringDesignator, liveStreams: _liveStreamCount,
             steerAgeS: Self.ageS(lastSteerUs, now), yawAgeS: Self.ageS(lastYawUs, now), positionAgeS: Self.ageS(lastPositionUs, now),
-            drawing: drawing, allHidden: !shaded.isEmpty && !drawing)
+            drawing: drawing, allHidden: !shaded.isEmpty && !drawing, notices: statusNotices)
         stateLock.unlock()
         let next = BtrxBearingStatus(line: BtrxBearingText.statusLine(input), stats: stats)
         if lastStatus?.line != next.line { log("bearing: status \(next.line?.replacingOccurrences(of: "\n", with: " ") ?? "drawing")") }
@@ -799,17 +827,21 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                                                 fineBuf, fineBufBytes, trailBuf, Int32(BTRX_BEARING_TRAIL_MAX))
             haveSnap = st == BTRX_BEARING_OK
             guard haveSnap else { return nil }
-            let decoded = Self.decode(snapCopy)
-            current = decoded
-            return decoded
+            return Self.decode(snapCopy)
         }
-        guard let snap else { return }
+        guard var snap else { return }
         if lastPodSession >= 0 && Int64(snap.stats.podSession) != lastPodSession {
             log("bearing: Drone Pod session \(snap.stats.podSession) (pod restart); TIME_PING burst")
             startBurst(monoUs())
         }
         lastPodSession = Int64(snap.stats.podSession)
+        snap = stampLabels(snap)
+        snap = autoResolveOwn(snap)
+        snap = guardFocus(snap)
+        logDrawn(snap)
+        snapLock.lock(); current = snap; haveSnap = true; snapLock.unlock()
         onSnapshot?(snap)
+        onPublished?(snap)
     }
 
     static func decodeStats(_ t: btrx_bearing_stats_t) -> BtrxBearingStats {
@@ -829,7 +861,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             podALost: t.pod_a_queue_lost, tilesInUse: Int(t.tiles_in_use), tilesTotal: Int(t.tiles_total),
             fadeTotalS: t.fade_total_s, fadeShapeP: t.fade_shape_p, podOffsetMs: Int(t.pod_offset_ms),
             podOffsetErrMs: Int(t.pod_offset_err_ms), offsetSource: Int(t.offset_source), podSession: t.pod_session,
-            displayLagMs: Int(t.display_lag_ms), lag: lag)
+            displayLagMs: Int(t.display_lag_ms), lag: lag,
+            rollImplausible: Int(t.roll_implausible), rollDistrusted: t.roll_distrusted)
     }
 
     static func decode(_ s: btrx_bearing_snapshot_t) -> BtrxBearingSnapshot {
@@ -852,7 +885,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     halfWidthDeg: r.half_width_deg, lengthM: r.length_m, mirrorTrueDeg: r.mirror_true_deg.isFinite ? r.mirror_true_deg : nil,
                     tUs: r.t_us, ambiguous: r.ambiguous, rangeM: r.range_m.isFinite ? r.range_m : nil) : nil
                 let rgb = withUnsafeBytes(of: src.rgb) { b in (UInt32(b[0]) << 16) | (UInt32(b[1]) << 8) | UInt32(b[2]) }
-                return BtrxBearingSource(index: i, key: src.key, shortID: id, provisional: src.provisional,
+                var row = BtrxBearingSource(index: i, key: src.key, shortID: id, provisional: src.provisional,
                     devClass: Int(src.dev_class.rawValue), rgb: rgb, flags: src.flags, firstHeardUs: src.first_heard_us,
                     lastHeardUs: src.last_heard_us, reportsIn: Int(src.reports_in), reportsUsed: Int(src.reports_used),
                     reportsInWindow: Int(src.reports_in_window), peakAlpha: src.peak_alpha, estimate: est, latestRay: ray,
@@ -869,6 +902,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     linkConfidence: src.link_confidence, logicalId: Int(src.logical_id),
                     logicalReportsInWindow: Int(src.logical_reports_in_window),
                     makeName: Self.companyName(Int(src.make)))
+                row.effectiveReports = src.effective_reports
+                return row
             }
         }
         var fine: BtrxBearingFine?
@@ -890,6 +925,111 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                                    focusActive: s.focus_active)
     }
 
+    private func stampLabels(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let names = BtrxSourceLabel.assign(snap.sources) { deviceInfoFor(source: $0, sources: snap.sources)?.name }
+        if names.isEmpty { return snap }
+        for i in snap.sources.indices {
+            snap.sources[i].shortLabel = names[snap.sources[i].key] ?? snap.sources[i].uiName
+        }
+        return snap
+    }
+
+    private func autoResolveOwn(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let now = snap.tUs
+        stateLock.lock()
+        var answers = _ownAnswers
+        let blocked = _ownBlocked
+        stateLock.unlock()
+        var changed = false
+        for s in snap.sources {
+            if !s.ownSuspect || s.ignored || answers.answered(s) {
+                stateLock.lock(); ownSuspectSinceUs.removeValue(forKey: s.key); stateLock.unlock()
+                continue
+            }
+            stateLock.lock()
+            var since = ownSuspectSinceUs[s.key] ?? now
+            if now < since { since = now }
+            ownSuspectSinceUs[s.key] = since
+            let held = now - since
+            stateLock.unlock()
+            guard let why = BtrxOwnResolve.reason(advertised: deviceInfoFor(source: s, sources: snap.sources)?.name,
+                                                  companyId: s.companyId, heldUs: held, blocked: blocked.answered(s)) else { continue }
+            answers = answers.plus(key: s.key, srcId: s.srcId)
+            stateLock.lock()
+            _ownAnswers = answers
+            _ownAutoNote = BtrxOwnAutoNote(key: s.key, srcId: s.srcId, shortId: s.shortID, label: s.uiName,
+                                           untilWallMs: wallMs() + BtrxOwnResolve.noteMs)
+            stateLock.unlock()
+            setIgnored(s.key, ignored: true)
+            log(BtrxOwnResolve.log(s.shortID, why))
+            changed = true
+        }
+        guard changed else { return snap }
+        let suspect = UInt32(BTRX_BEARING_SRC_OWN_SUSPECT)
+        let ignored = UInt32(BTRX_BEARING_SRC_IGNORED)
+        for i in snap.sources.indices where answers.answered(snap.sources[i]) && snap.sources[i].ownSuspect {
+            snap.sources[i].flags = (snap.sources[i].flags & ~suspect) | ignored
+        }
+        return snap
+    }
+
+    /// Show must not move the focus onto a source it just unmuted. Own aircraft never becomes the focus unless the user focused that device.
+    private func guardFocus(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        stateLock.lock()
+        let pin = showPinKey
+        let shown = showUnmutedKeys
+        let explicit = explicitFocusKey
+        let answers = _ownAnswers
+        stateLock.unlock()
+        if pin != nil {
+            if let pin, snap.focusKey != pin, shown.contains(snap.focusKey) {
+                let who = snap.sources.first { $0.key == snap.focusKey }?.shortID ?? String(snap.focusKey)
+                log("bearing: Show kept the focus off \(who)")
+                pinFocus(pin)
+                snap.focusKey = pin
+                snap.focusActive = pin != 0 || snap.focusFilter.active
+            }
+            stateLock.lock(); showPinKey = nil; showUnmutedKeys = []; stateLock.unlock()
+        }
+        if let focused = snap.sources.first(where: { $0.key == snap.focusKey }),
+           BtrxShowLaunch.isOwn(focused, answers: answers), !userFocused(focused, snap.sources, explicit: explicit) {
+            log("bearing: own aircraft is not focused automatically (\(focused.shortID))")
+            pinFocus(0)
+            snap.focusKey = 0
+            snap.focusActive = snap.focusFilter.active
+        }
+        return snap
+    }
+
+    private func userFocused(_ source: BtrxBearingSource, _ sources: [BtrxBearingSource], explicit: UInt64) -> Bool {
+        if explicit == 0 { return false }
+        if source.key == explicit { return true }
+        guard let other = sources.first(where: { $0.key == explicit }) else { return false }
+        return other.logicalId != 0 && other.logicalId == source.logicalId
+    }
+
+    private func pinFocus(_ key: UInt64) {
+        withHandle(()) { h in _ = btrx_bearing_set_focus(h, key) }
+    }
+
+    private func logDrawn(_ snap: BtrxBearingSnapshot) {
+        let now = wallMs()
+        let yaw = latestYawTrueDeg
+        for s in snap.sources {
+            guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey) else { continue }
+            let line = BtrxBearingDrawLog.line(s, label: s.uiName, focused: s.key == snap.focusKey && snap.focusKey != 0,
+                                               yawDeg: yaw, rollDistrusted: snap.stats.rollDistrusted, nowUs: snap.tUs)
+            if lastDrawLine[s.srcId] == line { continue }
+            if let at = lastDrawMs[s.srcId], now >= at, now - at < 1_000 { continue }
+            lastDrawLine[s.srcId] = line
+            lastDrawMs[s.srcId] = now
+            log(line)
+        }
+    }
+
     // MARK: UI
 
     /// Main thread, microseconds: sources with shading within `radiusM` (muted included), by contribution.
@@ -907,13 +1047,33 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
     }
 
-    /// Panel checkboxes and "Mute all"/"Unmute all" (shown at the next tick).
+    /// Panel checkboxes, "Mute all"/"Unmute all" and the launch chip's Hide (shown at the next tick).
     public func setMuted(_ keys: [UInt64], muted: Bool) {
         guard !keys.isEmpty else { return }
         let now = monoUs()
         let mask = UInt32(BTRX_BEARING_SRC_MUTED)
         withHandle(()) { h in _ = keys.withUnsafeBufferPointer { btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mask, muted ? mask : 0) } }
+        rememberUserMute(keys, muted: muted)
         if lagTrace { keys.forEach { traceLog("BBv1 M \(now) \(String(format: "%016llx", $0)) \(muted ? 1 : 0)") } }
+    }
+
+    private func rememberUserMute(_ keys: [UInt64], muted: Bool) {
+        snapLock.lock(); let known = current?.sources.filter { keys.contains($0.key) } ?? []; snapLock.unlock()
+        stateLock.lock()
+        if muted {
+            userMutedKeys.formUnion(keys)
+            for s in known {
+                if s.srcId != 0 { userMutedSrc.insert(s.srcId) }
+                if s.logicalId != 0 { userMutedLogical.insert(s.logicalId) }
+            }
+        } else {
+            userMutedKeys.subtract(keys)
+            for s in known {
+                userMutedSrc.remove(s.srcId)
+                userMutedLogical.remove(s.logicalId)
+            }
+        }
+        stateLock.unlock()
     }
 
     /// BTRX pane: own aircraft (never accumulated).
@@ -936,6 +1096,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// Main thread: "Focus this source" (0 = clear). Applied at the next tick, which publishes.
     public func setFocus(_ key: UInt64) {
+        stateLock.lock(); explicitFocusKey = key; stateLock.unlock()
         withHandle(()) { h in _ = btrx_bearing_set_focus(h, key) }
     }
 
@@ -947,6 +1108,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// "Clear focus": the focused source and the class/maker filter.
     public func clearFocus() {
+        stateLock.lock(); explicitFocusKey = 0; stateLock.unlock()
         withHandle(()) { h in
             _ = btrx_bearing_set_focus(h, 0)
             _ = btrx_bearing_set_focus_filter(h, 0, -1, false)
@@ -962,14 +1124,81 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         withHandle(()) { h in _ = btrx_bearing_set_launch_auto_mute(h, on) }
     }
 
-    /// "Show launch sources": unmute every source muted at the launch point.
+    /// "Show". Unmutes launch-site sources except own aircraft and own-suspect sources.
+    /// Does not move the focus onto a source it just revealed.
     @discardableResult
     public func unmuteLaunch() -> Int {
         snapLock.lock(); let snap = current; snapLock.unlock()
-        let keys = (snap?.sources ?? []).filter { $0.launch && $0.muted }.map(\.key)
+        let sources = snap?.sources ?? []
+        let keys = BtrxShowLaunch.unmuteKeys(sources, answers: ownAnswers)
+        stateLock.lock()
+        showPinKey = snap?.focusKey ?? 0
+        showUnmutedKeys = Set(keys)
+        stateLock.unlock()
         setMuted(keys, muted: false)
+        pinFocus(showPinKey ?? 0)
         if !keys.isEmpty { log("bearing: \(keys.count) launch-point source(s) unmuted") }
         return keys.count
+    }
+
+    /// Sources for the pod-mute planner: own, then user mutes, then launch mutes.
+    public func podMuteSources(_ snap: BtrxBearingSnapshot) -> [BtrxPodMuteSync.Source] {
+        stateLock.lock()
+        let answers = _ownAnswers
+        let keys = userMutedKeys, srcs = userMutedSrc, logical = userMutedLogical
+        stateLock.unlock()
+        return BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical)
+    }
+
+    /// Pod-mute warnings for the map status line. BTRX queue.
+    public func setStatusNotices(_ lines: [String]) {
+        stateLock.lock()
+        let same = statusNotices == lines
+        if !same { statusNotices = lines }
+        stateLock.unlock()
+        if !same && isRunning { updateStatus(monoUs()) }
+    }
+
+    /// Latest true-north yaw fed for the Drone Pod's stream.
+    public var latestYawTrueDeg: Double? { stateLock.lock(); defer { stateLock.unlock() }; return _latestYawTrueDeg }
+    private var _latestYawTrueDeg: Double?
+
+    /// Banner × hides that source's suggestion for this session, without answering.
+    public var ownDismissed: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownDismissed }
+
+    public func dismissOwnSuggestion(_ src: BtrxBearingSource) {
+        stateLock.lock(); _ownDismissed = _ownDismissed.plus(key: src.key, srcId: src.srcId); stateLock.unlock()
+        log(BtrxOwnResolve.dismissed(src.shortID))
+    }
+
+    /// The automatic-mute note, while it is still inside its 10 s.
+    public func ownAutoNote(nowWallMs: Int64) -> BtrxOwnAutoNote? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard let note = _ownAutoNote, nowWallMs < note.untilWallMs else { return nil }
+        return note
+    }
+
+    /// Undo on the automatic-mute note. Un-ignores, clears the answer, and does not auto-resolve again.
+    public func undoAutoOwn(_ note: BtrxOwnAutoNote) {
+        stateLock.lock()
+        _ownAnswers = _ownAnswers.minus(key: note.key, srcId: note.srcId)
+        _ownBlocked = _ownBlocked.plus(key: note.key, srcId: note.srcId)
+        _ownAutoNote = nil
+        ownSuspectSinceUs.removeValue(forKey: note.key)
+        stateLock.unlock()
+        setIgnored(note.key, ignored: false)
+        log("BBOWN \(note.shortId) undo")
+    }
+
+    public var newChipDismissed: Set<UInt64> { stateLock.lock(); defer { stateLock.unlock() }; return _newChipDismissed }
+
+    public func dismissNewChip(_ key: UInt64) {
+        stateLock.lock(); _newChipDismissed.insert(key); stateLock.unlock()
+    }
+
+    public func newSourceChip(in sources: [BtrxBearingSource], nowUs: Int64, focusKey: UInt64) -> BtrxNewSourceChip.Chip? {
+        let dismissed = newChipDismissed
+        return BtrxNewSourceChip.pick(sources, nowUs: nowUs, dismissed: dismissed, focusKey: focusKey, labelOf: { $0.uiName })
     }
 
     // Own-aircraft suggestion answers (Nov 17 watch test): "Own aircraft (saved)" went to the
@@ -979,6 +1208,21 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     // comes back for that source. Same as Android.
     private var _ownAnswers = BtrxOwnAnswers()
     public var ownAnswers: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownAnswers }
+    private var _ownDismissed = BtrxOwnAnswers()
+    private var _ownBlocked = BtrxOwnAnswers()
+    private var _ownAutoNote: BtrxOwnAutoNote?
+    private var ownSuspectSinceUs: [UInt64: Int64] = [:]
+    private var userMutedKeys = Set<UInt64>()
+    private var userMutedSrc = Set<Int>()
+    private var userMutedLogical = Set<Int>()
+    private var explicitFocusKey: UInt64 = 0
+    private var showPinKey: UInt64?
+    private var showUnmutedKeys = Set<UInt64>()
+    private var _newChipDismissed = Set<UInt64>()
+    private var statusNotices: [String] = []
+    private var lastHdgLogMs: Int64 = Int64.min / 4
+    private var lastDrawLine: [Int: String] = [:]
+    private var lastDrawMs: [Int: Int64] = [:]
 
     /// Main thread: the own-aircraft suggestion answered. `own` = "Own aircraft": ignored on this
     /// device at once (the caller also saves it on the pod when the firmware keeps a list);
@@ -1072,13 +1316,19 @@ public struct BtrxOwnAnswers: Equatable, Sendable {
         if srcId != 0 { out.srcIds.insert(srcId) }
         return out
     }
+    public func minus(key: UInt64, srcId: Int) -> BtrxOwnAnswers {
+        var out = self
+        out.keys.remove(key)
+        if srcId != 0 { out.srcIds.remove(srcId) }
+        return out
+    }
     public func answered(_ s: BtrxBearingSource) -> Bool { keys.contains(s.key) || (s.srcId != 0 && srcIds.contains(s.srcId)) }
 }
 
-/// Which source the own-aircraft card shows: the first suspect not ignored and not answered. Same as Android.
+/// Which source the own-aircraft card shows: the first suspect not ignored, not answered and not dismissed. Same as Android.
 public enum BtrxOwnSuggestion {
-    public static func pick(_ sources: [BtrxBearingSource], answers: BtrxOwnAnswers) -> BtrxBearingSource? {
-        sources.first { $0.ownSuspect && !$0.ignored && !answers.answered($0) }
+    public static func pick(_ sources: [BtrxBearingSource], answers: BtrxOwnAnswers, dismissed: BtrxOwnAnswers = .init()) -> BtrxBearingSource? {
+        sources.first { $0.ownSuspect && !$0.ignored && !answers.answered($0) && !dismissed.answered($0) }
     }
 }
 
@@ -1185,10 +1435,10 @@ public enum BtrxBearingText {
     public static let dismiss = "Dismiss"
 
     /// Own-aircraft suggestion banner (Nov 17: one line; it was a three-line card over the map).
-    public static func ownSuggestion(_ s: BtrxBearingSource) -> String { "\(s.displayName) (\(s.className)) on the drone?" }
+    public static func ownSuggestion(_ s: BtrxBearingSource) -> String { "\(s.uiName) (\(s.className)) on the drone?" }
 
     /// The banner collapsed to a chip.
-    public static func ownSuggestionCollapsed(_ s: BtrxBearingSource) -> String { "\(s.displayName) on drone?" }
+    public static func ownSuggestionCollapsed(_ s: BtrxBearingSource) -> String { "\(s.uiName) on drone?" }
 
     /// Why it is suggested (the banner's accessibility description).
     public static let ownSuggestWhy = "Stronger than -40 dBm for a minute while the drone moved. No estimate is drawn for it until you decide."
@@ -1198,7 +1448,7 @@ public enum BtrxBearingText {
         let makeHex = String(format: "0x%04X", s.make & 0xFFFF)
         let makePart = s.make == 0 ? "Make ?" : "Make \(makeHex)" + (s.makeName.map { " (\($0))" } ?? "")
         let ident = "\(makePart) · model \(BtrxIdentText.modelDesc(modelKind: s.modelKind, model: s.model)) · addr \(BtrxIdentText.addrTypeName(s.addrType)) · logical #\(s.logicalId)"
-        var out = ["Source \(s.displayName)" + (s.srcId != 0 ? " (id \(s.srcId))" : "") + " · \(s.className)", ident]
+        var out = ["Source \(s.uiName)" + (s.srcId != 0 ? " (id \(s.srcId))" : "") + " · \(s.className)", ident]
         if s.linkState == BtrxIdentText.linkTentative {
             out.append(String(format: "continues an earlier address (confidence %.2f)", s.linkConfidence))
         }
@@ -1250,7 +1500,7 @@ public enum BtrxBearingText {
     /// Superseded sources should not be labelled (``BtrxBearingView/labelShown``).
     public static func label(_ s: BtrxBearingSource) -> String {
         let rssi = s.lastRssiDbm.map { " · \($0) dBm" } ?? ""
-        var base = "\(s.displayName) · \(s.logicalReportsInWindow)\(rssi)"
+        var base = "\(s.uiName) · \(s.logicalReportsInWindow)\(rssi)"
         if s.ownSuspect { base += " · \(ownSuspectTag)" }
         guard let est = s.estimate else { return base }
         return base + " · ±\(Int(est.plusMinus2sM.rounded())) m" + (est.ambiguous ? " · ambiguous" : "")
@@ -1279,29 +1529,33 @@ public enum BtrxBearingText {
     /// Map status while the layer is on and draws nothing (field test, Nov 13): the first
     /// missing input, then the report counts; nil while shading is on screen. Same as Android.
     public static func statusLine(_ i: BtrxBearingStatusInput) -> String? {
-        if i.drawing { return nil }
         func stale(_ age: Float?, _ limit: Float) -> Bool { age.map { $0 > limit } ?? true }
-        let reason: String
-        if stale(i.steerAgeS, statusSteerStaleS) {
-            reason = "Bearing layer: no reports from the paired Drone Pod"
-        } else if i.designator == nil && i.liveStreams == 0 {
-            reason = "Bearing layer: no drone video. The heading comes from the live stream of the drone carrying the Drone Pod"
-        } else if i.designator == nil {
-            reason = "Bearing layer: on the stream of the drone carrying the Drone Pod, tap \"Drone Pod is on this drone\""
-        } else if stale(i.yawAgeS, statusYawStaleS) {
-            reason = "Bearing layer: no heading from \(i.designator!) video (DJI SEI)"
-        } else if stale(i.positionAgeS, statusPositionStaleS) {
-            reason = "Bearing layer: no Remote ID position for \(i.designator!)"
-        } else if i.allHidden {
-            reason = "Bearing layer: every source with shading is hidden"
-        } else if (i.stats?.used ?? 0) == 0 {
-            reason = "Bearing layer: no report placed yet"
-        } else {
-            reason = "Bearing layer: shading still too faint to show"
-        }
-        guard let st = i.stats, st.reportsIn > 0 else { return reason }
-        return reason + "\nReports \(st.reportsIn): placed \(st.used), no heading \(st.noHeading), " +
-            "no position \(st.noPosition), late \(st.lateDropped), gated \(st.gated)"
+        let reason: String? = i.drawing ? nil : {
+            if stale(i.steerAgeS, statusSteerStaleS) { return "Bearing layer: no reports from the paired Drone Pod" }
+            if i.designator == nil && i.liveStreams == 0 {
+                return "Bearing layer: no drone video. The heading comes from the live stream of the drone carrying the Drone Pod"
+            }
+            if i.designator == nil { return "Bearing layer: on the stream of the drone carrying the Drone Pod, tap \"Drone Pod is on this drone\"" }
+            if stale(i.yawAgeS, statusYawStaleS) { return "Bearing layer: no heading from \(i.designator!) video (DJI SEI)" }
+            if stale(i.positionAgeS, statusPositionStaleS) { return "Bearing layer: no Remote ID position for \(i.designator!)" }
+            if i.allHidden { return "Bearing layer: every source with shading is hidden" }
+            if (i.stats?.used ?? 0) == 0 { return "Bearing layer: no report placed yet" }
+            return "Bearing layer: shading still too faint to show"
+        }()
+        let base: String?
+        if reason == nil { base = nil }
+        else if i.stats == nil || i.stats?.reportsIn == 0 { base = reason }
+        else if let st = i.stats {
+            base = reason! + "\nReports \(st.reportsIn): placed \(st.used), no heading \(st.noHeading), " +
+                "no position \(st.noPosition), late \(st.lateDropped), gated \(st.gated)"
+        } else { base = reason }
+        var extras: [String] = []
+        if i.stats?.rollDistrusted == true { extras.append(BtrxDirectionCue.rollWarning) }
+        extras.append(contentsOf: i.notices.filter { !$0.isEmpty })
+        if base == nil && extras.isEmpty { return nil }
+        if base == nil { return extras.joined(separator: "\n") }
+        if extras.isEmpty { return base }
+        return base! + "\n" + extras.joined(separator: "\n")
     }
 
     public static func clockLine(_ st: BtrxBearingStats) -> String {

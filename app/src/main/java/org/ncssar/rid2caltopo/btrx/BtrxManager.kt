@@ -147,6 +147,10 @@ object BtrxManager {
 
     init {
         bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
+        bearing.onPublished = { snap ->
+            model.notePodMuteSources(bearing.podMuteSources(snap))
+            bearing.setStatusNotices(model.snapshot().podMuteWarnings)
+        }
     }
     private val _bearingOn = MutableStateFlow(false)
     /**
