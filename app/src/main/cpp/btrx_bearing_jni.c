@@ -169,10 +169,11 @@ JNIEXPORT jint JNICALL JFN(nativePushSteer)(JNIEnv *env, jobject self, jlong han
     return btrx_bearing_push_report(w->h, &r);
 }
 
-/* DETECT record: address hashed in the library; never logged here. */
+/* DETECT record: address hashed in the library; the advertised name is copied and never logged. */
 JNIEXPORT jint JNICALL JFN(nativePushAdvert)(JNIEnv *env, jobject self, jlong handle, jlong arrival_us,
         jint window_end_ms, jint age_ms, jbyteArray mac_lsb_first, jint addr_type, jint pod_class,
-        jint company_id, jint uuid16, jbyteArray mfg, jint fp_hash, jint rssi_port, jint rssi_stbd) {
+        jint company_id, jint uuid16, jbyteArray mfg, jint fp_hash, jint rssi_port, jint rssi_stbd,
+        jbyteArray name, jboolean name_shortened) {
     (void)self;
     bbn_t *w = bbn(handle);
     if (!w || !mac_lsb_first || (*env)->GetArrayLength(env, mac_lsb_first) < 6) return BTRX_BEARING_E_INVALID;
@@ -195,6 +196,14 @@ JNIEXPORT jint JNICALL JFN(nativePushAdvert)(JNIEnv *env, jobject self, jlong ha
     a.fp_hash = (uint8_t)fp_hash;
     a.rssi_port = (int8_t)rssi_port;
     a.rssi_stbd = (int8_t)rssi_stbd;
+    if (name) {
+        jsize n = (*env)->GetArrayLength(env, name);
+        int cut = 0;
+        if (n > BTRX_BEARING_ADV_NAME_MAX) { n = BTRX_BEARING_ADV_NAME_MAX; cut = 1; }
+        a.name_len = (uint8_t)n;
+        if (n > 0) (*env)->GetByteArrayRegion(env, name, 0, n, (jbyte *)a.name);
+        if (name_shortened == JNI_TRUE || cut) a.name_flags = BTRX_BEARING_ADV_NAME_SHORT;
+    }
     return btrx_bearing_push_advert(w->h, &a);
 }
 

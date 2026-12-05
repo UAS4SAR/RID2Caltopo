@@ -505,6 +505,17 @@ object BtrxProtocol {
     }
 
     /**
+     * SCAN_CFG (0x50) to the paired Drone Pod, the same way as STEER_MUTE: header pod_id is
+     * the paired pod's, flags 0. [active] selects scan_mode 1 or 2; the other fields are the
+     * firmware defaults ([BtrxScan.cfgPayload]).
+     */
+    fun scanCfgFrame(seq: Int, podId: Long, active: Boolean): ByteArray =
+        encodeFrame(SCAN_CFG, seq = seq, podId = podId, payload = BtrxScan.cfgPayload(active))
+
+    /** SCAN_CFG_ACK with the ERROR flag: the pod refused the change. */
+    fun scanCfgAckRefused(flags: Int): Boolean = flags and F_ERROR != 0
+
+    /**
      * FILTER_ACK (0x61). 6 bytes from build 0x0106; 8 from 0x0107, where bytes 6-7 echo the
      * STEER_MUTE src_id ([srcId], 0 for a FILTER_LIST answer). [srcId] is null for the 6-byte form.
      */

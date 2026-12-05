@@ -1,0 +1,384 @@
+{
+ "_doc": "RC-28 shared fixture. Android and iOS tests read this file. scanCfg/ack hex made by compiling the firmware's btrx_protocol.cpp (fw/per-pod-keys 0x010F); rc28/gen/gen.cpp.",
+ "scanCfg": {
+  "podId": 1816381571,
+  "seq": 7,
+  "activePayload": "a000a0000081d007d007070001",
+  "passivePayload": "a000a0000081d007d007070002",
+  "activeFrame": "b75201500783c8436c000da000a0000081d007d00707000115e6",
+  "passiveFrame": "b75201500783c8436c000da000a0000081d007d00707000276d6",
+  "defaults": {
+   "interval625us": 160,
+   "window625us": 160,
+   "phy": 0,
+   "rssiFloor": -127,
+   "reportMs": 2000,
+   "dedupMs": 2000,
+   "channelMask": 7,
+   "profileId": 0
+  }
+ },
+ "scanAck": {
+  "okActive": "a000a0000081d007d00707000100",
+  "okPassive": "a000a0000081d007d00707000200",
+  "changedActive": "a000a0000081d007d00707000101",
+  "frameOkPassive": "b75201510983c8436c020ea000a0000081d007d007070002002f00",
+  "frameError": "b75201510a83c8436c820ea000a0000081d007d007070002006566"
+ },
+ "healthMode": [
+  {
+   "scanning": 1,
+   "keyState": 7,
+   "mode": "active"
+  },
+  {
+   "scanning": 1,
+   "keyState": 3,
+   "mode": "passive"
+  },
+  {
+   "scanning": 1,
+   "keyState": 0,
+   "mode": "passive"
+  },
+  {
+   "scanning": 0,
+   "keyState": 7,
+   "mode": "not-scanning"
+  },
+  {
+   "scanning": null,
+   "keyState": null,
+   "mode": "unknown"
+  },
+  {
+   "scanning": 1,
+   "keyState": null,
+   "mode": "unknown"
+  }
+ ],
+ "ad": [
+  {
+   "name": "complete name, tx power, appearance in adv",
+   "adv": "0201060a0947616c617879205339020a0403194000",
+   "rsp": "",
+   "expect": {
+    "name": "Galaxy S9",
+    "nameShortened": false,
+    "txPower": 4,
+    "appearance": 64,
+    "serviceData": []
+   },
+   "line": "Name: Galaxy S9 · TX power: 4 dBm · Appearance: phone (0x0040)"
+  },
+  {
+   "name": "shortened in adv, complete in rsp wins",
+   "adv": "0201060608506978656c",
+   "rsp": "0909506978656c203761",
+   "expect": {
+    "name": "Pixel 7a",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Pixel 7a"
+  },
+  {
+   "name": "shortened only",
+   "adv": "0201060608506978656c",
+   "rsp": "",
+   "expect": {
+    "name": "Pixel",
+    "nameShortened": true,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Pixel…"
+  },
+  {
+   "name": "name only in scan response",
+   "adv": "02010605ff75004209",
+   "rsp": "0909534d2d4739363055",
+   "expect": {
+    "name": "SM-G960U",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: SM-G960U"
+  },
+  {
+   "name": "complete in adv beats complete in rsp",
+   "adv": "080957617463682041",
+   "rsp": "080957617463682042",
+   "expect": {
+    "name": "Watch A",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Watch A"
+  },
+  {
+   "name": "negative tx power only",
+   "adv": "020106020af4",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": -12,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "TX power: -12 dBm"
+  },
+  {
+   "name": "appearance watch",
+   "adv": "0319c100",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": 193,
+    "serviceData": []
+   },
+   "line": "Appearance: watch (0x00C1)"
+  },
+  {
+   "name": "appearance with unknown category",
+   "adv": "03194109",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": 2369,
+    "serviceData": []
+   },
+   "line": "Appearance: 0x0941"
+  },
+  {
+   "name": "appearance too short is ignored",
+   "adv": "021940",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": null
+  },
+  {
+   "name": "service data 16-bit kept",
+   "adv": "02010606169ffe010203",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": [
+     {
+      "uuid": 65183,
+      "data": "010203"
+     }
+    ]
+   },
+   "line": null
+  },
+  {
+   "name": "two service data entries",
+   "adv": "06169ffe01020304166ffdaa",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": [
+     {
+      "uuid": 65183,
+      "data": "010203"
+     },
+     {
+      "uuid": 64879,
+      "data": "aa"
+     }
+    ]
+   },
+   "line": null
+  },
+  {
+   "name": "truncated AD after a good name keeps the name",
+   "adv": "0609546167203109169ffe",
+   "rsp": "",
+   "expect": {
+    "name": "Tag 1",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Tag 1"
+  },
+  {
+   "name": "zero length ends the walk",
+   "adv": "050942616e6400020a05",
+   "rsp": "",
+   "expect": {
+    "name": "Band",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Band"
+  },
+  {
+   "name": "control characters are dropped",
+   "adv": "0609416201637f",
+   "rsp": "",
+   "expect": {
+    "name": "Abc",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Abc"
+  },
+  {
+   "name": "invalid UTF-8 name is dropped",
+   "adv": "0909426164ff4e616d65",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": null
+  },
+  {
+   "name": "UTF-8 name",
+   "adv": "0609436166c3a9",
+   "rsp": "",
+   "expect": {
+    "name": "Café",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Café"
+  },
+  {
+   "name": "empty name is ignored",
+   "adv": "0109",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": null
+  },
+  {
+   "name": "name trimmed",
+   "adv": "080920204b69742020",
+   "rsp": "",
+   "expect": {
+    "name": "Kit",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: Kit"
+  },
+  {
+   "name": "29-byte name",
+   "adv": "1e094141414141414141414141414141414141414141414141414141414141",
+   "rsp": "",
+   "expect": {
+    "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": "Name: AAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  {
+   "name": "nothing useful",
+   "adv": "02010605ff4c001005",
+   "rsp": "",
+   "expect": {
+    "name": null,
+    "nameShortened": false,
+    "txPower": null,
+    "appearance": null,
+    "serviceData": []
+   },
+   "line": null
+  },
+  {
+   "name": "everything together",
+   "adv": "02010604169ffe07020afe",
+   "rsp": "050954696c6503190002",
+   "expect": {
+    "name": "Tile",
+    "nameShortened": false,
+    "txPower": -2,
+    "appearance": 512,
+    "serviceData": [
+     {
+      "uuid": 65183,
+      "data": "07"
+     }
+    ]
+   },
+   "line": "Name: Tile · TX power: -2 dBm · Appearance: tag (0x0200)"
+  }
+ ],
+ "appearanceCategories": {
+  "0x0040": "phone",
+  "0x0080": "computer",
+  "0x00C0": "watch",
+  "0x0100": "clock",
+  "0x0140": "display",
+  "0x0180": "remote control",
+  "0x01C0": "eye glasses",
+  "0x0200": "tag",
+  "0x0240": "keyring",
+  "0x0280": "media player",
+  "0x0340": "heart rate sensor",
+  "0x03C0": "HID",
+  "0x0480": "cycling"
+ },
+ "texts": {
+  "title": "Active Bluetooth scanning",
+  "explanation": "Makes the Drone Pod send scan requests to nearby devices to get their names and extra info.",
+  "modeActive": "Drone Pod scanning: active",
+  "modePassive": "Drone Pod scanning: passive",
+  "modeNotScanning": "Drone Pod scanning: not scanning",
+  "modeUnknown": "Drone Pod scanning: unknown (no status yet)",
+  "modeMismatchActiveAsked": "Drone Pod scanning: passive (active requested)",
+  "modeMismatchPassiveAsked": "Drone Pod scanning: active (passive requested)",
+  "waitingForLink": "Scanning change waits for the Drone Pod link",
+  "warnNoAck": "The Drone Pod did not confirm the scanning change; it may still scan the other way.",
+  "warnRefused": "The Drone Pod refused the scanning change.",
+  "warnMismatchPassive": "The Drone Pod reports passive scanning, not the active scanning you chose.",
+  "warnMismatchActive": "The Drone Pod reports active scanning, not the passive scanning you chose."
+ }
+}

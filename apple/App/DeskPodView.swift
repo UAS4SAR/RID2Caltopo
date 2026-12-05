@@ -63,6 +63,7 @@ struct DeskPodView: View {
                         Text(recent).font(.footnote)
                     }
                     ForEach(Text_.healthLines(s), id: \.self) { Text($0) }
+                    Text(s.scanStatusText)
                     Text(Text_.liveFramesLine(s)).font(.footnote)
                     Text(Text_.countsLine("Backlog frames (old, display only)", s.backlogCounts)).font(.footnote)
                     BtrxBearingStatusLines(center: center)
@@ -515,6 +516,11 @@ struct BtrxBearingSection: View {
             // Ken, Nov 23: no on/off; the layer runs while BTRX is enabled and the map shows it while primary.
             Text(BtrxBearingText.layerTitle).fontWeight(.semibold)
             Text(BtrxBearingText.layerHint).font(.footnote).foregroundStyle(.secondary)
+            Toggle(BtrxScan.title, isOn: Binding(get: { pod.activeScanRequested }, set: { center.setActiveScan($0) }))
+            BtrxOneLineScroll(text: BtrxScan.explanation, foreground: Color.secondary)
+            if let warning = pod.scanWarning {
+                BtrxIgnoreWarningRow(text: warning) { center.dismissScanWarning() }
+            }
             if !center.bearingOn, let error = center.bearingError {
                 Text(error).font(.footnote).foregroundStyle(.red)
                 Button(BtrxBearingText.layerRetry) { center.retryBearingLayer() }.buttonStyle(.bordered)
@@ -565,7 +571,8 @@ struct BtrxBearingSection: View {
                 let listed = snap.sources.filter { !$0.superseded }
                 if listed.isEmpty { Text(BtrxBearingText.noSources).font(.footnote) }
                 ForEach(listed) { src in
-                    BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey) { shown in center.bearing.setMuted([src.key], muted: !shown) }
+                    BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey,
+                                         deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                     ownAircraftControl(src)
                 }
             }
@@ -635,6 +642,7 @@ struct BtrxBearingSourceRow: View {
     let source: BtrxBearingSource
     let nowUs: Int64
     var focusKey: UInt64 = 0
+    var deviceInfoLine: String? = nil
     let onShownChange: (Bool) -> Void
 
     var body: some View {
@@ -660,6 +668,7 @@ struct BtrxBearingSourceRow: View {
                 Text(BtrxBearingView.panelHeard(source, nowUs: nowUs, focusKey: focusKey) + " · " + BtrxBearingText.reports(source.reportsInWindow)
                      + (source.lastRssiDbm.map { " · \($0) dBm" } ?? ""))
                     .font(.footnote).lineLimit(1)
+                if let deviceInfoLine { BtrxOneLineScroll(text: deviceInfoLine) }
                 if source.ownSuspect { Text(BtrxBearingText.ownSuspectTag).font(.footnote).foregroundStyle(.red) }
             }
         }
@@ -764,7 +773,8 @@ struct BtrxBearingPanel: View {
                 if listed.isEmpty { Text(BtrxBearingText.panelAllStale).font(.footnote) }
                 ForEach(listed) { src in
                     HStack {
-                        BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey) { shown in center.bearing.setMuted([src.key], muted: !shown) }
+                        BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey,
+                                             deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                         Spacer(minLength: 4)
                         Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
                     }
@@ -855,6 +865,7 @@ struct BtrxPinnedInspectCard: View {
             }
             BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 3) {
                 ForEach(BtrxBearingText.inspectLines(src, nowUs: snap.tUs), id: \.self) { Text($0).font(.footnote) }
+                if let line = btrxDeviceInfoLine(center, src, snap) { BtrxOneLineScroll(text: line) }
                 BtrxRestoreIgnoredButton(center: center)
                 HStack(spacing: 8) {
                     Button(BtrxBearingText.focus) { onFocus(src) }.buttonStyle(.bordered)
@@ -886,8 +897,9 @@ struct BtrxFocusChip: View {
         let launch = (snap?.sources ?? []).filter { $0.launch && !$0.ignored }
         let launchMuted = launch.filter(\.muted).count
         let warning = center.snapshot.ignoreWarning
+        let scanWarning = center.snapshot.scanWarning
         let showChip = center.bearingOn && snap != nil && (!(snap?.sources.isEmpty ?? true) || restore)
-        if showChip || warning != nil {
+        if showChip || warning != nil || scanWarning != nil {
             VStack(alignment: .leading, spacing: 4) {
                 if showChip, let snap {
                     VStack(alignment: .leading, spacing: 2) {
@@ -918,6 +930,9 @@ struct BtrxFocusChip: View {
                                 Text(quiet).font(.footnote).lineLimit(1)
                             }
                         }
+                        if let src, let line = btrxDeviceInfoLine(center, src, snap) {
+                            BtrxOneLineScroll(text: line)
+                        }
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 6)
@@ -926,6 +941,9 @@ struct BtrxFocusChip: View {
                 }
                 if let warning {
                     BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+                }
+                if let scanWarning {
+                    BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
                 }
             }
         }
@@ -941,6 +959,25 @@ struct BtrxFocusChip: View {
             healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
             healthAtWallMs: health?.arrivalMs, othersIgnored: !center.ignoredByAll.isEmpty)
     }
+}
+
+/// One line, scrolled sideways: no wrap and no ellipsis.
+struct BtrxOneLineScroll: View {
+    let text: String
+    var foreground: Color? = nil
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            let line = Text(text).font(.footnote).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            if let foreground { line.foregroundStyle(foreground) } else { line }
+        }
+    }
+}
+
+/// Advertised name, TX power and appearance for one source, including rotation partners.
+@MainActor
+func btrxDeviceInfoLine(_ center: BtrxDeskPodCenter, _ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String? {
+    guard let info = center.bearing.deviceInfoFor(source: src, sources: snap.sources) else { return nil }
+    return BtrxDeviceInfoText.line(info)
 }
 
 /// One orange line under the focus chip and under the Desk Pod filter message, on a dark

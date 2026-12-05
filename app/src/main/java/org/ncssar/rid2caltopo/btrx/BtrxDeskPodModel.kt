@@ -94,6 +94,10 @@ class BtrxDeskPodModel(
      * persisted copy Forget Drone Pod drops. Must not do slow work: it runs under this lock.
      */
     private val onUnpaired: () -> Unit = {},
+    /** Saved "Active Bluetooth scanning" switch. Nothing stored means on. */
+    initialActiveScan: Boolean = true,
+    /** The switch changed (persist it). Must not do slow work: it runs under this lock. */
+    private val onActiveScanChanged: (Boolean) -> Unit = {},
 ) {
     enum class LinkKind { NONE, BLUETOOTH, USB }
 
@@ -260,6 +264,14 @@ class BtrxDeskPodModel(
         val deskLinkDrops: List<BtrxDeskLinkDrops.Drop> = emptyList(),
         /** Completed dropouts this process. An open drop is not included. Not capped at 20. */
         val deskLinkDropCount: Int = 0,
+        /** "Active Bluetooth scanning" (RC-28). Default on. */
+        val activeScanRequested: Boolean = true,
+        /** Paired Drone Pod's scan mode from its HEALTH. Other pods do not count. */
+        val podScanMode: BtrxScanMode = BtrxScanMode.UNKNOWN,
+        /** A failed scan change the user has not dismissed. Separate from [ignoreWarning]. */
+        val scanWarning: String? = null,
+        /** Link health line for the scanning switch. */
+        val scanStatusText: String = BtrxScan.MODE_UNKNOWN,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -342,6 +354,22 @@ class BtrxDeskPodModel(
     private var ignoreWarning: String? = null
     private var ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
     private var ignoreWarningSrc = 0
+    private var activeScanRequested = initialActiveScan
+    private var podScanMode = BtrxScanMode.UNKNOWN
+    private var scanWarning: String? = null
+    /** A SCAN_CFG still needs to go out (the link was not ready, or it dropped mid-send). */
+    private var scanWantSend = false
+    /** A SCAN_CFG is out and waiting for SCAN_CFG_ACK. */
+    private var scanInFlight = false
+    private var scanSentAtMs = 0L
+    /** The one allowed retry after a missing ack has been sent. */
+    private var scanRetried = false
+    /** This in-flight SCAN_CFG is the single health-mismatch resend. */
+    private var scanSentForMismatch = false
+    /** The next ACTIVE/PASSIVE HEALTH from the paired pod decides a match. */
+    private var scanArmHealth = false
+    /** A mismatch was already resent once for this request. */
+    private var scanHealthResent = false
 
     // "Ignore all except this" (Nov 17): op 3 for many src_ids, paced by MAX_PENDING_FILTERS.
     private val bulkQueue = ArrayList<Pair<Int, Int>>()   // (op, srcId) not sent yet
@@ -391,26 +419,35 @@ class BtrxDeskPodModel(
 
     // ---- link ----
 
-    @Synchronized
     fun setLink(status: LinkStatus, bluetoothPausedForUsb: Boolean = false) {
-        val previous = link
-        link = status
-        pausedForUsb = bluetoothPausedForUsb
-        if (deskChoice.phase == BtrxDeskPodChoice.Phase.APPROVED) dropTracking = true
-        if (status.kind == LinkKind.USB && status.phase == LinkPhase.READY) dropTracking = true
-        if (dropTracking) {
-            // USB taking over from Bluetooth is the pause, not a dropout. A later leave of USB READY is.
-            val usbTakeover = bluetoothPausedForUsb && previous.kind != LinkKind.USB &&
-                status.kind == LinkKind.USB && status.phase != LinkPhase.READY
-            val phase = if (usbTakeover) LinkPhase.PAUSED_FOR_USB else status.phase
-            val raw = status.lastFailure?.takeIf { it.isNotBlank() }
-                ?: status.detail.takeIf { it.isNotBlank() }
-                ?: detachReason
-            deskLinkDrops.onPhase(phase, clock(), raw)
+        val sends = synchronized(this) {
+            val previous = link
+            link = status
+            pausedForUsb = bluetoothPausedForUsb
+            if (deskChoice.phase == BtrxDeskPodChoice.Phase.APPROVED) dropTracking = true
+            if (status.kind == LinkKind.USB && status.phase == LinkPhase.READY) dropTracking = true
+            if (dropTracking) {
+                // USB taking over from Bluetooth is the pause, not a dropout. A later leave of USB READY is.
+                val usbTakeover = bluetoothPausedForUsb && previous.kind != LinkKind.USB &&
+                    status.kind == LinkKind.USB && status.phase != LinkPhase.READY
+                val phase = if (usbTakeover) LinkPhase.PAUSED_FOR_USB else status.phase
+                val raw = status.lastFailure?.takeIf { it.isNotBlank() }
+                    ?: status.detail.takeIf { it.isNotBlank() }
+                    ?: detachReason
+                deskLinkDrops.onPhase(phase, clock(), raw)
+            }
+            detachReason = null
+            // READY is the user's accepted Desk Pod (a USB debug link counts too). Adoption waits for it.
+            if (status.phase == LinkPhase.READY) {
+                val had = pairedPod
+                considerAdoption()
+                if (previous.phase != LinkPhase.READY && had != null && pairedPod != null) sendScanLocked("link ready")
+            } else if (previous.phase == LinkPhase.READY) {
+                scanLinkDownLocked()
+            }
+            takeOutbox()
         }
-        detachReason = null
-        // READY is the user's accepted Desk Pod (a USB debug link counts too). Adoption waits for it.
-        if (status.phase == LinkPhase.READY) considerAdoption()
+        deliver(sends)
     }
 
     /**
@@ -461,27 +498,32 @@ class BtrxDeskPodModel(
     }
 
     /** A new session (new [BtrxClient]) on the current link. Counters restart; the window and the paired pod do not. */
-    @Synchronized
     fun attach(sender: BtrxFrameSender) {
-        this.sender = sender
-        localNode = null
-        clearLinkPodTables()
-        role = null
-        deskPhoneLost = null
-        deskHealthExt = null
-        deskHealthPower = null
-        deskUptimeS = null; deskHealthAtMs = 0L
-        deskHealthFlags = null
-        droppedEncrypted = 0; droppedOtherPort = 0
-        liveCounts.clear(); backlogCounts.clear()
-        detectTimes.clear()
-        deskHealthBuild = null
-        buttonConfirm.newSession()
-        quietWatchSinceMs = clock()
-        lastPairedHeardMs = 0L
-        peekedWaitNod = false
-        peekedStaged = false
-        power.onSessionStarted()
+        val sends = synchronized(this) {
+            this.sender = sender
+            localNode = null
+            clearLinkPodTables()
+            role = null
+            deskPhoneLost = null
+            deskHealthExt = null
+            deskHealthPower = null
+            deskUptimeS = null; deskHealthAtMs = 0L
+            deskHealthFlags = null
+            droppedEncrypted = 0; droppedOtherPort = 0
+            liveCounts.clear(); backlogCounts.clear()
+            detectTimes.clear()
+            deskHealthBuild = null
+            buttonConfirm.newSession()
+            quietWatchSinceMs = clock()
+            lastPairedHeardMs = 0L
+            peekedWaitNod = false
+            peekedStaged = false
+            power.onSessionStarted()
+            // A Desk Pod connect whose phase is already READY (the session started after the link).
+            if (link.phase == LinkPhase.READY && pairedPod != null) sendScanLocked("link ready")
+            takeOutbox()
+        }
+        deliver(sends)
     }
 
     /** The session ended. A pairing in progress fails: its frames would go nowhere. */
@@ -504,6 +546,7 @@ class BtrxDeskPodModel(
             bulkStopLocked(forget = false, why = "the link to the Desk Pod was lost")
             imuCal.linkLost(reason)
             buttonConfirm.linkLost(clock(), reason)
+            scanLinkDownLocked()
             otherPods.clear()
             clearLinkPodTables()
             // RC-24b: do not clear pairedPod on a plain link dropout of the same Desk Pod.
@@ -572,12 +615,15 @@ class BtrxDeskPodModel(
     }
 
     /** "Look for Desk Pods": a Forget/Replace hold no longer blocks adoption. */
-    @Synchronized
     fun onLookForDeskPods() {
-        if (!adoptionSuppressed) return
-        adoptionSuppressed = false
-        adoptionHoldDesk = null
-        considerAdoption()
+        val sends = synchronized(this) {
+            if (!adoptionSuppressed) return@synchronized emptyList()
+            adoptionSuppressed = false
+            adoptionHoldDesk = null
+            considerAdoption()
+            takeOutbox()
+        }
+        deliver(sends)
     }
 
     /**
@@ -640,6 +686,7 @@ class BtrxDeskPodModel(
         }
         pendingFilters.clear(); filterMessage = null
         clearIgnoreWarning()
+        clearScanLocked()
         bulkStopLocked(forget = true, why = why)
         otherPods.clear()
         podIdMismatches = 0; lastMismatchPodId = null
@@ -770,8 +817,12 @@ class BtrxDeskPodModel(
                 val h = P.parseHealth(frame.payload)
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
                 refreshWaitNodMessageLocked()
-                if (pairedPod != null) imuCal.onHealth(h.imuCal, meta.arrivalMs)
+                if (pairedPod != null) {
+                    imuCal.onHealth(h.imuCal, meta.arrivalMs)
+                    onScanHealthLocked(h)
+                }
             }
+            P.SCAN_CFG_ACK -> if (pairedPod != null) onScanCfgAck(frame)
             P.DETECT -> {
                 detectTimes.addLast(meta.arrivalMs)
                 lastDetectMs = meta.arrivalMs
@@ -962,6 +1013,7 @@ class BtrxDeskPodModel(
         pairedHintIgnores = savedIgnores.toList()
         log.debug("pairing: KEY_ACK status 0 (saved); paired ${BtrxClient.nodeName(c.node)} pod_id=%08x b_ok=$bOk".format(c.assignedPodId))
         deskResetAtMs = null
+        notePodAdoptedLocked()
         onPaired(pod)
     }
 
@@ -1116,6 +1168,17 @@ class BtrxDeskPodModel(
             else -> Unit
         }
         if (pairing.step in ACTIVE_STEPS) pairing = pairing.copy(windowSecondsLeft = window.secondsLeft(now))
+        if (scanInFlight && now - scanSentAtMs >= SCAN_ACK_TIMEOUT_MS) {
+            if (!scanRetried) {
+                scanRetried = true
+                sendScanLocked("retry")
+            } else {
+                scanInFlight = false
+                scanArmHealth = false
+                scanSentForMismatch = false
+                scanWarning = BtrxScan.WARN_NO_ACK
+            }
+        }
         val expired = pendingFilters.filter { now - it.sentMs > FILTER_ACK_TIMEOUT_MS }
         expired.forEach {
             log.warn("own aircraft (saved): no FILTER_ACK for ${P.muteOpName(it.op)} src=0x%04x within %d s".format(it.srcId, FILTER_ACK_TIMEOUT_MS / 1000))
@@ -1231,6 +1294,10 @@ class BtrxDeskPodModel(
             deskChoicePhase = deskChoice.phase,
             deskLinkDrops = deskLinkDrops.drops,
             deskLinkDropCount = deskLinkDrops.count,
+            activeScanRequested = activeScanRequested,
+            podScanMode = podScanMode,
+            scanWarning = scanWarning,
+            scanStatusText = BtrxScan.statusText(activeScanRequested, podScanMode, scanWaitingLocked()),
         )
     }
 
@@ -1441,6 +1508,174 @@ class BtrxDeskPodModel(
     /** The user dismissed the ignore warning. It stays gone until another failure. */
     @Synchronized
     fun dismissIgnoreWarning() = clearIgnoreWarning()
+
+    /** Startup: the saved switch, before the link is up. Does not log or send. */
+    @Synchronized
+    fun restoreActiveScan(on: Boolean) {
+        activeScanRequested = on
+    }
+
+    /** The Active Bluetooth scanning switch. Persists, logs, and sends when the pod link is ready. */
+    fun setActiveScan(on: Boolean) {
+        val sends = synchronized(this) {
+            activeScanRequested = on
+            onActiveScanChanged(on)
+            log.info("Active Bluetooth scanning: ${if (on) "on" else "off"} (setting)")
+            scanWarning = null
+            scanRetried = false
+            scanHealthResent = false
+            scanSentForMismatch = false
+            sendScanLocked("setting changed")
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    @Synchronized
+    fun dismissScanWarning() {
+        scanWarning = null
+    }
+
+    private fun scanLinkReadyLocked(): Boolean =
+        pairedPod != null && link.phase == LinkPhase.READY && sender?.isReady == true
+
+    private fun scanWaitingLocked(): Boolean = scanWantSend && !scanLinkReadyLocked()
+
+    private fun scanModeMatchesLocked(): Boolean {
+        val want = if (activeScanRequested) BtrxScanMode.ACTIVE else BtrxScanMode.PASSIVE
+        return podScanMode == want
+    }
+
+    /** Forget / unpair. The switch itself stays. */
+    private fun clearScanLocked() {
+        podScanMode = BtrxScanMode.UNKNOWN
+        scanWarning = null
+        scanInFlight = false
+        scanWantSend = false
+        scanArmHealth = false
+        scanHealthResent = false
+        scanRetried = false
+        scanSentForMismatch = false
+    }
+
+    /** A send was outstanding when the Desk Pod link dropped. No warning; the next ready link sends it. */
+    private fun scanLinkDownLocked() {
+        if (!scanInFlight && !scanWantSend) {
+            scanArmHealth = false
+            return
+        }
+        scanInFlight = false
+        scanRetried = false
+        scanSentForMismatch = false
+        scanArmHealth = false
+        scanWantSend = true
+    }
+
+    /** Pairing completed or [adoptPod]. One SCAN_CFG, or pending until the link is ready. */
+    private fun notePodAdoptedLocked() {
+        podScanMode = BtrxScanMode.UNKNOWN
+        scanWarning = null
+        scanHealthResent = false
+        scanRetried = false
+        scanSentForMismatch = false
+        scanArmHealth = false
+        scanInFlight = false
+        if (scanLinkReadyLocked()) sendScanLocked("pod adopted") else scanWantSend = true
+    }
+
+    private fun sendScanLocked(reason: String) {
+        val pod = pairedPod
+        if (pod == null || !scanLinkReadyLocked()) {
+            scanInFlight = false
+            scanArmHealth = false
+            scanWantSend = true
+            return
+        }
+        if (reason == "setting changed" || reason == "link ready" || reason == "pod adopted") {
+            scanRetried = false
+            scanHealthResent = false
+        }
+        scanWantSend = false
+        scanInFlight = true
+        scanSentAtMs = clock()
+        scanSentForMismatch = reason == "health mismatch"
+        scanArmHealth = reason == "link ready"
+        log.debug("tx SCAN_CFG scan_mode=${BtrxScan.modeWord(activeScanRequested)} ($reason)")
+        enqueue(pod.node, channel0 = false) { seq -> P.scanCfgFrame(seq, pod.podId, activeScanRequested) }
+    }
+
+    private fun onScanCfgAck(frame: P.Frame) {
+        val cfg = try {
+            P.parseScanCfg(frame.payload)
+        } catch (_: P.PayloadException) {
+            return
+        }
+        val mode = if (cfg.activeScan == BtrxScan.SCAN_MODE_PASSIVE) "passive" else "active"
+        val refused = P.scanCfgAckRefused(frame.flags)
+        val outcome = when {
+            refused -> "refused"
+            cfg.result == 1 -> "applied-with-change"
+            else -> "ok"
+        }
+        log.debug("rx SCAN_CFG_ACK scan_mode=$mode $outcome")
+        if (refused) {
+            scanInFlight = false
+            scanWantSend = false
+            scanArmHealth = false
+            scanRetried = false
+            scanSentForMismatch = false
+            scanWarning = BtrxScan.WARN_REFUSED
+            return
+        }
+        val mismatchSend = scanSentForMismatch
+        val alreadyMatched = !scanInFlight && scanModeMatchesLocked()
+        scanInFlight = false
+        scanWantSend = false
+        scanRetried = false
+        scanSentForMismatch = false
+        scanWarning = null
+        if (alreadyMatched && !mismatchSend) {
+            scanArmHealth = false
+            scanHealthResent = false
+        } else {
+            scanArmHealth = true
+            if (!mismatchSend) scanHealthResent = false
+        }
+    }
+
+    private fun onScanHealthLocked(h: P.Health) {
+        val mode = BtrxScan.modeFromHealth(h.scanning, h.keyState)
+        if (mode != podScanMode) {
+            podScanMode = mode
+            val word = when (mode) {
+                BtrxScanMode.ACTIVE -> "active"
+                BtrxScanMode.PASSIVE -> "passive"
+                BtrxScanMode.NOT_SCANNING -> "not scanning"
+                BtrxScanMode.UNKNOWN -> null
+            }
+            if (word != null) log.info("Drone Pod scan mode: $word (HEALTH key_state)")
+        }
+        val scanningNow = mode == BtrxScanMode.ACTIVE || mode == BtrxScanMode.PASSIVE
+        if (scanningNow && scanModeMatchesLocked()) {
+            scanWarning = null
+            scanHealthResent = false
+            if (scanArmHealth) {
+                scanArmHealth = false
+                scanInFlight = false
+                scanWantSend = false
+                scanRetried = false
+            }
+            return
+        }
+        if (!scanArmHealth || !scanningNow) return
+        scanArmHealth = false
+        if (!scanHealthResent) {
+            scanHealthResent = true
+            sendScanLocked("health mismatch")
+        } else {
+            scanWarning = if (activeScanRequested) BtrxScan.WARN_MISMATCH_PASSIVE else BtrxScan.WARN_MISMATCH_ACTIVE
+        }
+    }
 
     /**
      * DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
@@ -1828,7 +2063,7 @@ class BtrxDeskPodModel(
         if (health.confirmed == 1) confirmedHealth[meta.fromNode] = HeardPod(meta.fromNode, meta.arrivalMs, frame.podId)
     }
 
-    /** Adopt only while idle, with nothing paired, on a READY link the user accepted. Sends nothing. */
+    /** Adopt only while idle, with nothing paired, on a READY link the user accepted. A new pod gets SCAN_CFG. */
     private fun considerAdoption() {
         if (pairedPod != null && !pairedFromHealth) return
         if (adoptionSuppressed || pairing.step in ACTIVE_STEPS) return
@@ -1901,6 +2136,7 @@ class BtrxDeskPodModel(
         val how = if (fromHealth) "confirmed HEALTH" else "the Desk Pod key table"
         log.info("pairing: adopted Drone Pod ${BtrxClient.nodeName(node)} pod_id=%08x from $how".format(podId))
         if (sameNode) onSavedIgnores(savedIgnores.toList())
+        notePodAdoptedLocked()
         onPaired(pod)
     }
 
@@ -1934,6 +2170,8 @@ class BtrxDeskPodModel(
         /** Re-pair: the Desk Pod answers DESK_PAIR at once; a manual tap also counts until then. */
         const val REPAIR_WINDOW_WAIT_MS = 30_000L
         const val FILTER_ACK_TIMEOUT_MS = 10_000L
+        /** SCAN_CFG_ACK must arrive within this long. One retry, then a warning. */
+        const val SCAN_ACK_TIMEOUT_MS = 10_000L
         /** Op 3 / 4 requests that may wait for FILTER_ACK at once (one per src_id). */
         const val MAX_PENDING_FILTERS = 4
         /** The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE). */

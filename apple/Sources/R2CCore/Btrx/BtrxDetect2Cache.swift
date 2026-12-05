@@ -24,6 +24,9 @@ public final class BtrxDetect2Cache {
         public let fpHash: Int
         public let rssiPort: Int
         public let rssiStbd: Int
+        /// Parsed local name of a verified full record. Digests carry none.
+        public let name: String?
+        public let nameShortened: Bool
     }
 
     public struct Result: Sendable {
@@ -82,7 +85,8 @@ public final class BtrxDetect2Cache {
                 }
                 let ad = advert(r.adv, r.rsp, r.infoHash)
                 entries[key] = Entry(infoHash: r.infoHash, companyId: ad.companyId, uuid16: ad.uuid16, mfg: ad.mfg, fpHash: ad.fpHash, lastHeardMs: nowMs)
-                pushes.append(push(r, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash))
+                let parsed = BtrxDeviceInfoParser.parse(adv: r.adv, rsp: r.rsp)
+                pushes.append(push(r, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash, name: parsed.name, nameShortened: parsed.nameShortened))
                 if have.count < BtrxProtocol.DETECT2_MAX_REC {
                     have.append(AckEntry(addrType: r.addrType, macLsbFirst: r.macLsbFirst, infoHash: r.infoHash))
                 }
@@ -105,6 +109,13 @@ public final class BtrxDetect2Cache {
         return Result(pushes: pushes, have: have, need: need, rejected: rejected)
     }
 
+    /// A digest may refresh signal when this address has no cached full record, or the cached
+    /// info_hash is the one on the digest. A digest that disagrees with a cached full record does not.
+    public func digestUpdatesSignal(addrType: Int, macLsbFirst: [UInt8], infoHash: Int) -> Bool {
+        guard let hit = entries[key(addrType, macLsbFirst)] else { return true }
+        return hit.infoHash == infoHash
+    }
+
     /// Call after an op-1 DETECT_ACK for these entries actually went out.
     public func noteAsked(_ entries: [AckEntry], _ nowMs: Int64) {
         for e in entries { askedAt[key(e.addrType, e.macLsbFirst)] = nowMs }
@@ -121,9 +132,10 @@ public final class BtrxDetect2Cache {
         }
     }
 
-    private func push(_ r: BtrxProtocol.Detect2Record, _ company: Int, _ uuid: Int, _ mfg: [UInt8], _ fp: Int) -> Push {
+    private func push(_ r: BtrxProtocol.Detect2Record, _ company: Int, _ uuid: Int, _ mfg: [UInt8], _ fp: Int,
+                      name: String? = nil, nameShortened: Bool = false) -> Push {
         Push(macLsbFirst: r.macLsbFirst, addrType: r.addrType, ageMs: r.ageMs, companyId: company, uuid16: uuid,
-             mfg: mfg, fpHash: fp, rssiPort: r.rssiPort, rssiStbd: r.rssiStbd)
+             mfg: mfg, fpHash: fp, rssiPort: r.rssiPort, rssiStbd: r.rssiStbd, name: name, nameShortened: nameShortened)
     }
 
     private func key(_ addrType: Int, _ mac: [UInt8]) -> Key {

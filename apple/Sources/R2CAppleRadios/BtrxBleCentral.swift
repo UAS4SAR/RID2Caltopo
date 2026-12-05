@@ -53,6 +53,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         var forgotten: @Sendable () -> Void = {}
         /// The saved-ignore src ids changed (build 0x0106; persisted with the paired pod).
         var savedIgnores: @Sendable ([Int]) -> Void = { _ in }
+        /// Active Bluetooth scanning changed. Persisted by the center (`btrx.activeScan`).
+        var onActiveScanChanged: @Sendable (Bool) -> Void = { _ in }
         /// Learned node number for this peripheral, if a session here has reached READY.
         var learnedNode: @Sendable (UUID) -> UInt32? = { _ in nil }
         /// Last READY contact, epoch ms, or nil when this tablet has never connected to it.
@@ -145,11 +147,11 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private(set) var bearing: BtrxBearingLayer!
     private var bearingTimer: DispatchSourceTimer?
 
-    init(events: Events, paired: Model.PairedPod?, savedIgnores: [Int] = []) {
+    init(events: Events, paired: Model.PairedPod?, savedIgnores: [Int] = [], activeScan: Bool = true) {
         self.events = events
         super.init()
         let log = self.log
-        let layer = BtrxBearingLayer(log: { log.info($0) }, traceLog: { log.info($0) })
+        let layer = BtrxBearingLayer(log: { log.info($0) }, traceLog: { log.info($0) }, debugLog: { log.debug($0) })
         bearing = layer
         queue.sync {
             let m = Model(log: log, onPaired: { pod in
@@ -159,7 +161,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                           onForgotten: {
                 layer.notePairedPod(node: 0, podId: 0)
                 events.forgotten()
-            })
+            }, activeScan: activeScan, onActiveScanChanged: { events.onActiveScanChanged($0) })
             model = m
             layer.sendDetectAck = { [weak m] op, entries in m?.sendDetectAck(op: op, entries: entries) ?? false }
             // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
@@ -327,6 +329,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func answerButtonConfirm(_ confirm: Bool) { queue.async { [self] in model.answerButtonConfirm(confirm); publish() } }
     func setButtonPanelAvailable(_ available: Bool) { queue.async { [self] in model.setButtonPanelAvailable(available); publish() } }
     func dismissIgnoreWarning() { queue.async { [self] in model.dismissIgnoreWarning(); publish() } }
+    func dismissScanWarning() { queue.async { [self] in model.dismissScanWarning(); publish() } }
+    func setActiveScan(_ on: Bool) { queue.async { [self] in model.setActiveScan(on); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
     func ignoreAllExcept(_ srcIds: [Int], keepId: String, localCount: Int) {
         queue.async { [self] in model.ignoreAllExcept(srcIds, keepId: keepId, localCount: localCount); publish() }
@@ -1109,13 +1113,15 @@ public final class BtrxDeskPodCenter: ObservableObject {
             paired: { [weak self] pod in Task { @MainActor in self?.savePaired(pod) } },
             forgotten: { [weak self] in Task { @MainActor in self?.clearPairedStore() } },
             savedIgnores: { [weak self] ids in Task { @MainActor in self?.saveSavedIgnores(ids) } },
+            onActiveScanChanged: { [weak self] on in Task { @MainActor in self?.defaults.set(on, forKey: BtrxScan.defaultsKey) } },
             learnedNode: { memory.learnedNode($0) },
             lastConnectedMs: { memory.lastConnectedMs($0) },
             noteDeskPodContact: { memory.noteContact($0, node: $1, atMs: $2) },
             forgetDeskPodContact: { memory.forgetContact($0) }
         )
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
-        central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores)
+        let activeScan = BtrxScan.readActiveScan(defaults)
+        central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores, activeScan: activeScan)
         central.bearing.setLaunchAutoMute(bearingDisplay.launchAutoMute)
     }
 
@@ -1231,6 +1237,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func setButtonPanelAvailable(_ available: Bool) { central.setButtonPanelAvailable(available) }
     /// "Own aircraft (saved)" / "Remove" on a source (STEER_MUTE op 3 / 4, build 0x0106).
     public func dismissIgnoreWarning() { central.dismissIgnoreWarning() }
+    /// Dismiss the scanning-change notice. A notice is dismissed, not closed.
+    public func dismissScanWarning() { central.dismissScanWarning() }
+    /// Active Bluetooth scanning. Default on. Persisted under `btrx.activeScan`.
+    public func setActiveScan(_ on: Bool) { central.setActiveScan(on) }
     public func ignoreSourceSaved(_ srcId: Int) { central.ignoreSourceSaved(srcId) }
     /// Own-aircraft suggestion answers, published so the banner closes at once (Nov 17).
     @Published public private(set) var ownAnswers = BtrxOwnAnswers()

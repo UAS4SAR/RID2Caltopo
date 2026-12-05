@@ -120,6 +120,11 @@ typedef struct {
     uint32_t pre_flags;              /* MUTED|IGNORED before inheriting the predecessor's */
     uint8_t pre_colour;
     int32_t pre_instance;
+    /* ABI 5: advertised name. Never logged. First advert that has one wins; a complete name
+     * replaces a shortened one. */
+    uint8_t name_len;
+    uint8_t name_flags;              /* BTRX_BEARING_ADV_NAME_SHORT */
+    uint8_t name[BTRX_BEARING_ADV_NAME_MAX];
 } bb_source_t;
 
 /* ---------- inputs ---------- */
@@ -336,7 +341,8 @@ struct btrx_bearing {
     /* ABI 4: logical devices (bb_ident.c) */
     uint32_t next_logical;
     struct { bool used; uint64_t key, skey; uint16_t src_id; int64_t t_us, first_us; uint8_t addr_type;
-             btrx_bearing_ident_t id; uint8_t fp_hash; } adv[BB_ADV_MEMORY];
+             btrx_bearing_ident_t id; uint8_t fp_hash;
+             uint8_t name_len, name_flags; uint8_t name[BTRX_BEARING_ADV_NAME_MAX]; } adv[BB_ADV_MEMORY];
     struct { uint16_t make; uint8_t kind; uint16_t model; int32_t next; } groups[BB_IDENT_GROUPS];
     int32_t groups_n;
 };
@@ -356,6 +362,12 @@ void bb_ident_tick(btrx_bearing_t *h, int64_t now_us);
 uint32_t bb_ident_logical_of_key(const btrx_bearing_t *h, uint64_t key);
 int32_t bb_ident_partner(const btrx_bearing_t *h, int32_t slot);
 void bb_ident_name(const bb_source_t *s, char *out, size_t n);
+enum { BB_NAME_UNKNOWN = 0, BB_NAME_MATCH = 1, BB_NAME_MISMATCH = 2 };
+/* Advertised-name relation. UNKNOWN if either source has no name. Case-sensitive bytes. */
+int bb_name_rel(const bb_source_t *p, const bb_source_t *n);
+/* Keep the stored name unless the incoming one is the first, or a complete name replacing a shortened one. */
+void bb_name_keep(uint8_t *len, uint8_t *flags, uint8_t *dst,
+        uint8_t nlen, uint8_t nflags, const uint8_t *src);
 /* bb_steer.c, for bb_ident.c */
 void bb_merge_into(btrx_bearing_t *h, int32_t dst, int32_t src);
 void bb_add_alias(bb_source_t *s, uint64_t key);

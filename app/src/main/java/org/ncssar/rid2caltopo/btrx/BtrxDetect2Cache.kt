@@ -21,6 +21,9 @@ class BtrxDetect2Cache {
         val fpHash: Int,
         val rssiPort: Int,
         val rssiStbd: Int,
+        /** Sanitized UTF-8 from a verified full record. Null on a digest (no name bytes). */
+        val name: ByteArray? = null,
+        val nameShortened: Boolean = false,
     )
 
     data class Result(
@@ -70,7 +73,11 @@ class BtrxDetect2Cache {
                 }
                 val ad = advert(r.adv, r.rsp, r.infoHash)
                 entries[key] = Entry(r.infoHash, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash, nowMs)
-                pushes += push(r, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash)
+                val parsed = BtrxDeviceInfoParser.parse(r.adv, r.rsp)
+                pushes += push(
+                    r, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash,
+                    BtrxDeviceInfoParser.engineName(parsed), parsed.nameShortened,
+                )
                 if (have.size < P.DETECT2_MAX_REC) have += AckEntry(r.addrType, r.macLsbFirst.copyOf(), r.infoHash)
             } else {
                 val hit = entries[key]
@@ -107,8 +114,12 @@ class BtrxDetect2Cache {
         }
     }
 
-    private fun push(r: P.Detect2Record, company: Int, uuid: Int, mfg: ByteArray, fp: Int) = Push(
+    private fun push(
+        r: P.Detect2Record, company: Int, uuid: Int, mfg: ByteArray, fp: Int,
+        name: ByteArray? = null, nameShortened: Boolean = false,
+    ) = Push(
         r.macLsbFirst.copyOf(), r.addrType, r.ageMs, company, uuid, mfg.copyOf(), fp, r.rssiPort, r.rssiStbd,
+        name?.copyOf(), nameShortened && name != null,
     )
 
     private fun key(addrType: Int, mac: ByteArray) = Key(addrType and 0x03, mac.joinToString("") { "%02x".format(it.toInt() and 0xFF) })

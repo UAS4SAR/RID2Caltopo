@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BTRX_BEARING_ABI_VERSION 4u
+#define BTRX_BEARING_ABI_VERSION 5u
 /* Nov 23 staleness shared by Android and the iPad (test-fixtures/btrx/staleness.tsv). */
 #define BTRX_BEARING_STALE_FADE_START_S 25
 #define BTRX_BEARING_STALE_HIDE_S 60
@@ -36,6 +36,10 @@ extern "C" {
 #define BTRX_BEARING_MAX_ALIASES 4
 /* ABI 4 (Dec 1, Ken): display name "make/model-instance", never derived from the address. */
 #define BTRX_BEARING_NAME_MAX 48
+/* ABI 5 (RC-28): advertised Local Name, a linker signal only. Never logged or copied out.
+ * 29 is the longest AD name (31-byte advert, length and type bytes). Bit 0 of name_flags is shortened. */
+#define BTRX_BEARING_ADV_NAME_MAX 29
+#define BTRX_BEARING_ADV_NAME_SHORT 1u
 #define BTRX_BEARING_PATTERN_AZ 360          /* pattern table: azimuth 0..359 (deg from nose, + starboard) */
 #define BTRX_BEARING_PATTERN_DEP 46          /* depression 0..90 in 2 deg steps */
 
@@ -192,7 +196,8 @@ typedef struct {
     /* Logical devices (ABI 4, Dec 1, Ken): a random address that stops while another with the
        same make, model and address type starts is a tentative continuation of the same device,
        firmed up by later reports (RSSI, report rate, estimate) and broken by contrary evidence
-       (the old address heard again, both heard in one window, RSSI or estimate conflict). */
+       (the old address heard again, both heard in one window, RSSI or estimate conflict).
+       ABI 5: a matching advertised name raises the score; a mismatch blocks and breaks the link. */
     bool link_enabled;               /* true */
     float link_gap_s;                /* 3: old last heard to new first heard, at least ... */
     float link_gap_intervals;        /* 2.5: ... or this many of the old one's mean report intervals ... */
@@ -357,6 +362,12 @@ typedef struct {
     uint8_t mfg[8];
     uint8_t fp_hash;                 /* pod's 8-bit hash of the advertising content */
     int8_t rssi_port, rssi_stbd;     /* dBm; -128 not heard */
+    /* ABI 5, appended so older zero-filled callers stay valid. name_len 0 = none.
+     * name is UTF-8 with no terminator, already sanitized the way BtrxDeviceInfoParser does.
+     * name_flags bit 0 (BTRX_BEARING_ADV_NAME_SHORT) = shortened local name. */
+    uint8_t name_len;
+    uint8_t name_flags;
+    uint8_t name[BTRX_BEARING_ADV_NAME_MAX];
 } btrx_bearing_advert_t;
 
 enum {
@@ -380,8 +391,10 @@ uint16_t btrx_bearing_pod_src_id(const uint8_t addr_lsb_first[6], uint8_t addr_t
 /* DETECT2 info_hash (firmware btrx_info_hash): FNV-1a 32 over adv_len, adv, rsp_len, rsp,
  * folded to 16 bits, never 0. */
 uint16_t btrx_bearing_info_hash(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len);
-/* Fills company_id, uuid16, mfg_len, mfg and fp_hash from advertising data and the scan
- * response, and sets pod_dev_class to 0. The caller sets time, address and RSSI. */
+/* Fills company_id, uuid16, mfg_len, mfg, fp_hash, and the advertised name (complete Local
+ * Name 0x09 in the advert, else the scan response, else shortened 0x08 the same way) from
+ * advertising data and the scan response, and sets pod_dev_class to 0. The caller sets
+ * time, address and RSSI. */
 void btrx_bearing_advert_from_ad(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len,
         uint16_t info_hash, btrx_bearing_advert_t *out);
 /* Any thread: queue a DETECT record; applied at the next tick. */

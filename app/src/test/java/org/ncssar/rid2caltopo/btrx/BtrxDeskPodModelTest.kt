@@ -2620,6 +2620,11 @@ class BtrxDeskPodModelTest {
     private fun adopted(node: Long, podId: Long, devA: Long = 0L, devB: Long = 0L) =
         BtrxDeskPodModel.PairedPod(node, podId, devA, devB)
 
+    private fun assertOnlyScanCfg() {
+        assertTrue(sender.sent.isNotEmpty())
+        assertTrue(sender.sent.all { P.decodeFrame(it.second).type == P.SCAN_CFG })
+    }
+
     private fun assertNoAdoptionFrames() {
         assertTrue(sender.sent.none {
             val t = P.decodeFrame(it.second).type
@@ -2634,7 +2639,7 @@ class BtrxDeskPodModelTest {
         hear(pod, podIdA)
         podKeys(P.PodKey(pod, 4, 1, 0, 0))
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
-        assertTrue(sender.sent.isEmpty())
+        assertOnlyScanCfg()
         assertEquals(1, paired.size)
         assertNoAdoptionFrames()
     }
@@ -2647,7 +2652,7 @@ class BtrxDeskPodModelTest {
         assertNull(model.snapshot().pairedPod)
         hear(pod, podIdA)
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
-        assertTrue(sender.sent.isEmpty())
+        assertOnlyScanCfg()
     }
 
     @Test
@@ -2658,7 +2663,7 @@ class BtrxDeskPodModelTest {
         assertNull(model.snapshot().pairedPod)
         podKeys(P.PodKey(pod, 4, 1, 0, 0))
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
-        assertTrue(sender.sent.isEmpty())
+        assertOnlyScanCfg()
     }
 
     @Test
@@ -2772,7 +2777,7 @@ class BtrxDeskPodModelTest {
         clearSent()
         confirmedHealth(pod, podIdA)
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
-        assertTrue(sender.sent.isEmpty())
+        assertOnlyScanCfg()
         assertTrue(logs.any { it.contains("from confirmed HEALTH") })
 
         hear(otherNode, podIdB)
@@ -2790,7 +2795,7 @@ class BtrxDeskPodModelTest {
         confirmedHealth(otherNode, podIdB)
         assertNull(model.snapshot().pairedPod)
         assertTrue(logs.any { it.contains("more than one confirmed Drone Pod") })
-        assertTrue(sender.sent.isEmpty())
+        assertTrue(sender.sent.all { P.decodeFrame(it.second).type == P.SCAN_CFG })
 
         model.detach(sender, "reset")
         model.attach(sender)
@@ -3065,5 +3070,190 @@ class BtrxDeskPodModelTest {
         assertEquals("adapter off", drop.cause)
         assertNull(drop.endedMs)
         assertEquals(0, model.snapshot().deskLinkDropCount)
+    }
+
+    // ---- RC-28 active Bluetooth scanning ----
+
+    private val scanPod = BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L)
+
+    private fun scanCfgs() = sender.sent.map { P.decodeFrame(it.second) }.filter { it.type == P.SCAN_CFG }
+
+    private fun ackScan(active: Boolean, result: Int = 0, flags: Int = P.F_IS_ACK, from: Long = pod) {
+        val payload = BtrxScan.cfgPayload(active) + result.toByte()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.SCAN_CFG_ACK, seq = ++podSeq, podId = pairedPodId, flags = flags, payload = payload)), meta(from))
+    }
+
+    private fun healthScan(scanning: Int, keyState: Int?) {
+        val payload = ByteArray(if (keyState == null) 30 else 60)
+        payload[29] = scanning.toByte()
+        if (keyState != null) payload[59] = keyState.toByte()
+        model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pairedPodId, payload = payload)), meta(pod))
+    }
+
+    @Test fun setActiveScanPersistsAndLogs() {
+        val saved = mutableListOf<Boolean>()
+        val lines = mutableListOf<String>()
+        val local = BtrxDeskPodModel(
+            object : BtrxClient.Logger {
+                override fun info(message: String) { lines += message }
+                override fun warn(message: String) { lines += "W $message" }
+            },
+            clock = { now },
+            onActiveScanChanged = { saved += it },
+        )
+        assertTrue(local.snapshot().activeScanRequested)
+        assertEquals(BtrxScan.MODE_UNKNOWN, local.snapshot().scanStatusText)
+        val out = FakeSender()
+        local.attach(out)
+        local.onConfigured(desk)
+        local.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+        local.restorePairedPod(scanPod)
+        out.sent.clear(); lines.clear()
+        local.setActiveScan(false)
+        assertEquals(listOf(false), saved)
+        assertTrue(lines.any { it == "Active Bluetooth scanning: off (setting)" })
+        assertTrue(lines.any { it.contains("tx SCAN_CFG scan_mode=passive (setting changed)") })
+        val frame = out.sent.map { P.decodeFrame(it.second) }.single { it.type == P.SCAN_CFG }
+        assertArrayEquals(BtrxScan.cfgPayload(false), frame.payload)
+        assertEquals(pod, out.sent.last().first)
+        assertEquals(0, out.sentChannel.last())
+    }
+
+    @Test fun setActiveScanSendsWhenReady() {
+        ready()
+        model.restorePairedPod(scanPod)
+        sender.sent.clear(); logs.clear()
+        model.setActiveScan(false)
+        assertEquals(1, scanCfgs().size)
+        assertArrayEquals(BtrxScan.cfgPayload(false), scanCfgs().single().payload)
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=passive (setting changed)") })
+        assertNull(model.snapshot().scanWarning)
+    }
+
+    @Test fun setActiveScanStaysPendingUntilTheLinkIsReady() {
+        model.restorePairedPod(scanPod)
+        sender.sent.clear(); logs.clear()
+        model.setActiveScan(false)
+        assertTrue(scanCfgs().isEmpty())
+        assertEquals(BtrxScan.WAITING_FOR_LINK, model.snapshot().scanStatusText)
+        assertTrue(logs.any { it == "Active Bluetooth scanning: off (setting)" })
+        ready()
+        assertArrayEquals(BtrxScan.cfgPayload(false), scanCfgs().single().payload)
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=passive (link ready)") })
+    }
+
+    @Test fun adoptingAPodSendsActiveScan() {
+        ready()
+        sender.sent.clear(); logs.clear()
+        model.startPairing(); deskPair(1); pairReq(); model.confirmPod(); pairAck(); keyAck()
+        assertEquals(PairStep.PAIRED, model.snapshot().pairing.step)
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=active (pod adopted)") })
+        assertEquals(model.snapshot().pairedPod!!.podId, scanCfgs().last().podId)
+    }
+
+    @Test fun scanAckOkClearsTheWarningAndAChangeIsLogged() {
+        ready(); model.restorePairedPod(scanPod); sender.sent.clear(); logs.clear()
+        model.setActiveScan(false)
+        model.dismissScanWarning()
+        ackScan(active = false, result = 1)
+        assertNull(model.snapshot().scanWarning)
+        assertTrue(logs.any { it.contains("rx SCAN_CFG_ACK scan_mode=passive applied-with-change") })
+        ackScan(active = false)
+        assertTrue(logs.any { it.contains("rx SCAN_CFG_ACK scan_mode=passive ok") })
+    }
+
+    @Test fun refusedScanAckWarnsAndDoesNotRetry() {
+        ready(); model.restorePairedPod(scanPod); sender.sent.clear()
+        model.setActiveScan(false)
+        ackScan(active = false, flags = P.F_IS_ACK or P.F_ERROR)
+        assertEquals(BtrxScan.WARN_REFUSED, model.snapshot().scanWarning)
+        val n = scanCfgs().size
+        advance(BtrxDeskPodModel.SCAN_ACK_TIMEOUT_MS)
+        assertEquals(n, scanCfgs().size)
+        assertEquals(BtrxScan.WARN_REFUSED, model.snapshot().scanWarning)
+    }
+
+    @Test fun missingScanAckRetriesOnceThenWarns() {
+        ready(); model.restorePairedPod(scanPod); sender.sent.clear(); logs.clear()
+        model.setActiveScan(false)
+        val n = scanCfgs().size
+        advance(BtrxDeskPodModel.SCAN_ACK_TIMEOUT_MS)
+        assertEquals(n + 1, scanCfgs().size)
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=passive (retry)") })
+        assertNull(model.snapshot().scanWarning)
+        advance(BtrxDeskPodModel.SCAN_ACK_TIMEOUT_MS)
+        assertEquals(n + 1, scanCfgs().size)
+        assertEquals(BtrxScan.WARN_NO_ACK, model.snapshot().scanWarning)
+    }
+
+    @Test fun healthMismatchResendsOnceThenWarns() {
+        model.restorePairedPod(scanPod)
+        ready()
+        ackScan(active = true)
+        logs.clear(); sender.sent.clear()
+        healthScan(scanning = 1, keyState = 0x03)
+        assertTrue(logs.any { it == "Drone Pod scan mode: passive (HEALTH key_state)" })
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=active (health mismatch)") })
+        assertEquals(1, scanCfgs().size)
+        assertNull(model.snapshot().scanWarning)
+        ackScan(active = true)
+        healthScan(scanning = 1, keyState = 0x03)
+        assertEquals(BtrxScan.WARN_MISMATCH_PASSIVE, model.snapshot().scanWarning)
+        assertEquals(BtrxScan.MODE_MISMATCH_ACTIVE_ASKED, model.snapshot().scanStatusText)
+        assertEquals(1, logs.count { it == "Drone Pod scan mode: passive (HEALTH key_state)" })
+    }
+
+    @Test fun notScanningNeverWarns() {
+        model.restorePairedPod(scanPod)
+        ready()
+        ackScan(active = true)
+        logs.clear()
+        healthScan(scanning = 0, keyState = 0x07)
+        healthScan(scanning = 0, keyState = 0x07)
+        assertNull(model.snapshot().scanWarning)
+        assertEquals(BtrxScan.MODE_NOT_SCANNING, model.snapshot().scanStatusText)
+        assertEquals(1, logs.count { it == "Drone Pod scan mode: not scanning (HEALTH key_state)" })
+        healthScan(scanning = 1, keyState = null)
+        assertEquals(BtrxScan.MODE_UNKNOWN, model.snapshot().scanStatusText)
+        assertNull(model.snapshot().scanWarning)
+    }
+
+    @Test fun dismissAndALaterSuccessAndForgetClearTheScanWarning() {
+        ready(); model.restorePairedPod(scanPod)
+        model.setActiveScan(false)
+        ackScan(active = false, flags = P.F_IS_ACK or P.F_ERROR)
+        assertEquals(BtrxScan.WARN_REFUSED, model.snapshot().scanWarning)
+        model.dismissScanWarning()
+        assertNull(model.snapshot().scanWarning)
+
+        sender.sent.clear()
+        model.setActiveScan(false)
+        advance(BtrxDeskPodModel.SCAN_ACK_TIMEOUT_MS)
+        advance(BtrxDeskPodModel.SCAN_ACK_TIMEOUT_MS)
+        assertEquals(BtrxScan.WARN_NO_ACK, model.snapshot().scanWarning)
+        ackScan(active = false)
+        assertNull(model.snapshot().scanWarning)
+
+        ackScan(active = false, flags = P.F_IS_ACK or P.F_ERROR)
+        assertEquals(BtrxScan.WARN_REFUSED, model.snapshot().scanWarning)
+        model.forgetPairedPod()
+        assertNull(model.snapshot().scanWarning)
+        assertEquals(BtrxScan.MODE_UNKNOWN, model.snapshot().scanStatusText)
+        assertFalse(model.snapshot().activeScanRequested)
+    }
+
+    @Test fun linkLostWhileAScanSendIsPendingDoesNotWarn() {
+        model.restorePairedPod(scanPod)
+        ready()
+        assertTrue(scanCfgs().isNotEmpty())
+        assertNull(model.snapshot().scanWarning)
+        model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.RETRY_WAIT))
+        assertNull(model.snapshot().scanWarning)
+        assertEquals(BtrxScan.WAITING_FOR_LINK, model.snapshot().scanStatusText)
+        val n = scanCfgs().size
+        ready()
+        assertEquals(n + 1, scanCfgs().size)
+        assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=active (link ready)") })
+        assertNull(model.snapshot().scanWarning)
     }
 }

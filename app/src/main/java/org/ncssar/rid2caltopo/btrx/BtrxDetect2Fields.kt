@@ -7,7 +7,26 @@ package org.ncssar.rid2caltopo.btrx
  * the native library is not loaded. Addresses are not formatted here.
  */
 object BtrxDetect2Fields {
-    data class Advert(val companyId: Int, val uuid16: Int, val mfg: ByteArray, val fpHash: Int)
+    /** Longest sanitized advert name the engine accepts (`BTRX_BEARING_ADV_NAME_MAX`). */
+    const val ADV_NAME_MAX = 29
+
+    /**
+     * DETECT2 RSSI bytes. 127, −128, and anything outside −127..20 dBm are "none"
+     * (not heard or not a plausible level). A later record that omits a side keeps
+     * the stored value.
+     */
+    fun rssiDbm(raw: Int): Int? = if (raw in -127..20) raw else null
+
+    data class Advert(
+        val companyId: Int,
+        val uuid16: Int,
+        val mfg: ByteArray,
+        val fpHash: Int,
+        /** Sanitized UTF-8, empty when the advert has no name. Not terminated. */
+        val name: ByteArray = ByteArray(0),
+        /** True when [name] came from a shortened (0x08) local name. */
+        val nameShortened: Boolean = false,
+    )
 
     fun infoHash(adv: ByteArray, rsp: ByteArray): Int {
         var h = 2166136261L
@@ -78,6 +97,8 @@ object BtrxDetect2Fields {
             walk(adv, false)
             walk(rsp, false)
         }
-        return Advert(company, uuid, mfg, fpHash(infoHash))
+        val info = BtrxDeviceInfoParser.parse(adv, rsp)
+        val name = BtrxDeviceInfoParser.engineName(info) ?: ByteArray(0)
+        return Advert(company, uuid, mfg, fpHash(infoHash), name, name.isNotEmpty() && info.nameShortened)
     }
 }

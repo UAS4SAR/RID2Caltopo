@@ -303,6 +303,7 @@ class BtrxBearingLayer(
         if (h == 0L) return
         handleLock.write { handle = 0L }
         detect2.clear()
+        deviceInfo.clear()
         engine.destroy(h)
         synchronized(snapLock) { _snapshot.value = null }
         _status.value = null
@@ -348,10 +349,12 @@ class BtrxBearingLayer(
             P.DETECT -> if (fromPairedPod) withHandle(Unit) { h ->
                 val d = runCatching { P.parseDetect(frame.payload) }.getOrNull() ?: return@withHandle
                 for (r in d.records) {
+                    // DETECT 0x70 has no advertising bytes, so it cannot carry a name.
                     engine.pushAdvert(
                         h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
                         r.addressType, r.deviceClass, r.companyId, r.uuid16, r.mfg, r.fpHash,
                         r.rssiPort, r.rssiStbd,
+                        name = null, nameShortened = false,
                     )
                 }
             }
@@ -369,6 +372,7 @@ class BtrxBearingLayer(
     }
 
     private val detect2 = BtrxDetect2Cache()
+    private val deviceInfo = BtrxDeviceInfoStore()
     private var detect2Pod = 0L to 0L
     private var mismatchLogMs = 0L
 
@@ -384,7 +388,22 @@ class BtrxBearingLayer(
         if (next == detect2Pod) return
         detect2Pod = next
         detect2.clear()
+        deviceInfo.clear()
     }
+
+    /**
+     * Name, TX power and appearance for [source], including partners that share its
+     * non-zero logical id so a rotation keeps the name. Null when none of them has any.
+     */
+    fun deviceInfoFor(source: BtrxBearingSource, sources: List<BtrxBearingSource>): BtrxDeviceInfo? =
+        deviceInfo.lookupFor(source, sources)
+
+    /**
+     * Last-known DETECT2 RSSI and hit counts for [source], including rotation partners.
+     * Not shown in the UI (the overlay still uses STEER RSSI).
+     */
+    fun signalFor(source: BtrxBearingSource, sources: List<BtrxBearingSource>): BtrxDeviceSignal? =
+        deviceInfo.signalFor(source, sources)
 
     private fun onDetect2(frame: P.Frame, arrivalUs: Long) {
         val d = runCatching { P.parseDetect2(frame.payload) }.getOrNull() ?: return
@@ -396,14 +415,41 @@ class BtrxBearingLayer(
         }
         withHandle(Unit) { h ->
             for (r in plan.pushes) {
+                // Verified full records carry the sanitized name. A digest has no name bytes.
                 engine.pushAdvert(
                     h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
                     r.addrType, 0, r.companyId, r.uuid16, r.mfg, r.fpHash, r.rssiPort, r.rssiStbd,
+                    r.name, r.nameShortened,
                 )
             }
         }
         if (plan.have.isNotEmpty()) sendDetectAck(P.DACK_HAVE, plan.have)
         if (plan.need.isNotEmpty() && sendDetectAck(P.DACK_NEED_FULL, plan.need)) detect2.noteAsked(plan.need, nowMs)
+        noteDeviceInfo(d.records, nowMs)
+    }
+
+    /**
+     * Verified full records update name, TX power, appearance, service data and signal.
+     * Every digest updates signal only (a matching cache entry and an unknown one alike).
+     * A full record whose info_hash does not match is not used.
+     */
+    private fun noteDeviceInfo(records: List<P.Detect2Record>, nowMs: Long) {
+        for (r in records) {
+            val src = BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addrType)
+            if (r.full) {
+                if (engine.infoHash(r.adv, r.rsp) != r.infoHash) continue
+                val info = BtrxDeviceInfoParser.parse(r.adv, r.rsp)
+                if (deviceInfo.update(src, info, nowMs)) log(BtrxDeviceInfoText.logLine(src, info))
+            }
+            deviceInfo.updateSignal(
+                src,
+                BtrxDetect2Fields.rssiDbm(r.rssiPort),
+                BtrxDetect2Fields.rssiDbm(r.rssiStbd),
+                BtrxDetect2Fields.rssiDbm(r.peakRssi),
+                r.hitsPort + r.hitsStbd,
+                nowMs,
+            )
+        }
     }
 
     private val companyNameCache = HashMap<Int, String?>()

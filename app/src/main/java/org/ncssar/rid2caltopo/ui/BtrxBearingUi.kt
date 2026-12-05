@@ -58,9 +58,11 @@ import org.ncssar.rid2caltopo.btrx.BtrxBearingView
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllExcept
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllPlan
+import org.ncssar.rid2caltopo.btrx.BtrxDeviceInfoText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxManager
+import org.ncssar.rid2caltopo.btrx.BtrxScan
 
 /**
  * Developer Tools > BTRX > "Bearing map layer" (docs/btrx/BEARING-LAYER-spec.md sections
@@ -79,6 +81,16 @@ fun BtrxBearingSection() {
     // Ken, Nov 23: no on/off; the layer runs while BTRX is enabled and the map shows it while primary.
     Text(BtrxBearingText.LAYER_TITLE, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     Text(BtrxBearingText.LAYER_HINT, style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(BtrxScan.TITLE, Modifier.weight(1f))
+        Switch(checked = pod.activeScanRequested, onCheckedChange = { BtrxManager.setActiveScan(it) })
+    }
+    Text(
+        BtrxScan.EXPLANATION,
+        Modifier.horizontalScroll(rememberScrollState()),
+        maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall,
+    )
+    pod.scanWarning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }) }
     BtrxManager.bearing.lastError?.takeIf { !on }?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { BtrxManager.retryBearingLayer() }) { Text(BtrxBearingText.LAYER_RETRY) }
@@ -282,6 +294,7 @@ fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, focusKey: Long = 0
                     (src.lastRssiDbm?.let { " · $it dBm" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            BtrxDeviceInfoLine(src)
             if (src.ownSuspect) Text(BtrxBearingText.OWN_SUSPECT_TAG, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -448,6 +461,7 @@ fun BtrxPinnedInspectCard(
         }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BtrxBearingText.inspectLines(src, s.tUs).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            BtrxDeviceInfoLine(src, s.sources)
             BtrxRestoreIgnoredButton()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS) }
@@ -473,7 +487,8 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val byAll by BtrxManager.bearing.ignoredByAll.collectAsState()
     val s = snap
     val warning = pod.ignoreWarning
-    if ((s == null || (s.sources.isEmpty() && byAll.isEmpty())) && warning == null) return
+    val scanWarning = pod.scanWarning
+    if ((s == null || (s.sources.isEmpty() && byAll.isEmpty())) && warning == null && scanWarning == null) return
     var menu by remember { mutableStateOf(false) }
     Column(modifier) {
         if (s != null && (s.sources.isNotEmpty() || byAll.isNotEmpty())) {
@@ -529,12 +544,34 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (src != null) BtrxDeviceInfoLine(src, s.sources, Color.White)
                 }
             }
         }
         warning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }) }
+        scanWarning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }) }
     }
     if (menu && s != null) BtrxFocusMenu(s, onClear = { menu = false; onClear() }, onDismiss = { menu = false })
+}
+
+/**
+ * One line of advertised name, TX power and appearance. Hidden when the source has none.
+ * Scrolls sideways; it does not wrap or ellipsize.
+ */
+@Composable
+private fun BtrxDeviceInfoLine(
+    src: BtrxBearingSource,
+    sources: List<BtrxBearingSource>? = null,
+    color: Color = Color.Unspecified,
+) {
+    val snap by BtrxManager.bearing.snapshot.collectAsState()
+    val list = sources ?: snap?.sources ?: return
+    val info = BtrxManager.bearing.deviceInfoFor(src, list) ?: return
+    val line = BtrxDeviceInfoText.line(info) ?: return
+    Text(
+        line, Modifier.horizontalScroll(rememberScrollState()),
+        color = color, maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 /**

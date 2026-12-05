@@ -283,7 +283,8 @@ btrx_bearing_status_t btrx_bearing_push_report(btrx_bearing_t *h, const btrx_bea
 }
 
 btrx_bearing_status_t btrx_bearing_push_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a) {
-    if (!h || !a || a->mfg_len > 8 || a->addr_type > 3) return BTRX_BEARING_E_INVALID;
+    if (!h || !a || a->mfg_len > 8 || a->addr_type > 3 || a->name_len > BTRX_BEARING_ADV_NAME_MAX)
+        return BTRX_BEARING_E_INVALID;
     bool dropped = false;
     pthread_mutex_lock(&h->in_mu);
     RING_PUSH(h->inbox[h->inbox_active]->adverts, BB_IN_ADVERTS, *a, dropped);

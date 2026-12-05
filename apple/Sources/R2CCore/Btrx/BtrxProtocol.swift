@@ -426,6 +426,14 @@ public enum BtrxProtocol {
                        result: p.count >= 14 ? Int(p[13]) : nil)
     }
 
+    /// SCAN_CFG (0x50) to pod A: the firmware defaults, scan_mode 1 (active) or 2 (passive). Flags 0.
+    public static func scanCfgFrame(seq: Int, podId: UInt32, active: Bool) -> [UInt8] {
+        encodeFrame(SCAN_CFG, seq: seq, podId: podId, flags: 0, payload: BtrxScan.cfgPayload(active: active))
+    }
+
+    /// SCAN_CFG_ACK with the ERROR flag is a refusal. The payload is not consulted.
+    public static func scanCfgAckRefused(flags: Int) -> Bool { flags & F_ERROR != 0 }
+
     /// FILTER_ACK (0x61). 6 bytes from build 0x0106; 8 from 0x0107, where bytes 6-7 echo the
     /// STEER_MUTE src_id (`srcId`, 0 for a FILTER_LIST answer). `srcId` is nil for the 6-byte form.
     public struct FilterAck: Sendable, Equatable {

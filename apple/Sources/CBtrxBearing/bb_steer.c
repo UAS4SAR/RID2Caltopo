@@ -376,6 +376,7 @@ static void merge_into(btrx_bearing_t *h, int32_t dst, int32_t src) {
     if (!d->model_kind) { d->model_kind = s->model_kind; d->model = s->model; }
     if (d->addr_type == 0xFF) d->addr_type = s->addr_type;
     if (!d->fp_known && s->fp_known) { d->fp_known = true; d->fp_hash = s->fp_hash; }
+    bb_name_keep(&d->name_len, &d->name_flags, d->name, s->name_len, s->name_flags, s->name);
     if (s->adv_first_us != BB_T_NONE && (d->adv_first_us == BB_T_NONE || s->adv_first_us < d->adv_first_us)) d->adv_first_us = s->adv_first_us;
     if (s->adv_last_us != BB_T_NONE && (d->adv_last_us == BB_T_NONE || s->adv_last_us > d->adv_last_us)) d->adv_last_us = s->adv_last_us;
     if (s->rssi_n > 0 && s->last_us >= d->last_us) { d->rssi_avg = s->rssi_avg; d->rssi_n = s->rssi_n; d->last_rssi = s->last_rssi; }

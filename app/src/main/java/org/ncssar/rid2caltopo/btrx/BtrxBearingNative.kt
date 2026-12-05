@@ -14,11 +14,14 @@ interface BtrxBearingEngine {
     fun destroy(handle: Long)
     fun pushPose(handle: Long, tUs: Long, pushUs: Long, mask: Int, lat: Double, lon: Double, aglM: Float, yawTrueDeg: Float): Int
     fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int
-    /** DETECT record → btrx_bearing_push_advert (ABI 4). Default 0 so JVM fakes still compile. */
+    /** DETECT record → btrx_bearing_push_advert (ABI 5). Defaults so JVM fakes and older callers still compile.
+     *  [name] is sanitized UTF-8, or null when the record has none. [nameShortened] is the 0x08 local name. */
     fun pushAdvert(
         handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
         addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
         rssiPort: Int, rssiStbd: Int,
+        name: ByteArray? = null,
+        nameShortened: Boolean = false,
     ): Int = 0
     /** Bundled company short name, or null. Default null for JVM fakes. */
     fun companyName(id: Int): String? = null
@@ -69,7 +72,7 @@ interface BtrxBearingEngine {
 }
 
 object BtrxBearingNative : BtrxBearingEngine {
-    const val ABI_VERSION = 4
+    const val ABI_VERSION = 5
     const val MAX_SOURCES = 32
     const val TRAIL_MAX = 600
     /** Fine layer raster side (btrx_bearing_config_t.fine_grid_cells default). */
@@ -134,9 +137,11 @@ object BtrxBearingNative : BtrxBearingEngine {
         handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
         addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
         rssiPort: Int, rssiStbd: Int,
+        name: ByteArray?,
+        nameShortened: Boolean,
     ) = nativePushAdvert(
         handle, arrivalUs, windowEndMs, ageMs, macLsbFirst, addrType, podClass, companyId, uuid16,
-        mfg, fpHash, rssiPort, rssiStbd,
+        mfg, fpHash, rssiPort, rssiStbd, name, nameShortened,
     )
     override fun companyName(id: Int): String? = if (available) nativeCompanyName(id) else null
     override fun infoHash(adv: ByteArray, rsp: ByteArray): Int =
@@ -148,7 +153,10 @@ object BtrxBearingNative : BtrxBearingEngine {
             return BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
         }
         val n = out[2].coerceIn(0, 8)
-        return BtrxDetect2Fields.Advert(out[0], out[1], ByteArray(n) { out[4 + it].toByte() }, out[3])
+        val twin = BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
+        return BtrxDetect2Fields.Advert(
+            out[0], out[1], ByteArray(n) { out[4 + it].toByte() }, out[3], twin.name, twin.nameShortened,
+        )
     }
     override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long) =
         nativePushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
@@ -181,7 +189,7 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativePushAdvert(
         handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
         addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
-        rssiPort: Int, rssiStbd: Int,
+        rssiPort: Int, rssiStbd: Int, name: ByteArray?, nameShortened: Boolean,
     ): Int
     private external fun nativeCompanyName(id: Int): String?
     private external fun nativeInfoHash(adv: ByteArray, advLen: Int, rsp: ByteArray, rspLen: Int): Int

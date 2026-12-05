@@ -71,6 +71,121 @@ static void bb_walk_ad(const uint8_t *buf, uint8_t len, int *have_co, int *have_
     }
 }
 
+/* One strict UTF-8 code point. 0 = invalid (overlong, surrogate, truncated, or out of range). */
+static int bb_utf8_cp(const uint8_t *s, int n, uint32_t *cp) {
+    if (n <= 0) return 0;
+    uint8_t c = s[0];
+    if (c < 0x80) { *cp = c; return 1; }
+    int need;
+    uint32_t minv;
+    if ((c & 0xE0) == 0xC0) { need = 2; *cp = c & 0x1Fu; minv = 0x80; }
+    else if ((c & 0xF0) == 0xE0) { need = 3; *cp = c & 0x0Fu; minv = 0x800; }
+    else if ((c & 0xF8) == 0xF0 && c <= 0xF4) { need = 4; *cp = c & 0x07u; minv = 0x10000; }
+    else return 0;
+    if (n < need) return 0;
+    for (int i = 1; i < need; i++) {
+        if ((s[i] & 0xC0) != 0x80) return 0;
+        *cp = (*cp << 6) | (s[i] & 0x3Fu);
+    }
+    if (*cp < minv || *cp > 0x10FFFFu) return 0;
+    if (*cp >= 0xD800u && *cp <= 0xDFFFu) return 0;
+    return need;
+}
+
+static int bb_enc_utf8(uint32_t cp, uint8_t *o) {
+    if (cp < 0x80) { o[0] = (uint8_t)cp; return 1; }
+    if (cp < 0x800) {
+        o[0] = (uint8_t)(0xC0 | (cp >> 6));
+        o[1] = (uint8_t)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        o[0] = (uint8_t)(0xE0 | (cp >> 12));
+        o[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        o[2] = (uint8_t)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    o[0] = (uint8_t)(0xF0 | (cp >> 18));
+    o[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+    o[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+    o[3] = (uint8_t)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* Java Character.isWhitespace, the trim BtrxDeviceInfoParser uses after dropping controls. */
+static int bb_java_space(uint32_t cp) {
+    if (cp == 0x20 || cp == 0x1680 || cp == 0x2028 || cp == 0x2029 || cp == 0x205F || cp == 0x3000)
+        return 1;
+    if (cp >= 0x2000 && cp <= 0x200A && cp != 0x2007) return 1;
+    return 0;
+}
+
+/* Strict UTF-8, drop controls (and DEL), trim. 0 = no name. Output is not terminated. */
+static uint8_t bb_sanitize_name(const uint8_t *d, uint8_t dlen, uint8_t *out) {
+    uint32_t cps[BTRX_BEARING_ADV_NAME_MAX];
+    int nc = 0, i = 0;
+    if (!d || dlen == 0) return 0;
+    while (i < dlen) {
+        uint32_t cp = 0;
+        int k = bb_utf8_cp(d + i, dlen - i, &cp);
+        if (k <= 0) return 0;
+        i += k;
+        if (cp < 0x20 || cp == 0x7F) continue;
+        if (nc >= BTRX_BEARING_ADV_NAME_MAX) return 0;
+        cps[nc++] = cp;
+    }
+    int a = 0, b = nc;
+    while (a < b && bb_java_space(cps[a])) a++;
+    while (b > a && bb_java_space(cps[b - 1])) b--;
+    int o = 0;
+    for (int j = a; j < b; j++) {
+        uint8_t tmp[4];
+        int k = bb_enc_utf8(cps[j], tmp);
+        if (o + k > BTRX_BEARING_ADV_NAME_MAX) return 0;
+        memcpy(out + o, tmp, (size_t)k);
+        o += k;
+    }
+    return (uint8_t)o;
+}
+
+/* First valid name of `type` (0x09 complete or 0x08 shortened). Invalid UTF-8 does not consume the slot. */
+static int bb_first_name(const uint8_t *buf, uint8_t len, uint8_t type, uint8_t *out, uint8_t *out_len) {
+    size_t i = 0;
+    if (!buf) return 0;
+    while (i < len) {
+        uint8_t l = buf[i];
+        if (l == 0) break;
+        if (i + 1u + l > len) break;
+        uint8_t t = buf[i + 1];
+        uint8_t dlen = (uint8_t)(l - 1u);
+        if (t == type && dlen > 0) {
+            uint8_t n = bb_sanitize_name(buf + i + 2, dlen, out);
+            if (n > 0) { *out_len = n; return 1; }
+        } else if (t == type) {
+            /* empty name: not a name, keep looking */
+        }
+        i += (size_t)l + 1u;
+    }
+    return 0;
+}
+
+static void bb_fill_name(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len,
+        btrx_bearing_advert_t *out) {
+    uint8_t buf[BTRX_BEARING_ADV_NAME_MAX];
+    uint8_t n = 0;
+    if (bb_first_name(adv, adv_len, 0x09, buf, &n) || bb_first_name(rsp, rsp_len, 0x09, buf, &n)) {
+        out->name_len = n;
+        out->name_flags = 0;
+        memcpy(out->name, buf, n);
+        return;
+    }
+    if (bb_first_name(adv, adv_len, 0x08, buf, &n) || bb_first_name(rsp, rsp_len, 0x08, buf, &n)) {
+        out->name_len = n;
+        out->name_flags = BTRX_BEARING_ADV_NAME_SHORT;
+        memcpy(out->name, buf, n);
+    }
+}
+
 void btrx_bearing_advert_from_ad(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len,
         uint16_t info_hash, btrx_bearing_advert_t *out) {
     if (!out) return;
@@ -82,6 +197,7 @@ void btrx_bearing_advert_from_ad(const uint8_t *adv, uint8_t adv_len, const uint
         bb_walk_ad(adv, adv_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 0);
         bb_walk_ad(rsp, rsp_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 0);
     }
+    bb_fill_name(adv, adv_len, rsp, rsp_len, out);
     out->fp_hash = (uint8_t)((info_hash ^ (info_hash >> 8)) & 0xFF);
     out->pod_dev_class = 0;
 }
@@ -288,6 +404,9 @@ void bb_ident_new_source(btrx_bearing_t *h, bb_source_t *s) {
     s->pre_flags = 0;
     s->pre_colour = 0;
     s->pre_instance = 0;
+    s->name_len = 0;
+    s->name_flags = 0;
+    memset(s->name, 0, sizeof s->name);
 }
 
 void bb_ident_report(btrx_bearing_t *h, bb_source_t *s, const btrx_bearing_report_source_t *rs,
@@ -376,8 +495,49 @@ static bool source_matches_adv(const btrx_bearing_t *h, const bb_source_t *s,
     return false;
 }
 
+void bb_name_keep(uint8_t *len, uint8_t *flags, uint8_t *dst,
+        uint8_t nlen, uint8_t nflags, const uint8_t *src) {
+    if (!len || !flags || !dst || !src) return;
+    if (nlen == 0 || nlen > BTRX_BEARING_ADV_NAME_MAX) return;
+    int have_short = (*len > 0) && ((*flags & BTRX_BEARING_ADV_NAME_SHORT) != 0);
+    int neu_short = (nflags & BTRX_BEARING_ADV_NAME_SHORT) != 0;
+    /* First name sticks. A complete name replaces a shortened one; anything else keeps the first. */
+    if (*len > 0 && !(have_short && !neu_short)) return;
+    *len = nlen;
+    *flags = neu_short ? BTRX_BEARING_ADV_NAME_SHORT : 0;
+    memcpy(dst, src, nlen);
+    if (nlen < BTRX_BEARING_ADV_NAME_MAX) memset(dst + nlen, 0, (size_t)(BTRX_BEARING_ADV_NAME_MAX - nlen));
+}
+
+static int bb_bytes_prefix(const uint8_t *a, uint8_t an, const uint8_t *b, uint8_t bn) {
+    return an <= bn && memcmp(a, b, an) == 0;
+}
+
+int bb_name_rel(const bb_source_t *p, const bb_source_t *n) {
+    if (!p || !n || p->name_len == 0 || n->name_len == 0) return BB_NAME_UNKNOWN;
+    if (p->name_len > BTRX_BEARING_ADV_NAME_MAX || n->name_len > BTRX_BEARING_ADV_NAME_MAX)
+        return BB_NAME_UNKNOWN;
+    int ps = (p->name_flags & BTRX_BEARING_ADV_NAME_SHORT) != 0;
+    int ns = (n->name_flags & BTRX_BEARING_ADV_NAME_SHORT) != 0;
+    if (!ps && !ns) {
+        if (p->name_len == n->name_len && memcmp(p->name, n->name, p->name_len) == 0) return BB_NAME_MATCH;
+        return BB_NAME_MISMATCH;
+    }
+    if (ps && ns) {
+        if (bb_bytes_prefix(p->name, p->name_len, n->name, n->name_len)
+                || bb_bytes_prefix(n->name, n->name_len, p->name, p->name_len))
+            return BB_NAME_MATCH;
+        return BB_NAME_MISMATCH;
+    }
+    const bb_source_t *sh = ps ? p : n;
+    const bb_source_t *ot = ps ? n : p;
+    if (bb_bytes_prefix(sh->name, sh->name_len, ot->name, ot->name_len)) return BB_NAME_MATCH;
+    return BB_NAME_MISMATCH;
+}
+
 static void adv_store(btrx_bearing_t *h, uint64_t key, uint64_t skey, uint16_t src_id,
-        int64_t t_us, int64_t first_us, uint8_t addr_type, const btrx_bearing_ident_t *id, uint8_t fp) {
+        int64_t t_us, int64_t first_us, uint8_t addr_type, const btrx_bearing_ident_t *id, uint8_t fp,
+        uint8_t nlen, uint8_t nflags, const uint8_t *nbytes) {
     int32_t same = -1, oldest = 0;
     for (int32_t i = 0; i < BB_ADV_MEMORY; i++) {
         if (h->adv[i].used && h->adv[i].key == key) { same = i; break; }
@@ -385,6 +545,14 @@ static void adv_store(btrx_bearing_t *h, uint64_t key, uint64_t skey, uint16_t s
         if (h->adv[i].t_us < h->adv[oldest].t_us) oldest = i;
     }
     int32_t at = same >= 0 ? same : oldest;
+    uint8_t nl = 0, nf = 0, nb[BTRX_BEARING_ADV_NAME_MAX];
+    memset(nb, 0, sizeof nb);
+    if (same >= 0) {
+        nl = h->adv[same].name_len;
+        nf = h->adv[same].name_flags;
+        memcpy(nb, h->adv[same].name, sizeof nb);
+    }
+    if (nbytes) bb_name_keep(&nl, &nf, nb, nlen, nflags, nbytes);
     h->adv[at].used = true;
     h->adv[at].key = key;
     h->adv[at].skey = skey;
@@ -394,6 +562,9 @@ static void adv_store(btrx_bearing_t *h, uint64_t key, uint64_t skey, uint16_t s
     h->adv[at].addr_type = addr_type;
     h->adv[at].id = *id;
     h->adv[at].fp_hash = fp;
+    h->adv[at].name_len = nl;
+    h->adv[at].name_flags = nf;
+    memcpy(h->adv[at].name, nb, sizeof nb);
 }
 
 void bb_ident_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a) {
@@ -418,12 +589,14 @@ void bb_ident_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a) {
     if (slot == BB_NONE && skey) slot = bb_find_source(h, skey);
     if (slot == BB_NONE && h->stable_src_ids) slot = bb_srcid_lookup(h, src_id);
     if (slot != BB_NONE) {
-        apply_ident_to_source(h, &h->sources[slot], &id, a->addr_type, t, a->fp_hash, true);
+        bb_source_t *s = &h->sources[slot];
+        apply_ident_to_source(h, s, &id, a->addr_type, t, a->fp_hash, true);
+        bb_name_keep(&s->name_len, &s->name_flags, s->name, a->name_len, a->name_flags, a->name);
         h->stats.adverts_matched++;
         h->force_publish = true;
         return;
     }
-    adv_store(h, key, skey, src_id, t, t, a->addr_type, &id, a->fp_hash);
+    adv_store(h, key, skey, src_id, t, t, a->addr_type, &id, a->fp_hash, a->name_len, a->name_flags, a->name);
 }
 
 /* ---------- numbering ---------- */
@@ -513,7 +686,10 @@ static void ensure_numbered(btrx_bearing_t *h, bb_source_t *s, int64_t now) {
 /* ---------- links ---------- */
 
 static int compat(const bb_source_t *p, const bb_source_t *n) {
-    /* 0 = no, 1 = ok, 2 = wait */
+    /* 0 = no, 1 = ok, 2 = wait. A name mismatch is a hard no. A name match lets a "wait"
+     * pair open when the address types are known and equal and known makes/models agree. */
+    int nr = bb_name_rel(p, n);
+    if (nr == BB_NAME_MISMATCH) return 0;
     if (p->addr_type == 0 || n->addr_type == 0) return 0;
     if (addr_known(p->addr_type) && addr_known(n->addr_type) && p->addr_type != n->addr_type) return 0;
     if (p->make && n->make && p->make != n->make) return 0;
@@ -524,6 +700,7 @@ static int compat(const bb_source_t *p, const bb_source_t *n) {
     bool addrs = addr_known(p->addr_type) && addr_known(n->addr_type);
     if (makes && (models || addrs)) return 1;
     if (!p->make && !n->make && models && addrs) return 1;
+    if (nr == BB_NAME_MATCH && addrs) return 1;
     return 2;
 }
 
@@ -619,6 +796,10 @@ static void maintain_links(btrx_bearing_t *h, int64_t now) {
             break_link(h, i, "old_reappeared");
             continue;
         }
+        if (bb_name_rel(p, n) == BB_NAME_MISMATCH) {
+            break_link(h, i, "name_mismatch");
+            continue;
+        }
         if (ident_mismatch(p, n)) {
             break_link(h, i, "ident_mismatch");
             continue;
@@ -645,6 +826,7 @@ static void maintain_links(btrx_bearing_t *h, int64_t now) {
         float consistency = 0.6f * c_rssi + 0.4f * c_rate;
         float conf = 0.4f * n->link_prior + 0.6f * support * consistency;
         if (n->pod_linked) conf += 0.1f;
+        if (bb_name_rel(p, n) == BB_NAME_MATCH) conf += 0.10f;
         if (conf < 0) conf = 0;
         if (conf > 1) conf = 1;
         n->link_conf = conf;
@@ -667,7 +849,7 @@ static void maintain_links(btrx_bearing_t *h, int64_t now) {
     }
 }
 
-typedef struct { int32_t p, n; float score; float gap; float drssi; float rate; } link_pair_t;
+typedef struct { int32_t p, n; float score; float gap; float drssi; float rate; uint8_t name_match; } link_pair_t;
 
 static void open_links(btrx_bearing_t *h, int64_t now) {
     if (!h->cfg.link_enabled) return;
@@ -704,6 +886,8 @@ static void open_links(btrx_bearing_t *h, int64_t now) {
             float score = 0.45f * (1.0f - gap / max_gap) + 0.35f * s_rssi + 0.20f * s_rate;
             if (p->fp_known && n->fp_known && p->fp_hash == n->fp_hash) score += 0.10f;
             if (n->pod_linked) score += 0.15f;
+            int name_match = bb_name_rel(p, n) == BB_NAME_MATCH;
+            if (name_match) score += 0.15f;
             if (score > 1) score = 1;
             if (score < h->cfg.link_min_score) continue;
             if (np < (int)(sizeof pairs / sizeof pairs[0])) {
@@ -712,6 +896,7 @@ static void open_links(btrx_bearing_t *h, int64_t now) {
                         ? fabsf(p->rssi_avg - n->rssi_avg) : NAN;
                 pairs[np].rate = (p->iv_n >= 2 && n->iv_n >= 2 && p->iv_avg > 0)
                         ? (n->iv_avg > p->iv_avg ? n->iv_avg / p->iv_avg : p->iv_avg / n->iv_avg) : NAN;
+                pairs[np].name_match = (uint8_t)name_match;
                 np++;
             }
         }
@@ -752,10 +937,11 @@ static void open_links(btrx_bearing_t *h, int64_t now) {
         bb_ident_name(n, name, sizeof name);
         btrx_bearing_short_id(p->key, sold);
         btrx_bearing_short_id(n->key, snew);
-        bb_log(h, 1, "BBLINK tentative L=%u %s old=%s new=%s score=%.2f gap=%.1fs drssi=%.1f rate=%.2f",
+        bb_log(h, 1, "BBLINK tentative L=%u %s old=%s new=%s score=%.2f gap=%.1fs drssi=%.1f rate=%.2f name=%s",
                 n->logical, name, sold, snew, pairs[i].score, pairs[i].gap,
                 isfinite(pairs[i].drssi) ? pairs[i].drssi : 0.0,
-                isfinite(pairs[i].rate) ? pairs[i].rate : 0.0);
+                isfinite(pairs[i].rate) ? pairs[i].rate : 0.0,
+                pairs[i].name_match ? "match" : "none");
         h->force_publish = true;
     }
 }
@@ -769,6 +955,8 @@ static void apply_adv_memory(btrx_bearing_t *h, int64_t now) {
                 continue;
             apply_ident_to_source(h, &h->sources[s], &h->adv[i].id, h->adv[i].addr_type,
                     h->adv[i].t_us, h->adv[i].fp_hash, true);
+            bb_name_keep(&h->sources[s].name_len, &h->sources[s].name_flags, h->sources[s].name,
+                    h->adv[i].name_len, h->adv[i].name_flags, h->adv[i].name);
             h->stats.adverts_matched++;
             h->adv[i].used = false;
             h->force_publish = true;

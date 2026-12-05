@@ -230,6 +230,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private let wallMs: () -> Int64
     private let log: (String) -> Void
     private let traceLog: (String) -> Void
+    /// Name lines only. Debug, like the DETECT2 frame line. No address.
+    private let debugLog: (String) -> Void
     private let incidentKey: () -> [UInt8]
 
     private var rw = pthread_rwlock_t()
@@ -261,11 +263,15 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public private(set) var lastError: String?
 
     private let detect2 = BtrxDetect2Cache()
+    /// Advertised name / TX power / appearance. Cleared with ``detect2``.
+    private let deviceInfo = BtrxDeviceInfoStore()
     private var detect2Pod: (UInt32, UInt32) = (0, 0)
     private var mismatchLogMs: Int64 = 0
     /// Sends a DETECT_ACK (op, entries) to the paired Drone Pod. True when it went out.
     /// The link wires this to the same path as steer mute.
     public var sendDetectAck: (Int, [BtrxDetect2Cache.AckEntry]) -> Bool = { _, _ in false }
+    /// Test hook. The app leaves this nil. Called with each advert about to be pushed, name included.
+    var onPushAdvert: ((btrx_bearing_advert_t) -> Void)?
 
     // Snapshot copy (the BTRX queue is the library's one reader) and the copy the UI queries.
     private let snapLock = NSLock()
@@ -299,8 +305,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 wallMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
                 log: @escaping (String) -> Void = { _ in },
                 traceLog: @escaping (String) -> Void = { _ in },
+                debugLog: @escaping (String) -> Void = { _ in },
                 incidentKey: @escaping () -> [UInt8] = { (0..<16).map { _ in UInt8.random(in: 0...255) } }) {
-        self.monoUs = monoUs; self.wallMs = wallMs; self.log = log; self.traceLog = traceLog; self.incidentKey = incidentKey
+        self.monoUs = monoUs; self.wallMs = wallMs; self.log = log; self.traceLog = traceLog
+        self.debugLog = debugLog; self.incidentKey = incidentKey
         pthread_rwlock_init(&rw, nil)
     }
 
@@ -390,6 +398,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         pthread_rwlock_unlock(&rw)
         guard let h else { return }
         detect2.clear()
+        deviceInfo.clear()
         btrx_bearing_destroy(h)
         snapLock.lock(); haveSnap = false; current = nil; snapLock.unlock()
         onSnapshot?(nil)
@@ -418,6 +427,20 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if next == detect2Pod { return }
         detect2Pod = next
         detect2.clear()
+        deviceInfo.clear()
+    }
+
+    /// Name, TX power and appearance for `source`, also from rotation partners that share its
+    /// non-zero logical id. Safe to call from the UI thread: the store lock is memory only.
+    public func deviceInfoFor(source: BtrxBearingSource, sources: [BtrxBearingSource]) -> BtrxDeviceInfo? {
+        deviceInfo.lookup(srcIds: BtrxDeviceInfoStore.srcIds(for: source, among: sources))
+    }
+
+    /// Last-known DETECT2 RSSI, hit count and `seenMs` for `source` and its rotation partners.
+    /// The same merged record as ``deviceInfoFor``. Not shown; the panel still uses STEER RSSI.
+    /// Safe to call from the UI thread: the store lock is memory only.
+    public func signalFor(source: BtrxBearingSource, sources: [BtrxBearingSource]) -> BtrxDeviceInfo? {
+        deviceInfo.lookup(srcIds: BtrxDeviceInfoStore.srcIds(for: source, among: sources))
     }
 
     /// The latest published snapshot, for the quiet-reason line. Nil before the first publish and after stop.
@@ -469,7 +492,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     a.fp_hash = UInt8(clamping: rec.fpHash)
                     a.rssi_port = Int8(clamping: rec.rssiPort)
                     a.rssi_stbd = Int8(clamping: rec.rssiStbd)
-                    _ = btrx_bearing_push_advert(h, &a)
+                    // DETECT 0x70 has no advertising name. name_len stays 0.
+                    pushAdvert(h, &a)
                 }
             }
         case BtrxProtocol.DETECT2 where fromPairedPod:
@@ -492,9 +516,57 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
     }
 
+    /// Verified full records update every field they carry. A digest updates signal only, and only
+    /// when its info_hash matches the cached full record or this address is not cached yet.
+    /// Logged once per name change. A digest never clears the name.
+    private func noteDeviceInfo(_ records: [BtrxProtocol.Detect2Record], _ nowMs: Int64) {
+        for r in records {
+            let src = BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType)
+            if r.full {
+                if BtrxDetect2Fields.infoHash(adv: r.adv, rsp: r.rsp) != r.infoHash { continue }
+                let info = BtrxDeviceInfoParser.parse(adv: r.adv, rsp: r.rsp)
+                if deviceInfo.update(srcId: src, info: info, nowMs: nowMs) {
+                    debugLog(BtrxDeviceInfoText.logLine(srcId: src, info: info))
+                }
+                noteSignal(src, r, nowMs)
+            } else if detect2.digestUpdatesSignal(addrType: r.addrType, macLsbFirst: r.macLsbFirst, infoHash: r.infoHash) {
+                noteSignal(src, r, nowMs)
+            }
+        }
+    }
+
+    /// 127 and -128 are "no sample" and do not clear a previous reading. Hits are port + starboard.
+    private func noteSignal(_ src: Int, _ r: BtrxProtocol.Detect2Record, _ nowMs: Int64) {
+        deviceInfo.updateSignal(srcId: src,
+                                rssiPortDbm: BtrxDeviceInfoStore.rssiDbm(r.rssiPort),
+                                rssiStbdDbm: BtrxDeviceInfoStore.rssiDbm(r.rssiStbd),
+                                peakRssiDbm: BtrxDeviceInfoStore.rssiDbm(r.peakRssi),
+                                hits: r.hitsPort + r.hitsStbd,
+                                nowMs: nowMs)
+    }
+
+    /// UTF-8 of the sanitized name, already within the engine's 29-byte cap. Longer than that is
+    /// left off (the engine drops a name that does not fit). Digests pass no name.
+    private func writeAdvertName(_ a: inout btrx_bearing_advert_t, name: String?, shortened: Bool) {
+        guard let name else { return }
+        let bytes = Array(name.utf8)
+        guard !bytes.isEmpty, bytes.count <= Int(BTRX_BEARING_ADV_NAME_MAX) else { return }
+        a.name_len = UInt8(bytes.count)
+        a.name_flags = shortened ? UInt8(BTRX_BEARING_ADV_NAME_SHORT) : 0
+        withUnsafeMutableBytes(of: &a.name) { dst in
+            for i in 0..<bytes.count { dst[i] = bytes[i] }
+        }
+    }
+
+    private func pushAdvert(_ h: OpaquePointer, _ a: inout btrx_bearing_advert_t) {
+        onPushAdvert?(a)
+        _ = btrx_bearing_push_advert(h, &a)
+    }
+
     private func onDetect2(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
         guard let d = try? BtrxProtocol.parseDetect2(frame.payload) else { return }
         let nowMs = wallMs()
+        noteDeviceInfo(d.records, nowMs)
         let plan = detect2.plan(d.records, nowMs)
         if plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000 {
             mismatchLogMs = nowMs
@@ -521,7 +593,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 a.fp_hash = UInt8(clamping: r.fpHash)
                 a.rssi_port = Int8(clamping: r.rssiPort)
                 a.rssi_stbd = Int8(clamping: r.rssiStbd)
-                _ = btrx_bearing_push_advert(h, &a)
+                writeAdvertName(&a, name: r.name, shortened: r.nameShortened)
+                pushAdvert(h, &a)
             }
         }
         if !plan.have.isEmpty { _ = sendDetectAck(BtrxProtocol.DACK_HAVE, plan.have) }

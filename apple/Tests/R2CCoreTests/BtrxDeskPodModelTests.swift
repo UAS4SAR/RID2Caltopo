@@ -2555,7 +2555,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         hearPod(pod, pairedPodId)
         let got = try XCTUnwrap(model.snapshot().pairedPod)
         XCTAssertEqual(got, Model.PairedPod(node: pod, podId: pairedPodId, devA: 0, devB: 0))
-        XCTAssertEqual(sender.sent.count, before, "adoption sends nothing")
+        XCTAssertEqual(sender.sent.count, before + 1, "adoption sends SCAN_CFG and nothing else")
+        XCTAssertEqual(try P.decodeFrame(sender.sent.last!.1).type, P.SCAN_CFG)
         XCTAssertEqual(paired.count, 1)
 
         // Adoption does not replace a pod already set, even if another node was heard later.
@@ -2609,7 +2610,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         let before = sender.sent.count
         hearPod(pod, pairedPodId)
         deliverPodKeys([(pod, 3, 0, 0, 0)])
-        XCTAssertEqual(sender.sent.count, before)
+        XCTAssertEqual(sender.sent.count, before + 1, "adoption sends SCAN_CFG")
+        XCTAssertEqual(try P.decodeFrame(sender.sent.last!.1).type, P.SCAN_CFG)
         XCTAssertEqual(model.snapshot().pairedPod, Model.PairedPod(node: pod, podId: pairedPodId, devA: 0, devB: 0))
         model.startImuCal()
         XCTAssertEqual(try P.decodeFrame(sender.sent.last!.1).type, P.IMU_CAL)
@@ -2628,7 +2630,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         liveHealth(pod, pairedPodId, confirmed: 1, backlog: true)
         XCTAssertNil(model.snapshot().pairedPod)
         liveHealth(pod, pairedPodId, confirmed: 1)
-        XCTAssertEqual(sender.sent.count, before)
+        XCTAssertEqual(sender.sent.count, before + 1, "adoption sends SCAN_CFG")
+        XCTAssertEqual(try P.decodeFrame(sender.sent.last!.1).type, P.SCAN_CFG)
         XCTAssertEqual(model.snapshot().pairedPod, Model.PairedPod(node: pod, podId: pairedPodId, devA: 0, devB: 0))
 
         // A second confirmed node makes the HEALTH-only guess ambiguous, so it is dropped.
@@ -2784,6 +2787,184 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .unavailable))
         XCTAssertEqual(model.snapshot().deskLinkDrops.drops.first?.cause, "adapter off")
         XCTAssertTrue(log.debugs.contains { $0.hasPrefix("link drop (Bluetooth state 4):") })
+    }
+
+    // MARK: RC-28 active Bluetooth scanning
+
+    private func pairedReadyScan() {
+        installCommitted()
+        ready()
+        sender.sent.removeAll()
+        log.debugs.removeAll()
+        log.infos.removeAll()
+    }
+
+    private func scanAck(payload: String, flags: Int) {
+        podSeq += 1
+        let f = P.encodeFrame(P.SCAN_CFG_ACK, seq: podSeq, podId: pairedPodId, flags: flags, payload: P.fromHex(payload))
+        model.onFrame(try! P.decodeFrame(f), meta: meta(pod))
+    }
+
+    private func scanHealth(scanning: Int, keyState: Int?) {
+        var p = [UInt8](repeating: 0, count: keyState == nil ? 46 : 60)
+        P.putU32(&p, 0, 10)
+        p[4] = 0x0F; p[5] = 0x01
+        p[6] = UInt8(P.roleStarboard)
+        p[8] = 1
+        p[29] = UInt8(scanning)
+        if let keyState { p[59] = UInt8(keyState) }
+        podSeq += 1
+        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pairedPodId, payload: p)), meta: meta(pod))
+    }
+
+    func testActiveScanDefaultsOnAndSetPersistsAndLogs() {
+        XCTAssertTrue(model.snapshot().activeScanRequested)
+        XCTAssertEqual(BtrxScan.modeUnknown, model.snapshot().scanStatusText)
+        var saved: [Bool] = []
+        model = Model(log: log, clock: { [unowned self] in self.now }, onPaired: { [unowned self] in self.paired.append($0) },
+                      activeScan: true, onActiveScanChanged: { saved.append($0) })
+        model.attach(sender)
+        model.onConfigured(localNode: desk)
+        sender.sent.removeAll()
+        XCTAssertTrue(saved.isEmpty, "the initial value is not written again")
+        model.setActiveScan(false)
+        XCTAssertEqual([false], saved)
+        XCTAssertFalse(model.snapshot().activeScanRequested)
+        XCTAssertTrue(log.infos.contains("Active Bluetooth scanning: off (setting)"))
+        XCTAssertTrue(sender.sent.isEmpty, "no Drone Pod yet, so nothing is sent")
+        model.setActiveScan(true)
+        XCTAssertEqual([false, true], saved)
+        XCTAssertTrue(log.infos.contains("Active Bluetooth scanning: on (setting)"))
+    }
+
+    func testScanCfgSendsWhenReadyAndWaitsForTheLink() throws {
+        installCommitted()
+        model.setActiveScan(false)
+        XCTAssertTrue(sender.sent.isEmpty)
+        XCTAssertEqual(BtrxScan.waitingForLink, model.snapshot().scanStatusText)
+        XCTAssertNil(model.snapshot().scanWarning)
+        ready()
+        XCTAssertEqual(1, sender.sent.count)
+        let f = try P.decodeFrame(sender.sent[0].1)
+        XCTAssertEqual(P.SCAN_CFG, f.type)
+        XCTAssertEqual(pairedPodId, f.podId)
+        XCTAssertEqual(pod, sender.sent[0].0)
+        XCTAssertEqual("a000a0000081d007d007070002", P.hex(f.payload))
+        XCTAssertEqual(0, f.flags)
+        XCTAssertTrue(log.debugs.contains("tx SCAN_CFG scan_mode=passive (link ready)"))
+    }
+
+    func testScanCfgSendsWhenAPodIsAdopted() {
+        ready()
+        log.debugs.removeAll()
+        installCommitted()
+        XCTAssertTrue(log.debugs.contains("tx SCAN_CFG scan_mode=active (pod adopted)"))
+    }
+
+    func testScanAckOkClearsAndRefusedWarns() {
+        pairedReadyScan()
+        model.setActiveScan(false)
+        scanAck(payload: "a000a0000081d007d00707000201", flags: P.F_IS_ACK)
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertTrue(log.debugs.contains("rx SCAN_CFG_ACK scan_mode=passive applied-with-change"))
+        model.setActiveScan(true)
+        scanAck(payload: "a000a0000081d007d00707000100", flags: P.F_IS_ACK | P.F_ERROR)
+        XCTAssertEqual(BtrxScan.warnRefused, model.snapshot().scanWarning)
+        XCTAssertTrue(log.debugs.contains("rx SCAN_CFG_ACK scan_mode=active refused"))
+        advance(30_000)
+        XCTAssertEqual(BtrxScan.warnRefused, model.snapshot().scanWarning, "a refusal is not retried")
+    }
+
+    func testScanNoAckRetriesOnceThenWarns() {
+        pairedReadyScan()
+        model.setActiveScan(false)
+        XCTAssertEqual(1, sender.sent.count)
+        advance(Model.scanAckTimeoutMs)
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(2, sender.sent.count)
+        XCTAssertTrue(log.debugs.contains("tx SCAN_CFG scan_mode=passive (retry)"))
+        advance(Model.scanAckTimeoutMs)
+        XCTAssertEqual(BtrxScan.warnNoAck, model.snapshot().scanWarning)
+        XCTAssertEqual(2, sender.sent.count, "the second miss warns and does not send again")
+    }
+
+    func testScanHealthMismatchResendsOnceThenWarnsAndNotScanningDoesNot() {
+        pairedReadyScan()
+        scanAck(payload: "a000a0000081d007d00707000100", flags: P.F_IS_ACK)
+        XCTAssertTrue(log.debugs.contains("rx SCAN_CFG_ACK scan_mode=active ok"))
+        scanHealth(scanning: 1, keyState: 3)
+        XCTAssertEqual(BtrxScanMode.PASSIVE, model.snapshot().podScanMode)
+        XCTAssertTrue(log.debugs.contains("Drone Pod scan mode: passive (HEALTH key_state)"))
+        XCTAssertTrue(log.debugs.contains("tx SCAN_CFG scan_mode=active (health mismatch)"))
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScan.modeMismatchActiveAsked, model.snapshot().scanStatusText)
+        scanAck(payload: "a000a0000081d007d00707000100", flags: P.F_IS_ACK)
+        scanHealth(scanning: 1, keyState: 0)
+        XCTAssertEqual(BtrxScan.warnMismatchPassive, model.snapshot().scanWarning)
+        scanHealth(scanning: 1, keyState: 7)
+        XCTAssertNil(model.snapshot().scanWarning, "a later HEALTH that matches clears the warning")
+        XCTAssertEqual(BtrxScan.modeActive, model.snapshot().scanStatusText)
+
+        pairedReadyScan()
+        model.setActiveScan(false)
+        scanAck(payload: "a000a0000081d007d00707000200", flags: P.F_IS_ACK)
+        scanHealth(scanning: 1, keyState: 7)
+        scanAck(payload: "a000a0000081d007d00707000200", flags: P.F_IS_ACK)
+        scanHealth(scanning: 1, keyState: 7)
+        XCTAssertEqual(BtrxScan.warnMismatchActive, model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScan.modeMismatchPassiveAsked, model.snapshot().scanStatusText)
+
+        pairedReadyScan()
+        scanAck(payload: "a000a0000081d007d00707000100", flags: P.F_IS_ACK)
+        scanHealth(scanning: 0, keyState: 7)
+        XCTAssertEqual(BtrxScanMode.NOT_SCANNING, model.snapshot().podScanMode)
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScan.modeNotScanning, model.snapshot().scanStatusText)
+        XCTAssertTrue(log.debugs.contains("Drone Pod scan mode: not scanning (HEALTH key_state)"))
+        scanHealth(scanning: 1, keyState: nil)
+        XCTAssertEqual(BtrxScanMode.UNKNOWN, model.snapshot().podScanMode)
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScan.modeUnknown, model.snapshot().scanStatusText)
+    }
+
+    func testScanWarningDismissLaterSuccessAndForget() {
+        pairedReadyScan()
+        model.setActiveScan(false)
+        advance(Model.scanAckTimeoutMs)
+        advance(Model.scanAckTimeoutMs)
+        XCTAssertEqual(BtrxScan.warnNoAck, model.snapshot().scanWarning)
+        model.dismissScanWarning()
+        XCTAssertNil(model.snapshot().scanWarning)
+        model.setActiveScan(false)
+        advance(Model.scanAckTimeoutMs)
+        advance(Model.scanAckTimeoutMs)
+        XCTAssertEqual(BtrxScan.warnNoAck, model.snapshot().scanWarning)
+        scanAck(payload: "a000a0000081d007d00707000200", flags: P.F_IS_ACK)
+        XCTAssertNil(model.snapshot().scanWarning, "a later OK ack clears the warning")
+        model.setActiveScan(true)
+        scanAck(payload: "a000a0000081d007d00707000100", flags: P.F_IS_ACK | P.F_ERROR)
+        XCTAssertEqual(BtrxScan.warnRefused, model.snapshot().scanWarning)
+        model.forgetPairedPod()
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScanMode.UNKNOWN, model.snapshot().podScanMode)
+        XCTAssertEqual(BtrxScan.modeUnknown, model.snapshot().scanStatusText)
+        XCTAssertTrue(model.snapshot().activeScanRequested, "forgetting the pod keeps the setting")
+    }
+
+    func testScanLinkLostWhilePendingDoesNotWarn() {
+        pairedReadyScan()
+        model.setActiveScan(false)
+        XCTAssertEqual(1, sender.sent.count)
+        model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .retryWait))
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(BtrxScan.waitingForLink, model.snapshot().scanStatusText)
+        advance(30_000)
+        XCTAssertNil(model.snapshot().scanWarning)
+        XCTAssertEqual(1, sender.sent.count, "no retry while the link is down")
+        ready()
+        XCTAssertEqual(2, sender.sent.count)
+        XCTAssertTrue(log.debugs.contains("tx SCAN_CFG scan_mode=passive (link ready)"))
+        XCTAssertNil(model.snapshot().scanWarning)
     }
 
     private func approveDeskPod(_ address: String) {

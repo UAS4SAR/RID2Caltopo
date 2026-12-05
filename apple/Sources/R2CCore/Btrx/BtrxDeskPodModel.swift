@@ -213,6 +213,14 @@ public final class BtrxDeskPodModel {
         public var filterMessage: String?
         /// A failed ignore the user has not dismissed. Separate from ``filterMessage``.
         public var ignoreWarning: String?
+        /// The Active Bluetooth scanning setting (default on). Separate from ``podScanMode``.
+        public var activeScanRequested = true
+        /// HEALTH of the paired Drone Pod only. Unknown until a HEALTH with both fields arrives.
+        public var podScanMode = BtrxScanMode.UNKNOWN
+        /// A failed scanning change the user has not dismissed. Separate from ``ignoreWarning``.
+        public var scanWarning: String?
+        /// Link health line for the scanning switch.
+        public var scanStatusText = BtrxScan.modeUnknown
         /// "Ignore all except this" on the pod (Nov 17): progress and what it added, or nil.
         public var ignoreAll: IgnoreAllStatus?
         /// Entries on the pod's saved ignore list, from the latest FILTER_ACK (nil = none seen yet).
@@ -276,6 +284,8 @@ public final class BtrxDeskPodModel {
     /// Re-pair: the Desk Pod answers DESK_PAIR at once; a manual tap also counts until then.
     public static let repairWindowWaitMs: Int64 = 30_000
     public static let filterAckTimeoutMs: Int64 = 10_000
+    /// SCAN_CFG with no SCAN_CFG_ACK: one retry, then the warning.
+    public static let scanAckTimeoutMs: Int64 = 10_000
     /// Op 3 / 4 requests that may wait for FILTER_ACK at once (one per src_id).
     public static let maxPendingFilters = 4
     /// The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE).
@@ -298,6 +308,7 @@ public final class BtrxDeskPodModel {
     private let onSavedIgnores: ([Int]) -> Void
     /// The Desk Pod dropped the paired pod from its table. Same persistence as Forget (UserDefaults).
     private let onForgotten: () -> Void
+    private let onActiveScanChanged: (Bool) -> Void
     private weak var sender: BtrxFrameSender?
     private var link = LinkStatus()
     private var choice = BtrxDeskPodChoice.State.notAsked
@@ -361,6 +372,18 @@ public final class BtrxDeskPodModel {
     private var ignoreWarning: String?
     private var ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
     private var ignoreWarningSrc = 0
+    /// Active Bluetooth scanning. Default on. Persisted by ``onActiveScanChanged``.
+    private var activeScanRequested: Bool
+    private var podScanMode = BtrxScanMode.UNKNOWN
+    private var scanWarning: String?
+    private enum ScanPhase { case idle, waitLink, waitAck, waitHealth }
+    private var scanPhase = ScanPhase.idle
+    private var scanSentAt: Int64 = 0
+    private var scanAckRetries = 0
+    /// The authoritative HEALTH already disagreed once; the next disagreement warns.
+    private var scanHealthResend = false
+    /// The send now waiting for an ack is the one HEALTH mismatch resend (a retry of it counts too).
+    private var scanAwaitingMismatchAck = false
 
     // "Ignore all except this" (Nov 17): op 3 for many src_ids, paced by maxPendingFilters. Same as Android.
     private var bulkQueue: [(op: Int, srcId: Int)] = []   // not sent yet
@@ -412,12 +435,15 @@ public final class BtrxDeskPodModel {
     }
 
     public init(log: BtrxLogger, clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }, onPaired: @escaping (PairedPod) -> Void = { _ in },
-                onSavedIgnores: @escaping ([Int]) -> Void = { _ in }, onForgotten: @escaping () -> Void = {}) {
+                onSavedIgnores: @escaping ([Int]) -> Void = { _ in }, onForgotten: @escaping () -> Void = {},
+                activeScan: Bool = true, onActiveScanChanged: @escaping (Bool) -> Void = { _ in }) {
         self.log = log
         self.clock = clock
         self.onPaired = onPaired
         self.onSavedIgnores = onSavedIgnores
         self.onForgotten = onForgotten
+        self.activeScanRequested = activeScan
+        self.onActiveScanChanged = onActiveScanChanged
     }
 
     // MARK: link
@@ -460,6 +486,8 @@ public final class BtrxDeskPodModel {
         pendingDetachReason = nil
         link = status
         pausedForUSB = bluetoothPausedForUSB
+        if previous.phase == .ready && status.phase != .ready { scanLinkLost() }
+        if previous.phase != .ready && status.phase == .ready { scanLinkReady() }
         let accepted = deskPodAccepted(previous)
         guard let event = deskLinkDrops.onLink(
             previous: previous.phase, next: status.phase, accepted: accepted, nowMs: clock(),
@@ -542,6 +570,7 @@ public final class BtrxDeskPodModel {
         confirmedHealth.removeAll()
         podChannels.removeAll()
         adoptionSuppressed = false
+        scanLinkLost()
     }
 
     /// Logged when a session ends (Nov 16: tell a Desk Pod reboot from a radio drop): the
@@ -620,6 +649,7 @@ public final class BtrxDeskPodModel {
         }
         pendingFilters.removeAll(); filterMessage = nil
         clearIgnoreWarning()
+        clearScanSync()
         bulkStop(forget: true, why: why)
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
@@ -766,6 +796,7 @@ public final class BtrxDeskPodModel {
         log.info(String(format: "pairing: adopted Drone Pod %@ pod_id=%08x from %@ (dev_a and dev_b not in the table)",
                         BtrxClient.nodeName(node), podId, source))
         onPaired(pod)
+        noteScanPodAdopted()
     }
 
     /// Any live frame from a pod node, including ones ``acceptsPodTraffic`` will not accept once a
@@ -873,7 +904,12 @@ public final class BtrxDeskPodModel {
             let h = try BtrxProtocol.parseHealth(frame.payload)
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
             refreshWaitNodMessage()
-            if pairedPod != nil { imuCal.onHealth(h.imuCal, nowMs: meta.arrivalMs) }
+            if pairedPod != nil {
+                imuCal.onHealth(h.imuCal, nowMs: meta.arrivalMs)
+                onScanHealth(h)
+            }
+        case BtrxProtocol.SCAN_CFG_ACK:
+            if pairedPod != nil { onScanCfgAck(frame) }
         case BtrxProtocol.DETECT:
             detectTimes.append(meta.arrivalMs)
             lastDetectMs = meta.arrivalMs
@@ -1078,6 +1114,7 @@ public final class BtrxDeskPodModel {
         adoptionSuppressed = false
         pairedHint = PairedHint(pod: pod, savedIgnoreIds: savedIgnores)
         onPaired(pod)
+        noteScanPodAdopted()
         deferredTableCheck()
     }
 
@@ -1231,6 +1268,7 @@ public final class BtrxDeskPodModel {
             sendToDesk { BtrxProtocol.confirmRspFrame(seq: $0, token: 0, answer: BtrxProtocol.CFM_KEEPALIVE) }
         }
         considerAdoption()
+        scanTick(now)
     }
 
     // MARK: Desk Pod button confirmation (firmware 0x0108)
@@ -1312,6 +1350,11 @@ public final class BtrxDeskPodModel {
         s.filterPending = pendingFilters
         s.filterMessage = filterMessage
         s.ignoreWarning = ignoreWarning
+        s.activeScanRequested = activeScanRequested
+        s.podScanMode = podScanMode
+        s.scanWarning = scanWarning
+        s.scanStatusText = BtrxScan.statusText(activeRequested: activeScanRequested, mode: podScanMode,
+                                               waitingForLink: scanPhase == .waitLink)
         s.ignoreAll = ignoreAllStatus
         s.podListStored = podListStored
         s.deskWindowSource = window.source
@@ -1520,6 +1563,131 @@ public final class BtrxDeskPodModel {
 
     /// The user dismissed the ignore warning. It stays gone until another failure.
     public func dismissIgnoreWarning() { clearIgnoreWarning() }
+
+    /// Active Bluetooth scanning. Stores, persists, and sends SCAN_CFG when the Drone Pod link is ready.
+    public func setActiveScan(_ on: Bool) {
+        activeScanRequested = on
+        onActiveScanChanged(on)
+        log.info("Active Bluetooth scanning: \(on ? "on" : "off") (setting)")
+        scanWarning = nil
+        scanAckRetries = 0
+        sendScan(reason: "setting changed")
+    }
+
+    /// The user dismissed the scanning warning. It stays gone until another failure.
+    public func dismissScanWarning() { scanWarning = nil }
+
+    /// Pairing completed or the Desk Pod's table adopted the pod: send the current setting.
+    private func noteScanPodAdopted() {
+        scanAckRetries = 0
+        sendScan(reason: "pod adopted")
+    }
+
+    /// Each time the link to the paired Drone Pod becomes READY.
+    private func scanLinkReady() {
+        guard pairedPod != nil else { return }
+        scanAckRetries = 0
+        sendScan(reason: "link ready")
+    }
+
+    /// A send still in flight is sent again on the next READY. No warning.
+    private func scanLinkLost() {
+        if scanPhase == .waitAck || scanPhase == .waitLink { scanPhase = .waitLink }
+    }
+
+    private func sendScan(reason: String) {
+        let keepMismatch = reason == "health mismatch" || (reason == "retry" && scanHealthResend)
+        if keepMismatch { scanAwaitingMismatchAck = true } else { scanHealthResend = false; scanAwaitingMismatchAck = false }
+        guard pairedPod != nil else { return }
+        guard link.phase == .ready, let pod = pairedPod, let s = sender, s.isReady else {
+            scanPhase = .waitLink
+            return
+        }
+        let active = activeScanRequested
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.scanCfgFrame(seq: s.nextSeq(), podId: pod.podId, active: active),
+                    channel: channel(for: pod.node))
+        log.debug("tx SCAN_CFG scan_mode=\(active ? "active" : "passive") (\(reason))")
+        scanPhase = .waitAck
+        scanSentAt = clock()
+    }
+
+    private func scanTick(_ now: Int64) {
+        guard scanPhase == .waitAck, now - scanSentAt >= Self.scanAckTimeoutMs else { return }
+        if scanAckRetries < 1 {
+            scanAckRetries = 1
+            sendScan(reason: "retry")
+        } else {
+            scanWarning = BtrxScan.warnNoAck
+            scanPhase = .idle
+        }
+    }
+
+    private func onScanCfgAck(_ frame: BtrxProtocol.Frame) {
+        let cfg = try? BtrxProtocol.parseScanCfg(frame.payload)
+        let mode: String
+        switch cfg?.activeScan {
+        case 0, 1: mode = "active"
+        case 2: mode = "passive"
+        default: mode = cfg.map { String($0.activeScan) } ?? "?"
+        }
+        if BtrxProtocol.scanCfgAckRefused(flags: frame.flags) {
+            log.debug("rx SCAN_CFG_ACK scan_mode=\(mode) refused")
+            if scanPhase == .waitAck {
+                scanWarning = BtrxScan.warnRefused
+                scanPhase = .idle
+            }
+            return
+        }
+        let changed = cfg?.result == 1
+        log.debug("rx SCAN_CFG_ACK scan_mode=\(mode) \(changed ? "applied-with-change" : "ok")")
+        guard scanPhase == .waitAck || scanWarning != nil else { return }
+        scanWarning = nil
+        scanAckRetries = 0
+        if !scanAwaitingMismatchAck { scanHealthResend = false }
+        scanAwaitingMismatchAck = false
+        scanPhase = .waitHealth
+    }
+
+    /// HEALTH from the paired pod. The first ACTIVE or PASSIVE report after an OK ack is authoritative.
+    private func onScanHealth(_ h: BtrxProtocol.Health) {
+        let mode = BtrxScan.modeFromHealth(scanning: h.scanning, keyState: h.keyState)
+        if mode != podScanMode {
+            podScanMode = mode
+            log.debug("Drone Pod scan mode: \(BtrxScan.modeLogName(mode)) (HEALTH key_state)")
+        }
+        if scanModeMatches(mode) {
+            scanWarning = nil
+            if scanPhase == .waitHealth { scanPhase = .idle; scanHealthResend = false }
+            return
+        }
+        guard scanPhase == .waitHealth else { return }
+        if mode == .NOT_SCANNING || mode == .UNKNOWN {
+            scanPhase = .idle
+            return
+        }
+        if !scanHealthResend {
+            scanHealthResend = true
+            scanAckRetries = 0
+            sendScan(reason: "health mismatch")
+            return
+        }
+        scanWarning = activeScanRequested ? BtrxScan.warnMismatchPassive : BtrxScan.warnMismatchActive
+        scanPhase = .idle
+    }
+
+    private func scanModeMatches(_ mode: BtrxScanMode) -> Bool {
+        (activeScanRequested && mode == .ACTIVE) || (!activeScanRequested && mode == .PASSIVE)
+    }
+
+    /// Forget / unpair. The setting itself stays.
+    private func clearScanSync() {
+        scanWarning = nil
+        scanPhase = .idle
+        scanAckRetries = 0
+        scanHealthResend = false
+        scanAwaitingMismatchAck = false
+        podScanMode = .UNKNOWN
+    }
 
     /// DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
     /// link is READY. True when the frame was queued.

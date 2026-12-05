@@ -2,6 +2,7 @@
  * Build: cmake -S tools/btrx_bearing_test -B /tmp/bbt && cmake --build /tmp/bbt && /tmp/bbt/btrx_bearing_test */
 #define _POSIX_C_SOURCE 200809L
 #include <inttypes.h>
+#include <stddef.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -1346,7 +1347,7 @@ static void test_watch_fixes(void) {
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
     CHECK(c.max_sources >= 16 && c.max_sources <= BTRX_BEARING_MAX_SOURCES && BTRX_BEARING_MAX_SOURCES == 32, "16-32 sources (%d)", c.max_sources);
-    CHECK(btrx_bearing_abi_version() == 4, "ABI 4");
+    CHECK(btrx_bearing_abi_version() == 5, "ABI 5");
 
     /* 1. eviction by least evidence, not least recent; colour follows the device */
     btrx_bearing_config_t c3 = c; c3.max_sources = 3; c3.extra_min_sightings = 1;
@@ -2527,6 +2528,419 @@ static void test_rc27(void) {
     CHECK(strcmp(name, "?/?") == 0, "format_name wrapper still ?/? (%s)", name);
 }
 
+/* ================= RC-28b: advertised name as a linker signal ================= */
+static char nlog[400][BB_LOG_LINE];
+static int nlog_n;
+static void name_cap(void *ctx, int level, const char *msg) {
+    (void)ctx; (void)level;
+    if (nlog_n < (int)(sizeof nlog / sizeof nlog[0])) {
+        strncpy(nlog[nlog_n], msg, BB_LOG_LINE - 1);
+        nlog[nlog_n][BB_LOG_LINE - 1] = 0;
+        nlog_n++;
+    }
+}
+static int log_has(const char *s) {
+    for (int i = 0; i < nlog_n; i++) if (strstr(nlog[i], s)) return 1;
+    return 0;
+}
+static int log_tentative_name(const char *word) {
+    char tok[24];
+    snprintf(tok, sizeof tok, " name=%s", word);
+    for (int i = 0; i < nlog_n; i++)
+        if (strstr(nlog[i], "BBLINK tentative") && strstr(nlog[i], tok)) return 1;
+    return 0;
+}
+static btrx_bearing_t *mk_log(void) {
+    btrx_bearing_config_t c;
+    btrx_bearing_config_default(&c);
+    c.extra_min_sightings = 1;
+    c.log = name_cap;
+    nlog_n = 0;
+    return mk(&c);
+}
+static void put_name(bb_source_t *s, const char *t, int shortened) {
+    size_t n = strlen(t);
+    if (n > BTRX_BEARING_ADV_NAME_MAX) n = BTRX_BEARING_ADV_NAME_MAX;
+    memset(s->name, 0, sizeof s->name);
+    if (n) memcpy(s->name, t, n);
+    s->name_len = (uint8_t)n;
+    s->name_flags = shortened ? BTRX_BEARING_ADV_NAME_SHORT : 0;
+}
+/* 30 reports of P, then nnew reports of N starting 3 s after P's last window. Names are
+ * applied once each source exists and before the new one is old enough to link (4 s). */
+static void stamp_model(bb_source_t *s) {
+    if (!s || s->model_kind != BTRX_BEARING_MODEL_NONE) return;
+    s->model_kind = BTRX_BEARING_MODEL_MFG_TYPE;
+    s->model = 0x42;
+}
+static void feed_rot(btrx_bearing_t *h, uint64_t ko, uint64_t kn, uint16_t mo, uint16_t mn, uint8_t at,
+        const char *no, int so, const char *nn, int sn, int nnew) {
+    inj_t s = { 0, 0, 0 };
+    btrx_bearing_report_source_t old = entry_ident(ko, 0x111, -60, -62, 5, mo, at);
+    for (int i = 0; i < 30; i++) {
+        inject(h, &s, 10000000LL + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        if (i == 0) stamp_model(src_of(h, ko)); /* before the 6 s numbering wait */
+    }
+    if (no && src_of(h, ko)) put_name(src_of(h, ko), no, so);
+    btrx_bearing_report_source_t nw = entry_ident(kn, 0x222, -61, -63, 5, mn, at);
+    for (int i = 0; i < nnew; i++) {
+        inject(h, &s, 42000000LL + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
+        if (i == 0) {
+            stamp_model(src_of(h, kn));
+            if (nn && src_of(h, kn)) put_name(src_of(h, kn), nn, sn);
+        }
+    }
+}
+
+static int hex_nib(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+static const char *skip_ws(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    return p;
+}
+static int parse_hex_string(const char **pp, uint8_t *out, int cap) {
+    const char *p = skip_ws(*pp);
+    if (*p != '"') return -1;
+    p++;
+    int n = 0;
+    while (*p && *p != '"') {
+        int hi = hex_nib(*p++), lo;
+        if (hi < 0 || !*p || *p == '"') return -1;
+        lo = hex_nib(*p++);
+        if (lo < 0 || n >= cap) return -1;
+        out[n++] = (uint8_t)((hi << 4) | lo);
+    }
+    if (*p != '"') return -1;
+    *pp = p + 1;
+    return n;
+}
+/* JSON string → raw UTF-8. Handles \\ \" \/ \n and \uXXXX (BMP). */
+static int parse_json_string(const char **pp, uint8_t *out, int cap, int *out_n) {
+    const char *p = skip_ws(*pp);
+    if (*p != '"') return -1;
+    p++;
+    int n = 0;
+    while (*p && *p != '"') {
+        unsigned char c = (unsigned char)*p++;
+        if (c == '\\') {
+            if (!*p) return -1;
+            char e = *p++;
+            if (e == '"' || e == '\\' || e == '/') c = (unsigned char)e;
+            else if (e == 'n') c = '\n';
+            else if (e == 'u') {
+                unsigned v = 0;
+                for (int i = 0; i < 4; i++) {
+                    int h = hex_nib(*p++);
+                    if (h < 0) return -1;
+                    v = (v << 4) | (unsigned)h;
+                }
+                uint8_t tmp[3];
+                int k;
+                if (v < 0x80) { tmp[0] = (uint8_t)v; k = 1; }
+                else if (v < 0x800) {
+                    tmp[0] = (uint8_t)(0xC0 | (v >> 6)); tmp[1] = (uint8_t)(0x80 | (v & 0x3F)); k = 2;
+                } else {
+                    tmp[0] = (uint8_t)(0xE0 | (v >> 12));
+                    tmp[1] = (uint8_t)(0x80 | ((v >> 6) & 0x3F));
+                    tmp[2] = (uint8_t)(0x80 | (v & 0x3F));
+                    k = 3;
+                }
+                if (n + k > cap) return -1;
+                memcpy(out + n, tmp, (size_t)k);
+                n += k;
+                continue;
+            } else return -1;
+        }
+        if (n >= cap) return -1;
+        out[n++] = c;
+    }
+    if (*p != '"') return -1;
+    *pp = p + 1;
+    *out_n = n;
+    return 0;
+}
+
+static void test_rc28_name(void) {
+    printf("RC-28 advertised name\n");
+    CHECK(btrx_bearing_abi_version() == 5, "ABI 5");
+    CHECK(sizeof(btrx_bearing_advert_t) == 72, "advert size %zu", sizeof(btrx_bearing_advert_t));
+    CHECK(offsetof(btrx_bearing_advert_t, name_len) == offsetof(btrx_bearing_advert_t, rssi_stbd) + 1,
+            "name_len appended (%zu)", offsetof(btrx_bearing_advert_t, name_len));
+    CHECK(offsetof(btrx_bearing_advert_t, name_flags) == offsetof(btrx_bearing_advert_t, name_len) + 1, "name_flags");
+    CHECK(offsetof(btrx_bearing_advert_t, name) == offsetof(btrx_bearing_advert_t, name_flags) + 1, "name bytes");
+
+    /* name_rel truth table */
+    {
+        bb_source_t a, b;
+        struct { const char *x; int xs; const char *y; int ys; int rel; const char *why; } row[] = {
+            { "", 0, "", 0, BB_NAME_UNKNOWN, "both none" },
+            { "Pixel", 0, "", 0, BB_NAME_UNKNOWN, "one none" },
+            { "", 0, "Pixel", 1, BB_NAME_UNKNOWN, "short none" },
+            { "Pixel", 0, "Pixel", 0, BB_NAME_MATCH, "complete equal" },
+            { "Pixel", 0, "pixel", 0, BB_NAME_MISMATCH, "case" },
+            { "Pixel", 0, "Watch", 0, BB_NAME_MISMATCH, "complete differ" },
+            { "Pix", 0, "Pixel", 0, BB_NAME_MISMATCH, "complete prefix is not a match" },
+            { "Pix", 1, "Pixel", 0, BB_NAME_MATCH, "short prefix of complete" },
+            { "Pixel", 0, "Pix", 1, BB_NAME_MATCH, "complete starts with short" },
+            { "Pix", 1, "Pixel", 1, BB_NAME_MATCH, "both short, prefix" },
+            { "Piy", 1, "Pixel", 0, BB_NAME_MISMATCH, "short not a prefix" },
+            { "Pix", 1, "Piy", 1, BB_NAME_MISMATCH, "both short differ" },
+            { "Pixel", 1, "Pix", 0, BB_NAME_MISMATCH, "short longer than the other" },
+            { "Pixel", 1, "Pixel", 0, BB_NAME_MATCH, "short equal to complete" },
+            { "Ab", 1, "Abc", 1, BB_NAME_MATCH, "either short may be the prefix" },
+        };
+        for (size_t i = 0; i < sizeof row / sizeof row[0]; i++) {
+            memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+            if (row[i].x[0]) put_name(&a, row[i].x, row[i].xs);
+            if (row[i].y[0]) put_name(&b, row[i].y, row[i].ys);
+            CHECK(bb_name_rel(&a, &b) == row[i].rel, "name_rel %s (%d)", row[i].why, bb_name_rel(&a, &b));
+        }
+    }
+
+    const uint64_t ko = 0xA100, kn = 0xA200;
+    /* matching names: N wears P's label */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 2, "ZephyrNine", 0, "ZephyrNine", 0, 8);
+        bb_source_t *o = src_of(h, ko), *n = src_of(h, kn);
+        CHECK(n && o && n->link == BTRX_BEARING_LINK_TENTATIVE && n->logical == o->logical, "match links");
+        char bare[64], got[80], expect[80];
+        btrx_bearing_format_name(o->make, o->model_kind, o->model, o->instance, false, bare, sizeof bare);
+        bb_ident_name(n, got, sizeof got);
+        snprintf(expect, sizeof expect, "%s~", bare);
+        CHECK(strcmp(got, expect) == 0, "N takes P's label (%s vs %s)", got, expect);
+        CHECK(log_tentative_name("match"), "tentative log name=match");
+        CHECK(!log_has("ZephyrNine"), "advertised name not in the log");
+        btrx_bearing_destroy(h);
+    }
+    /* same make, model, gap and RSSI, different names: no link */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 2, "ZephyrNine", 0, "QuokkaUnit", 0, 8);
+        bb_source_t *o = src_of(h, ko), *n = src_of(h, kn);
+        CHECK(n && o && n->link == BTRX_BEARING_LINK_NONE && !o->superseded, "mismatch blocks open");
+        CHECK(n->logical != o->logical && h->stats.links_tentative == 0, "mismatch never tentative");
+        CHECK(!log_has("ZephyrNine") && !log_has("QuokkaUnit"), "blocked names stay out of the log");
+        btrx_bearing_destroy(h);
+    }
+    /* names arrive after the link is tentative: break, reason name_mismatch */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 2, NULL, 0, NULL, 0, 6);
+        bb_source_t *n = src_of(h, kn);
+        CHECK(n && n->link == BTRX_BEARING_LINK_TENTATIVE, "linked before names");
+        CHECK(log_tentative_name("none"), "tentative log name=none");
+        put_name(src_of(h, ko), "ZephyrNine", 0);
+        put_name(n, "QuokkaUnit", 0);
+        nlog_n = 0;
+        btrx_bearing_tick(h, 50000000, NULL);
+        n = src_of(h, kn);
+        CHECK(n && n->link == BTRX_BEARING_LINK_NONE, "name mismatch breaks");
+        CHECK(log_has("reason=name_mismatch"), "reason name_mismatch");
+        CHECK(!log_has("ZephyrNine") && !log_has("QuokkaUnit"), "break log has no name");
+        btrx_bearing_destroy(h);
+    }
+    /* MATCH raises link_conf versus the same reports with no names */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 2, "ZephyrNine", 0, "ZephyrNine", 0, 8);
+        bb_source_t *n = src_of(h, kn);
+        CHECK(n && n->link == BTRX_BEARING_LINK_TENTATIVE, "match still tentative");
+        float with = n ? n->link_conf : 0;
+        btrx_bearing_destroy(h);
+        h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 2, NULL, 0, NULL, 0, 8);
+        n = src_of(h, kn);
+        CHECK(n && n->link == BTRX_BEARING_LINK_TENTATIVE, "nameless still tentative");
+        float without = n ? n->link_conf : 0;
+        CHECK(with > without + 0.05f, "match raises conf %.3f > %.3f", with, without);
+        btrx_bearing_destroy(h);
+    }
+    /* compat would wait (make missing on the new side); a matching name lets it open */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0, 2, "ZephyrNine", 0, "ZephyrNine", 0, 8);
+        bb_source_t *o = src_of(h, ko), *n = src_of(h, kn);
+        CHECK(n && o && n->link == BTRX_BEARING_LINK_TENTATIVE && n->logical == o->logical,
+                "name match opens a wait pair");
+        btrx_bearing_destroy(h);
+        h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0, 2, NULL, 0, NULL, 0, 8);
+        n = src_of(h, kn); o = src_of(h, ko);
+        CHECK(n && o && n->link == BTRX_BEARING_LINK_NONE && h->stats.links_tentative == 0,
+                "same pair without names stays unlinked");
+        btrx_bearing_destroy(h);
+    }
+    /* a public address still never links, even when the names match */
+    {
+        btrx_bearing_t *h = mk_log();
+        feed_rot(h, ko, kn, 0x0075, 0x0075, 0, "ZephyrNine", 0, "ZephyrNine", 0, 8);
+        bb_source_t *n = src_of(h, kn);
+        CHECK(n && n->link == BTRX_BEARING_LINK_NONE && h->stats.links_tentative == 0, "public stays unlinked");
+        btrx_bearing_destroy(h);
+    }
+
+    /* stored name: first sticks; complete replaces shortened; merge copies only then */
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        uint8_t mac[6] = { 0x10, 0x20, 0x30, 0x40, 0x50, 0x60 };
+        uint8_t msb[6];
+        for (int i = 0; i < 6; i++) msb[i] = mac[5 - i];
+        uint64_t key = 0;
+        btrx_bearing_source_key(h, msb, 2, &key);
+        btrx_bearing_report_source_t e = entry_ident(key, 7, -60, -62, 5, 0, 2);
+        inject(h, &s, 10000000, 0, 0, 90, 30, &e, 1, true);
+        const uint8_t sh[] = { 0x04, 0x08, 'P', 'i', 'x' };
+        const uint8_t full[] = { 0x09, 0x09, 'P', 'i', 'x', 'e', 'l', ' ', '7', 'a' };
+        const uint8_t other[] = { 0x06, 0x09, 'A', 'l', 'p', 'h', 'a' };
+        btrx_bearing_advert_t ad;
+        btrx_bearing_advert_from_ad(sh, sizeof sh, NULL, 0, 1, &ad);
+        ad.arrival_us = 11000000; memcpy(ad.addr_lsb_first, mac, 6); ad.addr_type = 2;
+        CHECK(ad.name_len == 3 && (ad.name_flags & BTRX_BEARING_ADV_NAME_SHORT) && memcmp(ad.name, "Pix", 3) == 0,
+                "from_ad shortened");
+        CHECK(btrx_bearing_push_advert(h, &ad) == BTRX_BEARING_OK, "push short");
+        btrx_bearing_tick(h, 11100000, NULL);
+        bb_source_t *src = src_of(h, key);
+        CHECK(src && src->name_len == 3 && (src->name_flags & BTRX_BEARING_ADV_NAME_SHORT), "stored short");
+        btrx_bearing_advert_from_ad(full, sizeof full, NULL, 0, 1, &ad);
+        ad.arrival_us = 12000000; memcpy(ad.addr_lsb_first, mac, 6); ad.addr_type = 2;
+        btrx_bearing_push_advert(h, &ad);
+        btrx_bearing_tick(h, 12100000, NULL);
+        src = src_of(h, key);
+        CHECK(src && src->name_len == 8 && !(src->name_flags & BTRX_BEARING_ADV_NAME_SHORT)
+                && memcmp(src->name, "Pixel 7a", 8) == 0, "complete replaces shortened");
+        btrx_bearing_advert_from_ad(other, sizeof other, NULL, 0, 1, &ad);
+        ad.arrival_us = 13000000; memcpy(ad.addr_lsb_first, mac, 6); ad.addr_type = 2;
+        btrx_bearing_push_advert(h, &ad);
+        btrx_bearing_tick(h, 13100000, NULL);
+        src = src_of(h, key);
+        CHECK(src && src->name_len == 8 && memcmp(src->name, "Pixel 7a", 8) == 0, "later complete kept off");
+        btrx_bearing_destroy(h);
+
+        /* advert before the source: the name is applied when the source appears */
+        h = mk(NULL);
+        memset(&s, 0, sizeof s);
+        btrx_bearing_source_key(h, msb, 2, &key);
+        btrx_bearing_advert_from_ad(other, sizeof other, NULL, 0, 1, &ad);
+        ad.arrival_us = 10000000; memcpy(ad.addr_lsb_first, mac, 6); ad.addr_type = 2;
+        btrx_bearing_push_advert(h, &ad);
+        btrx_bearing_tick(h, 10100000, NULL);
+        CHECK(src_of(h, key) == NULL, "name waits with the advert");
+        e = entry_ident(key, 7, -60, -62, 5, 0, 2);
+        inject(h, &s, 11000000, 0, 0, 90, 30, &e, 1, true);
+        src = src_of(h, key);
+        CHECK(src && src->name_len == 5 && memcmp(src->name, "Alpha", 5) == 0, "memory name applied");
+        btrx_bearing_advert_from_ad(sh, sizeof sh, NULL, 0, 1, &ad);
+        ad.arrival_us = 12000000; memcpy(ad.addr_lsb_first, mac, 6); ad.addr_type = 2;
+        btrx_bearing_push_advert(h, &ad);
+        btrx_bearing_tick(h, 12100000, NULL);
+        src = src_of(h, key);
+        CHECK(src && memcmp(src->name, "Alpha", 5) == 0 && src->name_len == 5, "shortened does not replace complete");
+        btrx_bearing_destroy(h);
+    }
+    {
+        btrx_bearing_t *h = mk(NULL);
+        inj_t s = { 0, 0, 0 };
+        btrx_bearing_report_source_t a = entry_ident(0xB100, 1, -60, -62, 5, 0x0075, 2);
+        btrx_bearing_report_source_t b = entry_ident(0xB200, 2, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 3; i++) {
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &a, 1, true);
+            inject(h, &s, 10000000 + (int64_t)i * 1000000 + 100000, 0, 0, 90, 30, &b, 1, true);
+        }
+        put_name(src_of(h, 0xB100), "Pix", 1);
+        put_name(src_of(h, 0xB200), "Pixel", 0);
+        bb_merge_into(h, bb_find_source(h, 0xB100), bb_find_source(h, 0xB200));
+        bb_source_t *d = src_of(h, 0xB100);
+        CHECK(d && d->name_len == 5 && !(d->name_flags & BTRX_BEARING_ADV_NAME_SHORT)
+                && memcmp(d->name, "Pixel", 5) == 0, "merge copies complete over shortened");
+        btrx_bearing_destroy(h);
+
+        h = mk(NULL);
+        memset(&s, 0, sizeof s);
+        for (int i = 0; i < 3; i++) {
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &a, 1, true);
+            inject(h, &s, 10000000 + (int64_t)i * 1000000 + 100000, 0, 0, 90, 30, &b, 1, true);
+        }
+        put_name(src_of(h, 0xB100), "Alpha", 0);
+        put_name(src_of(h, 0xB200), "Beta", 0);
+        bb_merge_into(h, bb_find_source(h, 0xB100), bb_find_source(h, 0xB200));
+        d = src_of(h, 0xB100);
+        CHECK(d && d->name_len == 5 && memcmp(d->name, "Alpha", 5) == 0, "merge keeps the survivor's complete name");
+        btrx_bearing_destroy(h);
+    }
+
+    /* fixture ad cases: expected name bytes */
+    {
+        FILE *f = fopen(BTRX_RC28_VECTORS, "r");
+        CHECK(f != NULL, "open rc28_vectors.json");
+        int cases = 0;
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long sz = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            char *buf = sz > 0 ? malloc((size_t)sz + 1) : NULL;
+            CHECK(buf != NULL, "read vectors");
+            if (buf) {
+                size_t nread = fread(buf, 1, (size_t)sz, f);
+                buf[nread] = 0;
+                const char *end = strstr(buf, "\"appearanceCategories\"");
+                if (!end) end = buf + nread;
+                const char *p = strstr(buf, "\"ad\"");
+                CHECK(p != NULL, "ad array");
+                while (p && (p = strstr(p, "\"adv\"")) != NULL && p < end) {
+                    p = strchr(p, ':');
+                    if (!p) break;
+                    p++;
+                    uint8_t adv[80], rsp[80], expect[80];
+                    int alen = parse_hex_string(&p, adv, (int)sizeof adv);
+                    const char *rk = strstr(p, "\"rsp\"");
+                    if (!rk || alen < 0) { CHECK(0, "adv/rsp parse"); break; }
+                    p = strchr(rk, ':');
+                    if (!p) break;
+                    p++;
+                    int rlen = parse_hex_string(&p, rsp, (int)sizeof rsp);
+                    const char *ek = strstr(p, "\"name\"");
+                    if (!ek || rlen < 0) { CHECK(0, "expect name"); break; }
+                    p = strchr(ek, ':');
+                    if (!p) break;
+                    p = skip_ws(p + 1);
+                    int has = 0, elen = 0;
+                    if (strncmp(p, "null", 4) == 0) { has = 0; p += 4; }
+                    else if (parse_json_string(&p, expect, (int)sizeof expect, &elen) != 0) {
+                        CHECK(0, "name string"); break;
+                    } else has = 1;
+                    const char *sk = strstr(p, "\"nameShortened\"");
+                    if (!sk) { CHECK(0, "nameShortened"); break; }
+                    p = strchr(sk, ':');
+                    if (!p) break;
+                    p = skip_ws(p + 1);
+                    int shortened = strncmp(p, "true", 4) == 0;
+                    btrx_bearing_advert_t ad;
+                    btrx_bearing_advert_from_ad(alen ? adv : NULL, (uint8_t)alen,
+                            rlen ? rsp : NULL, (uint8_t)rlen, 0, &ad);
+                    if (!has) {
+                        CHECK(ad.name_len == 0 && ad.name_flags == 0, "ad case %d has no name", cases);
+                    } else {
+                        CHECK(ad.name_len == (uint8_t)elen && memcmp(ad.name, expect, (size_t)elen) == 0,
+                                "ad case %d name len %u vs %d", cases, ad.name_len, elen);
+                        CHECK(shortened ? (ad.name_flags & BTRX_BEARING_ADV_NAME_SHORT) != 0 : ad.name_flags == 0,
+                                "ad case %d shortened", cases);
+                    }
+                    cases++;
+                }
+                free(buf);
+            }
+            fclose(f);
+        }
+        CHECK(cases >= 15, "ad fixture cases %d", cases);
+    }
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -2554,6 +2968,7 @@ int main(int argc, char **argv) {
     test_nov20_fixture();
     test_ident();
     test_rc27();
+    test_rc28_name();
     test_threads();
     test_worker_and_abi();
     scenarios();

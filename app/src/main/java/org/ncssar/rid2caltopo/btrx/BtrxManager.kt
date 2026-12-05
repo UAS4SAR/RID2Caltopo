@@ -96,6 +96,7 @@ object BtrxManager {
         onPaired = { pod -> worker.execute { bearing.notePairedPod(pod.node, pod.podId); savePairedPod(pod) } },
         onSavedIgnores = { ids -> worker.execute { saveSavedIgnores(ids) } },
         onUnpaired = { worker.execute { bearing.notePairedPod(0L, 0L); clearPairedPodPrefs(); publish() } },
+        onActiveScanChanged = { on -> worker.execute { prefs().edit().putBoolean(BtrxScan.PREF_KEY, on).apply() } },
     )
 
     private val _snapshot = MutableStateFlow(model.snapshot())
@@ -368,6 +369,7 @@ object BtrxManager {
             val p = prefs()
             // The saved pod is a hint. pairedPod stays null until this Desk Pod's table (or one confirmed HEALTH) adopts it.
             model.rememberPairedHint(loadPairedPod(), loadSavedIgnores())
+            model.restoreActiveScan(BtrxScan.storedOrDefault(if (p.contains(BtrxScan.PREF_KEY)) p.getBoolean(BtrxScan.PREF_KEY, true) else null))
             val enabled = p.getBoolean(KEY_BLE_ENABLED, false)
             _bluetoothEnabled.value = enabled
             val usbDebug = p.getBoolean(KEY_USB_DEBUG, false)
@@ -529,6 +531,11 @@ object BtrxManager {
     fun setButtonPanelAvailable(available: Boolean) = worker.execute { model.setButtonPanelAvailable(available); publish() }
     /** "Own aircraft (saved)" / "Remove" on a source (STEER_MUTE op 3 / 4, build 0x0106). */
     fun dismissIgnoreWarning() = worker.execute { model.dismissIgnoreWarning(); publish() }
+
+    /** "Active Bluetooth scanning". The model persists it and sends SCAN_CFG when it can. */
+    fun setActiveScan(on: Boolean) = worker.execute { model.setActiveScan(on); publish() }
+
+    fun dismissScanWarning() = worker.execute { model.dismissScanWarning(); publish() }
 
     fun ignoreSourceSaved(srcId: Int) = worker.execute { model.ignoreSourceSaved(srcId); publish() }
     /** "Ignore all except this" (Nov 17): the planned keys ignored here, the planned src_ids saved on the pod; on the worker. */
