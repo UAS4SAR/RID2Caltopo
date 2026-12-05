@@ -206,7 +206,7 @@ typedef struct {
     float link_min_score;            /* 0.45: tentative link needs this score (0..1) */
     float link_confirm_conf;         /* 0.80: confidence to confirm (merge the history) */
     int32_t link_confirm_reports;    /* 5: new reports after the link before confirming */
-    float link_confirm_s;            /* 20: link age before confirming */
+    float link_confirm_s;            /* 20: link age before confirming; live setter accepts 10..120 */
     float link_rssi_conflict_db;     /* 12: mean RSSI apart by more than this (4+ reports each) breaks */
     float ident_wait_s;              /* 6: a source with no make/model waits this long for DETECT
                                         before it is numbered as "?/?" */
@@ -418,6 +418,11 @@ btrx_bearing_status_t btrx_bearing_set_source_class(btrx_bearing_t *h, uint64_t 
 /* Fade settings (section 2.4): any thread, applied at the next tick.
  * total_s in [60, 1800], shape_p in [1, 4]. Shortening drops older buckets. */
 btrx_bearing_status_t btrx_bearing_set_fade(btrx_bearing_t *h, float total_s, float shape_p);
+
+/* Rotation confirmation window (RC-29): any thread, applied at the next tick.
+ * confirm_s in [10, 120]. A tentative link already open uses the new value;
+ * it is not dropped and the handle is not recreated. */
+btrx_bearing_status_t btrx_bearing_set_link_confirm(btrx_bearing_t *h, float confirm_s);
 
 /* Pod firmware 0x0106 and newer: src_id is a 16-bit hash of the address (1..65535, the same
  * device keeps it across gaps, table eviction and pod restarts). With stable ids on, an extra

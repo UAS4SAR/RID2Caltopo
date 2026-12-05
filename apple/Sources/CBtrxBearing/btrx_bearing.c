@@ -353,6 +353,12 @@ btrx_bearing_status_t btrx_bearing_set_fade(btrx_bearing_t *h, float total_s, fl
     return push_cmd(h, &c);
 }
 
+btrx_bearing_status_t btrx_bearing_set_link_confirm(btrx_bearing_t *h, float confirm_s) {
+    if (!h || !(confirm_s >= 10.f && confirm_s <= 120.f)) return BTRX_BEARING_E_INVALID;
+    bb_cmd_t c = { .type = BB_CMD_LINK_CONFIRM, .f1 = confirm_s };
+    return push_cmd(h, &c);
+}
+
 btrx_bearing_status_t btrx_bearing_set_stable_src_ids(btrx_bearing_t *h, bool stable) {
     if (!h) return BTRX_BEARING_E_INVALID;
     bb_cmd_t c = { .type = BB_CMD_STABLE_IDS, .a = stable ? 1u : 0u };
@@ -463,6 +469,11 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
         h->fade_shape_p = c->f2;
         if (h->fine) { h->fine->fade_total_s = c->f1; h->fine->fade_shape_p = c->f2; }
         h->force_publish = true;
+        break;
+    case BB_CMD_LINK_CONFIRM:
+        /* Linking runs on the coarse handle. Keep the fine copy in step; it is not consulted. */
+        h->cfg.link_confirm_s = c->f1;
+        if (h->fine) h->fine->cfg.link_confirm_s = c->f1;
         break;
     case BB_CMD_RESET:
         if (c->a == BTRX_BEARING_RESET_ALL) {

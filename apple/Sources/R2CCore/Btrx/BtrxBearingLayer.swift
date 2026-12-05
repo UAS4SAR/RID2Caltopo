@@ -1,24 +1,59 @@
 import CBtrxBearing
 import Foundation
 
-/// Fade settings (spec section 2.4): Developer Tools > BTRX, saved in the iPad settings.
-/// Same ranges, defaults and readouts as Android's BtrxBearingSettings.
+/// Fade settings and the rotation-confirmation window (spec section 2.4, RC-29): Developer Tools > BTRX,
+/// saved in the iPad settings. Same ranges, defaults and readouts as Android's BtrxBearingSettings.
 public struct BtrxBearingSettings: Sendable, Equatable, Codable {
     public var fadeTotalS: Float
     public var fadeShapeP: Float
+    /// How long a tentative address rotation must stay silent on the old address before it is confirmed. Seconds.
+    public var linkConfirmS: Float
 
     public static let minTotalS: Float = 60, maxTotalS: Float = 1800, defaultTotalS: Float = 600
     public static let minShapeP: Float = 1, maxShapeP: Float = 4, defaultShapeP: Float = 1
+    public static let minLinkConfirmS: Float = 10, maxLinkConfirmS: Float = 120, defaultLinkConfirmS: Float = 20
+    public static let linkConfirmStepS: Float = 5
 
-    public init(fadeTotalS: Float = BtrxBearingSettings.defaultTotalS, fadeShapeP: Float = BtrxBearingSettings.defaultShapeP) {
-        self.fadeTotalS = fadeTotalS; self.fadeShapeP = fadeShapeP
+    public init(fadeTotalS: Float = BtrxBearingSettings.defaultTotalS,
+                fadeShapeP: Float = BtrxBearingSettings.defaultShapeP,
+                linkConfirmS: Float = BtrxBearingSettings.defaultLinkConfirmS) {
+        self.fadeTotalS = fadeTotalS
+        self.fadeShapeP = fadeShapeP
+        self.linkConfirmS = linkConfirmS
     }
 
     public var fadeMinutes: Int { Int((fadeTotalS / 60).rounded()) }
 
     public func clamped() -> BtrxBearingSettings {
         BtrxBearingSettings(fadeTotalS: min(Self.maxTotalS, max(Self.minTotalS, fadeTotalS)),
-                            fadeShapeP: min(Self.maxShapeP, max(Self.minShapeP, fadeShapeP)))
+                            fadeShapeP: min(Self.maxShapeP, max(Self.minShapeP, fadeShapeP)),
+                            linkConfirmS: Self.snapLinkConfirm(linkConfirmS))
+    }
+
+    /// Nearest 5 s (midpoints round up), then clamped to 10...120. A non-finite value becomes 20.
+    private static func snapLinkConfirm(_ seconds: Float) -> Float {
+        guard seconds.isFinite else { return defaultLinkConfirmS }
+        let snapped = (seconds / linkConfirmStepS).rounded() * linkConfirmStepS
+        return min(maxLinkConfirmS, max(minLinkConfirmS, snapped))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fadeTotalS, fadeShapeP, linkConfirmS
+    }
+
+    /// An older `btrx.bearing.fade` blob has only the two fade fields; the confirmation window stays 20 s.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fadeTotalS = try c.decode(Float.self, forKey: .fadeTotalS)
+        fadeShapeP = try c.decode(Float.self, forKey: .fadeShapeP)
+        linkConfirmS = try c.decodeIfPresent(Float.self, forKey: .linkConfirmS) ?? Self.defaultLinkConfirmS
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(fadeTotalS, forKey: .fadeTotalS)
+        try c.encode(fadeShapeP, forKey: .fadeShapeP)
+        try c.encode(linkConfirmS, forKey: .linkConfirmS)
     }
 
     /// The age at half strength, from the library (weight 1 - (a/N)^p).
@@ -237,6 +272,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var rw = pthread_rwlock_t()
     private var handle: OpaquePointer?
     private var lagTrace = false
+    /// Last rotation-confirmation window written to the log, so a slider release of the same value is quiet.
+    private var loggedLinkConfirmS: Float?
     private let stateLock = NSLock()
     private var _steeringDesignator: String?
     private var aglByDesignator: [String: (Float, Int64)] = [:]
@@ -338,6 +375,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         btrx_bearing_config_default(&cfg)
         cfg.fade_total_s = s.fadeTotalS
         cfg.fade_shape_p = s.fadeShapeP
+        cfg.link_confirm_s = s.linkConfirmS
         cfg.lag_trace = trace
         cfg.stale_fade_start_s = Float(BTRX_BEARING_STALE_FADE_START_S)   // Nov 23: same as Android
         cfg.stale_hide_s = Float(BTRX_BEARING_STALE_HIDE_S)
@@ -386,6 +424,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if linkUp { btrx_bearing_note_connected(h, now) }
         startBurst(now)
         log("bearing: layer on (fade \(BtrxBearingSettings.minSec(s.fadeTotalS)), p \(String(format: "%.1f", s.fadeShapeP))\(trace ? ", lag trace" : ""))")
+        logLinkConfirm(s.linkConfirmS, always: true)
         if trace { traceLog("BBv1 F \(now) \(s.fadeTotalS) \(s.fadeShapeP)") }
         return true
     }
@@ -991,6 +1030,20 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if lagTrace { traceLog("BBv1 F \(monoUs()) \(s.fadeTotalS) \(s.fadeShapeP)") }
     }
 
+    /// Rotation confirmation window. Applied on the next tick; a tentative link already open keeps its state.
+    /// Logs `bearing: rotation confirmation N s` only when the clamped value changes.
+    public func setLinkConfirm(_ confirmS: Float) {
+        let s = BtrxBearingSettings(linkConfirmS: confirmS).clamped().linkConfirmS
+        withHandle(()) { h in _ = btrx_bearing_set_link_confirm(h, s) }
+        logLinkConfirm(s, always: false)
+    }
+
+    private func logLinkConfirm(_ seconds: Float, always: Bool) {
+        if !always, loggedLinkConfirmS == seconds { return }
+        loggedLinkConfirmS = seconds
+        log("bearing: rotation confirmation \(Int(seconds.rounded())) s")
+    }
+
     public func reset() { withHandle(()) { h in _ = btrx_bearing_reset(h, Int32(BTRX_BEARING_RESET_ALL), 0) } }
 
     /// Main thread: the overlay showing snapshot `seq` is on screen (T7).
@@ -1090,6 +1143,8 @@ public enum BtrxBearingText {
     public static func showOlder(_ n: Int) -> String { "Show \(n) older (not heard for 1 min)" }
     public static let fadeTime = "Fade time"
     public static let fadeShape = "Fade shape"
+    public static let rotationConfirm = "Rotation confirmation"
+    public static let rotationConfirmHint = "How long the old address must stay silent before the new one takes over its identity."
     public static let lagTrace = "Lag trace log (restarts the layer)"
     public static let sources = "Sources"
     public static let noSources = "No sources yet."
@@ -1179,6 +1234,7 @@ public enum BtrxBearingText {
     }
 
     public static func minutes(_ m: Int) -> String { m == 1 ? "1 min" : "\(m) min" }
+    public static func seconds(_ n: Int) -> String { "\(n) s" }
     public static func halfStrength(_ seconds: Float) -> String { "half strength at \(BtrxBearingSettings.minSec(seconds))" }
 
     public static func lastHeard(nowUs: Int64, lastUs: Int64) -> String {

@@ -217,6 +217,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     }
 
     func setBearingFade(_ settings: BtrxBearingSettings) { queue.async { [self] in bearing.setFade(settings) } }
+    func setBearingLinkConfirm(_ confirmS: Float) { queue.async { [self] in bearing.setLinkConfirm(confirmS) } }
     func setBearingLaunchAutoMute(_ on: Bool) { queue.async { [self] in bearing.setLaunchAutoMute(on) } }
     func setBearingSteering(_ id: String?, liveStreams: Int) {
         if bearing.steeringDesignator != id { log.debug("bearing: pose stream \(id ?? "none")") }
@@ -1362,12 +1363,13 @@ public final class BtrxDeskPodCenter: ObservableObject {
             } })
     }
 
-    /// Fade time and shape sliders: applied at once (next tick) and saved.
+    /// Fade time, fade shape, and rotation confirmation: applied at once (next tick) and saved. No layer restart.
     public func setBearingSettings(_ settings: BtrxBearingSettings) {
         let s = settings.clamped()
         bearingSettings = s
         if let data = try? JSONEncoder().encode(s) { defaults.set(data, forKey: Self.keyBearingSettings) }
         central.setBearingFade(s)
+        central.setBearingLinkConfirm(s.linkConfirmS)
     }
 
     /// Display thresholds and launch auto mute: applied at once and saved.

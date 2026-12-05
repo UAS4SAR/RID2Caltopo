@@ -66,8 +66,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxScan
 
 /**
  * Developer Tools > BTRX > "Bearing map layer" (docs/btrx/BEARING-LAYER-spec.md sections
- * 2.4, 3.4, 5.2, 7): where telemetry is shown (no switch, Nov 23), fade time and shape sliders with the live
- * "half strength at m:ss" readout, lost-count and lag lines, and every source's row.
+ * 2.4, 3.4, 5.2, 7): where telemetry is shown (no switch, Nov 23), fade time and shape and
+ * rotation-confirmation sliders with the live "half strength at m:ss" readout, lost-count and lag lines, and every source's row.
  * Same controls, labels and order as the iPad's DeskPodView bearing section.
  */
 @Composable
@@ -99,7 +99,8 @@ fun BtrxBearingSection() {
     // Sliders keep a local value while dragging; the layer gets the value on release.
     var minutes by remember(settings.fadeTotalS) { mutableFloatStateOf(settings.fadeMinutes.toFloat()) }
     var shape by remember(settings.fadeShapeP) { mutableFloatStateOf(settings.fadeShapeP) }
-    val draft = BtrxBearingSettings(minutes.roundToInt() * 60f, shape)
+    var confirmS by remember(settings.linkConfirmS) { mutableFloatStateOf(settings.linkConfirmS) }
+    val draft = BtrxBearingSettings(minutes.roundToInt() * 60f, shape, confirmS)
     Text("${BtrxBearingText.FADE_TIME}: ${BtrxBearingText.minutes(minutes.roundToInt())}")
     Slider(
         value = minutes, onValueChange = { minutes = it }, valueRange = 1f..30f, steps = 28,
@@ -114,6 +115,16 @@ fun BtrxBearingSection() {
         )
         Text("Accelerating", style = MaterialTheme.typography.bodySmall)
     }
+    Text("${BtrxBearingText.ROTATION_CONFIRM}: ${BtrxBearingText.seconds(confirmS.roundToInt())}")
+    Slider(
+        value = confirmS, onValueChange = { confirmS = it }, valueRange = 10f..120f, steps = 21,
+        onValueChangeFinished = { BtrxManager.setBearingSettings(draft) },
+    )
+    Text(
+        BtrxBearingText.ROTATION_CONFIRM_HINT,
+        Modifier.horizontalScroll(rememberScrollState()),
+        maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall,
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(BtrxBearingText.LAG_TRACE, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         Switch(checked = trace, onCheckedChange = { BtrxManager.setBearingLagTrace(it) })

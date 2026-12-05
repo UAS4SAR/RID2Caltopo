@@ -37,6 +37,8 @@ interface BtrxBearingEngine {
     fun noteRendered(handle: Long, seq: Long, hostUs: Long): Int
     fun setSourceFlags(handle: Long, keys: LongArray, mask: Int, value: Int): Int
     fun setFade(handle: Long, totalS: Float, shapeP: Float): Int
+    /** Rotation confirmation window in seconds (10..120). Default 0 so JVM fakes still compile. */
+    fun setLinkConfirm(handle: Long, confirmS: Float): Int = 0
     /** Pod build 0x0106+: src_id is a stable hash of the address (btrx_bearing_set_stable_src_ids). */
     fun setStableSrcIds(handle: Long, stable: Boolean): Int
     fun reset(handle: Long, what: Int, key: Long): Int
@@ -165,6 +167,7 @@ object BtrxBearingNative : BtrxBearingEngine {
     override fun noteRendered(handle: Long, seq: Long, hostUs: Long) = nativeNoteRendered(handle, seq, hostUs)
     override fun setSourceFlags(handle: Long, keys: LongArray, mask: Int, value: Int) = nativeSetSourceFlags(handle, keys, mask, value)
     override fun setFade(handle: Long, totalS: Float, shapeP: Float) = nativeSetFade(handle, totalS, shapeP)
+    override fun setLinkConfirm(handle: Long, confirmS: Float) = nativeSetLinkConfirm(handle, confirmS)
     override fun setStableSrcIds(handle: Long, stable: Boolean) = nativeSetStableSrcIds(handle, stable)
     override fun reset(handle: Long, what: Int, key: Long) = nativeReset(handle, what, key)
     override fun setFocus(handle: Long, key: Long) = nativeSetFocus(handle, key)
@@ -200,6 +203,7 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativeNoteRendered(handle: Long, seq: Long, hostUs: Long): Int
     private external fun nativeSetSourceFlags(handle: Long, keys: LongArray, mask: Int, value: Int): Int
     private external fun nativeSetFade(handle: Long, totalS: Float, shapeP: Float): Int
+    private external fun nativeSetLinkConfirm(handle: Long, confirmS: Float): Int
     private external fun nativeSetStableSrcIds(handle: Long, stable: Boolean): Int
     private external fun nativeReset(handle: Long, what: Int, key: Long): Int
     private external fun nativeSetFocus(handle: Long, key: Long): Int

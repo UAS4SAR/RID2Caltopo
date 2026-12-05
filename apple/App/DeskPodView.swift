@@ -493,13 +493,14 @@ struct SteeringMark: View {
 
 // MARK: - BTRX bearing map layer (docs/btrx/BEARING-LAYER-spec.md sections 2.4, 3.4, 5.2, 7)
 
-/// Developer Tools > BTRX "Bearing map layer": the layer switch, fade time and shape sliders
+/// Developer Tools > BTRX "Bearing map layer": fade time and shape, rotation confirmation,
 /// with the live "half strength at m:ss" readout, lag trace, and every source's row. Same
 /// controls, labels and order as Android's BtrxBearingSection.
 struct BtrxBearingSection: View {
     @ObservedObject var center: BtrxDeskPodCenter
     @State private var minutes: Double?
     @State private var shape: Double?
+    @State private var linkConfirm: Double?
     @State private var maxPm: Double?
     @State private var minRpt: Double?
 
@@ -511,7 +512,9 @@ struct BtrxBearingSection: View {
         let noLimit = Double(BtrxBearingView.sliderFromMaxPm(0))
         let m = minutes ?? Double(settings.fadeMinutes)
         let p = shape ?? Double(settings.fadeShapeP)
-        let draft = BtrxBearingSettings(fadeTotalS: Float(m.rounded()) * 60, fadeShapeP: Float(p))
+        let confirm = linkConfirm ?? Double(settings.linkConfirmS)
+        let draft = BtrxBearingSettings(fadeTotalS: Float(m.rounded()) * 60, fadeShapeP: Float(p),
+                                        linkConfirmS: Float(confirm))
         VStack(alignment: .leading, spacing: 6) {
             // Ken, Nov 23: no on/off; the layer runs while BTRX is enabled and the map shows it while primary.
             Text(BtrxBearingText.layerTitle).fontWeight(.semibold)
@@ -538,6 +541,11 @@ struct BtrxBearingSection: View {
                 }
                 Text("Accelerating").font(.footnote)
             }
+            Text("\(BtrxBearingText.rotationConfirm): \(BtrxBearingText.seconds(Int(confirm.rounded())))")
+            Slider(value: Binding(get: { confirm }, set: { linkConfirm = $0 }), in: 10...120, step: 5) { editing in
+                if !editing { center.setBearingSettings(draft); linkConfirm = nil }
+            }
+            BtrxOneLineScroll(text: BtrxBearingText.rotationConfirmHint, foreground: Color.secondary)
             Toggle(BtrxBearingText.lagTrace, isOn: Binding(get: { center.bearingLagTrace }, set: { center.setBearingLagTrace($0) }))
                 .font(.footnote)
             // Nov 20: hide wide estimates and thin labels; mute sources at the takeoff spot. Same as Android.

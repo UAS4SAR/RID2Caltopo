@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -62,6 +63,7 @@ object BtrxManager {
     /** "Talking": a Desk Pod frame within this long (STEER arrives about once a second). */
     private const val KEY_BEARING_FADE_S = "bearing_fade_total_s"
     private const val KEY_BEARING_FADE_P = "bearing_fade_shape_p"
+    private const val KEY_BEARING_LINK_CONFIRM_S = "bearing_link_confirm_s"
     private const val KEY_BEARING_LAG_TRACE = "bearing_lag_trace"
     private const val KEY_BEARING_MAX_PM = "bearing_max_plus_minus_m"
     private const val KEY_BEARING_MIN_REPORTS = "bearing_min_reports"
@@ -291,15 +293,31 @@ object BtrxManager {
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager)?.adapter?.isEnabled == false
     }.getOrDefault(false)
 
-    /** Fade time and shape sliders: applied at once (next tick) and saved. */
+    /** Fade, shape and rotation confirmation: applied at once (next tick) and saved. No layer restart. */
     fun setBearingSettings(settings: BtrxBearingSettings) {
         val s = settings.clamped()
         _bearingSettings.value = s
-        worker.execute {
-            bearing.setFade(s)
-            prefs().edit().putFloat(KEY_BEARING_FADE_S, s.fadeTotalS).putFloat(KEY_BEARING_FADE_P, s.fadeShapeP).apply()
-        }
+        worker.execute { commitBearingSettings(s, bearing, prefs()) }
     }
+
+    /** Worker body of [setBearingSettings]: live fade and confirmation, then prefs. */
+    internal fun commitBearingSettings(settings: BtrxBearingSettings, layer: BtrxBearingLayer, prefs: SharedPreferences) {
+        val s = settings.clamped()
+        layer.setFade(s)
+        layer.setLinkConfirm(s)
+        prefs.edit()
+            .putFloat(KEY_BEARING_FADE_S, s.fadeTotalS)
+            .putFloat(KEY_BEARING_FADE_P, s.fadeShapeP)
+            .putFloat(KEY_BEARING_LINK_CONFIRM_S, s.linkConfirmS)
+            .apply()
+    }
+
+    /** Saved fade and confirmation. A missing [KEY_BEARING_LINK_CONFIRM_S] is 20 s; garbage is [BtrxBearingSettings.clamped]. */
+    internal fun bearingSettingsFrom(prefs: SharedPreferences): BtrxBearingSettings = BtrxBearingSettings(
+        prefs.getFloat(KEY_BEARING_FADE_S, BtrxBearingSettings.DEFAULT_TOTAL_S),
+        prefs.getFloat(KEY_BEARING_FADE_P, BtrxBearingSettings.DEFAULT_SHAPE_P),
+        prefs.getFloat(KEY_BEARING_LINK_CONFIRM_S, BtrxBearingSettings.DEFAULT_LINK_CONFIRM_S),
+    ).clamped()
 
     /** Display thresholds and launch auto mute: applied at once and saved. */
     fun setBearingDisplay(display: BtrxBearingDisplay) {
@@ -379,10 +397,7 @@ object BtrxManager {
                 logger.info("steering overlay: dropped the saved show/hide choice (${p.getBoolean(KEY_OVERLAY_SHOWN, true)}); telemetry follows the primary window")
                 p.edit().remove(KEY_OVERLAY_SHOWN).apply()
             }
-            _bearingSettings.value = BtrxBearingSettings(
-                p.getFloat(KEY_BEARING_FADE_S, BtrxBearingSettings.DEFAULT_TOTAL_S),
-                p.getFloat(KEY_BEARING_FADE_P, BtrxBearingSettings.DEFAULT_SHAPE_P),
-            ).clamped()
+            _bearingSettings.value = bearingSettingsFrom(p)
             _bearingLagTrace.value = p.getBoolean(KEY_BEARING_LAG_TRACE, false)
             _bearingDisplay.value = BtrxBearingDisplay(
                 p.getInt(KEY_BEARING_MAX_PM, BtrxBearingDisplay.DEFAULT_MAX_PLUS_MINUS_M),

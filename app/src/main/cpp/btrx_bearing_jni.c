@@ -311,6 +311,12 @@ JNIEXPORT jint JNICALL JFN(nativeSetFade)(JNIEnv *env, jobject self, jlong handl
     return w ? btrx_bearing_set_fade(w->h, total_s, shape_p) : BTRX_BEARING_E_INVALID;
 }
 
+JNIEXPORT jint JNICALL JFN(nativeSetLinkConfirm)(JNIEnv *env, jobject self, jlong handle, jfloat confirm_s) {
+    (void)env; (void)self;
+    bbn_t *w = bbn(handle);
+    return w ? btrx_bearing_set_link_confirm(w->h, confirm_s) : BTRX_BEARING_E_INVALID;
+}
+
 JNIEXPORT jint JNICALL JFN(nativeSetStableSrcIds)(JNIEnv *env, jobject self, jlong handle, jboolean stable) {
     (void)env; (void)self;
     bbn_t *w = bbn(handle);

@@ -2195,6 +2195,7 @@ static void test_ident(void) {
         CHECK(so && so->superseded, "old superseded");
         char namet[64]; bb_ident_name(sn, namet, sizeof namet);
         CHECK(strstr(namet, "~") != NULL, "tentative name has tilde (%s)", namet);
+        CHECK(h->cfg.link_confirm_s == 20.f, "confirm window used is 20");
         /* confirm: >= 20 s and >= 5 reports after link */
         for (int i = 6; i < 30; i++)
             inject(h, &s, 70000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &nw, 1, true);
@@ -2210,6 +2211,106 @@ static void test_ident(void) {
         char namec[64]; bb_ident_name(surv, namec, sizeof namec);
         CHECK(strstr(namec, "~") == NULL, "confirmed name without tilde (%s)", namec);
         CHECK(h->stats.links_tentative >= 1 && h->stats.links_confirmed >= 1, "link stats");
+        btrx_bearing_destroy(h);
+    }
+
+    /* ---- 1b. link_confirm setter and non-default / live windows (RC-29) ---- */
+    {
+        btrx_bearing_config_t cfg;
+        btrx_bearing_config_default(&cfg);
+        CHECK(cfg.link_confirm_s == 20.f, "config default link_confirm_s is 20");
+        btrx_bearing_t *h = mk(NULL);
+        CHECK(h->cfg.link_confirm_s == 20.f, "create keeps link_confirm_s 20");
+        CHECK(btrx_bearing_set_link_confirm(h, 40.f) == BTRX_BEARING_OK, "set_link_confirm 40");
+        btrx_bearing_tick(h, 1000, NULL);
+        CHECK(h->cfg.link_confirm_s == 40.f, "applied link_confirm_s 40");
+        if (h->fine) CHECK(h->fine->cfg.link_confirm_s == 40.f, "fine cfg link_confirm_s 40");
+        CHECK(btrx_bearing_set_link_confirm(h, 9.f) == BTRX_BEARING_E_INVALID, "9 s rejected");
+        CHECK(btrx_bearing_set_link_confirm(h, 121.f) == BTRX_BEARING_E_INVALID, "121 s rejected");
+        btrx_bearing_tick(h, 2000, NULL);
+        CHECK(h->cfg.link_confirm_s == 40.f, "rejected setter leaves 40");
+        CHECK(btrx_bearing_set_link_confirm(NULL, 40.f) == BTRX_BEARING_E_INVALID, "NULL handle rejected");
+        CHECK(h->cfg.link_confirm_s == 40.f, "NULL handle leaves 40");
+        CHECK(btrx_bearing_set_link_confirm(h, 10.f) == BTRX_BEARING_OK, "10 s accepted");
+        CHECK(btrx_bearing_set_link_confirm(h, 120.f) == BTRX_BEARING_OK, "120 s accepted");
+        btrx_bearing_tick(h, 3000, NULL);
+        CHECK(h->cfg.link_confirm_s == 120.f, "inclusive ends apply");
+        btrx_bearing_destroy(h);
+    }
+    {
+        /* same coincident swap, window 40: still tentative at 20 s, confirmed at >= 40 s */
+        btrx_bearing_t *h = mk(NULL);
+        CHECK(btrx_bearing_set_link_confirm(h, 40.f) == BTRX_BEARING_OK, "window 40 queued");
+        btrx_bearing_tick(h, 1000, NULL);
+        CHECK(h->cfg.link_confirm_s == 40.f, "window 40 in effect");
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xA110, k_new = 0xA210;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xA1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 60; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xA2, -61, -63, 5, 0x0075, 2);
+        int64_t link_t = 0;
+        bool held = false;
+        bool confirmed = false;
+        for (int i = 0; i < 55 && !confirmed; i++) {
+            int64_t t_end = 70000000 + (int64_t)i * 1000000;
+            inject(h, &s, t_end, 0, 0, 90, 30, &nw, 1, true);
+            bb_source_t *sn = src_of(h, k_new);
+            if (!sn) break;
+            if (sn->link == BTRX_BEARING_LINK_TENTATIVE) {
+                if (!link_t) link_t = sn->link_t;
+                int64_t age = (t_end + 200000) - link_t;
+                if (!held && age >= 20000000) {
+                    uint32_t k = sn->reports_in - sn->link_reports0;
+                    CHECK(age < 40000000 && k >= 5 && sn->link_conf >= 0.80f,
+                            "40 s window still tentative at 20 s (age %.1f reports %u conf %.2f)",
+                            age / 1e6, k, sn->link_conf);
+                    held = true;
+                }
+            } else if (link_t && sn->link == BTRX_BEARING_LINK_NONE && src_of(h, k_old) == sn) {
+                int64_t age = (t_end + 200000) - link_t;
+                CHECK(held && age >= 40000000, "confirmed only once the link is >= 40 s (age %.1f)", age / 1e6);
+                confirmed = true;
+            }
+        }
+        CHECK(held && confirmed, "40 s window confirms on the same handle");
+        btrx_bearing_destroy(h);
+    }
+    {
+        /* default 20: tentative ~15 s old already qualifies, then a live 10 s window confirms it */
+        btrx_bearing_t *h = mk(NULL);
+        CHECK(h->cfg.link_confirm_s == 20.f, "live-change starts at 20");
+        inj_t s = { 0, 0, 0 };
+        const uint64_t k_old = 0xA120, k_new = 0xA220;
+        btrx_bearing_report_source_t old = entry_ident(k_old, 0xA1, -60, -62, 5, 0x0075, 2);
+        for (int i = 0; i < 60; i++)
+            inject(h, &s, 10000000 + (int64_t)i * 1000000, 0, 0, 90, 30, &old, 1, true);
+        btrx_bearing_report_source_t nw = entry_ident(k_new, 0xA2, -61, -63, 5, 0x0075, 2);
+        int64_t link_t = 0, now = 0;
+        bb_source_t *sn = NULL;
+        for (int i = 0; i < 40; i++) {
+            int64_t t_end = 70000000 + (int64_t)i * 1000000;
+            inject(h, &s, t_end, 0, 0, 90, 30, &nw, 1, true);
+            sn = src_of(h, k_new);
+            if (!sn || sn->link != BTRX_BEARING_LINK_TENTATIVE) continue;
+            if (!link_t) link_t = sn->link_t;
+            now = t_end + 200000;
+            if (now - link_t >= 15000000) break;
+        }
+        CHECK(sn && link_t && sn->link == BTRX_BEARING_LINK_TENTATIVE, "tentative before the live shorten");
+        if (sn && link_t && sn->link == BTRX_BEARING_LINK_TENTATIVE) {
+            int64_t age = now - link_t;
+            uint32_t k = sn->reports_in - sn->link_reports0;
+            CHECK(age >= 14000000 && age < 20000000 && k >= 5 && sn->link_conf >= 0.80f,
+                    "about 15 s old and already past reports and confidence (age %.1f reports %u conf %.2f)",
+                    age / 1e6, k, sn->link_conf);
+            CHECK(btrx_bearing_set_link_confirm(h, 10.f) == BTRX_BEARING_OK, "live set 10");
+            CHECK(btrx_bearing_tick(h, now, NULL) == BTRX_BEARING_OK, "tick applies the shorter window");
+            bb_source_t *surv = src_of(h, k_old);
+            CHECK(surv && src_of(h, k_new) == surv && surv->link == BTRX_BEARING_LINK_NONE,
+                    "shorter window confirms the open link on the same handle");
+            CHECK(h->cfg.link_confirm_s == 10.f, "live window is 10");
+        }
         btrx_bearing_destroy(h);
     }
 

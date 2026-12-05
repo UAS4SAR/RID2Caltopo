@@ -16,11 +16,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
 
-/** Fade settings (spec section 2.4): Developer Tools > BTRX, saved in the app config. */
-data class BtrxBearingSettings(val fadeTotalS: Float = DEFAULT_TOTAL_S, val fadeShapeP: Float = DEFAULT_SHAPE_P) {
+/** Fade and rotation-confirmation settings (spec 2.4, RC-29): Developer Tools > BTRX, saved in the app config. */
+data class BtrxBearingSettings(
+    val fadeTotalS: Float = DEFAULT_TOTAL_S,
+    val fadeShapeP: Float = DEFAULT_SHAPE_P,
+    /** How long an old address must stay silent before a rotation takes its identity. Seconds. */
+    val linkConfirmS: Float = DEFAULT_LINK_CONFIRM_S,
+) {
     val fadeMinutes: Int get() = (fadeTotalS / 60f).roundToInt()
 
-    fun clamped() = BtrxBearingSettings(fadeTotalS.coerceIn(MIN_TOTAL_S, MAX_TOTAL_S), fadeShapeP.coerceIn(MIN_SHAPE_P, MAX_SHAPE_P))
+    fun clamped() = BtrxBearingSettings(
+        fadeTotalS.coerceIn(MIN_TOTAL_S, MAX_TOTAL_S),
+        fadeShapeP.coerceIn(MIN_SHAPE_P, MAX_SHAPE_P),
+        snapLinkConfirmS(linkConfirmS),
+    )
 
     companion object {
         /** Slider range and defaults of the UI (Ken: 1-30 min, default 10; p 1-4, linear). */
@@ -30,6 +39,21 @@ data class BtrxBearingSettings(val fadeTotalS: Float = DEFAULT_TOTAL_S, val fade
         const val MIN_SHAPE_P = 1f
         const val MAX_SHAPE_P = 4f
         const val DEFAULT_SHAPE_P = 1f
+        /** Rotation confirmation window: 10..120 s, step 5, default 20 (RC-29). */
+        const val MIN_LINK_CONFIRM_S = 10f
+        const val MAX_LINK_CONFIRM_S = 120f
+        const val DEFAULT_LINK_CONFIRM_S = 20f
+        const val LINK_CONFIRM_STEP_S = 5f
+
+        /**
+         * Nearest 5 s, then clamped to 10..120. Midpoints (12.5, 17.5, …) round to the
+         * higher step. A non-finite value is the default.
+         */
+        fun snapLinkConfirmS(seconds: Float): Float {
+            if (!seconds.isFinite()) return DEFAULT_LINK_CONFIRM_S
+            val snapped = (seconds / LINK_CONFIRM_STEP_S).roundToInt() * LINK_CONFIRM_STEP_S
+            return snapped.coerceIn(MIN_LINK_CONFIRM_S, MAX_LINK_CONFIRM_S)
+        }
 
         /** Only when the native library is missing: weight 1 - (a/N)^p is 0.5 at N * 0.5^(1/p). */
         fun halfStrengthFallbackS(totalS: Float, shapeP: Float): Float = totalS * 0.5f.pow(1f / shapeP)
@@ -218,6 +242,8 @@ class BtrxBearingLayer(
     private val handleLock = ReentrantReadWriteLock()
     @Volatile private var handle = 0L
     @Volatile private var lagTrace = false
+    /** Last confirmation window written to the log, so a slider release at the same value logs once. */
+    private var loggedLinkConfirmS: Float? = null
     @Volatile var steeringDesignator: String? = null
 
     private val _running = MutableStateFlow(false)
@@ -278,6 +304,8 @@ class BtrxBearingLayer(
             log("bearing: create failed; layer stays off")
             return false
         }
+        // JNI create keeps the C default. Apply a saved window before the first tick.
+        val confirmOk = engine.setLinkConfirm(h, s.linkConfirmS) >= 0
         lastError = null
         lagTrace = trace
         stableSrcIds = false
@@ -293,6 +321,7 @@ class BtrxBearingLayer(
         startBurst(now)
         _running.value = true
         log("bearing: layer on (fade ${BtrxBearingSettings.minSec(s.fadeTotalS)}, p ${"%.1f".format(Locale.US, s.fadeShapeP)}${if (trace) ", lag trace" else ""})")
+        if (confirmOk) logLinkConfirm(s.linkConfirmS, force = true)
         if (trace) traceLog("BBv1 F $now ${s.fadeTotalS} ${s.fadeShapeP}")
         return true
     }
@@ -710,6 +739,22 @@ class BtrxBearingLayer(
         if (lagTrace) traceLog("BBv1 F ${monoUs()} ${s.fadeTotalS} ${s.fadeShapeP}")
     }
 
+    /**
+     * Rotation confirmation window, applied on the next tick (including a tentative link
+     * already open). No restart. Logs only when the clamped value changes, and at [start].
+     */
+    fun setLinkConfirm(settings: BtrxBearingSettings) {
+        val seconds = settings.clamped().linkConfirmS
+        val applied = withHandle(false) { h -> engine.setLinkConfirm(h, seconds) >= 0 }
+        if (applied) logLinkConfirm(seconds, force = false)
+    }
+
+    private fun logLinkConfirm(seconds: Float, force: Boolean) {
+        if (!force && loggedLinkConfirmS == seconds) return
+        loggedLinkConfirmS = seconds
+        log("bearing: rotation confirmation ${seconds.roundToInt()} s")
+    }
+
     fun reset() {
         withHandle(Unit) { h -> engine.reset(h, BtrxBearingNative.RESET_ALL, 0L) }
     }
@@ -913,6 +958,8 @@ object BtrxBearingText {
     const val LAYER_RETRY = "Try again"
     const val FADE_TIME = "Fade time"
     const val FADE_SHAPE = "Fade shape"
+    const val ROTATION_CONFIRM = "Rotation confirmation"
+    const val ROTATION_CONFIRM_HINT = "How long the old address must stay silent before the new one takes over its identity."
     const val LAG_TRACE = "Lag trace log (restarts the layer)"
     const val SOURCES = "Sources"
     const val NO_SOURCES = "No sources yet."
@@ -998,6 +1045,9 @@ object BtrxBearingText {
     }
 
     fun minutes(m: Int): String = if (m == 1) "1 min" else "$m min"
+
+    /** "20 s". Always the number, a space, and s. */
+    fun seconds(n: Int): String = "$n s"
 
     fun halfStrength(seconds: Float): String = "half strength at ${BtrxBearingSettings.minSec(seconds)}"
 
