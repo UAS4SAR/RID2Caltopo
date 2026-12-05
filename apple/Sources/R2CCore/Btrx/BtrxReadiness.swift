@@ -14,8 +14,10 @@ public enum BtrxReadiness {
     public static let firmwareCal = 0x0102
     public static let firmwareHealth = 0x010F
     public static let deskFirmwareMin = 0x0100
-    /// Desk Pod card scrolls here when the pilot taps Calibrate IMU.
-    public static let calibrateIds: Set<String> = ["imu_mount", "imu_roll", "imu_remount", "imu_compass"]
+    /// Checks that can offer Calibrate IMU. `imu_roll` only while the uncalibrated sentence is showing
+    /// (the in-flight advisory and the on-ground calibrated fail do not). Compass has its own button.
+    public static let calibrateIds: Set<String> = ["imu_mount", "imu_roll", "imu_remount"]
+    public static let advisoryTitle = "BTRX advisory"
 
     public static let deskLinkShort = "Desk Pod not connected"
     public static let deskLinkText = "Desk Pod not connected. Turn the Desk Pod on and wait until the link is ready."
@@ -31,8 +33,11 @@ public enum BtrxReadiness {
     public static let imuRemountShort = "repeat IMU mount cal"
     public static let imuRemountText = "The Drone Pod asks you to repeat the level and starboard steps (the chip's accelerometer offsets moved). Use Calibrate on the Desk Pod screen."
     public static let imuRollShort = "pod roll looks wrong"
-    /// The only roll sentence (replaces the RC-30 status-line wording). ``BtrxDirectionCue/rollWarning`` uses this.
+    /// Uncalibrated (or not-yet-known) roll sentence. A calibrated mount uses the ground or flight sentence.
     public static let imuRollText = "Drone Pod roll looks wrong (IMU not calibrated?). Roll is ignored for bearings. Calibrate the IMU on the Desk Pod screen: pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked."
+    public static let rollIgnoredShort = "pod roll ignored"
+    public static let rollFlightText = "Drone Pod roll data unusable in flight (likely vibration); bearings use heading only. Recalibrating won't fix this."
+    public static let rollGroundText = "Drone Pod roll data looks wrong with the aircraft on the ground (pod loose or tipped?). Check the pod is fitted flat and still. Recalibrating is only needed if the IMU board was refitted."
     public static let headingShort = "no aircraft heading"
     public static let headingNoVideo = "No heading from the aircraft: no live drone video is on. Open the live stream of the drone carrying the Drone Pod; bearings need that heading."
     public static let headingNoDesignator = "No heading from the aircraft. On the live stream of the drone carrying the Drone Pod, tap \"Drone Pod is on this drone\"."
@@ -54,7 +59,17 @@ public enum BtrxReadiness {
     public static let clockShort = "pod clock not synced"
     public static let clockText = "The Drone Pod clock is not synced to the Desk Pod. Bearings may be mistimed. Wait a few seconds; if it stays unsynced, re-pair the pods."
     public static let compassShort = "compass not calibrated"
-    public static let compassText = "Drone Pod compass is not calibrated (or not trusted). On the Desk Pod screen, start a compass session with the pod fitted to the drone, outdoors, motors off, away from vehicles and steel, then slowly turn the drone through figure-eights and quarter turns until it saves (about 2 minutes)."
+    public static let compassText = "Drone Pod compass is not calibrated. On the Desk Pod screen, start a compass session with the pod fitted to the drone, outdoors, motors off, away from vehicles and steel, then slowly turn the drone through figure-eights and quarter turns until it saves (about 2 minutes)."
+    public static let compassLiveShort = "compass disturbed"
+    public static let compassAirText = "Drone Pod compass reading is disturbed in flight (motors and battery). Heading from the drone video is used for bearings."
+    public static let compassGroundText = "Drone Pod compass reading is disturbed here. Move away from vehicles and steel. Heading from the drone video is used for bearings either way."
+
+    /// The sentence ``BtrxDirectionCue/rollWarning`` and the bearing status line both use.
+    public static func rollText(mountCalibrated: Bool?, airborne: Bool) -> String {
+        if mountCalibrated == true && airborne { return rollFlightText }
+        if mountCalibrated == true { return rollGroundText }
+        return imuRollText
+    }
 
     public enum Severity: String, Sendable, Equatable {
         case fail, advisory
@@ -91,15 +106,46 @@ public enum BtrxReadiness {
         /// `ready=` line when `ready` flips (also on the first observation).
         public let logTransitions: [String]
         public let checks: [Check]
+        public let beforeFlight: [BeforeFlight]
+        public let cardButton: CardButton
+        public let airborne: Bool
         public init(ready: Bool, fails: [Item], advisories: [Item], badge: String, bannerTitle: String?, bannerBody: String?,
-                    logTransitions: [String], checks: [Check]) {
+                    logTransitions: [String], checks: [Check], beforeFlight: [BeforeFlight] = [],
+                    cardButton: CardButton = .none, airborne: Bool = false) {
             self.ready = ready; self.fails = fails; self.advisories = advisories; self.badge = badge
             self.bannerTitle = bannerTitle; self.bannerBody = bannerBody; self.logTransitions = logTransitions; self.checks = checks
+            self.beforeFlight = beforeFlight; self.cardButton = cardButton; self.airborne = airborne
         }
 
         public var failIds: [String] { fails.map(\.id) }
-        public var needsCalibrate: Bool {
-            (fails + advisories).contains { calibrateIds.contains($0.id) }
+        /// Fail ids, or advisory ids when nothing fails. The map banner dismisses this set.
+        public var bannerIds: [String] {
+            var seen = Set<String>()
+            return (fails.isEmpty ? advisories : fails).map(\.id).filter { seen.insert($0).inserted }
+        }
+        public var needsCalibrate: Bool { cardButton == .calibrate }
+    }
+
+    public struct BeforeFlight: Sendable, Equatable {
+        public let line: String
+        /// True check, false cross, nil while the check is still unknown.
+        public let ok: Bool?
+        public let detail: String?
+        public init(line: String, ok: Bool?, detail: String? = nil) {
+            self.line = line; self.ok = ok; self.detail = detail
+        }
+    }
+
+    public enum CardButton: String, Sendable, Equatable {
+        case none
+        case calibrate
+        case compass
+        public var title: String {
+            switch self {
+            case .none: return ""
+            case .calibrate: return "Calibrate IMU"
+            case .compass: return "Start compass session"
+            }
         }
     }
 
@@ -118,10 +164,16 @@ public enum BtrxReadiness {
         /// STEER bit 6. Nil when no STEER has arrived.
         public var steerImuCal: Bool? = nil
         public var rollDistrusted = false
-        /// ACK or HEALTH flags bit 0, else usable STEER bit 6. Nil when not known.
+        /// Freshest of ACK bit 0, HEALTH bit 0, and usable STEER bit 6, by arrival time. Nil when not known.
         public var mountCalibrated: Bool? = nil
+        /// Freshest of ACK bit 4 and HEALTH bit 4, by arrival time. Nil when not known.
         public var compassSaved: Bool? = nil
+        /// Kept for the Desk Pod compass line. The readiness check does not use it.
         public var compassTrusted: Bool? = nil
+        /// ORIENT live trust. Does not make ``ready`` false.
+        public var compassLive = BtrxCompassTrust.Live.unknown
+        /// A position sample no older than 5 s has shown AGL ≥ 3 m, and landing has not held.
+        public var airborne = false
         public var repeatPartA: Bool? = nil
         public var hasBno055 = false
         public var yawAgeS: Double? = nil
@@ -247,8 +299,14 @@ public enum BtrxReadiness {
         }
 
         if !pod { note("imu_roll", "unknown", "-") }
-        else if input.rollDistrusted { fail("imu_roll", imuRollShort, imuRollText) }
-        else { note("imu_roll", "pass", "-") }
+        else if !input.rollDistrusted { note("imu_roll", "pass", "-") }
+        else if input.mountCalibrated == true && input.airborne {
+            advisory("imu_roll", rollIgnoredShort, rollFlightText)
+        } else if input.mountCalibrated == true {
+            fail("imu_roll", imuRollShort, rollGroundText)
+        } else {
+            fail("imu_roll", imuRollShort, imuRollText)
+        }
 
         if !pod {
             note("heading", "unknown", "-")
@@ -322,17 +380,35 @@ public enum BtrxReadiness {
         let mountBlocksCompass = checks.contains { $0.id == "imu_mount" && $0.result == "fail" }
         if !pod || !input.hasBno055 || mountBlocksCompass {
             note("imu_compass", "unknown", "-")
-        } else if input.compassSaved == false || input.compassTrusted == false {
+        } else if input.compassSaved == false {
             fail("imu_compass", compassShort, compassText)
-        } else if input.compassSaved == true && input.compassTrusted == true {
+        } else if input.compassSaved == true {
             note("imu_compass", "pass", "-")
         } else {
             note("imu_compass", "unknown", "-")
         }
 
+        if !pod || !input.hasBno055 || input.compassSaved != true {
+            note("imu_compass_live", "unknown", "-")
+        } else if input.compassLive == .disturbed {
+            let text = input.airborne ? compassAirText : compassGroundText
+            advisory("imu_compass_live", compassLiveShort, text)
+        } else if input.compassLive == .good {
+            note("imu_compass_live", "pass", "-")
+        } else {
+            note("imu_compass_live", "unknown", "-")
+        }
+
         let ready = fails.isEmpty
-        let badge = ready ? readyBadge : "BTRX: \(fails[0].short)"
-        let body = fails.isEmpty ? nil : fails.map(\.text).joined(separator: "\n")
+        var badge = ready ? readyBadge : "BTRX: \(fails[0].short)"
+        if ready, let roll = advisories.first(where: { $0.id == "imu_roll" }) {
+            badge = "BTRX: \(roll.short)"
+        } else if ready, input.airborne, let live = advisories.first(where: { $0.id == "imu_compass_live" }) {
+            badge = "BTRX: \(live.short)"
+        }
+        let bannerItems = fails.isEmpty ? advisories : fails
+        let body = bannerItems.isEmpty ? nil : bannerItems.map(\.text).joined(separator: "\n")
+        let title: String? = fails.isEmpty ? (advisories.isEmpty ? nil : advisoryTitle) : notReadyTitle
         var lines: [String] = []
         let prev = Dictionary(uniqueKeysWithValues: (previous?.checks ?? []).map { ($0.id, $0) })
         for check in checks {
@@ -346,8 +422,43 @@ public enum BtrxReadiness {
             let ids = fails.map(\.id).filter { seen.insert($0).inserted }
             lines.append("BBREADY ready=\(ready ? 1 : 0) fails=\(ids.isEmpty ? "-" : ids.joined(separator: ","))")
         }
+        let button = cardButton(fails: fails, advisories: advisories)
         return Report(ready: ready, fails: fails, advisories: advisories, badge: badge,
-                      bannerTitle: ready ? nil : notReadyTitle, bannerBody: body, logTransitions: lines, checks: checks)
+                      bannerTitle: title, bannerBody: body, logTransitions: lines, checks: checks,
+                      beforeFlight: beforeFlight(input, checks: checks, fails: fails), cardButton: button, airborne: input.airborne)
+    }
+
+    private static func cardButton(fails: [Item], advisories: [Item]) -> CardButton {
+        let shown = fails + advisories
+        if shown.contains(where: { $0.id == "imu_mount" || $0.id == "imu_remount" }) { return .calibrate }
+        if fails.contains(where: { $0.id == "imu_roll" && $0.text == imuRollText }) { return .calibrate }
+        if Set(fails.map(\.id)) == ["imu_compass"] { return .compass }
+        return .none
+    }
+
+    private static func beforeFlight(_ input: Input, checks: [Check], fails: [Item]) -> [BeforeFlight] {
+        func result(_ id: String) -> String? { checks.first { $0.id == id }?.result }
+        func mark(_ result: String?) -> (String, Bool?) {
+            switch result {
+            case "pass": return ("done", true)
+            case "fail": return ("needed", false)
+            default: return ("checking", nil)
+            }
+        }
+        let mount = mark(result("imu_mount"))
+        let step1 = BeforeFlight(line: "1. Drone Pod IMU mount calibration (Part A): \(mount.0)", ok: mount.1)
+        let step2: BeforeFlight
+        if !input.hasBno055 {
+            step2 = BeforeFlight(line: "2. Compass calibration (Part B): not needed (this Drone Pod has no compass)", ok: true)
+        } else {
+            let compass = mark(result("imu_compass"))
+            step2 = BeforeFlight(line: "2. Compass calibration (Part B): \(compass.0)", ok: compass.1)
+        }
+        let headingPass = result("heading") == "pass"
+        let detail = headingPass ? nil : fails.first { $0.id == "heading" }?.text
+        let step3 = BeforeFlight(line: "3. Live drone video on, and the Drone Pod is on this drone: \(headingPass ? "done" : "needed")",
+                                 ok: headingPass, detail: detail)
+        return [step1, step2, step3]
     }
 
     private static func noteScan(_ input: Input, pod: Bool,
@@ -378,7 +489,7 @@ public enum BtrxReadiness {
     public static func chip(existing: BtrxMapStatus.Status?, report: Report) -> BtrxMapStatus.Status? {
         guard let existing else { return nil }
         if !existing.active { return existing }
-        if !report.fails.isEmpty {
+        if !report.fails.isEmpty || (report.ready && report.badge != readyBadge) {
             return BtrxMapStatus.Status(text: report.badge, active: true, warning: true)
         }
         if existing.text == BtrxMapStatus.active {
@@ -415,11 +526,27 @@ public struct BtrxReadinessFlight: Sendable, Equatable {
     public var hasDesignator: Bool
     public var liveStreams: Int
     public var rollDistrusted: Bool
-    public init(yawAgeS: Double? = nil, hasDesignator: Bool = false, liveStreams: Int = 0, rollDistrusted: Bool = false) {
+    public var airborne: Bool
+    public init(yawAgeS: Double? = nil, hasDesignator: Bool = false, liveStreams: Int = 0, rollDistrusted: Bool = false, airborne: Bool = false) {
         self.yawAgeS = yawAgeS
         self.hasDesignator = hasDesignator
         self.liveStreams = liveStreams
         self.rollDistrusted = rollDistrusted
+        self.airborne = airborne
+    }
+}
+
+/// Mount calibration the bearing status line should agree with. Written by the Desk Pod model.
+public enum BtrxMountCalFeed {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var value: Bool?
+
+    public static func publish(_ mount: Bool?) {
+        lock.lock(); value = mount; lock.unlock()
+    }
+
+    public static func read() -> Bool? {
+        lock.lock(); defer { lock.unlock() }; return value
     }
 }
 

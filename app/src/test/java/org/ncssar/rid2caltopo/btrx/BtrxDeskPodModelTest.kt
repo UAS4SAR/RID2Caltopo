@@ -2620,9 +2620,14 @@ class BtrxDeskPodModelTest {
     private fun adopted(node: Long, podId: Long, devA: Long = 0L, devB: Long = 0L) =
         BtrxDeskPodModel.PairedPod(node, podId, devA, devB)
 
+    /** Adoption sends SCAN_CFG, and the mute-session clear that RC-32 no longer drops on the first reset. */
     private fun assertOnlyScanCfg() {
         assertTrue(sender.sent.isNotEmpty())
-        assertTrue(sender.sent.all { P.decodeFrame(it.second).type == P.SCAN_CFG })
+        assertTrue(sender.sent.all {
+            val t = P.decodeFrame(it.second).type
+            t == P.SCAN_CFG || t == P.STEER_MUTE
+        })
+        assertTrue(sender.sent.any { P.decodeFrame(it.second).type == P.SCAN_CFG })
     }
 
     private fun assertNoAdoptionFrames() {
@@ -2795,7 +2800,10 @@ class BtrxDeskPodModelTest {
         confirmedHealth(otherNode, podIdB)
         assertNull(model.snapshot().pairedPod)
         assertTrue(logs.any { it.contains("more than one confirmed Drone Pod") })
-        assertTrue(sender.sent.all { P.decodeFrame(it.second).type == P.SCAN_CFG })
+        assertTrue(sender.sent.all {
+            val t = P.decodeFrame(it.second).type
+            t == P.SCAN_CFG || t == P.STEER_MUTE
+        })
 
         model.detach(sender, "reset")
         model.attach(sender)

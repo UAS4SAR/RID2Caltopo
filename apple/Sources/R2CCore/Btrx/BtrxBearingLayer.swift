@@ -238,11 +238,16 @@ public struct BtrxBearingStatusInput: Sendable, Equatable {
     public var allHidden: Bool
     /// Pod-mute warnings and any other line appended after the reason (RC-30).
     public var notices: [String] = []
+    /// Freshest mount-calibration evidence (Desk Pod model). Nil when not known.
+    public var mountCalibrated: Bool?
+    /// In-flight roll advisory, from the position feed's AGL.
+    public var airborne = false
     public init(stats: BtrxBearingStats?, designator: String?, liveStreams: Int, steerAgeS: Float?, yawAgeS: Float?,
-                positionAgeS: Float?, drawing: Bool, allHidden: Bool, notices: [String] = []) {
+                positionAgeS: Float?, drawing: Bool, allHidden: Bool, notices: [String] = [],
+                mountCalibrated: Bool? = nil, airborne: Bool = false) {
         self.stats = stats; self.designator = designator; self.liveStreams = liveStreams; self.steerAgeS = steerAgeS
         self.yawAgeS = yawAgeS; self.positionAgeS = positionAgeS; self.drawing = drawing; self.allHidden = allHidden
-        self.notices = notices
+        self.notices = notices; self.mountCalibrated = mountCalibrated; self.airborne = airborne
     }
 }
 
@@ -434,7 +439,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         stableSrcIds = false
         lastRenderedSeq = .max
         pingT1Ms = [Int64](repeating: -1, count: 256)
-        stateLock.lock(); lastSteerUs = 0; lastYawUs = 0; lastPositionUs = 0; stateLock.unlock()
+        stateLock.lock()
+        lastSteerUs = 0; lastYawUs = 0; lastPositionUs = 0
+        resetAttitudeLocked()
+        stateLock.unlock()
         BtrxReadinessFlightFeed.publish(BtrxReadinessFlight())
         nextStatusUs = 0
         lastStatus = nil
@@ -461,6 +469,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         onSnapshot?(nil)
         lastStatus = nil
         onStatus?(nil)
+        stateLock.lock(); resetAttitudeLocked(); stateLock.unlock()
         BtrxReadinessFlightFeed.publish(BtrxReadinessFlight())
         burstLeft = 0
         nextPingUs = .max
@@ -515,7 +524,18 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let arrival = hostUs(ofWall: meta.arrivalMs, now: now, maxBackMs: Self.maxArrivalBackMs)
         switch frame.type {
         case BtrxProtocol.STEER where fromPairedPod:
-            if !meta.backlog { stateLock.lock(); lastSteerUs = now; stateLock.unlock() }
+            if !meta.backlog {
+                let parsed = try? BtrxProtocol.parseSteer(frame.payload)
+                stateLock.lock()
+                lastSteerUs = now
+                if let parsed {
+                    attRollX2 = parsed.rollX2
+                    attPitchX2 = parsed.pitchX2
+                    attGated = parsed.gated
+                    attSteerMs = meta.arrivalMs
+                }
+                stateLock.unlock()
+            }
             withHandle(()) { h in
                 var r = btrx_bearing_report_t()
                 let st = frame.payload.withUnsafeBufferPointer {
@@ -710,17 +730,51 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         return chosen.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(designator.trimmingCharacters(in: .whitespaces)) == .orderedSame
     }
 
+    /// Gimbal pitch/roll from the same SEI pose as yaw. There is no airframe roll or pitch in that
+    /// payload; `gimbalRollDeg` is `attitudeAnglesDeg[1]` before the signed conversion.
+    /// Logs `BBATT` (1 Hz) for the drone carrying the pod, and one note the first time each stream
+    /// is seen and again when the stream changes.
+    public func onStreamPose(designator: String, atMs: Int64, gimbalPitchDeg: Double?, gimbalRollDeg: Double?) {
+        guard isRunning else { return }
+        let key = designator.trimmingCharacters(in: .whitespaces)
+        snapLock.lock()
+        let distrusted = current?.stats.rollDistrusted == true
+        snapLock.unlock()
+        stateLock.lock()
+        var streamChanged = attNotedStreams.insert(key).inserted
+        let mine = sameDroneLocked(key)
+        if mine, attNotedDesignator != _steeringDesignator {
+            attNotedDesignator = _steeringDesignator
+            streamChanged = true
+        }
+        if mine {
+            if let gimbalPitchDeg, gimbalPitchDeg.isFinite { attGimbalPitch = gimbalPitchDeg }
+            if let gimbalRollDeg, gimbalRollDeg.isFinite { attGimbalRollRaw = gimbalRollDeg }
+        }
+        let due = BtrxTime.ageMs(now: atMs, at: lastAttLogMs).map { $0 >= 1_000 } ?? true
+        if mine && due { lastAttLogMs = atMs }
+        let attLine = (mine && due) ? attitudeLineLocked(tMs: atMs, stream: key, rollDistrusted: distrusted) : nil
+        stateLock.unlock()
+        if streamChanged { debugLog(BtrxAttLog.note(stream: key)) }
+        if let attLine { debugLog(attLine) }
+    }
+
     /// DJI aircraft yaw, true north (`djiAircraftYawTrueNorthDegrees`), for stream `designator`
     /// decoded at `decodedAtWallMs`. Only the "Drone Pod is on this drone" stream feeds the layer.
     /// `rawCamYawDeg` is the SEI azimuth before the minus-90 rule (BBHDG, 1 Hz).
-    public func onYaw(designator: String, yawTrueDeg: Double, decodedAtWallMs: Int64, rawCamYawDeg: Double? = nil) {
+    public func onYaw(designator: String, yawTrueDeg: Double, decodedAtWallMs: Int64, rawCamYawDeg: Double? = nil,
+                      gimbalPitchDeg: Double? = nil, gimbalRollDeg: Double? = nil) {
+        if gimbalPitchDeg != nil || gimbalRollDeg != nil {
+            onStreamPose(designator: designator, atMs: decodedAtWallMs, gimbalPitchDeg: gimbalPitchDeg, gimbalRollDeg: gimbalRollDeg)
+        }
         if yawTrueDeg.isFinite && sameDrone(designator) {
             stateLock.lock(); _latestYawTrueDeg = yawTrueDeg; stateLock.unlock()
         }
         guard yawTrueDeg.isFinite, isRunning, sameDrone(designator) else { return }
         if let rawCamYawDeg, rawCamYawDeg.isFinite {
             stateLock.lock()
-            let due = decodedAtWallMs - lastHdgLogMs >= 1_000 || lastHdgLogMs > decodedAtWallMs
+            let age = BtrxTime.ageMs(now: decodedAtWallMs, at: lastHdgLogMs)
+            let due = age == nil || age! >= 1_000 || (lastHdgLogMs ?? 0) > decodedAtWallMs
             if due { lastHdgLogMs = decodedAtWallMs }
             stateLock.unlock()
             if due { log(BtrxHeadingLog.line(tMs: decodedAtWallMs, rawCamYawDeg: rawCamYawDeg, yawTrueDeg: yawTrueDeg, stream: designator)) }
@@ -737,9 +791,73 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// The latest height above ground for `designator` (nil = unknown).
     public func noteAgl(designator: String, aglM: Double?) {
         let key = designator.trimmingCharacters(in: .whitespaces).uppercased()
+        let mine = sameDrone(designator)
         stateLock.lock()
-        if let aglM, aglM.isFinite { aglByDesignator[key] = (Float(aglM), monoUs()) } else { aglByDesignator.removeValue(forKey: key) }
+        if let aglM, aglM.isFinite {
+            aglByDesignator[key] = (Float(aglM), monoUs())
+            if mine { podAglM = aglM; podAglWallMs = wallMs() }
+        } else {
+            aglByDesignator.removeValue(forKey: key)
+            if mine { podAglM = nil; podAglWallMs = nil }
+        }
+        refreshAirborneLocked(nowMs: wallMs())
         stateLock.unlock()
+    }
+
+    /// In flight from the position feed (AGL ≥ 3 m, with the landing and stale holds).
+    public var airborne: Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return airborneTracker.airborne
+    }
+
+    /// ``stateLock`` is already held.
+    private func sameDroneLocked(_ designator: String) -> Bool {
+        guard let chosen = _steeringDesignator else { return false }
+        return chosen.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(
+            designator.trimmingCharacters(in: .whitespaces)) == .orderedSame
+    }
+
+    private func resetAttitudeLocked() {
+        airborneTracker = BtrxAirborne()
+        posWallMs = nil
+        podAglM = nil
+        podAglWallMs = nil
+        attRollX2 = nil
+        attPitchX2 = nil
+        attGated = false
+        attSteerMs = nil
+        attGimbalPitch = nil
+        attGimbalRollRaw = nil
+        attNotedStreams = []
+        attNotedDesignator = nil
+        lastAttLogMs = nil
+        lastHdgLogMs = nil
+        drawThrottle = BtrxDrawLogThrottle()
+    }
+
+    private func refreshAirborneLocked(nowMs: Int64) {
+        let aglAge = BtrxTime.ageMs(now: nowMs, at: podAglWallMs)
+        let agl = (aglAge != nil && aglAge! >= 0 && aglAge! <= BtrxAirborne.freshMs) ? podAglM : nil
+        airborneTracker.update(aglM: agl, positionAtMs: posWallMs, nowMs: nowMs)
+    }
+
+    private func attitudeLineLocked(tMs: Int64, stream: String, rollDistrusted: Bool) -> String {
+        let age = BtrxTime.ageMs(now: tMs, at: attSteerMs)
+        let sat = attRollX2 == 127 || attRollX2 == -128
+        let aglAge = BtrxTime.ageMs(now: tMs, at: podAglWallMs)
+        let agl = (aglAge != nil && aglAge! >= 0 && aglAge! <= BtrxAirborne.lostMs) ? podAglM : nil
+        return BtrxAttLog.line(
+            tMs: tMs,
+            podRollDeg: attRollX2.map { Double($0) / 2 },
+            podPitchDeg: attPitchX2.map { Double($0) / 2 },
+            podAgeMs: age,
+            podSat: sat,
+            podGated: attGated && attRollX2 != nil,
+            rollDistrusted: rollDistrusted,
+            gimbalPitchDeg: attGimbalPitch,
+            gimbalRollDeg: BtrxAttLog.signedGimbalRoll(attGimbalRollRaw),
+            aglM: agl,
+            stream: stream)
     }
 
     /// A RID track point for `designator` with its fix time (epoch ms).
@@ -755,7 +873,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         p.mask = UInt32(BTRX_BEARING_POSE_POSITION)
         if let agl { p.mask |= UInt32(BTRX_BEARING_POSE_AGL); p.agl_m = agl }
         withHandle(()) { h in _ = btrx_bearing_push_pose(h, &p) }
-        stateLock.lock(); lastPositionUs = now; stateLock.unlock()
+        stateLock.lock()
+        posWallMs = fixWallMs > 0 ? fixWallMs : wallMs()
+        refreshAirborneLocked(nowMs: wallMs())
+        lastPositionUs = now
+        stateLock.unlock()
         if lagTrace { traceLog("BBv1 P \(t) \(p.mask) \(String(format: "%.7f", lat)) \(String(format: "%.7f", lon)) \(agl ?? 0) 0 0 0") }
     }
 
@@ -807,16 +929,20 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let stats = fresh ?? snap?.stats
         let shaded = snap?.sources.filter { $0.peakAlpha > 0 } ?? []
         let drawing = shaded.contains { !$0.muted && !$0.ignored }
+        let mount = BtrxMountCalFeed.read()
         stateLock.lock()
+        refreshAirborneLocked(nowMs: wallMs())
         let input = BtrxBearingStatusInput(stats: stats, designator: _steeringDesignator, liveStreams: _liveStreamCount,
             steerAgeS: Self.ageS(lastSteerUs, now), yawAgeS: Self.ageS(lastYawUs, now), positionAgeS: Self.ageS(lastPositionUs, now),
-            drawing: drawing, allHidden: !shaded.isEmpty && !drawing, notices: statusNotices)
+            drawing: drawing, allHidden: !shaded.isEmpty && !drawing, notices: statusNotices,
+            mountCalibrated: mount, airborne: airborneTracker.airborne)
         stateLock.unlock()
         BtrxReadinessFlightFeed.publish(BtrxReadinessFlight(
             yawAgeS: input.yawAgeS.map(Double.init),
             hasDesignator: !(input.designator ?? "").isEmpty,
             liveStreams: input.liveStreams,
-            rollDistrusted: stats?.rollDistrusted == true))
+            rollDistrusted: stats?.rollDistrusted == true,
+            airborne: input.airborne))
         let next = BtrxBearingStatus(line: BtrxBearingText.statusLine(input), stats: stats)
         if lastStatus?.line != next.line { log("bearing: status \(next.line?.replacingOccurrences(of: "\n", with: " ") ?? "drawing")") }
         lastStatus = next
@@ -1029,11 +1155,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey) else { continue }
             let line = BtrxBearingDrawLog.line(s, label: s.uiName, focused: s.key == snap.focusKey && snap.focusKey != 0,
                                                yawDeg: yaw, rollDistrusted: snap.stats.rollDistrusted, nowUs: snap.tUs)
-            if lastDrawLine[s.srcId] == line { continue }
-            if let at = lastDrawMs[s.srcId], now >= at, now - at < 1_000 { continue }
-            lastDrawLine[s.srcId] = line
-            lastDrawMs[s.srcId] = now
-            log(line)
+            if drawThrottle.allow(source: s.srcId, line: line, nowMs: now) { log(line) }
         }
     }
 
@@ -1227,9 +1349,21 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var showUnmutedKeys = Set<UInt64>()
     private var _newChipDismissed = Set<UInt64>()
     private var statusNotices: [String] = []
-    private var lastHdgLogMs: Int64 = Int64.min / 4
-    private var lastDrawLine: [Int: String] = [:]
-    private var lastDrawMs: [Int: Int64] = [:]
+    private var lastHdgLogMs: Int64?
+    private var drawThrottle = BtrxDrawLogThrottle()
+    private var airborneTracker = BtrxAirborne()
+    private var posWallMs: Int64?
+    private var podAglM: Double?
+    private var podAglWallMs: Int64?
+    private var attRollX2: Int?
+    private var attPitchX2: Int?
+    private var attGated = false
+    private var attSteerMs: Int64?
+    private var attGimbalPitch: Double?
+    private var attGimbalRollRaw: Double?
+    private var attNotedStreams: Set<String> = []
+    private var attNotedDesignator: String?
+    private var lastAttLogMs: Int64?
 
     /// Main thread: the own-aircraft suggestion answered. `own` = "Own aircraft": ignored on this
     /// device at once (the caller also saves it on the pod when the firmware keeps a list);
@@ -1557,7 +1691,9 @@ public enum BtrxBearingText {
                 "no position \(st.noPosition), late \(st.lateDropped), gated \(st.gated)"
         } else { base = reason }
         var extras: [String] = []
-        if i.stats?.rollDistrusted == true { extras.append(BtrxDirectionCue.rollWarning) }
+        if i.stats?.rollDistrusted == true {
+            extras.append(BtrxDirectionCue.rollWarning(mountCalibrated: i.mountCalibrated, airborne: i.airborne))
+        }
         extras.append(contentsOf: i.notices.filter { !$0.isEmpty })
         if base == nil && extras.isEmpty { return nil }
         if base == nil { return extras.joined(separator: "\n") }

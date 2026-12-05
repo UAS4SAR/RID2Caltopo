@@ -231,6 +231,10 @@ data class BtrxBearingStatusInput(
     val allHidden: Boolean,
     /** Pod-mute warnings appended to the line (RC-30). */
     val notices: List<String> = emptyList(),
+    /** Freshest mount calibration, for the roll sentence (RC-32). Null when unknown. */
+    val mountCalibrated: Boolean? = null,
+    /** In flight by the AGL rule (RC-32). */
+    val airborne: Boolean = false,
 )
 
 /**
@@ -271,6 +275,8 @@ class BtrxBearingLayer(
     val status: StateFlow<BtrxBearingStatus?> = _status.asStateFlow()
     /** Live (non-playback) stream count, for the status line (worker, each tick). */
     @Volatile var liveStreamCount = 0
+    /** Freshest mount bit, written by the manager when it builds readiness (RC-32). */
+    @Volatile var statusMountCalibrated: Boolean? = null
 
     // Host times (us) of the last STEER from the paired pod, yaw and position accepted; 0 = never.
     @Volatile private var lastSteerUs = 0L
@@ -280,6 +286,20 @@ class BtrxBearingLayer(
     private val statsBuf = DoubleArray(BtrxBearingNative.STATS_SIZE)
 
     private val aglByDesignator = ConcurrentHashMap<String, Pair<Float, Long>>()
+    private val aglWallByDesignator = ConcurrentHashMap<String, Pair<Float, Long>>()
+    private val airborneTracker = BtrxAirborne()
+    /** True while the AGL rule says the aircraft is airborne (RC-32). */
+    val airborne: Boolean get() = airborneTracker.current(wallMs())
+    private val attLock = Any()
+    private var attStream: String? = null
+    private var lastAttLogMs: Long? = null
+    private var gimbalPitchDeg: Double? = null
+    private var gimbalRollDeg: Double? = null
+
+    private data class PodAtt(
+        val roll: Double, val pitch: Double, val atMs: Long, val sat: Boolean, val gated: Boolean,
+    )
+    @Volatile private var podAtt: PodAtt? = null
 
     // Snapshot copy buffers (worker only) and the lock that keeps sourcesAt's indexes and
     // the published Kotlin snapshot the same snapshot.
@@ -384,10 +404,18 @@ class BtrxBearingLayer(
         val now = monoUs()
         val arrivalUs = hostUsOfWall(meta.arrivalMs, now, MAX_ARRIVAL_BACK_MS)
         when (frame.type) {
-            P.STEER -> if (fromPairedPod) withHandle(Unit) { h ->
-                if (!meta.backlog) lastSteerUs = now
-                val st = engine.pushSteer(h, frame.payload, arrivalUs, now, meta.backlog, lagTrace)
-                if (st < 0 && st != E_LATE) log("bearing: STEER not used (status $st)")
+            P.STEER -> if (fromPairedPod) {
+                runCatching { P.parseSteer(frame.payload) }.getOrNull()?.let { parsed ->
+                    podAtt = PodAtt(
+                        parsed.rollX2 / 2.0, parsed.pitchX2 / 2.0, meta.arrivalMs,
+                        parsed.rollX2 == 127 || parsed.rollX2 == -128, parsed.gated,
+                    )
+                }
+                withHandle(Unit) { h ->
+                    if (!meta.backlog) lastSteerUs = now
+                    val st = engine.pushSteer(h, frame.payload, arrivalUs, now, meta.backlog, lagTrace)
+                    if (st < 0 && st != E_LATE) log("bearing: STEER not used (status $st)")
+                }
             }
             P.DETECT -> if (fromPairedPod) withHandle(Unit) { h ->
                 val d = runCatching { P.parseDetect(frame.payload) }.getOrNull() ?: return@withHandle
@@ -547,11 +575,58 @@ class BtrxBearingLayer(
         if (lagTrace) traceLog("BBv1 P $t ${BtrxBearingNative.POSE_YAW} 0 0 0 ${"%.3f".format(Locale.US, yawTrueDeg)} 0 0")
     }
 
+    /**
+     * SEI thread: gimbal pitch ([tiltDegrees] / raw tilt) and the tag-4 gimbal-roll word
+     * (`attitudeAnglesDeg[1]`, still a full-turn angle). There is no airframe roll or pitch
+     * in the DJI SEI. Logs `BBATT` at about 1 Hz for the stream marked on this drone.
+     */
+    fun onSeiAttitude(designator: String, gimbalPitch: Double?, gimbalRollWord: Double?, decodedAtWallMs: Long) {
+        if (!sameDrone(designator)) return
+        val stream = designator.trim()
+        if (stream.isEmpty()) return
+        val lines = synchronized(attLock) {
+            if (gimbalPitch != null && gimbalPitch.isFinite()) gimbalPitchDeg = gimbalPitch
+            if (gimbalRollWord != null && gimbalRollWord.isFinite()) gimbalRollDeg = BtrxAttLog.gimbalRollSigned(gimbalRollWord)
+            val out = ArrayList<String>(2)
+            if (attStream != stream) {
+                attStream = stream
+                lastAttLogMs = null
+                out += BtrxAttLog.note(stream)
+            }
+            val age = BtrxTime.ageMs(decodedAtWallMs, lastAttLogMs)
+            val due = lastAttLogMs == null || age == null || age >= 1_000L || decodedAtWallMs < (lastAttLogMs ?: decodedAtWallMs)
+            if (due) {
+                lastAttLogMs = decodedAtWallMs
+                val pod = podAtt
+                val key = stream.uppercase()
+                val agl = aglWallByDesignator[key]?.let { (metres, at) ->
+                    val held = BtrxTime.ageMs(decodedAtWallMs, at)
+                    if (held != null && held in 0..60_000L) metres.toDouble() else null
+                }
+                val trust = _snapshot.value?.stats?.rollDistrusted ?: _status.value?.stats?.rollDistrusted
+                out += BtrxAttLog.line(
+                    decodedAtWallMs,
+                    pod?.roll, pod?.pitch, pod?.let { BtrxTime.ageMs(decodedAtWallMs, it.atMs) },
+                    pod?.sat, pod?.gated, trust,
+                    gimbalPitchDeg, gimbalRollDeg, agl, stream,
+                )
+            }
+            out
+        }
+        lines.forEach(log)
+    }
+
     /** Main thread (DroneAltitudeCoordinator): the latest height above ground for [designator]. */
     fun noteAgl(designator: String, aglM: Double?) {
         if (handle == 0L) return
         val key = designator.trim().uppercase()
-        if (aglM == null || !aglM.isFinite()) aglByDesignator.remove(key) else aglByDesignator[key] = aglM.toFloat() to monoUs()
+        if (aglM == null || !aglM.isFinite()) {
+            aglByDesignator.remove(key)
+            aglWallByDesignator.remove(key)
+        } else {
+            aglByDesignator[key] = aglM.toFloat() to monoUs()
+            aglWallByDesignator[key] = aglM.toFloat() to wallMs()
+        }
     }
 
     /** RID thread: a track point for [designator] with its fix time [fixWallMs] (epoch ms). */
@@ -564,6 +639,8 @@ class BtrxBearingLayer(
         if (agl != null) mask = mask or BtrxBearingNative.POSE_AGL
         withHandle(Unit) { h -> engine.pushPose(h, t, now, mask, lat, lon, agl ?: 0f, 0f) }
         lastPositionUs = now
+        val wall = wallMs()
+        airborneTracker.note(wall, wall, agl?.toDouble())
         if (lagTrace) traceLog("BBv1 P $t $mask ${"%.7f".format(Locale.US, lat)} ${"%.7f".format(Locale.US, lon)} ${agl ?: 0f} 0 0 0")
     }
 
@@ -619,6 +696,7 @@ class BtrxBearingLayer(
             steerAgeS = ageS(lastSteerUs, now), yawAgeS = ageS(lastYawUs, now), positionAgeS = ageS(lastPositionUs, now),
             drawing = drawing, allHidden = shaded.isNotEmpty() && !drawing,
             notices = statusNotices,
+            mountCalibrated = statusMountCalibrated, airborne = airborne,
         )
         val next = BtrxBearingStatus(BtrxBearingText.statusLine(input), stats)
         val prev = _status.value
@@ -728,8 +806,7 @@ class BtrxBearingLayer(
         withHandle(Unit) { h -> engine.setFocus(h, key) }
     }
 
-    private val lastDrawLine = HashMap<Long, String>()
-    private val lastDrawMs = HashMap<Long, Long>()
+    private val drawLog = BtrxDrawLogThrottle()
 
     private fun logDrawn(snap: BtrxBearingSnapshot) {
         val now = wallMs()
@@ -737,12 +814,7 @@ class BtrxBearingLayer(
         for (s in snap.sources) {
             if (!BtrxBearingDrawLog.included(s, snap.focusKey)) continue
             val line = BtrxBearingDrawLog.line(s, s.uiName, s.key == snap.focusKey && snap.focusKey != 0L, yaw, snap.stats.rollDistrusted, snap.tUs)
-            val prev = lastDrawLine[s.key]
-            val at = lastDrawMs[s.key] ?: Long.MIN_VALUE
-            if (line == prev || now - at < 1_000L) continue
-            lastDrawLine[s.key] = line
-            lastDrawMs[s.key] = now
-            log(line)
+            if (drawLog.allow(s.key, line, now)) log(line)
         }
     }
 
@@ -1355,7 +1427,7 @@ object BtrxBearingText {
                 "no position ${i.stats.noPosition}, late ${i.stats.lateDropped}, gated ${i.stats.gated}"
         }
         val extras = buildList {
-            if (i.stats?.rollDistrusted == true) add(BtrxDirectionCue.ROLL_WARNING)
+            if (i.stats?.rollDistrusted == true) add(BtrxDirectionCue.rollWarning(i.mountCalibrated, i.airborne))
             i.notices.forEach { if (it.isNotEmpty()) add(it) }
         }
         return when {

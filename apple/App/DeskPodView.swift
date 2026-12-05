@@ -13,6 +13,7 @@ struct DeskPodView: View {
     @ObservedObject var center: BtrxDeskPodCenter
     let onDismiss: () -> Void
     @State private var replacing: Replacing?
+    @State private var confirmStopCompass = false
 
     private enum Replacing: Identifiable { case deskPod, dronePod, repairDronePod, repairHeardPod; var id: Self { self } }
 
@@ -25,9 +26,13 @@ struct DeskPodView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    BtrxReadinessDeskCard(report: s.readiness) {
+                    BtrxReadinessDeskCard(report: s.readiness, onCalibrate: {
+                        center.logUiTap("card_calibrate")
                         withAnimation { proxy.scrollTo("btrx-imu", anchor: .top) }
-                    }
+                    }, onCompass: {
+                        center.logUiTap("card_compass")
+                        withAnimation { proxy.scrollTo("btrx-compass", anchor: .top) }
+                    })
                     // The map's button panel is behind this sheet: show it here too.
                     if let v = s.buttonConfirm { BtrxButtonConfirmCard(center: center, view: v).padding(.bottom, 8) }
                     if case .asking(let prompt) = s.deskPodChoice {
@@ -159,26 +164,54 @@ struct DeskPodView: View {
 private struct BtrxReadinessDeskCard: View {
     let report: BtrxReadiness.Report
     let onCalibrate: () -> Void
+    let onCompass: () -> Void
     private static let green = Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
+
+    private var tone: Color {
+        if !report.fails.isEmpty { return .red }
+        if !report.advisories.isEmpty { return .orange }
+        return Self.green
+    }
+
+    private var title: String {
+        if !report.fails.isEmpty { return BtrxReadiness.notReadyTitle }
+        if !report.advisories.isEmpty { return BtrxReadiness.advisoryTitle }
+        return BtrxReadiness.readyBadge
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(report.ready ? BtrxReadiness.readyBadge : BtrxReadiness.notReadyTitle)
+            Text("Before flight").font(.subheadline).fontWeight(.semibold)
+            ForEach(Array(report.beforeFlight.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(step.ok == true ? "✓" : step.ok == false ? "✗" : "○")
+                        .foregroundStyle(step.ok == true ? Self.green : step.ok == false ? Color.red : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(step.line)
+                        if let detail = step.detail, !detail.isEmpty {
+                            Text(detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Text(title)
                 .font(.headline)
-                .foregroundStyle(report.ready ? Self.green : Color.red)
+                .foregroundStyle(tone)
             ForEach(Array(report.fails.enumerated()), id: \.offset) { _, item in
                 Text(item.text).foregroundStyle(.red)
             }
             ForEach(Array(report.advisories.enumerated()), id: \.offset) { _, item in
                 Text(item.text).foregroundStyle(.orange)
             }
-            if report.needsCalibrate {
-                Button("Calibrate IMU", action: onCalibrate).buttonStyle(.borderedProminent)
+            if report.cardButton == .calibrate {
+                Button(report.cardButton.title, action: onCalibrate).buttonStyle(.borderedProminent)
+            } else if report.cardButton == .compass {
+                Button(report.cardButton.title, action: onCompass).buttonStyle(.borderedProminent)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background((report.ready ? Self.green : Color.red).opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .padding(.bottom, 8)
     }
 }
@@ -192,7 +225,9 @@ private extension DeskPodView {
     @ViewBuilder
     private func imuCalSection(_ s: BtrxDeskPodModel.Snapshot) -> some View {
         if let v = s.imuCal {
-            let enabled = s.pairedPod != nil
+            let gates = BtrxUiGates.evaluate(paired: s.pairedPod != nil,
+                                             linkReady: s.link.phase == .ready && !s.bluetoothPausedForUSB,
+                                             droneBuild: s.dronePodHealth?.health.buildHash, view: v)
             Text(BtrxImuCal.calibratedLine(v)).fontWeight(v.calibrated == true ? .semibold : .regular)
             Text(Text_.imuCalHint).font(.footnote).foregroundStyle(.secondary)
             if !v.message.isEmpty {
@@ -204,43 +239,67 @@ private extension DeskPodView {
                 Text(Text_.imuCalCountdown(v.countdownS)).font(.title2).monospacedDigit()
             }
             HStack(spacing: 8) {
-                if v.canStartStarboard {
-                    Button(v.step == .FAILED ? Text_.imuCalStbdRetry : Text_.imuCalStbd) { center.startImuCalStarboard() }
-                        .buttonStyle(.borderedProminent).disabled(!enabled)
-                }
-                if v.canStart {
-                    let first = v.step == .IDLE
-                    if first && !v.canStartStarboard {
-                        Button(Text_.imuCalStart) { center.startImuCal() }.buttonStyle(.borderedProminent).disabled(!enabled)
-                    } else {
-                        Button(first ? Text_.imuCalStart : Text_.imuCalStartAgain) { center.startImuCal() }.buttonStyle(.bordered).disabled(!enabled)
+                if v.canStartStarboard || v.step == .STBD_COUNTDOWN {
+                    disabledButton(v.step == .FAILED ? Text_.imuCalStbdRetry : Text_.imuCalStbd, id: "imu_starboard", gates: gates, prominent: true) {
+                        center.startImuCalStarboard()
                     }
+                }
+                disabledButton(v.step == .IDLE ? Text_.imuCalStart : Text_.imuCalStartAgain, id: "imu_calibrate", gates: gates,
+                               prominent: v.step == .IDLE && !v.canStartStarboard) {
+                    center.startImuCal()
                 }
                 if v.canCancel { Button(Text_.imuCalCancel) { center.cancelImuCal() }.buttonStyle(.bordered) }
                 if v.canClose { Button(Text_.imuCalClose) { center.closeImuCalResult() } }
             }
-            if v.canCheckOrClear {
-                HStack(spacing: 8) {
-                    Button(Text_.imuCalCheck) { center.checkImuCal() }.buttonStyle(.bordered).disabled(!enabled)
-                    Button(Text_.imuCalClear) { center.clearImuCal() }.buttonStyle(.bordered).disabled(!enabled || !v.canClear)
-                }
+            if let reason = gates["imu_calibrate"]?.reason, !reason.isEmpty {
+                Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            compassBlock(v.compass, paired: enabled)
+            if v.canStartStarboard || v.step == .STBD_COUNTDOWN, let reason = gates["imu_starboard"]?.reason, !reason.isEmpty {
+                Text(reason).font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                disabledButton(Text_.imuCalCheck, id: "imu_check", gates: gates) { center.checkImuCal() }
+                disabledButton(Text_.imuCalClear, id: "imu_clear", gates: gates) { center.clearImuCal() }
+            }
+            if let reason = gates["imu_check"]?.reason, !reason.isEmpty, gates["imu_check"]?.enabled != true {
+                Text(reason).font(.footnote).foregroundStyle(.secondary)
+            }
+            if gates["imu_clear"]?.enabled != true, let reason = gates["imu_clear"]?.reason, reason != gates["imu_check"]?.reason {
+                Text(reason).font(.footnote).foregroundStyle(.secondary)
+            }
+            compassBlock(v.compass, gates: gates)
+        }
+    }
+
+    @ViewBuilder
+    private func disabledButton(_ title: String, id: String, gates: [String: BtrxUiGate], prominent: Bool = false, action: @escaping () -> Void) -> some View {
+        if prominent {
+            Button(title, action: action).buttonStyle(.borderedProminent).disabled(gates[id]?.enabled != true)
+        } else {
+            Button(title, action: action).buttonStyle(.bordered).disabled(gates[id]?.enabled != true)
         }
     }
 
     /// Compass session on a BNO055 Drone Pod. No airframe field: this app has no airframe concept yet
     /// (the request omits the tag). Every send is a tap on one of these buttons.
     @ViewBuilder
-    private func compassBlock(_ c: BtrxImuCal.CompassView, paired: Bool) -> some View {
-        Text(Text_.imuCompassTitle).fontWeight(.semibold).padding(.top, 8)
+    private func compassBlock(_ c: BtrxImuCal.CompassView, gates: [String: BtrxUiGate]) -> some View {
+        Text(Text_.imuCompassTitle).fontWeight(.semibold).padding(.top, 8).id("btrx-compass")
         Text(Text_.imuCompassHint).font(.footnote).foregroundStyle(.secondary)
         let failed = c.state == .NOT_SAVED || c.state == .OVER_UNKNOWN
         if !c.message.isEmpty {
             Text(c.message).foregroundStyle(failed ? Color.red : Color.primary)
         }
         if c.state == .OPEN {
+            let mag = c.calStatus.map { BtrxProtocol.calMag($0) } ?? 0
+            let system = c.calStatus.map { BtrxProtocol.calSys($0) } ?? 0
+            ProgressView(value: Double(min(mag, 3)), total: 3)
             if let elapsed = c.sessionElapsedS { Text(Text_.compassElapsed(elapsed)) }
+            if mag == 3 && system >= 2 {
+                Text(Text_.compassAlmostDone)
+            } else {
+                Text(Text_.compassKeepTurningLine(mag))
+            }
             if let cal = c.calStatus { Text(BtrxImuCal.calLine(cal)) }
             if let heading = BtrxImuCal.hdgLine(c.hdgQ, c.trusted) { Text(heading) }
             if let field = BtrxImuCal.fieldLine(c.magUt, c.fieldOff) { Text(field) }
@@ -251,13 +310,36 @@ private extension DeskPodView {
             if c.repeatPartA == true { Text(Text_.imuRepeatPartA) }
         }
         HStack(spacing: 8) {
-            Button(Text_.imuCompassStart) { center.startImuCalCompass() }
-                .buttonStyle(.borderedProminent).disabled(!(paired && c.canStart))
-            Button(Text_.imuCompassEnd) { center.endImuCalCompass() }
-                .buttonStyle(.bordered).disabled(!(paired && c.canEnd))
+            disabledButton(Text_.imuCompassStart, id: "compass_start", gates: gates, prominent: true) { center.startImuCalCompass() }
+            disabledButton(Text_.imuCompassEnd, id: "compass_end", gates: gates) { requestStopCompass(c) }
             if c.canClose { Button(Text_.imuCompassClose) { center.closeImuCalCompass() } }
         }
+        .confirmationDialog(Text_.compassStopTitle, isPresented: $confirmStopCompass, titleVisibility: .visible) {
+            Button(Text_.compassKeepTurning, role: .cancel) { center.logUiTap("compass_end_confirm_keep") }
+            Button(Text_.compassStopAnyway, role: .destructive) {
+                center.logUiTap("compass_end_confirm_stop")
+                center.endImuCalCompass(logTap: false)
+            }
+        } message: {
+            Text(Text_.compassStopBody)
+        }
+        if gates["compass_start"]?.enabled != true, let reason = gates["compass_start"]?.reason, !reason.isEmpty {
+            Text(reason).font(.footnote).foregroundStyle(.secondary)
+        }
+        if gates["compass_end"]?.enabled != true, let reason = gates["compass_end"]?.reason, reason != gates["compass_start"]?.reason {
+            Text(reason).font(.footnote).foregroundStyle(.secondary)
+        }
         if c.canEnd { Text(Text_.imuCompassEndNote).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    private func requestStopCompass(_ c: BtrxImuCal.CompassView) {
+        let mag = c.calStatus.map { BtrxProtocol.calMag($0) } ?? 0
+        if mag >= 3 {
+            center.endImuCalCompass()
+        } else {
+            center.logUiTap("compass_end")
+            confirmStopCompass = true
+        }
     }
 
     @ViewBuilder

@@ -497,7 +497,10 @@ public enum BtrxNewSourceChip {
 public enum BtrxDirectionCue {
     public static let rayMaxAgeS: Int64 = 30
     public static let minEffective = 8.0
-    public static let rollWarning = BtrxReadiness.imuRollText
+    /// Same sentence as the readiness `imu_roll` row for this mount and airborne state.
+    public static func rollWarning(mountCalibrated: Bool?, airborne: Bool) -> String {
+        BtrxReadiness.rollText(mountCalibrated: mountCalibrated, airborne: airborne)
+    }
 
     public static func wrap180(_ deg: Double) -> Double {
         var x = deg.truncatingRemainder(dividingBy: 360)

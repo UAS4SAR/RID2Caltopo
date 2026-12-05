@@ -8267,20 +8267,21 @@ struct BtrxReadinessMapBanner: View {
 
     var body: some View {
         let report = center.snapshot.readiness
-        let ids = Set(report.failIds)
+        let ids = Set(report.bannerIds)
         Group {
             if center.mapStatus != nil, !dismiss.hidden(ids), let body = report.bannerBody {
                 banner(report, body: body, ids: ids)
             }
         }
-        .onChange(of: report.failIds, initial: true) { _, next in
+        .onChange(of: report.bannerIds, initial: true) { _, next in
             dismiss.observe(failIds: Set(next))
         }
     }
 
     private func banner(_ report: BtrxReadiness.Report, body: String, ids: Set<String>) -> some View {
-        let shown = report.fails.prefix(3).map(\.text).joined(separator: "\n")
-        let extra = max(0, report.fails.count - 3)
+        let rows = report.fails.isEmpty ? report.advisories : report.fails
+        let shown = rows.prefix(3).map(\.text).joined(separator: "\n")
+        let extra = max(0, rows.count - 3)
         return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(report.bannerTitle ?? BtrxReadiness.notReadyTitle)
@@ -8297,6 +8298,7 @@ struct BtrxReadinessMapBanner: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)
             Button {
+                center.logUiTap("banner_dismiss")
                 dismiss.dismiss(ids)
             } label: {
                 Image(systemName: "xmark").font(.caption.weight(.bold))

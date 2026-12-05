@@ -164,15 +164,15 @@ public final class BtrxImuCal {
     private var sessionResult = false
 
     private var calStatus: Int?
-    private var calAtMs: Int64 = .min
+    private var calAtMs: Int64?
     private var hdgQ: Int?
-    private var hdgAtMs: Int64 = .min
+    private var hdgAtMs: Int64?
     private var trusted: Bool?
-    private var trustedAtMs: Int64 = .min
+    private var trustedAtMs: Int64?
     private var compassSaved: Bool?
-    private var savedAtMs: Int64 = .min
+    private var savedAtMs: Int64?
     private var repeatPartA: Bool?
-    private var repeatAtMs: Int64 = .min
+    private var repeatAtMs: Int64?
     private var airframe: Int?
     private var refUt: Int?
     private var fieldOff: Bool?
@@ -412,6 +412,7 @@ public final class BtrxImuCal {
         if ack.op == P.IMUCAL_OP_SESSION, let startTag, ack.tag != startTag { return false }
         calibrated = ack.calibrated
         calibratedFromSteer = false
+        noteSaved(ack.compassSaved, t)
         if ack.cal != nil { applyExtended(ack, t) }
         if let p = pending, ack.tag == p.tag, ack.op == p.op {
             pending = nil
@@ -574,11 +575,12 @@ public final class BtrxImuCal {
         if let ref = ack.refUt { refUt = ref == 0 ? nil : ref }
     }
 
-    private func noteCal(_ v: Int, _ t: Int64) { if t >= calAtMs { calStatus = v; calAtMs = t } }
-    private func noteHdg(_ v: Int, _ t: Int64) { if t >= hdgAtMs { hdgQ = v; hdgAtMs = t } }
-    private func noteTrusted(_ v: Bool, _ t: Int64) { if t >= trustedAtMs { trusted = v; trustedAtMs = t } }
-    private func noteSaved(_ v: Bool, _ t: Int64) { if t >= savedAtMs { compassSaved = v; savedAtMs = t } }
-    private func noteRepeat(_ v: Bool, _ t: Int64) { if t >= repeatAtMs { repeatPartA = v; repeatAtMs = t } }
+    private func newer(_ t: Int64, _ at: Int64?) -> Bool { at == nil || t >= at! }
+    private func noteCal(_ v: Int, _ t: Int64) { if newer(t, calAtMs) { calStatus = v; calAtMs = t } }
+    private func noteHdg(_ v: Int, _ t: Int64) { if newer(t, hdgAtMs) { hdgQ = v; hdgAtMs = t } }
+    private func noteTrusted(_ v: Bool, _ t: Int64) { if newer(t, trustedAtMs) { trusted = v; trustedAtMs = t } }
+    private func noteSaved(_ v: Bool, _ t: Int64) { if newer(t, savedAtMs) { compassSaved = v; savedAtMs = t } }
+    private func noteRepeat(_ v: Bool, _ t: Int64) { if newer(t, repeatAtMs) { repeatPartA = v; repeatAtMs = t } }
 
     /// Op 0 succeeded: the pod dropped mount, compass profile, reference field, airframe, and any session.
     private func clearCompassFacts() {
@@ -592,7 +594,7 @@ public final class BtrxImuCal {
         airframe = nil
         refUt = nil
         repeatPartA = nil
-        repeatAtMs = .min
+        repeatAtMs = nil
     }
 
     private func clearCompass(keepFacts: Bool) {
@@ -603,11 +605,11 @@ public final class BtrxImuCal {
         lastSessionSeenMs = 0
         sessionResult = false
         if keepFacts { return }
-        calStatus = nil; calAtMs = .min
-        hdgQ = nil; hdgAtMs = .min
-        trusted = nil; trustedAtMs = .min
-        compassSaved = nil; savedAtMs = .min
-        repeatPartA = nil; repeatAtMs = .min
+        calStatus = nil; calAtMs = nil
+        hdgQ = nil; hdgAtMs = nil
+        trusted = nil; trustedAtMs = nil
+        compassSaved = nil; savedAtMs = nil
+        repeatPartA = nil; repeatAtMs = nil
         airframe = nil; refUt = nil
         fieldOff = nil; magUt = nil; headingDeg = nil
         lastOrientMs = 0

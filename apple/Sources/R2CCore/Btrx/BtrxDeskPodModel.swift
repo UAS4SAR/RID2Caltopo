@@ -236,6 +236,10 @@ public final class BtrxDeskPodModel {
         public var buttonConfirmLink: ButtonConfirmLink = .noLink
         /// When the Desk Pod reported a factory reset from its button (it comes back unpaired), until a pairing completes.
         public var deskResetAtMs: Int64?
+        /// Newest STEER roll/pitch for the link-health line. Nil before the first STEER.
+        public var podRollDeg: Double?
+        public var podPitchDeg: Double?
+        public var podAttitudeAgeS: Int?
         /// The last session ended with the Desk Pod silent (Nov 17), and no session has started since.
         public var deskSilent = false
         /// Why that session ended.
@@ -438,6 +442,15 @@ public final class BtrxDeskPodModel {
     /// Last accepted SCAN_CFG_ACK: true active, false passive, nil until one is accepted.
     private var scanAckedActive: Bool?
     private var lastReadiness: BtrxReadiness.Report?
+    private var mountAck: BtrxTimedFlag?
+    private var mountHealth: BtrxTimedFlag?
+    private var mountSteer: BtrxTimedFlag?
+    private var compassAck: BtrxTimedFlag?
+    private var compassHealth: BtrxTimedFlag?
+    private let compassTrust = BtrxCompassTrust()
+    private var lastSteerRollX2: Int?
+    private var lastSteerPitchX2: Int?
+    private var uiGates: [String: BtrxUiGate] = [:]
     private var deskResetAtMs: Int64?
     private let power = BtrxDeskPodPower()
 
@@ -513,9 +526,9 @@ public final class BtrxDeskPodModel {
             lastFailure: status.lastFailure, detail: status.detail, detachReason: detachReason) else { return }
         switch event {
         case .dropped(let cause):
-            log.info(BtrxDeskLinkDrops.droppedLine(cause))
+            log.debug(BtrxDeskLinkDrops.droppedLine(cause))
         case .recovered(let cause, let durationMs, let completed):
-            log.info(BtrxDeskLinkDrops.recoveredLine(cause: cause, durationMs: durationMs, completed: completed))
+            log.debug(BtrxDeskLinkDrops.recoveredLine(cause: cause, durationMs: durationMs, completed: completed))
         }
     }
 
@@ -677,6 +690,7 @@ public final class BtrxDeskPodModel {
         steering.reset()
         clearSteerSample()
         imuCal.reset()
+        clearCalEvidence()
         mutePlanner = BtrxPodMutePlanner()
         podMuteWarnings = []
         dronePodUptimeS = nil
@@ -803,6 +817,7 @@ public final class BtrxDeskPodModel {
         if !sameNode && hint != nil && !(hint?.savedIgnoreIds.isEmpty ?? true) { onSavedIgnores([]) }
         let pod = PairedPod(node: node, podId: podId, devA: devA, devB: devB)
         imuCal.reset()
+        clearCalEvidence()
         steering.reset()
         clearSteerSample()
         savedIgnores = ignores
@@ -939,6 +954,11 @@ public final class BtrxDeskPodModel {
             refreshWaitNodMessage()
             if pairedPod != nil {
                 imuCal.onHealth(h.imuCal, nowMs: meta.arrivalMs)
+                if let imu = h.imuCal {
+                    mountHealth = BtrxTimedFlag(value: imu.flags & BtrxProtocol.IMUCAL_F_CALIBRATED != 0, atMs: meta.arrivalMs)
+                    compassHealth = BtrxTimedFlag(value: imu.flags & BtrxProtocol.IMUCAL_F_COMPASS_SAVED != 0, atMs: meta.arrivalMs)
+                    compassTrust.noteHealthHdgQ(imu.hdgQ)
+                }
                 onScanHealth(h)
             }
         case BtrxProtocol.SCAN_CFG_ACK:
@@ -961,6 +981,9 @@ public final class BtrxDeskPodModel {
                 lastSteerAtMs = meta.arrivalMs
                 lastSteerImuOk = st.imuOk
                 lastSteerImuCal = st.imuCal
+                lastSteerRollX2 = st.rollX2
+                lastSteerPitchX2 = st.pitchX2
+                mountSteer = BtrxTimedFlag(value: st.imuCal, atMs: meta.arrivalMs)
             }
         case BtrxProtocol.FILTER_ACK:
             if pairedPod != nil { onFilterAck(try BtrxProtocol.parseFilterAck(frame.payload), frameFlags: frame.flags) }
@@ -968,7 +991,9 @@ public final class BtrxDeskPodModel {
         case BtrxProtocol.IMU_CAL_ACK:
             if pairedPod != nil {
                 let ack = try BtrxProtocol.parseImuCalAck(frame.payload)
-                if imuCal.onAck(ack, nowMs: meta.arrivalMs) {
+                let answered = imuCal.onAck(ack, nowMs: meta.arrivalMs)
+                recordCalAck(ack, atMs: meta.arrivalMs)
+                if answered {
                     if imuCal.takeSessionResult() {
                         log.info("imu cal: compass session result tag=\(ack.tag) status=\(BtrxProtocol.imuCalStatusName(ack.status))")
                     } else {
@@ -983,7 +1008,11 @@ public final class BtrxDeskPodModel {
         // so ignore it here. ORIENT and HEALTH never queue a send.
         case BtrxProtocol.ORIENT:
             if let pod = pairedPod, frame.podId == pod.podId {
-                imuCal.onOrient(try BtrxProtocol.parseOrient(frame.payload), nowMs: clock())
+                let orient = try BtrxProtocol.parseOrient(frame.payload)
+                let now = clock()
+                imuCal.onOrient(orient, nowMs: now)
+                compassTrust.noteOrient(atMs: now, ok: orient.ok, magCal: orient.magCal3,
+                                        magUt: Double(orient.magUt), firmwareFieldOff: orient.fieldOff)
             }
         default: break
         }
@@ -1132,7 +1161,10 @@ public final class BtrxDeskPodModel {
             if !savedIgnores.isEmpty { savedIgnores.removeAll(); onSavedIgnores([]) }
             bulkStop(forget: true, why: "another Drone Pod was paired")
         }
-        if pairedPod != pod { imuCal.reset() }
+        if pairedPod != pod {
+            imuCal.reset()
+            clearCalEvidence()
+        }
         let bOk = pairing.bOk
         pairedPod = pod
         pairedAtMs = meta.arrivalMs
@@ -1302,6 +1334,7 @@ public final class BtrxDeskPodModel {
             if let op = bulkSent.removeValue(forKey: pf.srcId), op == BtrxProtocol.MUTE_IGNORE { bulkRefused += 1 }
         }
         if bulkActive { pumpBulk() }
+        compassTrust.tick(nowMs: now)
         if let r = imuCal.tick(nowMs: now) { sendImuCal(r) }
         if let line = imuCal.takeTimeoutNotice() { log.warn("imu cal: \(line)") }
         buttonConfirm.tick(nowMs: now)
@@ -1404,6 +1437,11 @@ public final class BtrxDeskPodModel {
         s.buttonLastNotice = buttonConfirm.notice
         s.buttonConfirmLink = buttonConfirmLinkNow
         s.deskResetAtMs = deskResetAtMs
+        if let roll = lastSteerRollX2, let pitch = lastSteerPitchX2, let at = lastSteerAtMs {
+            s.podRollDeg = Double(roll) / 2
+            s.podPitchDeg = Double(pitch) / 2
+            s.podAttitudeAgeS = Int((BtrxTime.ageMs(now: now, at: at) ?? 0) / 1000)
+        }
         s.deskSilent = power.silentSinceMs != nil
         s.deskSilentReason = power.silentReason
         s.deskSilentPowerOk = power.silentPowerOk
@@ -1413,10 +1451,45 @@ public final class BtrxDeskPodModel {
         s.deskDeviceMetricsAtMs = power.metricsAtMs
         s.podMuteWarnings = podMuteWarnings
         let report = BtrxReadiness.evaluate(readinessInput(now: now), previous: lastReadiness)
-        for line in report.logTransitions { log.info(line) }
+        for line in report.logTransitions { log.debug(line) }
         lastReadiness = report
         s.readiness = report
+        logUiGates(s.imuCal, paired: s.pairedPod != nil, linkReady: s.link.phase == .ready && !pausedForUSB)
         return s
+    }
+
+    /// Freshest calibration bit. A successful clear is false even if the flag byte still says calibrated.
+    private func recordCalAck(_ ack: BtrxProtocol.ImuCalAck, atMs: Int64) {
+        let cleared = ack.op == BtrxProtocol.IMUCAL_OP_CLEAR && ack.status == BtrxProtocol.IMUCAL_OK
+        mountAck = BtrxTimedFlag(value: cleared ? false : ack.calibrated, atMs: atMs)
+        compassAck = BtrxTimedFlag(value: cleared ? false : ack.compassSaved, atMs: atMs)
+        if let ref = ack.refUt, ref > 0 { compassTrust.noteRefUt(Double(ref)) }
+    }
+
+    private func uiTapState() -> String {
+        let v = imuCal.view(nowMs: clock())
+        return "\(v.step.rawValue)/\(v.compass.state.rawValue)"
+    }
+
+    /// `BBUI tap` for a button the screen handles itself (card, banner, compass confirm).
+    public func logUiTap(_ id: String) {
+        log.debug(BtrxUiLog.tap(id: id, state: uiTapState()))
+    }
+
+    private func logUiGates(_ view: BtrxImuCal.View?, paired: Bool, linkReady: Bool) {
+        guard let view else { return }
+        let build = (pairedPod != nil) ? lastHealth?.health.buildHash : nil
+        let gates = BtrxUiGates.evaluate(paired: paired, linkReady: linkReady, droneBuild: build, view: view)
+        for id in BtrxUiGates.ids {
+            guard let gate = gates[id] else { continue }
+            let previous = uiGates[id]
+            if gate.enabled {
+                if previous?.enabled == false { log.debug(BtrxUiLog.enabled(id: id)) }
+            } else if previous == nil || previous?.enabled != false || previous?.reason != gate.reason {
+                log.debug(BtrxUiLog.disabled(id: id, reason: gate.reason))
+            }
+            uiGates[id] = gate
+        }
     }
 
     /// RC-31 input from this model plus the bearing layer's latest yaw / roll sample.
@@ -1435,8 +1508,11 @@ public final class BtrxDeskPodModel {
         input.steerImuOk = lastSteerImuOk
         input.steerImuCal = lastSteerImuCal
         input.rollDistrusted = flight.rollDistrusted
-        input.mountCalibrated = readinessMount(imu, health)
-        input.compassSaved = imu.compass.compassSaved
+        input.airborne = flight.airborne
+        let steerUsable = health == nil || health!.buildHash >= BtrxReadiness.firmwareCal
+        input.mountCalibrated = BtrxFlagFreshness.newest([mountAck, mountHealth, steerUsable ? mountSteer : nil])
+        input.compassSaved = BtrxFlagFreshness.newest([compassAck, compassHealth])
+        input.compassLive = compassTrust.live
         input.compassTrusted = imu.compass.trusted
         input.repeatPartA = imu.compass.repeatPartA
         input.hasBno055 = imuCal.sawBno055()
@@ -1457,22 +1533,25 @@ public final class BtrxDeskPodModel {
         input.droneHealthAgeS = lastHealth.flatMap { pairedPod == nil ? nil : Double(max(Int64(0), now - $0.arrivalMs)) / 1000 }
         input.healthImuOk = health.map { $0.imuOk != 0 }
         input.healthImuMissing = health.map { ($0.flags & BtrxProtocol.FLAG_IMU_MISSING) != 0 } ?? false
+        BtrxMountCalFeed.publish(input.mountCalibrated)
         return input
-    }
-
-    /// HEALTH flags bit 0, else the latest ACK's bit 0, else STEER bit 6 when the build can mean it.
-    private func readinessMount(_ imu: BtrxImuCal.View, _ health: BtrxProtocol.Health?) -> Bool? {
-        if let flags = health?.imuCal?.flags { return flags & BtrxProtocol.IMUCAL_F_CALIBRATED != 0 }
-        if let ack = imu.lastAck { return ack.calibrated }
-        let usable = health == nil || health!.buildHash >= BtrxReadiness.firmwareCal
-        if usable, lastSteerAtMs != nil { return lastSteerImuCal }
-        return nil
     }
 
     private func clearSteerSample() {
         lastSteerAtMs = nil
         lastSteerImuOk = nil
         lastSteerImuCal = nil
+        lastSteerRollX2 = nil
+        lastSteerPitchX2 = nil
+    }
+
+    private func clearCalEvidence() {
+        mountAck = nil
+        mountHealth = nil
+        mountSteer = nil
+        compassAck = nil
+        compassHealth = nil
+        compassTrust.reset()
     }
 
     private var savedIgnoreSupportedNow: Bool {
@@ -1866,17 +1945,21 @@ public final class BtrxDeskPodModel {
 
     /// Debug switch on the Desk Pod screen; off by default until the bench roll check.
     public func setSteeringRollCorrection(_ on: Bool) {
-        if steering.rollCorrection != on { log.info("steering: roll correction \(on ? "on" : "off") (debug)") }
+        if steering.rollCorrection != on { log.debug("steering: roll correction \(on ? "on" : "off") (debug)") }
         steering.rollCorrection = on
     }
 
     // MARK: IMU calibration actions (design doc section 29.3)
 
     /// "Calibrate" / "Start again": the level step at once.
-    public func startImuCal() { imuCalAction { imuCal.start(nowMs: clock()) } }
+    public func startImuCal() {
+        logUiTap("imu_calibrate")
+        imuCalAction { imuCal.start(nowMs: clock()) }
+    }
 
     /// "Start starboard step" / "Retry starboard step": the countdown, then the starboard-down step (from ``tick()``).
     public func startImuCalStarboard() {
+        logUiTap("imu_starboard")
         if let blocked = imuCalBlocked {
             log.warn("imu cal: starboard step not started: \(blocked)")
             imuCal.notSent(nil, reason: blocked)
@@ -1886,26 +1969,43 @@ public final class BtrxDeskPodModel {
     }
 
     /// "Check": which calibration the pod uses.
-    public func checkImuCal() { imuCalAction { imuCal.check(nowMs: clock()) } }
+    public func checkImuCal() {
+        logUiTap("imu_check")
+        imuCalAction { imuCal.check(nowMs: clock()) }
+    }
 
     /// "Clear saved calibration": back to the mounting set in the pod's build.
-    public func clearImuCal() { imuCalAction { imuCal.clear(nowMs: clock()) } }
+    public func clearImuCal() {
+        logUiTap("imu_clear")
+        imuCalAction { imuCal.clear(nowMs: clock()) }
+    }
 
     /// "Cancel calibration": ends the flow; nothing is sent.
     public func cancelImuCal() {
+        logUiTap("imu_cancel")
         if BtrxImuCal.flowSteps.contains(imuCal.currentStep) { log.debug("imu cal: cancelled by the operator at \(imuCal.currentStep.rawValue)") }
         imuCal.cancel()
     }
 
     /// "Close": ends a finished calibration result.
-    public func closeImuCalResult() { imuCal.close() }
+    public func closeImuCalResult() {
+        logUiTap("imu_close")
+        imuCal.close()
+    }
 
     /// "Start compass session". `airframe` stays 0: this app has no airframe concept yet,
     /// so the request is the 2-byte form (no airframe tag). Sent only because the operator tapped.
-    public func startImuCalCompass() { imuCalAction { imuCal.startCompass(nowMs: clock(), airframe: 0) } }
+    public func startImuCalCompass() {
+        logUiTap("compass_start")
+        imuCalAction { imuCal.startCompass(nowMs: clock(), airframe: 0) }
+    }
 
-    /// "End session". Sent only because the operator tapped. Ending early saves nothing.
-    public func endImuCalCompass() { imuCalAction { imuCal.endCompass(nowMs: clock()) } }
+    /// "Stop without saving". Sent only because the operator tapped. Ending early saves nothing.
+    /// `logTap` is false when the screen already logged `compass_end` before the confirm dialog.
+    public func endImuCalCompass(logTap: Bool = true) {
+        if logTap { logUiTap("compass_end") }
+        imuCalAction { imuCal.endCompass(nowMs: clock()) }
+    }
 
     /// "Close" on a finished compass result. Sends nothing.
     public func closeImuCalCompass() { imuCal.closeCompass() }
@@ -1960,7 +2060,7 @@ public final class BtrxDeskPodModel {
 
     private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {
         podMuteWarnings = step.warnings
-        for line in step.logs { log.info(line) }
+        for line in step.logs { log.debug(line) }
         guard let pod = pairedPod, let s = sender, s.isReady else { return }
         let channel = channel(for: pod.node)
         for f in step.frames {

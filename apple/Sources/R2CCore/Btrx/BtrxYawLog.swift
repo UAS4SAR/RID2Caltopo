@@ -18,7 +18,7 @@ public enum BtrxYawLog {
         let lock = NSLock()
         var sink: (@Sendable (String) -> Void)?
         var latestSei: SeiSample?
-        var lastSeiLogMs: Int64 = Int64.min / 2
+        var lastSeiLogMs: Int64?
     }
     private static let state = State()
 
@@ -35,7 +35,7 @@ public enum BtrxYawLog {
     public static func resetForTest() {
         state.lock.lock(); defer { state.lock.unlock() }
         state.latestSei = nil
-        state.lastSeiLogMs = Int64.min / 2
+        state.lastSeiLogMs = nil
     }
 
     public static func steerFields(_ st: BtrxProtocol.Steer) -> String {
@@ -69,7 +69,8 @@ public enum BtrxYawLog {
         let emit: String? = {
             state.lock.lock(); defer { state.lock.unlock() }
             state.latestSei = sample
-            if tMs - state.lastSeiLogMs >= seiLogIntervalMs || tMs < state.lastSeiLogMs {
+            let age = BtrxTime.ageMs(now: tMs, at: state.lastSeiLogMs)
+            if age == nil || age! >= seiLogIntervalMs || tMs < (state.lastSeiLogMs ?? 0) {
                 state.lastSeiLogMs = tMs
                 return seiLine(sample)
             }

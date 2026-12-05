@@ -274,6 +274,16 @@ class BtrxDeskPodModel(
         val scanStatusText: String = BtrxScan.MODE_UNKNOWN,
         /** RC-30: Drone Pod mute sync warnings (not taken, no mutes, list full). */
         val podMuteWarnings: List<String> = emptyList(),
+        /** True once a BNO055 calibration tail, extended ack, or ORIENT has been seen. */
+        val sawBno055: Boolean = false,
+        /** Paired Drone Pod build, when a HEALTH has given one. */
+        val droneBuild: Int? = null,
+        /** Newest STEER roll, degrees (roll_x2 / 2). Null before the first STEER. */
+        val steerRollDeg: Double? = null,
+        /** Newest STEER pitch, degrees (pitch_x2 / 2). Null before the first STEER. */
+        val steerPitchDeg: Double? = null,
+        /** Seconds since that STEER. Null before the first STEER. */
+        val steerAttitudeAgeS: Long? = null,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -311,7 +321,7 @@ class BtrxDeskPodModel(
     private var deskChoice = BtrxDeskPodChoice.State()
     private var deskChoiceCard: BtrxDeskPodChoice.Card? = null
     /** Dropouts of the accepted Desk Pod this process. Reset only when the choice is. */
-    private val deskLinkDrops = BtrxDeskLinkDrops { log.info(it) }
+    private val deskLinkDrops = BtrxDeskLinkDrops { BtrxFieldLog.debug(log, it) }
     /** True once the choice is APPROVED or a USB debug link has been READY. */
     private var dropTracking = false
     /** [detach] reason, used when the next [setLink] has no failure text of its own. */
@@ -423,9 +433,17 @@ class BtrxDeskPodModel(
     private val steering = BtrxSteering()
     private val podMutes = BtrxPodMutePlanner()
     private var podMuteWarnings: List<String> = emptyList()
-    private var muteResetAtMs = Long.MIN_VALUE
+    private var muteResetAtMs: Long? = null
     private var muteResetPending: String? = null
     private val imuCal = BtrxImuCal()
+    private val compassTrust = BtrxCompassTrust(clock)
+    private val uiGateLog = BtrxUiGateLog()
+    private var ackMountAt: Long? = null
+    private var ackMountCal: Boolean? = null
+    private var healthMountAt: Long? = null
+    private var healthMountCal: Boolean? = null
+    private var steerRollX2: Int? = null
+    private var steerPitchX2: Int? = null
     private val buttonConfirm = BtrxButtonConfirm(log)
     /** The panel host is on screen (app in front); set by the UI. */
     private var buttonPanelAvailable = false
@@ -615,9 +633,12 @@ class BtrxDeskPodModel(
     fun restorePairedPod(pod: PairedPod?, savedIgnoreIds: Collection<Int> = emptyList()) {
         if (pod != pairedPod) {
             imuCal.reset() // another pod: its calibration state is not known
+            clearMountEvidenceLocked()
             steerImuOk = null
             steerImuCal = null
             steerAtMs = null
+            steerRollX2 = null
+            steerPitchX2 = null
         }
         pairedPod = pod
         pairedAtMs = if (pod != null) clock() else 0L
@@ -724,9 +745,12 @@ class BtrxDeskPodModel(
         podIdMismatches = 0; lastMismatchPodId = null
         steering.reset()
         imuCal.reset()
+        clearMountEvidenceLocked()
         steerImuOk = null
         steerImuCal = null
         steerAtMs = null
+        steerRollX2 = null
+        steerPitchX2 = null
     }
 
     // ---- client listener ----
@@ -860,6 +884,10 @@ class BtrxDeskPodModel(
                 refreshWaitNodMessageLocked()
                 if (pairedPod != null) {
                     imuCal.onHealth(h.imuCal, meta.arrivalMs)
+                    h.imuCal?.let {
+                        healthMountAt = meta.arrivalMs
+                        healthMountCal = it.flags and P.IMUCAL_F_CALIBRATED != 0
+                    }
                     onScanHealthLocked(h)
                 }
             }
@@ -881,12 +909,16 @@ class BtrxDeskPodModel(
                 steerImuOk = st.imuOk
                 steerImuCal = st.imuCal
                 steerAtMs = meta.arrivalMs
+                steerRollX2 = st.rollX2
+                steerPitchX2 = st.pitchX2
             }
             P.FILTER_ACK -> if (pairedPod != null) onFilterAck(P.parseFilterAck(frame.payload), frame.flags)
             // Only from the paired pod: an answer before pairing is not ours.
             P.IMU_CAL_ACK -> if (pairedPod != null) {
                 val ack = P.parseImuCalAck(frame.payload)
                 if (imuCal.onAck(ack, meta.arrivalMs)) {
+                    ackMountAt = meta.arrivalMs
+                    ackMountCal = if (ack.op == P.IMUCAL_OP_CLEAR && ack.status == P.IMUCAL_OK) false else ack.calibrated
                     if (imuCal.takeSessionResult()) {
                         log.info("imu cal: compass session result tag=${ack.tag} status=${P.imuCalStatusName(ack.status)}")
                     } else {
@@ -901,7 +933,12 @@ class BtrxDeskPodModel(
             // so ignore it here. ORIENT and HEALTH never queue a send.
             P.ORIENT -> {
                 val pod = pairedPod
-                if (pod != null && frame.podId == pod.podId) imuCal.onOrient(P.parseOrient(frame.payload), clock())
+                if (pod != null && frame.podId == pod.podId) {
+                    val o = P.parseOrient(frame.payload)
+                    val now = clock()
+                    imuCal.onOrient(o, now)
+                    compassTrust.onSample(now, o.magUt, imuCal.view(now).compass.refUt, o.fieldOff, o.magCal3, o.ok)
+                }
             }
         }
     }
@@ -1037,7 +1074,10 @@ class BtrxDeskPodModel(
             if (savedIgnores.isNotEmpty()) { savedIgnores.clear(); onSavedIgnores(emptyList()) }
             bulkStopLocked(forget = true, why = "another Drone Pod was paired")
         }
-        if (pairedPod != pod) imuCal.reset()
+        if (pairedPod != pod) {
+            imuCal.reset()
+            clearMountEvidenceLocked()
+        }
         val bOk = pairing.bOk
         pairedPod = pod
         pairedAtMs = meta.arrivalMs
@@ -1348,31 +1388,75 @@ class BtrxDeskPodModel(
             scanWarning = scanWarning,
             scanStatusText = BtrxScan.statusText(activeScanRequested, podScanMode, scanWaitingLocked()),
             podMuteWarnings = podMuteWarnings.toList(),
+            sawBno055 = imuCal.sawBno055(),
+            droneBuild = lastHealth?.health?.buildHash,
+            steerRollDeg = steerRollX2?.div(2.0),
+            steerPitchDeg = steerPitchX2?.div(2.0),
+            steerAttitudeAgeS = BtrxTime.ageMs(now, steerAtMs)?.let { (it.coerceAtLeast(0L) / 1000L) },
         )
     }
 
+    private fun clearMountEvidenceLocked() {
+        compassTrust.reset()
+        ackMountAt = null
+        ackMountCal = null
+        healthMountAt = null
+        healthMountCal = null
+    }
+
     /**
-     * RC-31 input, about once a second. [yawAgeS], [rollDistrusted], [hasDesignator] and
-     * [liveStreams] come from the bearing layer (the model does not own that pose).
+     * Disabled-button reasons that changed since the last call. The caller logs them
+     * after releasing this lock (the lines are diagnostics, not disk work under the lock).
      */
     @Synchronized
-    fun readinessInput(yawAgeS: Float?, rollDistrusted: Boolean, hasDesignator: Boolean, liveStreams: Int): BtrxReadiness.Input {
+    fun collectUiGateLogs(): List<String> {
+        val now = clock()
+        val v = imuCal.view(now)
+        val build = lastHealth?.health?.buildHash
+        val disabled = BtrxUiGates.disabled(
+            BtrxUiGates.Input(
+                paired = pairedPod != null,
+                linkReady = link.phase == LinkPhase.READY && !pausedForUsb,
+                firmwareTooOld = build != null && build < BtrxReadiness.BUILD_MOUNT,
+                step = v.step,
+                waiting = v.waiting,
+                compass = v.compass.state,
+                canStart = v.canStart,
+                canStartStarboard = v.canStartStarboard,
+                canCheckOrClear = v.canCheckOrClear,
+                canClear = v.canClear,
+                canCompassStart = v.compass.canStart,
+                canCompassEnd = v.compass.canEnd,
+            ),
+        )
+        return uiGateLog.diff(disabled)
+    }
+
+    /**
+     * RC-32 input, about once a second and on an IMU_CAL_ACK. [yawAgeS], [rollDistrusted],
+     * [hasDesignator], [liveStreams] and [airborne] come from the bearing layer.
+     */
+    @Synchronized
+    fun readinessInput(
+        yawAgeS: Float?,
+        rollDistrusted: Boolean,
+        hasDesignator: Boolean,
+        liveStreams: Int,
+        airborne: Boolean = false,
+    ): BtrxReadiness.Input {
         val now = clock()
         val paired = pairedPod != null
         val health = lastHealth?.health
         val droneBuild = health?.buildHash
         val bit6Usable = droneBuild == null || droneBuild >= BtrxReadiness.BUILD_MOUNT
         val cal = imuCal.view(now)
-        val healthFlags = health?.imuCal?.flags
-        val ackFlags = cal.lastAck?.flags
-        val mountFromFlags = when {
-            healthFlags != null -> healthFlags and P.IMUCAL_F_CALIBRATED != 0
-            ackFlags != null -> ackFlags and P.IMUCAL_F_CALIBRATED != 0
-            bit6Usable && steerAtMs != null -> steerImuCal
-            else -> null
-        }
-        val ageS = steerAtMs?.let { ((now - it).coerceAtLeast(0L) / 1000f) }
+        val mountFromFlags = BtrxMountFreshness.choose(
+            healthMountAt, healthMountCal, ackMountAt, ackMountCal,
+            steerAtMs, if (steerAtMs != null) steerImuCal else null, bit6Usable,
+        )
+        val ageS = BtrxTime.ageMs(now, steerAtMs)?.let { it.coerceAtLeast(0L).toFloat() / 1000f }
         val linkAge = health?.bLinkAgeS?.takeUnless { it == 0xFFFF }
+        val live = compassTrust.state(now)
         return BtrxReadiness.Input(
             nowMs = now,
             deskReady = link.phase == LinkPhase.READY && !pausedForUsb,
@@ -1385,8 +1469,14 @@ class BtrxDeskPodModel(
             steerImuCal = if (steerAtMs != null) steerImuCal else null,
             rollDistrusted = rollDistrusted,
             mountCalibrated = mountFromFlags,
+            airborne = airborne,
             compassSaved = cal.compass.compassSaved,
             compassTrusted = cal.compass.trusted,
+            compassDisturbed = when (live) {
+                BtrxCompassTrust.State.DISTURBED -> true
+                BtrxCompassTrust.State.GOOD -> false
+                BtrxCompassTrust.State.UNKNOWN -> null
+            },
             repeatPartA = cal.compass.repeatPartA,
             hasBno055 = imuCal.sawBno055(),
             yawAgeS = yawAgeS,
@@ -1851,7 +1941,7 @@ class BtrxDeskPodModel(
     private fun flushMuteResetLocked() {
         val reason = muteResetPending ?: return
         if (!scanLinkReadyLocked()) return
-        if (clock() - muteResetAtMs < 2_000L) return
+        if (BtrxTime.muteResetBlocked(clock(), muteResetAtMs)) return
         muteResetPending = null
         muteSessionResetLocked(reason)
     }
@@ -1863,7 +1953,7 @@ class BtrxDeskPodModel(
             return
         }
         val now = clock()
-        if (now - muteResetAtMs < 2_000L) return
+        if (BtrxTime.muteResetBlocked(now, muteResetAtMs)) return
         muteResetAtMs = now
         muteResetPending = null
         emitMuteStepLocked(podMutes.onSessionReset(now, reason))
@@ -1876,7 +1966,7 @@ class BtrxDeskPodModel(
                 enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, f.op, f.srcId) }
             }
         }
-        for (line in step.logs) log.info(line)
+        for (line in step.logs) BtrxFieldLog.debug(log, line)
         if (step.warnings != podMuteWarnings) podMuteWarnings = step.warnings
     }
 
@@ -1904,7 +1994,7 @@ class BtrxDeskPodModel(
     /** Debug switch on the Desk Pod screen; off by default until the bench roll check. */
     @Synchronized
     fun setSteeringRollCorrection(on: Boolean) {
-        if (steering.rollCorrection != on) log.info("steering: roll correction ${if (on) "on" else "off"} (debug)")
+        if (steering.rollCorrection != on) log.debug("steering: roll correction ${if (on) "on" else "off"} (debug)")
         steering.rollCorrection = on
     }
 
@@ -2286,9 +2376,12 @@ class BtrxDeskPodModel(
         val pod = PairedPod(node, podId, devA, devB)
         steering.reset()
         imuCal.reset()
+        clearMountEvidenceLocked()
         steerImuOk = null
         steerImuCal = null
         steerAtMs = null
+        steerRollX2 = null
+        steerPitchX2 = null
         savedIgnores.clear()
         if (sameNode) savedIgnores += pairedHintIgnores
         pairedPod = pod

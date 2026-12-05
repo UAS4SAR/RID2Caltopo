@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -110,10 +111,12 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                 // The map's button panel is behind this dialog: show it here too.
                 s.buttonConfirm?.let { BtrxButtonConfirmCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
                 s.deskPodChoice?.let { BtrxDeskPodChoiceCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
+                val compassBring = androidx.compose.runtime.remember { BringIntoViewRequester() }
                 BtrxReadinessBanner(
                     Modifier.fillMaxWidth(),
                     dismissible = false,
                     onCalibrate = { scope.launch { imuBring.bringIntoView() } },
+                    onCompass = { scope.launch { compassBring.bringIntoView() } },
                 )
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LearnMoreLink()
@@ -158,6 +161,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                     BtrxDeskPodText.healthLines(s).forEach { Text(it) }
+                    Text(org.ncssar.rid2caltopo.btrx.BtrxAttLog.podAttitude(s.steerRollDeg, s.steerPitchDeg, s.steerAttitudeAgeS))
                     Text(s.scanStatusText)
                     Text(BtrxDeskPodText.liveFramesLine(s), style = MaterialTheme.typography.bodySmall)
                     Text(BtrxDeskPodText.countsLine("Backlog frames (old, display only)", s.backlogCounts), style = MaterialTheme.typography.bodySmall)
@@ -186,7 +190,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
 
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     SectionTitle(BtrxDeskPodText.IMU_CAL_TITLE)
-                    Column(Modifier.bringIntoViewRequester(imuBring)) { ImuCalSection(s) }
+                    Column(Modifier.bringIntoViewRequester(imuBring)) { ImuCalSection(s, compassBring) }
 
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     SectionTitle("Steering")
@@ -234,8 +238,12 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
  * iPad's imuCalSection.
  */
 @Composable
-private fun ImuCalSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot) {
+private fun ImuCalSection(
+    s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot,
+    compassBring: BringIntoViewRequester,
+) {
     val v = s.imuCal ?: return
+    val gates = imuGates(s, v)
     Text(BtrxImuCal.calibratedLine(v), fontWeight = if (v.calibrated == true) FontWeight.SemiBold else FontWeight.Normal)
     Text(BtrxDeskPodText.IMU_CAL_HINT, style = MaterialTheme.typography.bodySmall)
     if (v.message.isNotEmpty()) {
@@ -248,48 +256,111 @@ private fun ImuCalSection(s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapsh
     if (v.step == BtrxImuCal.Step.STBD_COUNTDOWN) {
         Text(BtrxDeskPodText.imuCalCountdown(v.countdownS), style = MaterialTheme.typography.headlineSmall)
     }
-    val enabled = s.pairedPod != null
+    val calReason = org.ncssar.rid2caltopo.btrx.BtrxUiGates.calibrate(gates)
+    val showStarboard = v.canStartStarboard || v.step == BtrxImuCal.Step.STBD_READY ||
+        v.step == BtrxImuCal.Step.STBD_COUNTDOWN || v.step == BtrxImuCal.Step.STBD
+    val stbdReason = if (showStarboard) org.ncssar.rid2caltopo.btrx.BtrxUiGates.starboard(gates) else null
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (v.canStartStarboard) {
-            Button(onClick = { BtrxManager.startImuCalStarboard() }, enabled = enabled) {
+        if (showStarboard) {
+            Button(onClick = {
+                BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_STARBOARD, v.step.name.lowercase())
+                BtrxManager.startImuCalStarboard()
+            }, enabled = stbdReason == null) {
                 Text(if (v.step == BtrxImuCal.Step.FAILED) BtrxDeskPodText.IMU_CAL_STBD_RETRY else BtrxDeskPodText.IMU_CAL_STBD)
             }
         }
-        if (v.canStart) {
-            val first = v.step == BtrxImuCal.Step.IDLE
-            if (first && !v.canStartStarboard) {
-                Button(onClick = { BtrxManager.startImuCal() }, enabled = enabled) { Text(BtrxDeskPodText.IMU_CAL_START) }
-            } else {
-                OutlinedButton(onClick = { BtrxManager.startImuCal() }, enabled = enabled) {
-                    Text(if (first) BtrxDeskPodText.IMU_CAL_START else BtrxDeskPodText.IMU_CAL_START_AGAIN)
-                }
-            }
+        val first = v.step == BtrxImuCal.Step.IDLE
+        val startLabel = if (first) BtrxDeskPodText.IMU_CAL_START else BtrxDeskPodText.IMU_CAL_START_AGAIN
+        if (first && !showStarboard) {
+            Button(onClick = {
+                BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CALIBRATE, v.step.name.lowercase())
+                BtrxManager.startImuCal()
+            }, enabled = calReason == null) { Text(startLabel) }
+        } else {
+            OutlinedButton(onClick = {
+                BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CALIBRATE, v.step.name.lowercase())
+                BtrxManager.startImuCal()
+            }, enabled = calReason == null) { Text(startLabel) }
         }
-        if (v.canCancel) OutlinedButton(onClick = { BtrxManager.cancelImuCal() }) { Text(BtrxDeskPodText.IMU_CAL_CANCEL) }
-        if (v.canClose) TextButton(onClick = { BtrxManager.closeImuCalResult() }) { Text(BtrxDeskPodText.IMU_CAL_CLOSE) }
+        if (v.canCancel) OutlinedButton(onClick = {
+            BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CANCEL, v.step.name.lowercase())
+            BtrxManager.cancelImuCal()
+        }) { Text(BtrxDeskPodText.IMU_CAL_CANCEL) }
+        if (v.canClose) TextButton(onClick = {
+            BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CLOSE, v.step.name.lowercase())
+            BtrxManager.closeImuCalResult()
+        }) { Text(BtrxDeskPodText.IMU_CAL_CLOSE) }
     }
+    DisabledReason(calReason ?: stbdReason)
     if (v.canCheckOrClear) {
+        val checkReason = org.ncssar.rid2caltopo.btrx.BtrxUiGates.check(gates)
+        val clearReason = org.ncssar.rid2caltopo.btrx.BtrxUiGates.clear(gates)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { BtrxManager.checkImuCal() }, enabled = enabled) { Text(BtrxDeskPodText.IMU_CAL_CHECK) }
-            OutlinedButton(onClick = { BtrxManager.clearImuCal() }, enabled = enabled && v.canClear) { Text(BtrxDeskPodText.IMU_CAL_CLEAR) }
+            OutlinedButton(onClick = {
+                BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CHECK, v.step.name.lowercase())
+                BtrxManager.checkImuCal()
+            }, enabled = checkReason == null) { Text(BtrxDeskPodText.IMU_CAL_CHECK) }
+            OutlinedButton(onClick = {
+                BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_IMU_CLEAR, v.step.name.lowercase())
+                BtrxManager.clearImuCal()
+            }, enabled = clearReason == null) { Text(BtrxDeskPodText.IMU_CAL_CLEAR) }
         }
+        DisabledReason(clearReason ?: checkReason)
     }
-    CompassBlock(v.compass, enabled)
+    CompassBlock(v.compass, gates, compassBring)
 }
+
+@Composable
+private fun DisabledReason(text: String?) {
+    if (text != null) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun imuGates(
+    s: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot,
+    v: org.ncssar.rid2caltopo.btrx.BtrxImuCal.View,
+) = org.ncssar.rid2caltopo.btrx.BtrxUiGates.Input(
+    paired = s.pairedPod != null,
+    linkReady = s.link.phase == org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase.READY && !s.bluetoothPausedForUsb,
+    firmwareTooOld = s.droneBuild != null && s.droneBuild < org.ncssar.rid2caltopo.btrx.BtrxReadiness.BUILD_MOUNT,
+    step = v.step,
+    waiting = v.waiting,
+    compass = v.compass.state,
+    canStart = v.canStart,
+    canStartStarboard = v.canStartStarboard,
+    canCheckOrClear = v.canCheckOrClear,
+    canClear = v.canClear,
+    canCompassStart = v.compass.canStart,
+    canCompassEnd = v.compass.canEnd,
+)
 
 /**
  * Compass session on a BNO055 Drone Pod. No airframe field: this app has no airframe concept yet
  * (the request omits the tag). Every send is a tap on one of these buttons.
  */
 @Composable
-private fun CompassBlock(c: BtrxImuCal.CompassView, paired: Boolean) {
-    Text(BtrxDeskPodText.IMU_COMPASS_TITLE, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+private fun CompassBlock(
+    c: BtrxImuCal.CompassView,
+    gates: org.ncssar.rid2caltopo.btrx.BtrxUiGates.Input,
+    compassBring: BringIntoViewRequester,
+) {
+    val mag = c.calStatus?.let { org.ncssar.rid2caltopo.btrx.BtrxProtocol.calMag(it) } ?: 0
+    val system = c.calStatus?.let { org.ncssar.rid2caltopo.btrx.BtrxProtocol.calSys(it) } ?: 0
+    var confirmStop by remember { mutableStateOf(false) }
+    Text(
+        BtrxDeskPodText.IMU_COMPASS_TITLE,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 8.dp).bringIntoViewRequester(compassBring),
+    )
     Text(BtrxDeskPodText.IMU_COMPASS_HINT, style = MaterialTheme.typography.bodySmall)
     val failed = c.state == BtrxImuCal.CompassState.NOT_SAVED || c.state == BtrxImuCal.CompassState.OVER_UNKNOWN
     if (c.message.isNotEmpty()) {
         Text(c.message, color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified)
     }
     if (c.state == BtrxImuCal.CompassState.OPEN) {
+        LinearProgressIndicator(progress = { org.ncssar.rid2caltopo.btrx.BtrxRc32Text.progress(mag) }, modifier = Modifier.fillMaxWidth())
+        Text(org.ncssar.rid2caltopo.btrx.BtrxRc32Text.guidance(mag, system))
         c.sessionElapsedS?.let { Text(BtrxDeskPodText.compassElapsed(it)) }
         c.calStatus?.let { Text(BtrxImuCal.calLine(it)) }
         BtrxImuCal.hdgLine(c.hdgQ, c.trusted)?.let { Text(it) }
@@ -300,12 +371,42 @@ private fun CompassBlock(c: BtrxImuCal.CompassView, paired: Boolean) {
         c.compassSaved?.let { Text(BtrxDeskPodText.compassSavedLine(it, c.hdgQ)) }
         if (c.repeatPartA == true) Text(BtrxDeskPodText.IMU_REPEAT_PART_A)
     }
+    val startReason = org.ncssar.rid2caltopo.btrx.BtrxUiGates.compassStart(gates)
+    val endReason = org.ncssar.rid2caltopo.btrx.BtrxUiGates.compassEnd(gates)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { BtrxManager.startImuCalCompass() }, enabled = paired && c.canStart) { Text(BtrxDeskPodText.IMU_COMPASS_START) }
-        OutlinedButton(onClick = { BtrxManager.endImuCalCompass() }, enabled = paired && c.canEnd) { Text(BtrxDeskPodText.IMU_COMPASS_END) }
+        Button(onClick = {
+            BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_COMPASS_START, c.state.name.lowercase())
+            BtrxManager.startImuCalCompass()
+        }, enabled = startReason == null) { Text(BtrxDeskPodText.IMU_COMPASS_START) }
+        OutlinedButton(onClick = {
+            BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_COMPASS_END, c.state.name.lowercase())
+            if (org.ncssar.rid2caltopo.btrx.BtrxRc32Text.endNeedsConfirm(mag)) confirmStop = true
+            else BtrxManager.endImuCalCompass()
+        }, enabled = endReason == null) { Text(BtrxDeskPodText.IMU_COMPASS_END) }
         if (c.canClose) TextButton(onClick = { BtrxManager.closeImuCalCompass() }) { Text(BtrxDeskPodText.IMU_COMPASS_CLOSE) }
     }
+    DisabledReason(startReason ?: endReason)
     if (c.canEnd) Text(BtrxDeskPodText.IMU_COMPASS_END_NOTE, style = MaterialTheme.typography.bodySmall)
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text(org.ncssar.rid2caltopo.btrx.BtrxRc32Text.STOP_TITLE) },
+            text = { Text(org.ncssar.rid2caltopo.btrx.BtrxRc32Text.STOP_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_COMPASS_KEEP, c.state.name.lowercase())
+                    confirmStop = false
+                }) { Text(org.ncssar.rid2caltopo.btrx.BtrxRc32Text.KEEP) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_COMPASS_STOP, c.state.name.lowercase())
+                    confirmStop = false
+                    BtrxManager.endImuCalCompass()
+                }) { Text(org.ncssar.rid2caltopo.btrx.BtrxRc32Text.STOP_ANYWAY) }
+            },
+        )
+    }
 }
 
 @Composable

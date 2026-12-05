@@ -74,7 +74,7 @@ final class BtrxRc31Tests: XCTestCase {
              text: "Desk Pod firmware 0x00ff is older than this app supports. Update the Desk Pod to 0x0100 or later.")
         only({ $0.steerImuOk = false }, id: "imu_ok", short: BtrxReadiness.imuOkShort, text: BtrxReadiness.imuOkText)
         only({ $0.mountCalibrated = false }, id: "imu_mount", short: BtrxReadiness.imuMountShort, text: BtrxReadiness.imuMountText)
-        only({ $0.rollDistrusted = true }, id: "imu_roll", short: BtrxReadiness.imuRollShort, text: BtrxReadiness.imuRollText)
+        only({ $0.rollDistrusted = true }, id: "imu_roll", short: BtrxReadiness.imuRollShort, text: BtrxReadiness.rollGroundText)
         only({ $0.liveStreams = 0; $0.yawAgeS = nil }, id: "heading", short: BtrxReadiness.headingShort, text: BtrxReadiness.headingNoVideo)
         only({ $0.hasDesignator = false; $0.yawAgeS = nil }, id: "heading", short: BtrxReadiness.headingShort, text: BtrxReadiness.headingNoDesignator)
         only({ $0.yawAgeS = 4 }, id: "heading", short: BtrxReadiness.headingShort, text: BtrxReadiness.headingNoYaw)
@@ -215,11 +215,12 @@ final class BtrxRc31Tests: XCTestCase {
     }
 
     func testRollWarningMatchesImuRoll() {
-        XCTAssertEqual(BtrxDirectionCue.rollWarning, "Drone Pod roll looks wrong (IMU not calibrated?). Roll is ignored for bearings. Calibrate the IMU on the Desk Pod screen: pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked.")
-        XCTAssertEqual(BtrxDirectionCue.rollWarning, BtrxReadiness.imuRollText)
+        XCTAssertEqual(BtrxDirectionCue.rollWarning(mountCalibrated: nil, airborne: false), "Drone Pod roll looks wrong (IMU not calibrated?). Roll is ignored for bearings. Calibrate the IMU on the Desk Pod screen: pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked.")
+        XCTAssertEqual(BtrxDirectionCue.rollWarning(mountCalibrated: nil, airborne: false), BtrxReadiness.imuRollText)
         var input = readyInput()
+        input.mountCalibrated = nil
         input.rollDistrusted = true
-        XCTAssertEqual(item(BtrxReadiness.evaluate(input), "imu_roll")?.text, BtrxDirectionCue.rollWarning)
+        XCTAssertEqual(item(BtrxReadiness.evaluate(input), "imu_roll")?.text, BtrxDirectionCue.rollWarning(mountCalibrated: nil, airborne: false))
     }
 
     func testReadyFlipsLog() {
@@ -227,7 +228,7 @@ final class BtrxRc31Tests: XCTestCase {
         var input = readyInput()
         input.rollDistrusted = true
         let failed = BtrxReadiness.evaluate(input, previous: ready)
-        XCTAssertTrue(failed.logTransitions.contains("BBREADY check=imu_roll result=fail text=\(BtrxReadiness.imuRollText)"))
+        XCTAssertTrue(failed.logTransitions.contains("BBREADY check=imu_roll result=fail text=\(BtrxReadiness.rollGroundText)"))
         XCTAssertTrue(failed.logTransitions.contains("BBREADY ready=0 fails=imu_roll"))
     }
 }

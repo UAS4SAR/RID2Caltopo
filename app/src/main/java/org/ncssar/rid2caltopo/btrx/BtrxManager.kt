@@ -358,7 +358,9 @@ object BtrxManager {
             }
             model.onFrame(frame, meta)
             // The overlay follows each STEER (about every second), not only the 1 s tick.
-            if (frame.type == BtrxProtocol.STEER && !meta.backlog) worker.execute { publish() }
+            if ((frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.IMU_CAL_ACK) && !meta.backlog) {
+                worker.execute { publish() }
+            }
             if (bearing.isRunning && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.TIME_PONG ||
                     frame.type == BtrxProtocol.HEALTH || frame.type == BtrxProtocol.DETECT2)) {
                 if (origin != BtrxDeskPodModel.BEARING_FROM_OTHER) worker.execute {
@@ -582,6 +584,11 @@ object BtrxManager {
     fun startImuCalCompass() = worker.execute { model.startImuCalCompass(); publish() }
     fun endImuCalCompass() = worker.execute { model.endImuCalCompass(); publish() }
     fun closeImuCalCompass() = worker.execute { model.closeImuCalCompass(); publish() }
+
+    /** `BBUI tap` at debug. Posted to the BTRX worker so the UI thread does not write the log. */
+    fun logUiTap(id: String, state: String) {
+        worker.execute { logger.debug(BtrxUiLog.tap(id, state)) }
+    }
     /** Debug: steering roll correction (off until the bench roll check). */
     fun setSteeringRollCorrection(on: Boolean) = worker.execute { model.setSteeringRollCorrection(on); publish() }
 
@@ -612,6 +619,7 @@ object BtrxManager {
     // ---- link arbitration ----
 
     private fun publish() {
+        model.collectUiGateLogs().forEach { logger.debug(it) }
         _snapshot.value = model.snapshot()
         updateMapStatus()
         updateReadiness()
@@ -636,9 +644,11 @@ object BtrxManager {
             rollDistrusted = roll,
             hasDesignator = bearing.steeringDesignator != null,
             liveStreams = bearing.liveStreamCount,
+            airborne = bearing.airborne,
         )
+        bearing.statusMountCalibrated = input.mountCalibrated
         val report = BtrxReadiness.evaluate(input)
-        report.logTransitions(loggedReadiness).forEach { logger.info(it) }
+        BtrxFieldLog.debugAll(logger, report.logTransitions(loggedReadiness))
         loggedReadiness = report
         _readiness.value = report
         val shown = synchronized(readinessLock) {
@@ -651,7 +661,7 @@ object BtrxManager {
     /** Session dismiss of the map banner. The Desk Pod card stays. A new fail id shows the banner again. */
     fun dismissReadinessBanner() {
         synchronized(readinessLock) {
-            val ids = _readiness.value.fails.map { it.id }.toSet()
+            val ids = BtrxReadiness.bannerIds(_readiness.value)
             readinessDismiss = readinessDismiss.copy(dismissed = ids, previousIds = ids)
             _readinessBannerVisible.value = false
         }

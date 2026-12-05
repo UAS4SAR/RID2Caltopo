@@ -1597,8 +1597,14 @@ final class AppleVideoFrameSource: ObservableObject {
                 // BTRX bearing layer (Developer Tools): aircraft yaw of this stream; the layer
                 // keeps it only for the "Drone Pod is on this drone" stream. Non-blocking.
                 // Also record a machine-readable SEI yaw line for the 0x010C gyro-yaw drift test.
+                let tMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let gimbalRoll = djiAttitudeAngles.count > 1 ? djiAttitudeAngles[1] : nil
+                BtrxBearingFeed.sink?.onStreamPose(
+                    designator: streamDesignator,
+                    atMs: tMs,
+                    gimbalPitchDeg: latestDJICameraTelemetry?.tiltDegrees,
+                    gimbalRollDeg: gimbalRoll)
                 if let yaw = OperationalClueGeometry.djiAircraftYawTrueNorthDegrees(seiCameraAzimuthDegrees: djiAzimuthDegrees) {
-                    let tMs = Int64(Date().timeIntervalSince1970 * 1000)
                     BtrxYawLog.noteSei(tMs: tMs, yawTrueDeg: yaw, stream: streamDesignator)
                     BtrxBearingFeed.sink?.onYaw(designator: streamDesignator, yawTrueDeg: yaw, decodedAtWallMs: tMs, rawCamYawDeg: djiAzimuthDegrees)
                 }

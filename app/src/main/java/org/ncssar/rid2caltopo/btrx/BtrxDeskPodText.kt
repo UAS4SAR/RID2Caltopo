@@ -417,7 +417,7 @@ object BtrxDeskPodText {
     const val IMU_COMPASS_TITLE = "Compass (BNO055 pods)"
     const val IMU_COMPASS_HINT = "Compass calibration is done once on the airframe, outside and away from vehicles and steel, motors off. Fit the Drone Pod to the drone, tap Start compass session, then turn the drone slowly through figure-eights and quarter turns and hold it still. The pod saves the result by itself; there is nothing to confirm. Only Drone Pods with a BNO055 IMU, firmware 0x010F or later."
     const val IMU_COMPASS_START = "Start compass session"
-    const val IMU_COMPASS_END = "End session"
+    const val IMU_COMPASS_END = BtrxRc32Text.STOP_WITHOUT_SAVING
     const val IMU_COMPASS_END_NOTE = "Ends the session. Nothing is saved by ending it early."
     const val IMU_COMPASS_CLOSE = "Close"
     const val IMU_COMPASS_WAITING = "Waiting for the first orientation report…"

@@ -126,15 +126,15 @@ class BtrxImuCal {
     private var sessionResult = false
 
     private var calStatus: Int? = null
-    private var calAtMs = Long.MIN_VALUE
+    private var calAtMs: Long? = null
     private var hdgQ: Int? = null
-    private var hdgAtMs = Long.MIN_VALUE
+    private var hdgAtMs: Long? = null
     private var trusted: Boolean? = null
-    private var trustedAtMs = Long.MIN_VALUE
+    private var trustedAtMs: Long? = null
     private var compassSaved: Boolean? = null
-    private var savedAtMs = Long.MIN_VALUE
+    private var savedAtMs: Long? = null
     private var repeatPartA: Boolean? = null
-    private var repeatAtMs = Long.MIN_VALUE
+    private var repeatAtMs: Long? = null
     private var airframe: Int? = null
     private var refUt: Int? = null
     private var fieldOff: Boolean? = null
@@ -547,11 +547,14 @@ class BtrxImuCal {
         if (ack.refUt != null) refUt = ack.refUt.takeIf { it != 0 }
     }
 
-    private fun noteCal(v: Int, t: Long) { if (t >= calAtMs) { calStatus = v; calAtMs = t } }
-    private fun noteHdg(v: Int, t: Long) { if (t >= hdgAtMs) { hdgQ = v; hdgAtMs = t } }
-    private fun noteTrusted(v: Boolean, t: Long) { if (t >= trustedAtMs) { trusted = v; trustedAtMs = t } }
-    private fun noteSaved(v: Boolean, t: Long) { if (t >= savedAtMs) { compassSaved = v; savedAtMs = t } }
-    private fun noteRepeat(v: Boolean, t: Long) { if (t >= repeatAtMs) { repeatPartA = v; repeatAtMs = t } }
+    private fun noteCal(v: Int, t: Long) { if (fresher(t, calAtMs)) { calStatus = v; calAtMs = t } }
+    private fun noteHdg(v: Int, t: Long) { if (fresher(t, hdgAtMs)) { hdgQ = v; hdgAtMs = t } }
+    private fun noteTrusted(v: Boolean, t: Long) { if (fresher(t, trustedAtMs)) { trusted = v; trustedAtMs = t } }
+    private fun noteSaved(v: Boolean, t: Long) { if (fresher(t, savedAtMs)) { compassSaved = v; savedAtMs = t } }
+    private fun noteRepeat(v: Boolean, t: Long) { if (fresher(t, repeatAtMs)) { repeatPartA = v; repeatAtMs = t } }
+
+    /** True when [t] is newer than [at]. A null [at] has never been set (not [Long.MIN_VALUE]). */
+    private fun fresher(t: Long, at: Long?): Boolean = at == null || t >= at
 
     /** Op 0 succeeded: the pod dropped mount, compass profile, reference field, airframe, and any session. */
     private fun clearCompassFacts() {
@@ -565,7 +568,7 @@ class BtrxImuCal {
         airframe = null
         refUt = null
         repeatPartA = null
-        repeatAtMs = Long.MIN_VALUE
+        repeatAtMs = null
     }
 
     private fun clearCompass(keepFacts: Boolean) {
@@ -576,11 +579,11 @@ class BtrxImuCal {
         lastSessionSeenMs = 0L
         sessionResult = false
         if (keepFacts) return
-        calStatus = null; calAtMs = Long.MIN_VALUE
-        hdgQ = null; hdgAtMs = Long.MIN_VALUE
-        trusted = null; trustedAtMs = Long.MIN_VALUE
-        compassSaved = null; savedAtMs = Long.MIN_VALUE
-        repeatPartA = null; repeatAtMs = Long.MIN_VALUE
+        calStatus = null; calAtMs = null
+        hdgQ = null; hdgAtMs = null
+        trusted = null; trustedAtMs = null
+        compassSaved = null; savedAtMs = null
+        repeatPartA = null; repeatAtMs = null
         airframe = null; refUt = null
         fieldOff = null; magUt = null; headingDeg = null
         lastOrientMs = 0L

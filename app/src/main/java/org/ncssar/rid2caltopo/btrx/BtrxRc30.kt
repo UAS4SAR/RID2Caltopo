@@ -162,6 +162,10 @@ object BtrxDirectionCue {
     const val MIN_EFFECTIVE = 8.0
     const val ROLL_WARNING = BtrxReadiness.IMU_ROLL_TEXT
 
+    /** The same sentence [BtrxReadiness] picks for `imu_roll`. */
+    fun rollWarning(mountCalibrated: Boolean?, airborne: Boolean): String =
+        BtrxReadiness.rollText(mountCalibrated, airborne)
+
     fun wrap180(deg: Double): Double {
         var x = deg % 360.0
         if (x > 180.0) x -= 360.0

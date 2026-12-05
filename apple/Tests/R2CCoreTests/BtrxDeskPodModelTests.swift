@@ -2719,10 +2719,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.setLink(ble(.ready))
         now = 6_000_000
         model.setLink(ble(.retryWait, failure: "disconnected (status 147)"))
-        XCTAssertTrue(log.infos.contains("Desk Pod link dropped (disconnected (status 147))"))
+        XCTAssertTrue(log.debugs.contains("Desk Pod link dropped (disconnected (status 147))"))
         now = 6_006_000
         model.setLink(ble(.ready))
-        XCTAssertTrue(log.infos.contains("Desk Pod link recovered after 6 s (disconnected (status 147)); 1 drop(s) this session"))
+        XCTAssertTrue(log.debugs.contains("Desk Pod link recovered after 6 s (disconnected (status 147)); 1 drop(s) this session"))
         XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-a"))
         XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
         model.offerDeskPodChoice(seen: [deskSeen("other", rssi: -20, node: 0x2)], rememberedAddress: nil)
@@ -2733,8 +2733,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.setLink(ble(.ready))
         XCTAssertEqual(model.deskPodChoiceNow(), .approved("pod-a"))
         XCTAssertEqual(model.snapshot().deskLinkDrops.count, 1)
-        XCTAssertEqual(log.infos.filter { $0.hasPrefix("Desk Pod link dropped") }.count, 1)
-        XCTAssertEqual(log.infos.filter { $0.hasPrefix("Desk Pod link recovered") }.count, 1)
+        XCTAssertEqual(log.debugs.filter { $0.hasPrefix("Desk Pod link dropped") }.count, 1)
+        XCTAssertEqual(log.debugs.filter { $0.hasPrefix("Desk Pod link recovered") }.count, 1)
         model.offerDeskPodChoice(seen: [deskSeen("other", rssi: -20, node: 0x2)], rememberedAddress: nil)
         if case .asking = model.deskPodChoiceNow() { XCTFail("link off offered a new card") }
     }

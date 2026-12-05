@@ -148,8 +148,31 @@ public enum BtrxDeskPodText {
     public static let imuCompassTitle = "Compass (BNO055 pods)"
     public static let imuCompassHint = "Compass calibration is done once on the airframe, outside and away from vehicles and steel, motors off. Fit the Drone Pod to the drone, tap Start compass session, then turn the drone slowly through figure-eights and quarter turns and hold it still. The pod saves the result by itself; there is nothing to confirm. Only Drone Pods with a BNO055 IMU, firmware 0x010F or later."
     public static let imuCompassStart = "Start compass session"
-    public static let imuCompassEnd = "End session"
+    public static let imuCompassEnd = "Stop without saving"
     public static let imuCompassEndNote = "Ends the session. Nothing is saved by ending it early."
+    public static let compassStopTitle = "Stop compass session?"
+    public static let compassStopBody = "Nothing will be saved. Keep turning the drone until it saves by itself (about 2 minutes)."
+    public static let compassKeepTurning = "Keep turning"
+    public static let compassStopAnyway = "Stop anyway"
+    public static let compassAlmostDone = "Almost done: hold still for a few seconds until it says saved."
+    public static func compassKeepTurningLine(_ mag: Int) -> String {
+        let m = min(max(mag, 0), 3)
+        return "Keep turning: slow figure-eights and quarter turns. Compass calibration \(m) of 3. It saves by itself; do not stop yet."
+    }
+    public static let uiNoPod = "No Drone Pod is paired."
+    public static let uiLinkNotReady = "The Desk Pod link is not ready."
+    public static let uiFirmwareOld = "The Drone Pod firmware is too old for this."
+    public static let uiBusy = "Waiting for the Drone Pod to answer."
+    public static let uiCountdown = "The starboard countdown is still running."
+    public static let uiCompassOpen = "A compass session is open."
+    public static let uiMountBusy = "Finish the mount calibration first."
+    public static let uiNeedLevel = "The level step is not done yet."
+    public static let uiNoCalInProgress = "No calibration is in progress."
+    public static let uiFinishStep = "Finish or cancel the calibration step first."
+    public static let uiEndCompassFirst = "End the compass session before clearing."
+    public static let uiNoCompassOpen = "No compass session is open."
+    public static let uiNoResult = "No calibration result to close."
+    public static let uiNotNow = "Not available right now."
     public static let imuCompassClose = "Close"
     public static let imuCompassWaiting = "Waiting for the first orientation report…"
     public static let imuFieldOff = "The magnetic field is off from the saved reference: move away from steel or power."
@@ -252,6 +275,7 @@ public enum BtrxDeskPodText {
         if let h = s.dronePodHealth {
             let hh = h.health
             out.append("Drone Pod \(BtrxClient.nodeName(h.node)): \(hh.confirmed == 1 ? "confirmed" : "not confirmed"), \(hh.scanning == 1 ? "listening" : "not listening")")
+            out.append(BtrxAttLog.linkHealth(rollDeg: s.podRollDeg, pitchDeg: s.podPitchDeg, ageS: s.podAttitudeAgeS))
             out.append("Last HEALTH: \(ago(s.nowMs - h.arrivalMs)) (pod uptime \(hh.uptimeS) s, flags \(BtrxProtocol.statusFlagNames(hh.flags)))")
             out.append("Desk Pod hears Drone Pod: RSSI \(h.rxRssi) dBm, SNR \(String(format: "%.1f", h.rxSnr)) dB")
             out.append("Drone Pod hears Desk Pod: RSSI \(hh.loraRssi) dBm, SNR \(hh.loraSnr) dB")
@@ -259,6 +283,7 @@ public enum BtrxDeskPodText {
             if let lost = hh.scanLostPerS { out.append(scanLostLine(lost)) }
         } else {
             out.append("Drone Pod: no HEALTH report yet (one arrives about every 60 s)")
+            out.append(BtrxAttLog.linkHealth(rollDeg: s.podRollDeg, pitchDeg: s.podPitchDeg, ageS: s.podAttitudeAgeS))
         }
         let last = s.lastDetectMs.map { ", last \(ago(s.nowMs - $0))" } ?? ""
         out.append("Detections: \(s.detectsLastMinute) in the last minute\(last)")

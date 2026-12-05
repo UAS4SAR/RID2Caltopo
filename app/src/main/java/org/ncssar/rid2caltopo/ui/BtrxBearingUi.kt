@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -816,12 +817,13 @@ fun BtrxReadinessBanner(
     modifier: Modifier = Modifier,
     dismissible: Boolean = false,
     onCalibrate: (() -> Unit)? = null,
+    onCompass: (() -> Unit)? = null,
 ) {
     val report by BtrxManager.readiness.collectAsState()
     if (dismissible) {
         val shown by BtrxManager.readinessBannerVisible.collectAsState()
         if (!shown || report.bannerBody.isNullOrEmpty()) return
-        val fails = report.fails
+        val lines = if (report.fails.isNotEmpty()) report.fails.size else report.advisories.size
         var overflow by remember(report.bannerBody) { mutableStateOf(false) }
         Surface(
             modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable { BtrxManager.openDeskPodScreenFromStatus() },
@@ -838,45 +840,85 @@ fun BtrxReadinessBanner(
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { overflow = it.hasVisualOverflow },
                     )
-                    if (overflow && fails.size > 1) {
-                        Text("and ${fails.size - 1} more", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                    if (overflow && lines > 1) {
+                        Text("and ${lines - 1} more", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 TextButton(
-                    onClick = { BtrxManager.dismissReadinessBanner() },
+                    onClick = {
+                        BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_BANNER_DISMISS, "shown")
+                        BtrxManager.dismissReadinessBanner()
+                    },
                     modifier = Modifier.semantics { contentDescription = "Dismiss" },
                 ) { Text("×", color = Color.White, style = MaterialTheme.typography.titleLarge) }
             }
         }
         return
     }
-    val ready = report.ready
-    val showCalibrate = onCalibrate != null && (
-        report.fails.any { it.id in BtrxReadiness.CALIBRATE_IDS } ||
-            report.advisories.any { it.id in BtrxReadiness.CALIBRATE_IDS }
-        )
+    val fails = report.fails.isNotEmpty()
+    val advisoryOnly = !fails && report.advisories.isNotEmpty()
+    val clean = report.ready && report.advisories.isEmpty()
+    val titleColor = when {
+        clean -> Color.White
+        fails -> MaterialTheme.colorScheme.onErrorContainer
+        else -> Color(0xFF6D4C00)
+    }
+    val cardButton = BtrxReadiness.cardButton(report)
     Surface(
         modifier.fillMaxWidth().padding(bottom = 8.dp),
         shape = RoundedCornerShape(8.dp),
-        color = if (ready) Color(0xFF2E7D32) else MaterialTheme.colorScheme.errorContainer,
+        color = when {
+            fails -> MaterialTheme.colorScheme.errorContainer
+            advisoryOnly -> Color(0xFFFFF3E0)
+            else -> Color(0xFF2E7D32)
+        },
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(BtrxReadiness.BEFORE_FLIGHT, fontWeight = FontWeight.SemiBold, color = titleColor, style = MaterialTheme.typography.titleSmall)
+            report.steps.forEach { step ->
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(step.glyph, modifier = Modifier.width(24.dp), fontWeight = FontWeight.Bold, color = when {
+                        clean -> Color.White
+                        step.glyph == "✓" -> Color(0xFF2E7D32)
+                        step.glyph == "✗" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    })
+                    Column(Modifier.weight(1f)) {
+                        Text(step.line, color = if (clean) Color.White else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+                        step.detail?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
             Text(
-                if (ready) BtrxReadiness.BADGE_READY else (report.bannerTitle ?: BtrxReadiness.NOT_READY_TITLE),
-                color = if (ready) Color.White else MaterialTheme.colorScheme.onErrorContainer,
+                report.bannerTitle ?: BtrxReadiness.BADGE_READY,
+                color = titleColor,
                 fontWeight = FontWeight.SemiBold,
                 style = MaterialTheme.typography.titleMedium,
             )
-            if (!ready) {
+            if (fails) {
                 report.fails.forEach { item ->
                     Text(item.text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
+            }
+            if (report.advisories.isNotEmpty()) {
                 report.advisories.forEach { item ->
                     Text(item.text, color = Color(0xFFF57C00), style = MaterialTheme.typography.bodyMedium)
                 }
-                if (showCalibrate) {
-                    Button(onClick = { onCalibrate?.invoke() }) { Text(BtrxReadiness.CALIBRATE) }
+            }
+            when (cardButton) {
+                BtrxReadiness.CardButton.CALIBRATE -> if (onCalibrate != null) {
+                    Button(onClick = {
+                        BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_CARD_CALIBRATE, "shown")
+                        onCalibrate()
+                    }) { Text(BtrxReadiness.CALIBRATE) }
                 }
+                BtrxReadiness.CardButton.COMPASS -> if (onCompass != null) {
+                    Button(onClick = {
+                        BtrxManager.logUiTap(org.ncssar.rid2caltopo.btrx.BtrxUiLog.ID_CARD_COMPASS, "shown")
+                        onCompass()
+                    }) { Text(BtrxReadiness.START_COMPASS) }
+                }
+                null -> Unit
             }
         }
     }

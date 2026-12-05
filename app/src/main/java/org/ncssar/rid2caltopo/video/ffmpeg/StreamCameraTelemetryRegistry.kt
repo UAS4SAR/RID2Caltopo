@@ -100,6 +100,13 @@ object StreamCameraTelemetryRegistry {
             org.ncssar.rid2caltopo.btrx.BtrxYawLog.noteHeading(nowMs, rawCamYaw!!, yaw, designator)
             org.ncssar.rid2caltopo.btrx.BtrxBearingFeed.sink?.onYaw(designator, yaw, nowMs)
         }
+        // Gimbal pitch and the tag-4 gimbal-roll word. The SEI has no airframe roll or pitch.
+        org.ncssar.rid2caltopo.btrx.BtrxBearingFeed.sink?.onSeiAttitude(
+            designator,
+            telemetry.gimbalPitchDeg?.takeIf { it.isFinite() },
+            telemetry.djiAttitudeAnglesDeg.getOrNull(1)?.takeIf { it.isFinite() },
+            nowMs,
+        )
         val rawTilt = telemetry.gimbalPitchDeg?.takeIf { it.isFinite() } ?: return
         val tilt = DjiCameraOrientation.calibratedTiltDeg(rawTilt) ?: return
         synchronized(lock) { tiltSamples[designator.trim().uppercase()] = tilt to nowMs }

@@ -290,7 +290,7 @@ final class BtrxRc30Tests: XCTestCase {
     }
 
     func testWarningStringsExact() {
-        XCTAssertEqual(BtrxDirectionCue.rollWarning, BtrxReadiness.imuRollText)
+        XCTAssertEqual(BtrxDirectionCue.rollWarning(mountCalibrated: nil, airborne: false), BtrxReadiness.imuRollText)
         XCTAssertEqual(BtrxPodMuteSync.notTaken("Phone"), "Drone Pod did not take the mute for Phone.")
         XCTAssertEqual(BtrxPodMuteSync.noMutes(2), "Drone Pod reports no mutes; the app is still muting 2 source(s).")
         XCTAssertEqual(BtrxPodMuteSync.overflow(3), "Drone Pod mute list full (8): 3 lower-priority source(s) muted in the app only.")

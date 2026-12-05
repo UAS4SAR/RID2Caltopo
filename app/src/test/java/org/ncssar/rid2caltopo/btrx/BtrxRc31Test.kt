@@ -99,7 +99,7 @@ class BtrxRc31Test {
 
         val roll = fail(ready().copy(rollDistrusted = true), BtrxReadiness.ID_IMU_ROLL)
         assertEquals(BtrxReadiness.SHORT_ROLL, roll.short)
-        assertEquals(BtrxReadiness.IMU_ROLL_TEXT, roll.text)
+        assertEquals(BtrxReadiness.TEXT_ROLL_GROUND, roll.text)
 
         val noVideo = fail(ready().copy(yawAgeS = null, liveStreams = 0, hasDesignator = false), BtrxReadiness.ID_HEADING)
         assertEquals(BtrxReadiness.SHORT_HEADING, noVideo.short)
@@ -286,10 +286,10 @@ class BtrxRc31Test {
     @Test
     fun rollWarningMatchesTheImuRollText() {
         assertEquals(BtrxReadiness.IMU_ROLL_TEXT, BtrxDirectionCue.ROLL_WARNING)
-        assertEquals(
-            "Drone Pod roll looks wrong (IMU not calibrated?). Roll is ignored for bearings. Calibrate the IMU on the Desk Pod screen: pod level and still, tap Calibrate, then tip the starboard side down 15\u201330\u00b0 when asked.",
-            BtrxDirectionCue.ROLL_WARNING,
-        )
+        assertEquals(BtrxReadiness.IMU_ROLL_TEXT, BtrxDirectionCue.rollWarning(null, false))
+        assertEquals(BtrxReadiness.IMU_ROLL_TEXT, BtrxDirectionCue.rollWarning(false, true))
+        assertEquals(BtrxReadiness.TEXT_ROLL_GROUND, BtrxDirectionCue.rollWarning(true, false))
+        assertEquals(BtrxReadiness.TEXT_ROLL_FLIGHT, BtrxDirectionCue.rollWarning(true, true))
     }
 
     @Test

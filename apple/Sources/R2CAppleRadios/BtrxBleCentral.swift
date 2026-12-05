@@ -151,7 +151,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         self.events = events
         super.init()
         let log = self.log
-        let layer = BtrxBearingLayer(log: { log.info($0) }, traceLog: { log.info($0) }, debugLog: { log.debug($0) })
+        let layer = BtrxBearingLayer(log: { log.debug($0) }, traceLog: { log.info($0) }, debugLog: { log.debug($0) })
         bearing = layer
         queue.sync {
             let m = Model(log: log, onPaired: { pod in
@@ -357,7 +357,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func closeImuCalResult() { queue.async { [self] in model.closeImuCalResult(); publish() } }
     /// "Start compass session". Airframe tag omitted: this app has no airframe concept yet.
     func startImuCalCompass() { queue.async { [self] in model.startImuCalCompass(); publish() } }
-    func endImuCalCompass() { queue.async { [self] in model.endImuCalCompass(); publish() } }
+    func endImuCalCompass(logTap: Bool = true) { queue.async { [self] in model.endImuCalCompass(logTap: logTap); publish() } }
+    func logUiTap(_ id: String) { queue.async { [self] in model.logUiTap(id) } }
     func closeImuCalCompass() { queue.async { [self] in model.closeImuCalCompass(); publish() } }
 
     // MARK: connection
@@ -977,8 +978,9 @@ extension BtrxBleCentral: BtrxClientListener {
             frameClockLock.lock(); lastDronePodReportUptimeNs = DispatchTime.now().uptimeNanoseconds; frameClockLock.unlock()
         }
         model.onFrame(frame, meta: meta)
-        // The overlay follows each STEER (about every second), not only the 1 s tick.
-        if frame.type == BtrxProtocol.STEER && !meta.backlog { publish() }
+        // STEER moves the overlay. An IMU_CAL_ACK refreshes readiness in the same publish,
+        // so a Part A save is not stuck on the previous HEALTH until the 1 s tick.
+        if !meta.backlog && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.IMU_CAL_ACK) { publish() }
         if bearing.isRunning,
            frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT
             || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH
@@ -1291,7 +1293,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func closeImuCalResult() { central.closeImuCalResult() }
     /// "Start compass session". Airframe tag omitted: this app has no airframe concept yet.
     public func startImuCalCompass() { central.startImuCalCompass() }
-    public func endImuCalCompass() { central.endImuCalCompass() }
+    public func endImuCalCompass(logTap: Bool = true) { central.endImuCalCompass(logTap: logTap) }
+    public func logUiTap(_ id: String) { central.logUiTap(id) }
     public func closeImuCalCompass() { central.closeImuCalCompass() }
 
     /// The stream the operator marked "Drone Pod is on this drone" (see BtrxSteeringTarget).
