@@ -125,7 +125,8 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     /// Map / panel name: make/model-instance, never from the address.
     public var displayName: String {
         BtrxIdentText.formatName(make: make, modelKind: modelKind, model: model, instance: instance,
-                                 tentative: linkState == BtrxIdentText.linkTentative, makeName: makeName)
+                                 tentative: linkState == BtrxIdentText.linkTentative, makeName: makeName,
+                                 srcId: srcId, shortId: shortID.isEmpty ? nil : shortID)
     }
     public var superseded: Bool { linkState == BtrxIdentText.linkSuperseded }
     public var muted: Bool { flags & UInt32(BTRX_BEARING_SRC_MUTED) != 0 }
@@ -259,6 +260,13 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public private(set) var lastStatus: BtrxBearingStatus?
     public private(set) var lastError: String?
 
+    private let detect2 = BtrxDetect2Cache()
+    private var detect2Pod: (UInt32, UInt32) = (0, 0)
+    private var mismatchLogMs: Int64 = 0
+    /// Sends a DETECT_ACK (op, entries) to the paired Drone Pod. True when it went out.
+    /// The link wires this to the same path as steer mute.
+    public var sendDetectAck: (Int, [BtrxDetect2Cache.AckEntry]) -> Bool = { _, _ in false }
+
     // Snapshot copy (the BTRX queue is the library's one reader) and the copy the UI queries.
     private let snapLock = NSLock()
     private var snapCopy = btrx_bearing_snapshot_t()
@@ -381,6 +389,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         handle = nil
         pthread_rwlock_unlock(&rw)
         guard let h else { return }
+        detect2.clear()
         btrx_bearing_destroy(h)
         snapLock.lock(); haveSnap = false; current = nil; snapLock.unlock()
         onSnapshot?(nil)
@@ -403,7 +412,22 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     // MARK: inputs
 
-    /// BTRX queue (BtrxClientListener.onFrame). STEER, DETECT, TIME_PONG and HEALTH.
+    /// The paired Drone Pod changed, or there is none: drop cached addresses.
+    public func notePairedPod(node: UInt32, podId: UInt32) {
+        let next = (node, podId)
+        if next == detect2Pod { return }
+        detect2Pod = next
+        detect2.clear()
+    }
+
+    /// The latest published snapshot, for the quiet-reason line. Nil before the first publish and after stop.
+    public func currentSnapshot() -> BtrxBearingSnapshot? {
+        snapLock.lock(); defer { snapLock.unlock() }
+        return current
+    }
+
+    /// BTRX queue (BtrxClientListener.onFrame). STEER, DETECT, TIME_PONG, HEALTH and DETECT2.
+    /// DETECT 0x70 is unchanged.
     public func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta, fromPairedPod: Bool, fromDeskPod: Bool) {
         guard isRunning else { return }
         let now = monoUs()
@@ -448,6 +472,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     _ = btrx_bearing_push_advert(h, &a)
                 }
             }
+        case BtrxProtocol.DETECT2 where fromPairedPod:
+            onDetect2(frame, arrivalUs: arrival)
         case BtrxProtocol.TIME_PONG where fromPairedPod:
             onPong(frame.payload, t4Us: arrival)
         case BtrxProtocol.HEALTH where fromPairedPod || fromDeskPod:
@@ -463,6 +489,44 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             }
         default:
             break
+        }
+    }
+
+    private func onDetect2(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
+        guard let d = try? BtrxProtocol.parseDetect2(frame.payload) else { return }
+        let nowMs = wallMs()
+        let plan = detect2.plan(d.records, nowMs)
+        if plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000 {
+            mismatchLogMs = nowMs
+            log("DETECT2 info_hash mismatch: \(plan.rejected) record(s) not used")
+        }
+        withHandle(()) { h in
+            for r in plan.pushes {
+                var a = btrx_bearing_advert_t()
+                a.arrival_us = arrivalUs
+                a.window_end_ms = d.windowEndMs
+                a.age_ms = UInt16(clamping: r.ageMs)
+                withUnsafeMutableBytes(of: &a.addr_lsb_first) { dst in
+                    for i in 0..<min(6, r.macLsbFirst.count) { dst[i] = r.macLsbFirst[i] }
+                }
+                a.addr_type = UInt8(clamping: r.addrType)
+                a.pod_dev_class = 0
+                a.company_id = UInt16(clamping: r.companyId)
+                a.uuid16 = UInt16(clamping: r.uuid16)
+                let mfgN = min(8, r.mfg.count)
+                a.mfg_len = UInt8(mfgN)
+                withUnsafeMutableBytes(of: &a.mfg) { dst in
+                    for i in 0..<mfgN { dst[i] = r.mfg[i] }
+                }
+                a.fp_hash = UInt8(clamping: r.fpHash)
+                a.rssi_port = Int8(clamping: r.rssiPort)
+                a.rssi_stbd = Int8(clamping: r.rssiStbd)
+                _ = btrx_bearing_push_advert(h, &a)
+            }
+        }
+        if !plan.have.isEmpty { _ = sendDetectAck(BtrxProtocol.DACK_HAVE, plan.have) }
+        if !plan.need.isEmpty && sendDetectAck(BtrxProtocol.DACK_NEED_FULL, plan.need) {
+            detect2.noteAsked(plan.need, nowMs)
         }
     }
 

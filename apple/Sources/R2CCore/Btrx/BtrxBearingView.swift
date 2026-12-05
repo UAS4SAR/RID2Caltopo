@@ -64,7 +64,7 @@ public struct BtrxBearingDisplay: Sendable, Equatable, Codable {
 }
 
 /// How the map draws one source (Android and iPad overlays).
-public enum BtrxBearingDrawMode: Sendable, Equatable { case full, dim, hidden }
+public enum BtrxBearingDrawMode: Sendable, Equatable { case full, dim, hidden, lastHeard }
 
 /// One entry of the focus menu: a class or a maker present on the map, with its count.
 public struct BtrxBearingFocusOption: Sendable, Equatable, Identifiable {
@@ -104,10 +104,29 @@ public enum BtrxBearingView {
     public static func sliderFromMaxPm(_ m: Int) -> Float { m <= 0 ? Float(BtrxBearingDisplay.maxPlusMinusLimitM + 10) : Float(m) }
 
     /// Hidden: muted, ignored, not heard for ``BtrxStaleness/hideS`` (Nov 23), or outside a "hide
-    /// the others" focus; dimmed: outside any other focus.
+    /// the others" focus; dimmed: outside any other focus. A watched (focused) source that is
+    /// stale and not muted or ignored is ``BtrxBearingDrawMode/lastHeard`` instead of hidden.
     public static func drawMode(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> BtrxBearingDrawMode {
-        if BtrxStaleness.stale(s, nowUs: snap.tUs) { return .hidden }
+        if BtrxStaleness.stale(s, nowUs: snap.tUs) {
+            return keyFocused(s, focusKey: snap.focusKey) && !s.muted && !s.ignored ? .lastHeard : .hidden
+        }
         return drawMode(s, focusKey: snap.focusKey, focusActive: snap.focusActive, hideOthers: snap.focusFilter.hideOthers)
+    }
+
+    /// One line for a ``BtrxBearingDrawMode/lastHeard`` marker. dBm is ``BtrxBearingSource/maxRssiDbm``,
+    /// left off when there is none (-128).
+    public static func lastHeardLabel(_ s: BtrxBearingSource, nowUs: Int64) -> String {
+        let clock = BtrxQuietReason.clockSeconds(BtrxStaleness.ageS(nowUs: nowUs, thenUs: s.lastHeardUs))
+        let dbm = s.maxRssiDbm.map { " · \($0) dBm" } ?? ""
+        return "\(s.displayName) · last heard \(clock) ago\(dbm)"
+    }
+
+    /// Ring position: strongest point, else the estimate, else the label point.
+    public static func lastHeardPoint(_ s: BtrxBearingSource) -> (Double, Double)? {
+        if let lat = s.strongestLat, let lon = s.strongestLon { return (lat, lon) }
+        if let e = s.estimate { return (e.lat, e.lon) }
+        if let lat = s.labelLat, let lon = s.labelLon { return (lat, lon) }
+        return nil
     }
 
     public static func drawMode(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool, hideOthers: Bool) -> BtrxBearingDrawMode {
@@ -145,6 +164,15 @@ public enum BtrxBearingView {
         case BtrxStaleness.tierFading, BtrxStaleness.tierStale: return reports
         default: return base
         }
+    }
+
+    /// Nearby Sources row: `last heard m:ss ago` for the watched source once it has been quiet 10 s.
+    public static func panelHeard(_ s: BtrxBearingSource, nowUs: Int64, focusKey: UInt64) -> String {
+        let age = BtrxStaleness.ageS(nowUs: nowUs, thenUs: s.lastHeardUs)
+        if keyFocused(s, focusKey: focusKey) && age >= BtrxQuietReason.quietS {
+            return "last heard \(BtrxQuietReason.clockSeconds(age)) ago"
+        }
+        return BtrxBearingText.lastHeard(nowUs: nowUs, lastUs: s.lastHeardUs)
     }
 
     /// Map label with the "new" tag for a source first heard within ``BtrxStaleness/newS``.
@@ -269,9 +297,10 @@ public enum BtrxLabelLayout {
 
 /// Source staleness (Ken, Nov 23 Timberland flight: an iPhone and two "unknown" sources heard
 /// a few times early stayed on the map all flight). Presentation only: a source not heard for
-/// ``fadeStartS`` fades, by ``hideS`` it is off the map and out of the panel, and the engine
-/// drops its focus (btrx_bearing.h stale_*; the evidence, the snapshot's source list, replay
-/// and logs keep it). New sources (first heard within ``newS``) get a "new" tag and first place.
+/// ``fadeStartS`` fades, and by ``hideS`` it is off the map and out of the panel. The focused
+/// source stays (a last-heard ring) and the engine keeps its focus (btrx_bearing.h stale_*;
+/// the evidence, the snapshot's source list, replay and logs keep every source). New sources
+/// (first heard within ``newS``) get a "new" tag and first place.
 /// Same as Android; both run test-fixtures/btrx/staleness.tsv.
 public enum BtrxStaleness {
     public static let fadeStartS = Float(BTRX_BEARING_STALE_FADE_START_S)
@@ -334,9 +363,9 @@ public final class BtrxPanelOrder {
 
     public init() {}
 
-    public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, showOlder: Bool) -> [BtrxBearingSource] {
+    public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, showOlder: Bool, focusKey: UInt64 = 0) -> [BtrxBearingSource] {
         let byKey = Dictionary(sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let shown = { (s: BtrxBearingSource) in showOlder || !BtrxStaleness.stale(s, nowUs: nowUs) }
+        let shown = { (s: BtrxBearingSource) in showOlder || !BtrxStaleness.stale(s, nowUs: nowUs) || BtrxBearingView.keyFocused(s, focusKey: focusKey) }
         let due = sortedAtUs.map { showOlder != older || nowUs < $0 || nowUs - $0 >= Int64(BtrxStaleness.panelResortS * 1e6) } ?? true
         if due && (!holding || sortedAtUs == nil) {
             keys = BtrxStaleness.rank(sources.filter(shown), nowUs: nowUs).map(\.key)
@@ -350,9 +379,9 @@ public final class BtrxPanelOrder {
         return keys.compactMap { byKey[$0] }
     }
 
-    /// Sources left out as stale (the "Show N older" button).
-    public func olderCount(_ sources: [BtrxBearingSource], nowUs: Int64) -> Int {
-        sources.filter { BtrxStaleness.stale($0, nowUs: nowUs) }.count
+    /// Sources left out as stale (the "Show N older" button). The watched source stays listed.
+    public func olderCount(_ sources: [BtrxBearingSource], nowUs: Int64, focusKey: UInt64 = 0) -> Int {
+        sources.filter { BtrxStaleness.stale($0, nowUs: nowUs) && !BtrxBearingView.keyFocused($0, focusKey: focusKey) }.count
     }
 }
 

@@ -148,15 +148,24 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     init(events: Events, paired: Model.PairedPod?, savedIgnores: [Int] = []) {
         self.events = events
         super.init()
-        queue.sync {
-            model = Model(log: log, onPaired: { pod in events.paired(pod) }, onSavedIgnores: { ids in events.savedIgnores(ids) },
-                          onForgotten: { events.forgotten() })
-            // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
-            model.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
-            model.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))
-        }
         let log = self.log
-        bearing = BtrxBearingLayer(log: { log.info($0) }, traceLog: { log.info($0) })
+        let layer = BtrxBearingLayer(log: { log.info($0) }, traceLog: { log.info($0) })
+        bearing = layer
+        queue.sync {
+            let m = Model(log: log, onPaired: { pod in
+                layer.notePairedPod(node: pod.node, podId: pod.podId)
+                events.paired(pod)
+            }, onSavedIgnores: { ids in events.savedIgnores(ids) },
+                          onForgotten: {
+                layer.notePairedPod(node: 0, podId: 0)
+                events.forgotten()
+            })
+            model = m
+            layer.sendDetectAck = { [weak m] op, entries in m?.sendDetectAck(op: op, entries: entries) ?? false }
+            // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
+            m.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
+            m.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))
+        }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -317,6 +326,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func repairDronePod() { queue.async { [self] in model.repairDronePod(); publish() } }
     func answerButtonConfirm(_ confirm: Bool) { queue.async { [self] in model.answerButtonConfirm(confirm); publish() } }
     func setButtonPanelAvailable(_ available: Bool) { queue.async { [self] in model.setButtonPanelAvailable(available); publish() } }
+    func dismissIgnoreWarning() { queue.async { [self] in model.dismissIgnoreWarning(); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
     func ignoreAllExcept(_ srcIds: [Int], keepId: String, localCount: Int) {
         queue.async { [self] in model.ignoreAllExcept(srcIds, keepId: keepId, localCount: localCount); publish() }
@@ -793,9 +803,34 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         }
     }
 
+    private var lastQuietKind: String?
+
     private func tick() {
         model.tick()
+        noteQuietReason()
         publish()
+    }
+
+    /// One debug line each time the watched source's quiet reason changes. No address.
+    private func noteQuietReason() {
+        let snap = bearing.currentSnapshot()
+        let pod = model.snapshot()
+        let reason: String?
+        if let snap {
+            let health = pod.dronePodHealth
+            reason = BtrxQuietReason.fromSnapshots(
+                snap.sources, focusKey: snap.focusKey,
+                nowMonoUs: bearing.nowUs(), nowWallMs: Int64(Date().timeIntervalSince1970 * 1000),
+                lastPodFrameWallMs: pod.lastPairedHeardMs,
+                healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
+                healthAtWallMs: health?.arrivalMs, othersIgnored: !bearing.ignoredByAll.isEmpty)
+        } else {
+            reason = nil
+        }
+        let kind = reason.map { BtrxQuietReason.kind($0) }
+        if kind == lastQuietKind { return }
+        lastQuietKind = kind
+        if let reason { log.debug("watched source quiet: \(reason)") }
     }
 
     private func publish() { events.snapshot(model.snapshot()) }
@@ -935,7 +970,8 @@ extension BtrxBleCentral: BtrxClientListener {
         if frame.type == BtrxProtocol.STEER && !meta.backlog { publish() }
         if bearing.isRunning,
            frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT
-            || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH {
+            || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH
+            || frame.type == BtrxProtocol.DETECT2 {
             if origin != Model.bearingFromOther {
                 bearing.onFrame(frame, meta: meta, fromPairedPod: origin == Model.bearingFromPod, fromDeskPod: origin == Model.bearingFromDesk)
             }
@@ -1194,6 +1230,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// The button panel can be seen (app active): keepalive and "shown" go out only then.
     public func setButtonPanelAvailable(_ available: Bool) { central.setButtonPanelAvailable(available) }
     /// "Own aircraft (saved)" / "Remove" on a source (STEER_MUTE op 3 / 4, build 0x0106).
+    public func dismissIgnoreWarning() { central.dismissIgnoreWarning() }
     public func ignoreSourceSaved(_ srcId: Int) { central.ignoreSourceSaved(srcId) }
     /// Own-aircraft suggestion answers, published so the banner closes at once (Nov 17).
     @Published public private(set) var ownAnswers = BtrxOwnAnswers()

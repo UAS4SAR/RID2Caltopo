@@ -172,11 +172,11 @@ typedef struct {
     float ray_ambiguous_ll;          /* 0.5 */
     float focus_dim;                 /* 0.25: alpha of the other sources while one is focused */
     float pin_max_axis_2s_m;         /* 30: an estimate this tight is "pinned" (map marker) */
-    /* presentation staleness (Nov 23, Ken: old devices fade away and lose focus within 60 s):
+    /* presentation staleness (Nov 23, Ken: old devices fade away within 60 s; RC-27: focus stays):
        a source not heard for stale_fade_start_s fades from the RGBA linearly to nothing at
-       stale_hide_s, and a focused source (by key) not heard for stale_hide_s loses focus.
-       Evidence, estimates and the snapshot's source list are unchanged (replay, logs, panel).
-       0 = off (the default; the apps set BTRX_BEARING_STALE_FADE_START_S / _HIDE_S). */
+       stale_hide_s. Focus is not dropped for that. It ends only with Clear focus, mute, ignore,
+       or the source leaving the engine. Evidence, estimates and the snapshot's source list are
+       unchanged (replay, logs, panel). 0 = off (the default; the apps set the constants). */
     float stale_fade_start_s;        /* 0 (apps: 25) */
     float stale_hide_s;              /* 0 (apps: 60) */
     /* attitude and averaging (pod build 0x010A, PROTOCOL.md "Attitude and the gate") */
@@ -377,12 +377,24 @@ void btrx_bearing_interpret_advert(const btrx_bearing_advert_t *a, btrx_bearing_
 /* The pod's src_id for an address (firmware btrx_steer_id_for: FNV-1a of the type and the
  * address bytes as on the wire, folded to 16 bits, never 0). */
 uint16_t btrx_bearing_pod_src_id(const uint8_t addr_lsb_first[6], uint8_t addr_type);
+/* DETECT2 info_hash (firmware btrx_info_hash): FNV-1a 32 over adv_len, adv, rsp_len, rsp,
+ * folded to 16 bits, never 0. */
+uint16_t btrx_bearing_info_hash(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len);
+/* Fills company_id, uuid16, mfg_len, mfg and fp_hash from advertising data and the scan
+ * response, and sets pod_dev_class to 0. The caller sets time, address and RSSI. */
+void btrx_bearing_advert_from_ad(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len,
+        uint16_t info_hash, btrx_bearing_advert_t *out);
 /* Any thread: queue a DETECT record; applied at the next tick. */
 btrx_bearing_status_t btrx_bearing_push_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a);
 /* Short maker name for a Bluetooth SIG company id (bundled table, see bb_company.c), or NULL. */
 const char *btrx_bearing_company_name(uint16_t company_id);
-/* "Apple/0x10-1": make (name, else 0x004C, else ?), model (0x1854 service, 0x10 maker type,
- * else ?), -instance when > 0, "~" while tentative. Returns the length written. */
+/* "Samsung/#ED8B-1", "@KPeaIV/#C41B-1", "Apple/0x10-1", "0x1234/0xFE9F-2~".
+ * Make: company name, else 0xNNNN, else @short_id, else ?. Model: service 0xNNNN, maker type
+ * 0xNN, else #src_id (4 upper hex), else ? when src_id is 0. -instance when > 0, "~" while
+ * tentative. Never an address. Returns the length written. */
+int32_t btrx_bearing_format_label(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
+        bool tentative, uint16_t src_id, const char *short_id, char *out, size_t out_size);
+/* format_label with src_id 0 and no short id: the previous "Apple/0x10-1" / "?/?" text. */
 int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
         bool tentative, char *out, size_t out_size);
 

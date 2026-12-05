@@ -134,7 +134,7 @@ class BtrxBearingViewTest {
     fun labelsUseMakeModelNotAddressHash() {
         assertEquals("Garmin/0x10-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, companyId = 0x0087)))
         assertEquals("Microsoft/0x10-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, devClass = 6, companyId = 0x0006)))
-        assertEquals("?/?-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, make = 0, modelKind = 0, model = 0, makeName = null)))
+        assertEquals("@Q3x9Kd/?-1 · 25 · -61 dBm · ±18 m", BtrxBearingText.label(src(1, make = 0, modelKind = 0, model = 0, makeName = null)))
         assertEquals("computer", BtrxBearingText.className(6))
         assertFalse(BtrxBearingView.labelShown(src(1, linkState = BtrxIdentText.LINK_SUPERSEDED), BtrxBearingDisplay(), 0L))
         val launch = src(1, companyId = 0x0087, flags = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED)
@@ -165,7 +165,7 @@ class BtrxBearingViewTest {
             val expectedLabel = c[10]
             assertEquals(expectedName, BtrxIdentText.formatName(make, kind, model, instance, tent, makeName))
             val s = BtrxBearingSource(
-                index = 0, key = 1L, shortId = "xxxxxx", provisional = false, devClass = 1, rgb = 0, flags = 0,
+                index = 0, key = 1L, shortId = "", provisional = false, devClass = 1, rgb = 0, flags = 0,
                 firstHeardUs = 0, lastHeardUs = 0, reportsIn = reports, reportsUsed = reports, reportsInWindow = reports,
                 peakAlpha = 0f,
                 estimate = pm?.let { BtrxBearingEstimate(0.0, 0.0, it / 2f, it / 4f, 0f, false, 0.0, 0.0, 0f) },

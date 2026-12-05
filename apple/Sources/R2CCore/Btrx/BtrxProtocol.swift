@@ -88,6 +88,10 @@ public enum BtrxProtocol {
     public static let IMU_CAL = 0x75, IMU_CAL_ACK = 0x76
     /// Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session).
     public static let ORIENT = 0x77
+    /// Pod A to R2C: raw advertising, full or digest records (build 0x010E).
+    public static let DETECT2 = 0x78
+    /// R2C to pod A: full records received, or a request to send them again (build 0x010E).
+    public static let DETECT_ACK = 0x79
 
     private static let msgNames: [Int: String] = [
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
@@ -100,7 +104,7 @@ public enum BtrxProtocol {
         FILTER_LIST: "FILTER_LIST", FILTER_ACK: "FILTER_ACK", DETECT: "DETECT", IMU_SAMPLE: "IMU_SAMPLE",
         ADV_SAMPLE: "ADV_SAMPLE", HEALTH: "HEALTH", DFU_REQ: "DFU_REQ", DFU_ACK: "DFU_ACK",
         STEER: "STEER", STEER_MUTE: "STEER_MUTE", IMU_CAL: "IMU_CAL", IMU_CAL_ACK: "IMU_CAL_ACK",
-        ORIENT: "ORIENT",
+        ORIENT: "ORIENT", DETECT2: "DETECT2", DETECT_ACK: "DETECT_ACK",
     ]
 
     public static func typeName(_ type: Int) -> String { msgNames[type] ?? String(format: "0x%02x", type) }
@@ -734,6 +738,134 @@ public enum BtrxProtocol {
         }
         return Detect(windowEndMs: u32(p, 0), rollX2: i8(p, 4), pitchX2: i8(p, 5), rollRateDps: i16(p, 6),
                       attitudeFlags: Int(p[8]), tiltCode: Int(p[9]), records: records)
+    }
+
+    public static let DETECT2_HDR_LEN = 12
+    public static let DETECT2_DIGEST_LEN = 18
+    public static let DETECT2_FULL_MIN = 20
+    public static let DETECT2_MAX_REC = 11
+    public static let DETECT_ACK_MAX = 24
+    public static let DETECT_ACK_ENT = 9
+    public static let ADV_CAP = 31
+    public static let DACK_HAVE = 0
+    public static let DACK_NEED_FULL = 1
+    public static let D2_ADDR_MASK = 0x03
+    public static let D2_PDU_MASK = 0x0C
+    public static let D2_CODED = 0x10
+    public static let D2_VARIED = 0x20
+    public static let D2_FULL = 0x80
+
+    public struct Detect2Record: Sendable {
+        public let addrType: Int, pdu: Int, coded: Bool, varied: Bool, full: Bool
+        /// Bluetooth address, least significant byte first as on the wire. Not for logs or the screen.
+        public let macLsbFirst: [UInt8]
+        public let infoHash: Int, ageMs: Int, spanDs: Int
+        public let rssiPort: Int, rssiStbd: Int, peakRssi: Int, hitsPort: Int, hitsStbd: Int
+        public let adv: [UInt8], rsp: [UInt8]
+
+        public init(addrType: Int, pdu: Int, coded: Bool, varied: Bool, full: Bool, macLsbFirst: [UInt8],
+                    infoHash: Int, ageMs: Int, spanDs: Int, rssiPort: Int, rssiStbd: Int, peakRssi: Int,
+                    hitsPort: Int, hitsStbd: Int, adv: [UInt8], rsp: [UInt8]) {
+            self.addrType = addrType; self.pdu = pdu; self.coded = coded; self.varied = varied; self.full = full
+            self.macLsbFirst = macLsbFirst; self.infoHash = infoHash; self.ageMs = ageMs; self.spanDs = spanDs
+            self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.peakRssi = peakRssi
+            self.hitsPort = hitsPort; self.hitsStbd = hitsStbd; self.adv = adv; self.rsp = rsp
+        }
+    }
+
+    public struct Detect2: Sendable {
+        public let windowEndMs: UInt32, rollX2: Int, pitchX2: Int, rollRateDps: Int
+        public let attitudeFlags: Int, tiltCode: Int, n: Int, nSeen: Int
+        public let records: [Detect2Record]
+    }
+
+    /// DETECT2 (0x78). A record is skipped when it is shorter than a digest, a full record is
+    /// shorter than 20 bytes, or adv_len/rsp_len exceed 31 or their own record. Bytes after the
+    /// known fields are skipped by the record's own length. Stops at `n` records or the payload end.
+    public static func parseDetect2(_ p: [UInt8]) throws -> Detect2 {
+        try need(p, DETECT2_HDR_LEN, "DETECT2")
+        let n = Int(p[10])
+        var records: [Detect2Record] = []
+        var o = DETECT2_HDR_LEN
+        var got = 0
+        while got < n && o < p.count {
+            let size = Int(p[o]) + 1
+            if o + size > p.count { break }
+            if let rec = parseDetect2Record(p, o, size) { records.append(rec) }
+            o += size
+            got += 1
+        }
+        return Detect2(windowEndMs: u32(p, 0), rollX2: i8(p, 4), pitchX2: i8(p, 5), rollRateDps: i16(p, 6),
+                       attitudeFlags: Int(p[8]), tiltCode: Int(p[9]), n: n, nSeen: Int(p[11]), records: records)
+    }
+
+    private static func parseDetect2Record(_ p: [UInt8], _ o: Int, _ size: Int) -> Detect2Record? {
+        if size < DETECT2_DIGEST_LEN { return nil }
+        let meta = Int(p[o + 1])
+        let full = meta & D2_FULL != 0
+        if full && size < DETECT2_FULL_MIN { return nil }
+        var adv: [UInt8] = []
+        var rsp: [UInt8] = []
+        if full {
+            let advLen = Int(p[o + 18])
+            if advLen > ADV_CAP || 19 + advLen + 1 > size { return nil }
+            let rspLen = Int(p[o + 19 + advLen])
+            if rspLen > ADV_CAP || 20 + advLen + rspLen > size { return nil }
+            adv = Array(p[(o + 19)..<(o + 19 + advLen)])
+            rsp = Array(p[(o + 20 + advLen)..<(o + 20 + advLen + rspLen)])
+        }
+        return Detect2Record(addrType: meta & D2_ADDR_MASK, pdu: (meta & D2_PDU_MASK) >> 2,
+                             coded: meta & D2_CODED != 0, varied: meta & D2_VARIED != 0, full: full,
+                             macLsbFirst: Array(p[(o + 2)..<(o + 8)]), infoHash: u16(p, o + 8), ageMs: u16(p, o + 10),
+                             spanDs: Int(p[o + 12]), rssiPort: i8(p, o + 13), rssiStbd: i8(p, o + 14), peakRssi: i8(p, o + 15),
+                             hitsPort: Int(p[o + 16]), hitsStbd: Int(p[o + 17]), adv: adv, rsp: rsp)
+    }
+
+    public struct DetectAck: Sendable {
+        public let op: Int
+        public let entries: [DetectAckEntry]
+        public var n: Int { entries.count }
+    }
+
+    /// One DETECT_ACK entry. The address is for the frame only.
+    public struct DetectAckEntry: Sendable {
+        public let addrType: Int
+        public let macLsbFirst: [UInt8]
+        public let infoHash: Int
+        public init(addrType: Int, macLsbFirst: [UInt8], infoHash: Int) {
+            self.addrType = addrType; self.macLsbFirst = macLsbFirst; self.infoHash = infoHash
+        }
+    }
+
+    public static func parseDetectAck(_ p: [UInt8]) throws -> DetectAck {
+        try need(p, 2, "DETECT_ACK")
+        let n = Int(p[1])
+        if n > DETECT_ACK_MAX || p.count < 2 + n * DETECT_ACK_ENT { throw PayloadError(message: "DETECT_ACK payload truncated") }
+        let entries = (0..<n).map { i -> DetectAckEntry in
+            let q = 2 + i * DETECT_ACK_ENT
+            return DetectAckEntry(addrType: Int(p[q]), macLsbFirst: Array(p[(q + 1)..<(q + 7)]), infoHash: u16(p, q + 7))
+        }
+        return DetectAck(op: Int(p[0]), entries: entries)
+    }
+
+    public static func detectAckPayload(op: Int, entries: [DetectAckEntry]) -> [UInt8] {
+        let n = min(entries.count, DETECT_ACK_MAX)
+        var out = [UInt8](repeating: 0, count: 2 + n * DETECT_ACK_ENT)
+        out[0] = UInt8(truncatingIfNeeded: op)
+        out[1] = UInt8(n)
+        for i in 0..<n {
+            let e = entries[i]
+            let q = 2 + i * DETECT_ACK_ENT
+            out[q] = UInt8(truncatingIfNeeded: e.addrType)
+            for b in 0..<min(6, e.macLsbFirst.count) { out[q + 1 + b] = e.macLsbFirst[b] }
+            out[q + 7] = UInt8(e.infoHash & 0xFF)
+            out[q + 8] = UInt8((e.infoHash >> 8) & 0xFF)
+        }
+        return out
+    }
+
+    public static func detectAckFrame(seq: Int, podId: UInt32, op: Int, entries: [DetectAckEntry]) -> [UInt8] {
+        encodeFrame(DETECT_ACK, seq: seq, podId: podId, payload: detectAckPayload(op: op, entries: entries))
     }
 
     public static let steerLen = 27

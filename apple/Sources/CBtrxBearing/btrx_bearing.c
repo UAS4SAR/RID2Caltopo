@@ -399,6 +399,9 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
                 bb_source_free_buckets(h, s);
                 s->ray.valid = false;
             }
+            /* RC-27: mute or ignore of the focused source ends focus. Staleness does not. */
+            if (h->focus_key == s->key && (s->flags & ~before) & (BTRX_BEARING_SRC_MUTED | BTRX_BEARING_SRC_IGNORED))
+                h->focus_key = 0;
             /* ABI 4: mute/ignore the logical partner (tentative predecessor / successor) too */
             int32_t partner = bb_ident_partner(h, slot);
             if (partner != BB_NONE) {
@@ -411,6 +414,8 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
                     bb_source_free_buckets(h, p);
                     p->ray.valid = false;
                 }
+                if (h->focus_key == p->key && (p->flags & ~pb) & (BTRX_BEARING_SRC_MUTED | BTRX_BEARING_SRC_IGNORED))
+                    h->focus_key = 0;
             }
         }
         int32_t i;
@@ -890,17 +895,8 @@ btrx_bearing_status_t btrx_bearing_tick(btrx_bearing_t *h, int64_t now, bool *pu
     if (bb_expire(h, now)) h->dirty = true;
     if (h->fine && bb_expire(h->fine, now)) h->dirty = true;
     bb_ident_tick(h, now);
-    /* Nov 23: a focused source not heard for stale_hide_s loses focus (it no longer holds its
-     * slot against newcomers either: the eviction rule keeps focused sources). */
-    if (h->focus_key && h->cfg.stale_hide_s > 0) {
-        int32_t fs = bb_find_source(h, h->focus_key);
-        if (fs != BB_NONE && now - h->sources[fs].last_us >= (int64_t)((double)h->cfg.stale_hide_s * 1e6)) {
-            bb_log(h, 1, "BBFOCUS %016llx cleared: not heard for %.0f s",
-                (unsigned long long)h->focus_key, (now - h->sources[fs].last_us) / 1e6);
-            h->focus_key = 0;
-            h->force_publish = true;
-        }
-    }
+    /* RC-27: a focused source that goes quiet keeps focus. Focus ends with Clear focus,
+     * mute, ignore, or the source leaving the engine. The eviction rule still keeps it. */
     if (h->pose.pos_n > 0 && h->have_anchor) {
         const bb_pos_t *q = &h->pose.pos[(h->pose.pos_head - 1 + h->pose.pos_cap) % h->pose.pos_cap];
         double e, n;

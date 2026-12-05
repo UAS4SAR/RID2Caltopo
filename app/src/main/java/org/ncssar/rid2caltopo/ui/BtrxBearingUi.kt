@@ -1,6 +1,7 @@
 package org.ncssar.rid2caltopo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draw.alpha
@@ -53,9 +54,11 @@ import kotlin.math.roundToInt
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSettings
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSource
 import org.ncssar.rid2caltopo.btrx.BtrxBearingText
+import org.ncssar.rid2caltopo.btrx.BtrxBearingView
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllExcept
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllPlan
+import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxManager
 
@@ -118,7 +121,7 @@ fun BtrxBearingSection() {
         val listed = s.sources.filter { !it.superseded }
         if (listed.isEmpty()) Text(BtrxBearingText.NO_SOURCES, style = MaterialTheme.typography.bodySmall)
         listed.forEach { src ->
-            BtrxBearingSourceRow(src, s.tUs, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
+            BtrxBearingSourceRow(src, s.tUs, s.focusKey, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
             if (pod.savedIgnoreSupported && src.srcId != 0) {
                 // Drone Pod 0x0106+: saved on the pod by src_id (STEER_MUTE op 3 / 4).
                 if (src.srcId in pod.savedIgnores) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -182,6 +185,7 @@ private fun BtrxSavedOwnAircraft(pod: org.ncssar.rid2caltopo.btrx.BtrxDeskPodMod
         }
     }
     pod.filterMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    pod.ignoreWarning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }) }
 }
 
 /** Status lines for "Link health" (spec 3.4): reports lost while no app, and the lag stats. */
@@ -255,7 +259,7 @@ fun BtrxBearingStatusChip(line: String, modifier: Modifier = Modifier) {
 
 /** One panel row: swatch, checkbox (checked = shown), display name, "new", class, last heard, reports, RSSI. */
 @Composable
-fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, onShownChange: (Boolean) -> Unit) {
+fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, focusKey: Long = 0L, onShownChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier.size(16.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(3.dp))
@@ -274,7 +278,7 @@ fun BtrxBearingSourceRow(src: BtrxBearingSource, nowUs: Long, onShownChange: (Bo
         Column {
             Text(src.className, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                BtrxBearingText.lastHeard(nowUs, src.lastHeardUs) + " · " + BtrxBearingText.reports(src.reportsInWindow) +
+                BtrxBearingView.panelHeard(src, nowUs, focusKey) + " · " + BtrxBearingText.reports(src.reportsInWindow) +
                     (src.lastRssiDbm?.let { " · $it dBm" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -304,8 +308,8 @@ fun BtrxBearingPanel(
     val order = remember { BtrxPanelOrder() }
     var holding by remember { mutableStateOf(false) }
     var showOlder by rememberSaveable { mutableStateOf(false) }
-    val listed = order.arrange(here, s.tUs, holding, showOlder)
-    val older = order.olderCount(here, s.tUs)
+    val listed = order.arrange(here, s.tUs, holding, showOlder, s.focusKey)
+    val older = order.olderCount(here, s.tUs, s.focusKey)
     Surface(modifier.widthIn(max = 420.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 6.dp, shadowElevation = 6.dp) {
         Column(Modifier.padding(12.dp)) {
         // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
@@ -331,7 +335,7 @@ fun BtrxBearingPanel(
                 val presence = BtrxStaleness.presence(src, s.tUs)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(0.4f + 0.6f * presence)) {
                     Box(Modifier.weight(1f)) {
-                        BtrxBearingSourceRow(src, s.tUs, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
+                        BtrxBearingSourceRow(src, s.tUs, s.focusKey, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
                     }
                     TextButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -465,45 +469,89 @@ fun BtrxPinnedInspectCard(
 @Composable
 fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
-    val s = snap ?: return
-    val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
+    val pod by BtrxManager.snapshot.collectAsState()
     val byAll by BtrxManager.bearing.ignoredByAll.collectAsState()
+    val s = snap
+    val warning = pod.ignoreWarning
+    if ((s == null || (s.sources.isEmpty() && byAll.isEmpty())) && warning == null) return
     var menu by remember { mutableStateOf(false) }
-    val filterText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.filterText(s.focusFilter)
-    val launch = s.sources.filter { it.launch && !it.ignored }
-    val launchMuted = launch.count { it.muted }
-    val launchText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(launchMuted, launch.size)
-    if (s.sources.isEmpty() && byAll.isEmpty()) return
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
-        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (src != null) {
-                Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
-                Text(" ${src.displayName}", style = MaterialTheme.typography.bodySmall)
-                BtrxIgnoreAllExceptButton(src, color = Color.White)
+    Column(modifier) {
+        if (s != null && (s.sources.isNotEmpty() || byAll.isNotEmpty())) {
+            val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
+            val filterText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.filterText(s.focusFilter)
+            val launch = s.sources.filter { it.launch && !it.ignored }
+            val launchMuted = launch.count { it.muted }
+            val launchText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(launchMuted, launch.size)
+            val quiet = src?.let {
+                val health = pod.dronePodHealth
+                org.ncssar.rid2caltopo.btrx.BtrxQuietReason.fromSnapshots(
+                    s.sources, s.focusKey,
+                    android.os.SystemClock.elapsedRealtimeNanos() / 1000L, System.currentTimeMillis(),
+                    pod.lastPairedHeardMs,
+                    health?.let { h -> h.health.advPerSPort + h.health.advPerSStbd },
+                    health?.arrivalMs, byAll.isNotEmpty(),
+                )
             }
-            filterText?.let { Text((if (src != null) " · " else "") + it, style = MaterialTheme.typography.bodySmall) }
-            if (s.focusActive) {
-                TextButton(onClick = onClear) { Text(BtrxBearingText.CLEAR_FOCUS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
-            }
-            TextButton(onClick = { menu = true }) {
-                Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.FOCUS_MENU, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
-            }
-            launchText?.let { t ->
-                Text(t, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = {
-                    if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
-                    else BtrxManager.bearing.setMuted(launch.map { it.key }, true)
-                }) {
-                    Text(
-                        if (launchMuted > 0) org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW else org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_HIDE,
-                        color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall,
-                    )
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
+                Column {
+                    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (src != null) {
+                            Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
+                            Text(" ${src.displayName}", style = MaterialTheme.typography.bodySmall)
+                            BtrxIgnoreAllExceptButton(src, color = Color.White)
+                        }
+                        filterText?.let { Text((if (src != null) " · " else "") + it, style = MaterialTheme.typography.bodySmall) }
+                        if (s.focusActive) {
+                            TextButton(onClick = onClear) { Text(BtrxBearingText.CLEAR_FOCUS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                        }
+                        TextButton(onClick = { menu = true }) {
+                            Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.FOCUS_MENU, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                        }
+                        launchText?.let { t ->
+                            Text(t, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = {
+                                if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
+                                else BtrxManager.bearing.setMuted(launch.map { it.key }, true)
+                            }) {
+                                Text(
+                                    if (launchMuted > 0) org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW else org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_HIDE,
+                                    color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        BtrxRestoreIgnoredButton(color = Color(0xFF8AB4F8))
+                    }
+                    quiet?.let {
+                        // One line; scrolls sideways instead of wrapping or cutting off.
+                        Text(
+                            it, Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp),
+                            color = Color.White, maxLines = 1, softWrap = false,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
-            BtrxRestoreIgnoredButton(color = Color(0xFF8AB4F8))
+        }
+        warning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }) }
+    }
+    if (menu && s != null) BtrxFocusMenu(s, onClear = { menu = false; onClear() }, onDismiss = { menu = false })
+}
+
+/**
+ * One orange line under the focus chip and under the Desk Pod filter message, on a dark
+ * background so it reads over the map. The text scrolls sideways (one line); "Dismiss" stays put.
+ */
+@Composable
+fun BtrxIgnoreWarningRow(text: String, onDismiss: () -> Unit) {
+    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
+        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text, Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()), color = Color(0xFFFFA726),
+                maxLines = 1, softWrap = false, style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = onDismiss) { Text(BtrxIgnoreWarning.DISMISS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
         }
     }
-    if (menu) BtrxFocusMenu(s, onClear = { menu = false; onClear() }, onDismiss = { menu = false })
 }
 
 /** "Focus on": kinds and makers on the map with counts (tap toggles), "Hide the others", Clear, Done. */

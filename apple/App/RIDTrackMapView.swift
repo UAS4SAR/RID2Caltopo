@@ -7780,6 +7780,10 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap)
             if mode == .hidden { continue }
+            if mode == .lastHeard {
+                drawLastHeard(s, snap: snap, px: px, in: ctx, addLabel: addLabel)
+                continue
+            }
             let dim = mode == .dim
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
@@ -7854,6 +7858,20 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         }
     }
 
+    /// Hollow ring at the strongest point. No ray and no change to the shading.
+    private func drawLastHeard(_ s: BtrxBearingSource, snap: BtrxBearingSnapshot, px: CGFloat, in ctx: CGContext,
+                               addLabel: (BtrxBearingSource, String, CGPoint) -> Void) {
+        guard let (lat, lon) = BtrxBearingView.lastHeardPoint(s) else { return }
+        let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+        let color = UIColor(red: CGFloat((s.rgb >> 16) & 0xFF) / 255, green: CGFloat((s.rgb >> 8) & 0xFF) / 255,
+                            blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 0.6)
+        let r = 14 * px
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(2.5 * px)
+        ctx.strokeEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        addLabel(s, BtrxBearingView.lastHeardLabel(s, nowUs: snap.tUs), c)
+    }
+
     /// A label's box: the text plus padding, as `drawLabelBox` draws it.
     static func labelSize(_ text: String, px: CGFloat) -> CGSize {
         let font = UIFont.systemFont(ofSize: 12 * px)
@@ -7904,6 +7922,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             }
         }
         guard let f = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey),
+              BtrxBearingView.drawMode(f, snap) != .lastHeard,
               let lat = f.strongestLat, let lon = f.strongestLon else { return nil }
         let p = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))
         let r = 9 * px

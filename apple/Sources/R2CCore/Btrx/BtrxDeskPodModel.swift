@@ -211,6 +211,8 @@ public final class BtrxDeskPodModel {
         public var filterPending: [PendingFilter] = []
         /// The latest saved-ignore result, for the BTRX pane.
         public var filterMessage: String?
+        /// A failed ignore the user has not dismissed. Separate from ``filterMessage``.
+        public var ignoreWarning: String?
         /// "Ignore all except this" on the pod (Nov 17): progress and what it added, or nil.
         public var ignoreAll: IgnoreAllStatus?
         /// Entries on the pod's saved ignore list, from the latest FILTER_ACK (nil = none seen yet).
@@ -356,6 +358,9 @@ public final class BtrxDeskPodModel {
     private var savedIgnores = Set<Int>()
     private var pendingFilters: [PendingFilter] = []
     private var filterMessage: String?
+    private var ignoreWarning: String?
+    private var ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
+    private var ignoreWarningSrc = 0
 
     // "Ignore all except this" (Nov 17): op 3 for many src_ids, paced by maxPendingFilters. Same as Android.
     private var bulkQueue: [(op: Int, srcId: Int)] = []   // not sent yet
@@ -520,6 +525,7 @@ public final class BtrxDeskPodModel {
         if let line = power.onDrop(reason: reason, nowMs: now, powerOk: powerOk) { log.warn(line) }
         if Self.activeSteps.contains(pairing.step) { fail(pairing.step, "The link to the Desk Pod was lost (\(reason)).") }
         if !pendingFilters.isEmpty { filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost." }
+        if ignoresWaiting() { setIgnoreWarning(BtrxIgnoreWarning.linkLost(), kind: BtrxIgnoreWarning.KIND_LINK, srcId: 0) }
         pendingFilters.removeAll()
         bulkStop(forget: false, why: "the link to the Desk Pod was lost")
         imuCal.linkLost(reason: reason)
@@ -613,6 +619,7 @@ public final class BtrxDeskPodModel {
             savedIgnores.removeAll(); onSavedIgnores([])
         }
         pendingFilters.removeAll(); filterMessage = nil
+        clearIgnoreWarning()
         bulkStop(forget: true, why: why)
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
@@ -744,6 +751,7 @@ public final class BtrxDeskPodModel {
         steering.reset()
         savedIgnores = ignores
         pendingFilters.removeAll(); filterMessage = nil
+        clearIgnoreWarning()
         bulkStop(forget: true, why: nil)
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
@@ -1203,12 +1211,18 @@ public final class BtrxDeskPodModel {
         default: break
         }
         if Self.activeSteps.contains(pairing.step) { pairing.windowSecondsLeft = window.secondsLeft(nowMs: now) }
-        for pf in pendingFilters where now - pf.sentMs > Self.filterAckTimeoutMs {
+        let expired = pendingFilters.filter { now - $0.sentMs > Self.filterAckTimeoutMs }
+        for pf in expired {
             log.warn(String(format: "own aircraft (saved): no FILTER_ACK for %@ src=0x%04x within %d s", BtrxProtocol.muteOpName(pf.op), pf.srcId, Int(Self.filterAckTimeoutMs / 1000)))
             filterMessage = "No answer from the Drone Pod for \(BtrxDeskPodText.srcIdText(pf.srcId)). Try again."
-            if let op = bulkSent.removeValue(forKey: pf.srcId), op == BtrxProtocol.MUTE_IGNORE { bulkRefused += 1 }
+            if pf.op == BtrxProtocol.MUTE_IGNORE && bulkSent[pf.srcId] == nil {
+                setIgnoreWarning(BtrxIgnoreWarning.unconfirmed(BtrxDeskPodText.srcIdText(pf.srcId)), kind: BtrxIgnoreWarning.KIND_SRC, srcId: pf.srcId)
+            }
         }
         pendingFilters.removeAll { now - $0.sentMs > Self.filterAckTimeoutMs }
+        for pf in expired {
+            if let op = bulkSent.removeValue(forKey: pf.srcId), op == BtrxProtocol.MUTE_IGNORE { bulkRefused += 1 }
+        }
         if bulkActive { pumpBulk() }
         if let r = imuCal.tick(nowMs: now) { sendImuCal(r) }
         if let line = imuCal.takeTimeoutNotice() { log.warn("imu cal: \(line)") }
@@ -1297,6 +1311,7 @@ public final class BtrxDeskPodModel {
         s.savedIgnores = savedIgnores.sorted()
         s.filterPending = pendingFilters
         s.filterMessage = filterMessage
+        s.ignoreWarning = ignoreWarning
         s.ignoreAll = ignoreAllStatus
         s.podListStored = podListStored
         s.deskWindowSource = window.source
@@ -1441,6 +1456,15 @@ public final class BtrxDeskPodModel {
                 + " (list \(podListStored ?? savedIgnores.count) of \(listMax))."
         }
         filterMessage = msg
+        if !bulkRestoring {
+            let failed = bulkRefused + bulkOverLimit
+            let total = bulkSaved.count + failed
+            if failed > 0 && total > 0 {
+                setIgnoreWarning(BtrxIgnoreWarning.bulk(failed: failed, total: total), kind: BtrxIgnoreWarning.KIND_BULK, srcId: 0)
+            } else if ignoreWarningKind == BtrxIgnoreWarning.KIND_BULK && total > 0 {
+                clearIgnoreWarning()
+            }
+        }
         log.debug(bulkRestoring ? "restore ignored: done: \(msg)" : "ignore all except: done: \(msg)")
     }
 
@@ -1472,8 +1496,12 @@ public final class BtrxDeskPodModel {
             if changed { onSavedIgnores(savedIgnores.sorted()) }
             filterMessage = added ? "Saved \(id) on the Drone Pod (\(ack.stored) of \(Self.filterListMax) saved)."
                 : "Removed \(id) from the Drone Pod (\(ack.stored) of \(Self.filterListMax) saved)."
+            if added && ignoreWarningKind == BtrxIgnoreWarning.KIND_SRC && ignoreWarningSrc == pend.srcId { clearIgnoreWarning() }
         } else if added {
             filterMessage = "The Drone Pod did not save \(id): it saves only a source heard in the last 60 s, and holds \(Self.filterListMax)."
+            if bulkSent[pend.srcId] == nil {
+                setIgnoreWarning(BtrxIgnoreWarning.refused(id), kind: BtrxIgnoreWarning.KIND_SRC, srcId: pend.srcId)
+            }
         } else if ack.srcId == nil {
             // 0x0106: op 4 resolves the id in its live table only; the saved row stays (Remove again on 0x0107).
             filterMessage = "The Drone Pod no longer tracks \(id), so it could not remove it; that needs Drone Pod firmware 0x0107. It stays in this list."
@@ -1488,6 +1516,40 @@ public final class BtrxDeskPodModel {
             } else if let k = bulkSaved.firstIndex(of: pend.srcId) { bulkSaved.remove(at: k); bulkRemoved += 1 }
             pumpBulk()
         }
+    }
+
+    /// The user dismissed the ignore warning. It stays gone until another failure.
+    public func dismissIgnoreWarning() { clearIgnoreWarning() }
+
+    /// DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
+    /// link is READY. True when the frame was queued.
+    @discardableResult
+    public func sendDetectAck(op: Int, entries: [BtrxDetect2Cache.AckEntry]) -> Bool {
+        if entries.isEmpty { return false }
+        guard let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return false }
+        let wire = entries.map { BtrxProtocol.DetectAckEntry(addrType: $0.addrType, macLsbFirst: $0.macLsbFirst, infoHash: $0.infoHash) }
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.detectAckFrame(seq: s.nextSeq(), podId: pod.podId, op: op, entries: wire), channel: channel(for: pod.node))
+        let name = op == BtrxProtocol.DACK_HAVE ? "have" : "need-full"
+        log.debug("tx DETECT_ACK op=\(name) n=\(wire.count)")
+        return true
+    }
+
+    private func ignoresWaiting() -> Bool {
+        pendingFilters.contains { $0.op == BtrxProtocol.MUTE_IGNORE }
+            || bulkQueue.contains { $0.op == BtrxProtocol.MUTE_IGNORE }
+            || bulkSent.contains { $0.value == BtrxProtocol.MUTE_IGNORE }
+    }
+
+    private func setIgnoreWarning(_ text: String, kind: Int, srcId: Int) {
+        ignoreWarning = text
+        ignoreWarningKind = kind
+        ignoreWarningSrc = srcId
+    }
+
+    private func clearIgnoreWarning() {
+        ignoreWarning = nil
+        ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
+        ignoreWarningSrc = 0
     }
 
     private var steeringLinkUp: Bool { pairedPod != nil && link.phase == .ready && sender != nil }

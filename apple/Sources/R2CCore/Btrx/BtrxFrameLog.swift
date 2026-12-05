@@ -85,6 +85,11 @@ public enum BtrxFrameLog {
                     " imu_cal=\(P.calQuad(c.cal)) imu_cal_flags=\(P.imuCalFlagNames(c.flags)) hdg_q=\(P.hdgQName(c.hdgQ))"
                 } ?? "")
                 + faultSuffix(h.role, h.flags)
+        case P.DETECT2:
+            return String(BtrxDetect2Log.describe(try P.parseDetect2(p)).dropFirst("DETECT2 ".count))
+        case P.DETECT_ACK:
+            let ack = try P.parseDetectAck(p)
+            return "op=\(ack.op == P.DACK_HAVE ? "have" : "need-full") n=\(ack.n)"
         case P.DETECT:
             let d = try P.parseDetect(p)
             let head = "window_end_ms=\(d.windowEndMs) roll=\(Double(d.rollX2) / 2) pitch=\(Double(d.pitchX2) / 2) roll_rate=\(d.rollRateDps) attitude=\(String(format: "0x%02x", d.attitudeFlags)) n=\(d.records.count)"

@@ -222,6 +222,8 @@ class BtrxDeskPodModel(
         val filterPending: List<PendingFilter> = emptyList(),
         /** The latest saved-ignore result, for the BTRX pane. */
         val filterMessage: String? = null,
+        /** A failed ignore the user has not dismissed. Separate from [filterMessage]. */
+        val ignoreWarning: String? = null,
         /** "Ignore all except this" on the pod (Nov 17): progress and what it added, or null. */
         val ignoreAll: IgnoreAllStatus? = null,
         /** Entries on the pod's saved ignore list, from the latest FILTER_ACK (null = none seen yet). */
@@ -337,6 +339,9 @@ class BtrxDeskPodModel(
     private val savedIgnores = sortedSetOf<Int>()
     private val pendingFilters = ArrayList<PendingFilter>()
     private var filterMessage: String? = null
+    private var ignoreWarning: String? = null
+    private var ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
+    private var ignoreWarningSrc = 0
 
     // "Ignore all except this" (Nov 17): op 3 for many src_ids, paced by MAX_PENDING_FILTERS.
     private val bulkQueue = ArrayList<Pair<Int, Int>>()   // (op, srcId) not sent yet
@@ -494,6 +499,7 @@ class BtrxDeskPodModel(
             power.onDrop(reason, now, powerOk)?.let { log.warn(it) }
             if (pairing.step in ACTIVE_STEPS) fail(pairing.step, "The link to the Desk Pod was lost ($reason).")
             if (pendingFilters.isNotEmpty()) filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost."
+            if (ignoresWaitingLocked()) setIgnoreWarning(BtrxIgnoreWarning.linkLost(), BtrxIgnoreWarning.KIND_LINK, 0)
             pendingFilters.clear()
             bulkStopLocked(forget = false, why = "the link to the Desk Pod was lost")
             imuCal.linkLost(reason)
@@ -552,6 +558,7 @@ class BtrxDeskPodModel(
         savedIgnores.clear()
         if (pod != null) savedIgnores += savedIgnoreIds.filter { it in 1..0xFFFF }
         pendingFilters.clear(); filterMessage = null
+        clearIgnoreWarning()
         bulkStopLocked(forget = true, why = null)
         otherPods.clear()
         quietWatchSinceMs = clock()
@@ -632,6 +639,7 @@ class BtrxDeskPodModel(
             savedIgnores.clear(); onSavedIgnores(emptyList())
         }
         pendingFilters.clear(); filterMessage = null
+        clearIgnoreWarning()
         bulkStopLocked(forget = true, why = why)
         otherPods.clear()
         podIdMismatches = 0; lastMismatchPodId = null
@@ -1112,6 +1120,9 @@ class BtrxDeskPodModel(
         expired.forEach {
             log.warn("own aircraft (saved): no FILTER_ACK for ${P.muteOpName(it.op)} src=0x%04x within %d s".format(it.srcId, FILTER_ACK_TIMEOUT_MS / 1000))
             filterMessage = "No answer from the Drone Pod for ${BtrxDeskPodText.srcIdText(it.srcId)}. Try again."
+            if (it.op == P.MUTE_IGNORE && it.srcId !in bulkSent) {
+                setIgnoreWarning(BtrxIgnoreWarning.unconfirmed(BtrxDeskPodText.srcIdText(it.srcId)), BtrxIgnoreWarning.KIND_SRC, it.srcId)
+            }
         }
         pendingFilters.removeAll(expired)
         expired.forEach { e -> bulkSent.remove(e.srcId)?.let { op -> if (op == P.MUTE_IGNORE) bulkRefused++ } }
@@ -1200,6 +1211,7 @@ class BtrxDeskPodModel(
             savedIgnores = savedIgnores.toList(),
             filterPending = pendingFilters.toList(),
             filterMessage = filterMessage,
+            ignoreWarning = ignoreWarning,
             ignoreAll = ignoreAllStatusLocked(),
             podListStored = podListStored,
             deskWindowSource = window.source,
@@ -1359,6 +1371,15 @@ class BtrxDeskPodModel(
                 (if (bulkOverLimit > 0) ", $bulkOverLimit left off (its list holds $FILTER_LIST_MAX)" else "") +
                 " (list ${podListStored ?: savedIgnores.size} of $FILTER_LIST_MAX)."
         filterMessage = msg
+        if (!bulkRestoring) {
+            val failed = bulkRefused + bulkOverLimit
+            val total = bulkSaved.size + failed
+            if (failed > 0 && total > 0) {
+                setIgnoreWarning(BtrxIgnoreWarning.bulk(failed, total), BtrxIgnoreWarning.KIND_BULK, 0)
+            } else if (ignoreWarningKind == BtrxIgnoreWarning.KIND_BULK && total > 0) {
+                clearIgnoreWarning()
+            }
+        }
         log.debug(if (bulkRestoring) "restore ignored: done: $msg" else "ignore all except: done: $msg")
     }
 
@@ -1392,8 +1413,14 @@ class BtrxDeskPodModel(
                 if (changed) onSavedIgnores(savedIgnores.toList())
                 filterMessage = if (added) "Saved $id on the Drone Pod (${ack.stored} of $FILTER_LIST_MAX saved)."
                     else "Removed $id from the Drone Pod (${ack.stored} of $FILTER_LIST_MAX saved)."
+                if (added && ignoreWarningKind == BtrxIgnoreWarning.KIND_SRC && ignoreWarningSrc == pend.srcId) clearIgnoreWarning()
             }
-            added -> filterMessage = "The Drone Pod did not save $id: it saves only a source heard in the last 60 s, and holds $FILTER_LIST_MAX."
+            added -> {
+                filterMessage = "The Drone Pod did not save $id: it saves only a source heard in the last 60 s, and holds $FILTER_LIST_MAX."
+                if (pend.srcId !in bulkSent) {
+                    setIgnoreWarning(BtrxIgnoreWarning.refused(id), BtrxIgnoreWarning.KIND_SRC, pend.srcId)
+                }
+            }
             ack.srcId == null -> {
                 // 0x0106: op 4 resolves the id in its live table only; the saved row stays (Remove again on 0x0107).
                 filterMessage = "The Drone Pod no longer tracks $id, so it could not remove it; that needs Drone Pod firmware 0x0107. It stays in this list."
@@ -1409,6 +1436,46 @@ class BtrxDeskPodModel(
             else { if (bulkSaved.remove(pend.srcId)) bulkRemoved++ }
             pumpBulkLocked()
         }
+    }
+
+    /** The user dismissed the ignore warning. It stays gone until another failure. */
+    @Synchronized
+    fun dismissIgnoreWarning() = clearIgnoreWarning()
+
+    /**
+     * DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
+     * link is READY. Returns true when the frame was queued.
+     */
+    fun sendDetectAck(op: Int, entries: List<BtrxDetect2Cache.AckEntry>): Boolean {
+        if (entries.isEmpty()) return false
+        val sends = synchronized(this) {
+            val pod = pairedPod ?: return false
+            if (link.phase != LinkPhase.READY || sender?.isReady != true) return false
+            val wire = entries.map { P.DetectAckEntry(it.addrType, it.macLsbFirst, it.infoHash) }
+            enqueue(pod.node, channel0 = false) { seq -> P.detectAckFrame(seq, pod.podId, op, wire) }
+            val name = if (op == P.DACK_HAVE) "have" else "need-full"
+            log.debug("tx DETECT_ACK op=$name n=${wire.size}")
+            takeOutbox()
+        }
+        deliver(sends)
+        return sends.isNotEmpty()
+    }
+
+    private fun ignoresWaitingLocked(): Boolean =
+        pendingFilters.any { it.op == P.MUTE_IGNORE } ||
+            bulkQueue.any { it.first == P.MUTE_IGNORE } ||
+            bulkSent.any { it.value == P.MUTE_IGNORE }
+
+    private fun setIgnoreWarning(text: String, kind: Int, srcId: Int) {
+        ignoreWarning = text
+        ignoreWarningKind = kind
+        ignoreWarningSrc = srcId
+    }
+
+    private fun clearIgnoreWarning() {
+        ignoreWarning = null
+        ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
+        ignoreWarningSrc = 0
     }
 
     private fun steeringLinkUp(): Boolean = pairedPod != null && link.phase == LinkPhase.READY && sender != null

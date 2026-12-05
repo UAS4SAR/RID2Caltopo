@@ -1323,6 +1323,44 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot().filterMessage, "No answer from the Drone Pod for source 0003. Try again.")
     }
 
+    func testIgnoreWarningSetClearedAndDismissed() {
+        savedIgnoreReady()
+        model.ignoreSourceSaved(0x0003)
+        advance(Model.filterAckTimeoutMs + 1000)
+        XCTAssertEqual(BtrxIgnoreWarning.unconfirmed("source 0003"), model.snapshot().ignoreWarning)
+        XCTAssertEqual("No answer from the Drone Pod for source 0003. Try again.", model.snapshot().filterMessage)
+        model.dismissIgnoreWarning()
+        XCTAssertNil(model.snapshot().ignoreWarning)
+
+        model.ignoreSourceSaved(0x0003)
+        filterAck(op: P.FILTER_OP_ADD, ok: 0, stored: 0, srcId: 0x0003)
+        XCTAssertEqual(BtrxIgnoreWarning.refused("source 0003"), model.snapshot().ignoreWarning)
+        XCTAssertTrue(model.snapshot().filterMessage!.contains("did not save source 0003"))
+        model.ignoreSourceSaved(0x0004)
+        filterAck(op: P.FILTER_OP_ADD, ok: 1, stored: 1, srcId: 0x0004)
+        XCTAssertEqual(BtrxIgnoreWarning.refused("source 0003"), model.snapshot().ignoreWarning)
+        model.ignoreSourceSaved(0x0003)
+        filterAck(op: P.FILTER_OP_ADD, ok: 1, stored: 2, srcId: 0x0003)
+        XCTAssertNil(model.snapshot().ignoreWarning)
+
+        sender.sent.removeAll()
+        model.ignoreAllExcept([0x0010, 0x0011], keepId: "QBXFvg", localCount: 2)
+        filterAck(op: P.FILTER_OP_ADD, ok: 0, stored: 3, srcId: 0x0010)
+        filterAck(op: P.FILTER_OP_ADD, ok: 0, stored: 3, srcId: 0x0011)
+        XCTAssertEqual(BtrxIgnoreWarning.bulk(failed: 2, total: 2), model.snapshot().ignoreWarning)
+        model.ignoreAllExcept([0x0012], keepId: "QBXFvg", localCount: 1)
+        filterAck(op: P.FILTER_OP_ADD, ok: 1, stored: 4, srcId: 0x0012)
+        XCTAssertNil(model.snapshot().ignoreWarning)
+
+        model.ignoreSourceSaved(0x0020)
+        model.setLink(Model.LinkStatus(kind: .usb, phase: .retryWait))
+        model.detach(sender, reason: "test")
+        XCTAssertEqual(BtrxIgnoreWarning.linkLost(), model.snapshot().ignoreWarning)
+        XCTAssertEqual("No answer from the Drone Pod: the link to the Desk Pod was lost.", model.snapshot().filterMessage)
+        model.forgetPairedPod()
+        XCTAssertNil(model.snapshot().ignoreWarning)
+    }
+
     private func savedIgnoreReady(_ saved: [Int] = [], build: Int = 0x0106) {
         useSavedListModel()
         model.restorePairedPod(pod0106, savedIgnoreIds: saved)

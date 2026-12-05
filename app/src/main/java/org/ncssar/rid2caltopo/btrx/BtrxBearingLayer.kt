@@ -131,6 +131,7 @@ data class BtrxBearingSource(
     /** Map / panel name: make/model-instance, never from the address. */
     val displayName: String get() = BtrxIdentText.formatName(
         make, modelKind, model, instance, linkState == BtrxIdentText.LINK_TENTATIVE, makeName,
+        srcId, shortId.ifEmpty { null },
     )
     val superseded: Boolean get() = linkState == BtrxIdentText.LINK_SUPERSEDED
 }
@@ -301,6 +302,7 @@ class BtrxBearingLayer(
         val h = handle
         if (h == 0L) return
         handleLock.write { handle = 0L }
+        detect2.clear()
         engine.destroy(h)
         synchronized(snapLock) { _snapshot.value = null }
         _status.value = null
@@ -331,7 +333,7 @@ class BtrxBearingLayer(
     /**
      * Worker (from BtrxClient.Listener.onFrame). [fromPairedPod]: from the paired Drone
      * Pod's node; [fromDeskPod]: the Desk Pod's own frame (its HEALTH). STEER, TIME_PONG
-     * and HEALTH only; everything else is ignored.
+     * HEALTH and DETECT2. DETECT 0x70 is unchanged. Everything else is ignored.
      */
     fun onFrame(frame: P.Frame, meta: BtrxClient.RadioMeta, fromPairedPod: Boolean, fromDeskPod: Boolean) {
         if (handle == 0L) return
@@ -353,6 +355,7 @@ class BtrxBearingLayer(
                     )
                 }
             }
+            P.DETECT2 -> if (fromPairedPod) onDetect2(frame, arrivalUs)
             P.TIME_PONG -> if (fromPairedPod) onPong(frame.payload, arrivalUs)
             P.HEALTH -> if (fromPairedPod || fromDeskPod) withHandle(Unit) { h ->
                 if (fromPairedPod && frame.payload.size >= 6) applyStableIds(h, P.savedIgnoreSupported(P.u16(frame.payload, 4)))
@@ -363,6 +366,44 @@ class BtrxBearingLayer(
                 }
             }
         }
+    }
+
+    private val detect2 = BtrxDetect2Cache()
+    private var detect2Pod = 0L to 0L
+    private var mismatchLogMs = 0L
+
+    /**
+     * Sends a DETECT_ACK (op, entries) to the paired Drone Pod. Returns true when it went out.
+     * The manager wires this to the same path as steer mute.
+     */
+    var sendDetectAck: (Int, List<BtrxDetect2Cache.AckEntry>) -> Boolean = { _, _ -> false }
+
+    /** The paired Drone Pod changed, or there is none: drop cached addresses. */
+    fun notePairedPod(node: Long, podId: Long) {
+        val next = node to podId
+        if (next == detect2Pod) return
+        detect2Pod = next
+        detect2.clear()
+    }
+
+    private fun onDetect2(frame: P.Frame, arrivalUs: Long) {
+        val d = runCatching { P.parseDetect2(frame.payload) }.getOrNull() ?: return
+        val nowMs = wallMs()
+        val plan = detect2.plan(d.records, nowMs, engine::infoHash, engine::advertFromAd)
+        if (plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000L) {
+            mismatchLogMs = nowMs
+            log("DETECT2 info_hash mismatch: ${plan.rejected} record(s) not used")
+        }
+        withHandle(Unit) { h ->
+            for (r in plan.pushes) {
+                engine.pushAdvert(
+                    h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
+                    r.addrType, 0, r.companyId, r.uuid16, r.mfg, r.fpHash, r.rssiPort, r.rssiStbd,
+                )
+            }
+        }
+        if (plan.have.isNotEmpty()) sendDetectAck(P.DACK_HAVE, plan.have)
+        if (plan.need.isNotEmpty() && sendDetectAck(P.DACK_NEED_FULL, plan.need)) detect2.noteAsked(plan.need, nowMs)
     }
 
     private val companyNameCache = HashMap<Int, String?>()

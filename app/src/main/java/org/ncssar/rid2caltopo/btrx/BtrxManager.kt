@@ -93,9 +93,9 @@ object BtrxManager {
 
     val model = BtrxDeskPodModel(
         logger,
-        onPaired = { pod -> worker.execute { savePairedPod(pod) } },
+        onPaired = { pod -> worker.execute { bearing.notePairedPod(pod.node, pod.podId); savePairedPod(pod) } },
         onSavedIgnores = { ids -> worker.execute { saveSavedIgnores(ids) } },
-        onUnpaired = { worker.execute { clearPairedPodPrefs(); publish() } },
+        onUnpaired = { worker.execute { bearing.notePairedPod(0L, 0L); clearPairedPodPrefs(); publish() } },
     )
 
     private val _snapshot = MutableStateFlow(model.snapshot())
@@ -141,6 +141,10 @@ object BtrxManager {
         log = { logger.debug(it) },
         traceLog = { logger.debug(it) },
     )
+
+    init {
+        bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
+    }
     private val _bearingOn = MutableStateFlow(false)
     /**
      * The bearing engine. Ken, Nov 23: on whenever BTRX is enabled (at launch with a link on, and
@@ -332,7 +336,8 @@ object BtrxManager {
             model.onFrame(frame, meta)
             // The overlay follows each STEER (about every second), not only the 1 s tick.
             if (frame.type == BtrxProtocol.STEER && !meta.backlog) worker.execute { publish() }
-            if (bearing.isRunning && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH)) {
+            if (bearing.isRunning && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.TIME_PONG ||
+                    frame.type == BtrxProtocol.HEALTH || frame.type == BtrxProtocol.DETECT2)) {
                 if (origin != BtrxDeskPodModel.BEARING_FROM_OTHER) worker.execute {
                     bearing.onFrame(frame, meta, origin == BtrxDeskPodModel.BEARING_FROM_POD, origin == BtrxDeskPodModel.BEARING_FROM_DESK)
                 }
@@ -390,7 +395,9 @@ object BtrxManager {
             publish()
         }
         worker.scheduleWithFixedDelay({
-            try { model.tick(); updateLinkStatus(); retainSteeringStream(); publish() } catch (e: Exception) { logger.warn("Desk Pod tick failed: ${e.message}") }
+            try {
+                model.tick(); updateLinkStatus(); retainSteeringStream(); publish(); noteQuietReason()
+            } catch (e: Exception) { logger.warn("Desk Pod tick failed: ${e.message}") }
         }, 1, 1, TimeUnit.SECONDS)
     }
 
@@ -521,6 +528,8 @@ object BtrxManager {
     /** The button panel host is on screen (app in front): keepalive and "shown" go out only then. */
     fun setButtonPanelAvailable(available: Boolean) = worker.execute { model.setButtonPanelAvailable(available); publish() }
     /** "Own aircraft (saved)" / "Remove" on a source (STEER_MUTE op 3 / 4, build 0x0106). */
+    fun dismissIgnoreWarning() = worker.execute { model.dismissIgnoreWarning(); publish() }
+
     fun ignoreSourceSaved(srcId: Int) = worker.execute { model.ignoreSourceSaved(srcId); publish() }
     /** "Ignore all except this" (Nov 17): the planned keys ignored here, the planned src_ids saved on the pod; on the worker. */
     fun ignoreAllExcept(plan: BtrxIgnoreAllPlan) = worker.execute {
@@ -579,6 +588,30 @@ object BtrxManager {
     private fun publish() {
         _snapshot.value = model.snapshot()
         updateMapStatus()
+    }
+
+    private var lastQuietReason: String? = null
+
+    /** One debug line each time the watched source's quiet reason changes. No address. */
+    private fun noteQuietReason() {
+        val snap = bearing.snapshot.value
+        val pod = _snapshot.value
+        val reason = if (snap == null) null else {
+            val health = pod.dronePodHealth
+            BtrxQuietReason.fromSnapshots(
+                snap.sources, snap.focusKey,
+                android.os.SystemClock.elapsedRealtimeNanos() / 1000L, System.currentTimeMillis(),
+                pod.lastPairedHeardMs,
+                health?.let { it.health.advPerSPort + it.health.advPerSStbd },
+                health?.arrivalMs,
+                bearing.ignoredByAll.value.isNotEmpty(),
+            )
+        }
+        // Log when the kind of reason changes, not each second its time does.
+        val kind = reason?.let { BtrxQuietReason.kind(it) }
+        if (kind == lastQuietReason) return
+        lastQuietReason = kind
+        if (reason != null) logger.debug("watched source quiet: $reason")
     }
 
     private fun applyArbiter(actions: List<BtrxLinkArbiter.Action>) {

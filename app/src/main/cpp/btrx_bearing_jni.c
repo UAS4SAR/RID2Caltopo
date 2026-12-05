@@ -204,6 +204,43 @@ JNIEXPORT jstring JNICALL JFN(nativeCompanyName)(JNIEnv *env, jobject self, jint
     return n ? (*env)->NewStringUTF(env, n) : NULL;
 }
 
+static int bbn_copy_cap(JNIEnv *env, jbyteArray arr, jint n, uint8_t *dst, int cap) {
+    if (n < 0 || n > cap) return -1;
+    if (n == 0) return 0;
+    if (!arr || (*env)->GetArrayLength(env, arr) < n) return -1;
+    (*env)->GetByteArrayRegion(env, arr, 0, n, (jbyte *)dst);
+    return n;
+}
+
+JNIEXPORT jint JNICALL JFN(nativeInfoHash)(JNIEnv *env, jobject self, jbyteArray adv, jint adv_len,
+        jbyteArray rsp, jint rsp_len) {
+    (void)self;
+    uint8_t ab[31], rb[31];
+    if (bbn_copy_cap(env, adv, adv_len, ab, 31) < 0 || bbn_copy_cap(env, rsp, rsp_len, rb, 31) < 0) return 0;
+    return btrx_bearing_info_hash(adv_len ? ab : NULL, (uint8_t)adv_len, rsp_len ? rb : NULL, (uint8_t)rsp_len);
+}
+
+/* out: company, uuid, mfg_len, fp, then 8 mfg bytes. */
+JNIEXPORT jint JNICALL JFN(nativeAdvertFromAd)(JNIEnv *env, jobject self, jbyteArray adv, jint adv_len,
+        jbyteArray rsp, jint rsp_len, jint info_hash, jintArray out) {
+    (void)self;
+    uint8_t ab[31], rb[31];
+    if (!out || (*env)->GetArrayLength(env, out) < 12) return BTRX_BEARING_E_INVALID;
+    if (bbn_copy_cap(env, adv, adv_len, ab, 31) < 0 || bbn_copy_cap(env, rsp, rsp_len, rb, 31) < 0)
+        return BTRX_BEARING_E_INVALID;
+    btrx_bearing_advert_t a;
+    btrx_bearing_advert_from_ad(adv_len ? ab : NULL, (uint8_t)adv_len, rsp_len ? rb : NULL, (uint8_t)rsp_len,
+            (uint16_t)info_hash, &a);
+    jint v[12];
+    v[0] = a.company_id;
+    v[1] = a.uuid16;
+    v[2] = a.mfg_len;
+    v[3] = a.fp_hash;
+    for (int i = 0; i < 8; i++) v[4 + i] = i < a.mfg_len ? a.mfg[i] : 0;
+    (*env)->SetIntArrayRegion(env, out, 0, 12, v);
+    return BTRX_BEARING_OK;
+}
+
 JNIEXPORT jint JNICALL JFN(nativePushTimeSync)(JNIEnv *env, jobject self, jlong handle, jlong t1, jlong t2,
         jlong t3, jlong t4) {
     (void)env; (void)self;

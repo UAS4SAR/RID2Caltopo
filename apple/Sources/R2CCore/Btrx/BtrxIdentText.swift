@@ -1,8 +1,8 @@
 import Foundation
 
-/// Pure Swift make/model display names (ABI 4). Matches `btrx_bearing_format_name` and
-/// Android's `BtrxIdentText` so unit tests run without calling into C. Never includes an
-/// address or address hash.
+/// Pure Swift make/model display names (ABI 4). Same text as Android's `BtrxIdentText` and
+/// `btrx_bearing_format_label` (that C function looks up the company table itself and has no
+/// make-name argument, so this keeps the caller's `makeName`). Never includes an address.
 public enum BtrxIdentText {
     public static let modelNone = 0
     public static let modelService = 1
@@ -13,16 +13,17 @@ public enum BtrxIdentText {
     public static let linkSuperseded = 2
 
     public static func formatName(make: Int, modelKind: Int, model: Int, instance: Int,
-                                  tentative: Bool, makeName: String? = nil) -> String {
+                                  tentative: Bool, makeName: String? = nil, srcId: Int = 0, shortId: String? = nil) -> String {
         let makePart: String
-        if make == 0 { makePart = "?" }
+        if make == 0, let shortId, !shortId.isEmpty { makePart = "@\(shortId)" }
+        else if make == 0 { makePart = "?" }
         else if let makeName, !makeName.isEmpty { makePart = makeName }
-        else { makePart = String(format: "0x%04X", make & 0xFFFF) }
+        else { makePart = String(format: "0x%04X", locale: Locale(identifier: "en_US_POSIX"), make & 0xFFFF) }
         let modelPart: String
         switch modelKind {
-        case modelService: modelPart = String(format: "0x%04X", model & 0xFFFF)
-        case modelMfgType: modelPart = String(format: "0x%02X", model & 0xFF)
-        default: modelPart = "?"
+        case modelService: modelPart = String(format: "0x%04X", locale: Locale(identifier: "en_US_POSIX"), model & 0xFFFF)
+        case modelMfgType: modelPart = String(format: "0x%02X", locale: Locale(identifier: "en_US_POSIX"), model & 0xFF)
+        default: modelPart = srcId != 0 ? String(format: "#%04X", locale: Locale(identifier: "en_US_POSIX"), srcId & 0xFFFF) : "?"
         }
         let inst = instance > 0 ? "-\(instance)" : ""
         let tilde = tentative ? "~" : ""

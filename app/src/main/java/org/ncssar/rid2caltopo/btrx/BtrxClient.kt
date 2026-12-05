@@ -553,7 +553,7 @@ class BtrxClient(
         /** Frame types logged at debug (shown at every app log level): STEER, and the rare
          *  frames that pairing, the role check and IMU calibration turn on. */
         /** Frame types logged at debug rate-limited: the first [RATE_LOG_FIRST], then one per [RATE_LOG_INTERVAL_MS]. */
-        val RATE_LOGGED = setOf(P.HEALTH, P.DETECT)
+        val RATE_LOGGED = setOf(P.HEALTH, P.DETECT, P.DETECT2)
         const val RATE_LOG_FIRST = 3
         const val RATE_LOG_INTERVAL_MS = 10_000L
         /** Sent CONFIRM_RSP keepalives and TIME_PINGs: the first this many per session at debug... */

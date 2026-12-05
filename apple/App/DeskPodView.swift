@@ -565,7 +565,7 @@ struct BtrxBearingSection: View {
                 let listed = snap.sources.filter { !$0.superseded }
                 if listed.isEmpty { Text(BtrxBearingText.noSources).font(.footnote) }
                 ForEach(listed) { src in
-                    BtrxBearingSourceRow(source: src, nowUs: snap.tUs) { shown in center.bearing.setMuted([src.key], muted: !shown) }
+                    BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                     ownAircraftControl(src)
                 }
             }
@@ -612,6 +612,9 @@ struct BtrxBearingSection: View {
             }
         }
         if let m = pod.filterMessage { Text(m).font(.footnote) }
+        if let warning = pod.ignoreWarning {
+            BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+        }
     }
 }
 
@@ -631,6 +634,7 @@ struct BtrxBearingStatusLines: View {
 struct BtrxBearingSourceRow: View {
     let source: BtrxBearingSource
     let nowUs: Int64
+    var focusKey: UInt64 = 0
     let onShownChange: (Bool) -> Void
 
     var body: some View {
@@ -653,7 +657,7 @@ struct BtrxBearingSourceRow: View {
             // Two lines (Nov 20 A5 test: in a narrow panel "136 rpt" wrapped one letter per line). Same as Android.
             VStack(alignment: .leading, spacing: 0) {
                 Text(source.className).lineLimit(1)
-                Text(BtrxBearingText.lastHeard(nowUs: nowUs, lastUs: source.lastHeardUs) + " · " + BtrxBearingText.reports(source.reportsInWindow)
+                Text(BtrxBearingView.panelHeard(source, nowUs: nowUs, focusKey: focusKey) + " · " + BtrxBearingText.reports(source.reportsInWindow)
                      + (source.lastRssiDbm.map { " · \($0) dBm" } ?? ""))
                     .font(.footnote).lineLimit(1)
                 if source.ownSuspect { Text(BtrxBearingText.ownSuspectTag).font(.footnote).foregroundStyle(.red) }
@@ -751,8 +755,8 @@ struct BtrxBearingPanel: View {
         if let snap = center.bearingSnapshot {
             let byKey = Dictionary(snap.sources.filter { !$0.superseded }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             let here = rows.compactMap { byKey[$0] }
-            let listed = order.arrange(here, nowUs: snap.tUs, holding: holding, showOlder: showOlder)
-            let older = order.olderCount(here, nowUs: snap.tUs)
+            let listed = order.arrange(here, nowUs: snap.tUs, holding: holding, showOlder: showOlder, focusKey: snap.focusKey)
+            let older = order.olderCount(here, nowUs: snap.tUs, focusKey: snap.focusKey)
             VStack(alignment: .leading, spacing: 4) {
             // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
             BtrxPopupHeader(onDismiss: onDismiss) { Text(BtrxBearingText.panelTitle).font(.headline) }
@@ -760,7 +764,7 @@ struct BtrxBearingPanel: View {
                 if listed.isEmpty { Text(BtrxBearingText.panelAllStale).font(.footnote) }
                 ForEach(listed) { src in
                     HStack {
-                        BtrxBearingSourceRow(source: src, nowUs: snap.tUs) { shown in center.bearing.setMuted([src.key], muted: !shown) }
+                        BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                         Spacer(minLength: 4)
                         Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
                     }
@@ -881,33 +885,82 @@ struct BtrxFocusChip: View {
         let restore = !center.ignoredByAll.isEmpty || (center.snapshot.ignoreAll?.saved.isEmpty == false)
         let launch = (snap?.sources ?? []).filter { $0.launch && !$0.ignored }
         let launchMuted = launch.filter(\.muted).count
-        if center.bearingOn, let snap, !snap.sources.isEmpty || restore {
-            HStack(spacing: 6) {
-                if let src {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-                    Text(src.displayName).font(.footnote)
-                    BtrxIgnoreAllExceptButton(center: center, source: src).font(.footnote)
+        let warning = center.snapshot.ignoreWarning
+        let showChip = center.bearingOn && snap != nil && (!(snap?.sources.isEmpty ?? true) || restore)
+        if showChip || warning != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if showChip, let snap {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            if let src {
+                                RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
+                                Text(src.displayName).font(.footnote)
+                                BtrxIgnoreAllExceptButton(center: center, source: src).font(.footnote)
+                            }
+                            if let text = BtrxBearingView.filterText(snap.focusFilter) {
+                                Text((src != nil ? "· " : "") + text).font(.footnote)
+                            }
+                            if snap.focusActive {
+                                Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
+                            }
+                            Button(BtrxBearingView.focusMenu) { menu = true }.font(.footnote)
+                                .popover(isPresented: $menu) { BtrxFocusMenu(center: center) }
+                            if let text = BtrxBearingView.launchChipText(mutedCount: launchMuted, flaggedCount: launch.count) {
+                                Text(text).font(.footnote)
+                                Button(launchMuted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
+                                    if launchMuted > 0 { center.bearing.unmuteLaunch() } else { center.bearing.setMuted(launch.map(\.key), muted: true) }
+                                }.font(.footnote)
+                            }
+                            BtrxRestoreIgnoredButton(center: center).font(.footnote)
+                        }
+                        if let quiet = quietReason(snap) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                Text(quiet).font(.footnote).lineLimit(1)
+                            }
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .frame(maxWidth: 520)
+                    .background(Color(white: 0.125).opacity(0.9), in: Capsule())
                 }
-                if let text = BtrxBearingView.filterText(snap.focusFilter) {
-                    Text((src != nil ? "· " : "") + text).font(.footnote)
+                if let warning {
+                    BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
                 }
-                if snap.focusActive {
-                    Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
-                }
-                Button(BtrxBearingView.focusMenu) { menu = true }.font(.footnote)
-                    .popover(isPresented: $menu) { BtrxFocusMenu(center: center) }
-                if let text = BtrxBearingView.launchChipText(mutedCount: launchMuted, flaggedCount: launch.count) {
-                    Text(text).font(.footnote)
-                    Button(launchMuted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
-                        if launchMuted > 0 { center.bearing.unmuteLaunch() } else { center.bearing.setMuted(launch.map(\.key), muted: true) }
-                    }.font(.footnote)
-                }
-                BtrxRestoreIgnoredButton(center: center).font(.footnote)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color(white: 0.125).opacity(0.9), in: Capsule())
         }
+    }
+
+    private func quietReason(_ snap: BtrxBearingSnapshot) -> String? {
+        guard BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) != nil else { return nil }
+        let health = center.snapshot.dronePodHealth
+        return BtrxQuietReason.fromSnapshots(
+            snap.sources, focusKey: snap.focusKey,
+            nowMonoUs: center.bearing.nowUs(), nowWallMs: Int64(Date().timeIntervalSince1970 * 1000),
+            lastPodFrameWallMs: center.snapshot.lastPairedHeardMs,
+            healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
+            healthAtWallMs: health?.arrivalMs, othersIgnored: !center.ignoredByAll.isEmpty)
+    }
+}
+
+/// One orange line under the focus chip and under the Desk Pod filter message, on a dark
+/// background so it reads over the map. The text scrolls sideways (one line); "Dismiss" stays put.
+struct BtrxIgnoreWarningRow: View {
+    let text: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text).font(.footnote).lineLimit(1)
+                    .foregroundStyle(Color(red: 1, green: 167.0 / 255, blue: 38.0 / 255))
+            }
+            Button(BtrxIgnoreWarning.DISMISS, action: onDismiss).font(.footnote)
+                .foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.97))
+        }
+        .padding(.leading, 10)
+        .frame(maxWidth: 520)
+        .background(Color(white: 0.125).opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

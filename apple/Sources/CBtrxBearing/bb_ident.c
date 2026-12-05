@@ -20,6 +20,72 @@ uint16_t btrx_bearing_pod_src_id(const uint8_t addr_lsb_first[6], uint8_t addr_t
     return id ? id : 1;
 }
 
+uint16_t btrx_bearing_info_hash(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len) {
+    uint32_t h = 2166136261u;
+    uint8_t i;
+    h ^= adv_len;
+    h *= 16777619u;
+    for (i = 0; adv && i < adv_len; i++) {
+        h ^= adv[i];
+        h *= 16777619u;
+    }
+    h ^= rsp_len;
+    h *= 16777619u;
+    for (i = 0; rsp && i < rsp_len; i++) {
+        h ^= rsp[i];
+        h *= 16777619u;
+    }
+    h ^= h >> 16;
+    return (uint16_t)(h & 0xFFFFu) ? (uint16_t)(h & 0xFFFFu) : 1u;
+}
+
+/* AD structure: length, type, data[length-1]. Stop at a zero length or a structure past the end. */
+static void bb_walk_ad(const uint8_t *buf, uint8_t len, int *have_co, int *have_uuid,
+        uint16_t *company, uint8_t *mfg, uint8_t *mfg_len, uint16_t *uuid, int services) {
+    size_t i = 0;
+    if (!buf) return;
+    while (i < len) {
+        uint8_t l = buf[i];
+        if (l == 0) break;
+        if (i + 1u + l > len) break;
+        uint8_t type = buf[i + 1];
+        uint8_t dlen = (uint8_t)(l - 1u);
+        const uint8_t *d = buf + i + 2;
+        if (!*have_co && type == 0xFF && dlen >= 2) {
+            *company = (uint16_t)(d[0] | ((uint16_t)d[1] << 8));
+            uint8_t n = (uint8_t)(dlen - 2u);
+            if (n > 8) n = 8;
+            if (n) memcpy(mfg, d + 2, n);
+            *mfg_len = n;
+            *have_co = 1;
+        }
+        if (services && !*have_uuid && (type == 0x02 || type == 0x03) && dlen >= 2) {
+            *uuid = (uint16_t)(d[0] | ((uint16_t)d[1] << 8));
+            *have_uuid = 1;
+        }
+        if (!services && !*have_uuid && type == 0x16 && dlen >= 2) {
+            *uuid = (uint16_t)(d[0] | ((uint16_t)d[1] << 8));
+            *have_uuid = 1;
+        }
+        i += (size_t)l + 1u;
+    }
+}
+
+void btrx_bearing_advert_from_ad(const uint8_t *adv, uint8_t adv_len, const uint8_t *rsp, uint8_t rsp_len,
+        uint16_t info_hash, btrx_bearing_advert_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof *out);
+    int have_co = 0, have_uuid = 0;
+    bb_walk_ad(adv, adv_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 1);
+    bb_walk_ad(rsp, rsp_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 1);
+    if (!have_uuid) {
+        bb_walk_ad(adv, adv_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 0);
+        bb_walk_ad(rsp, rsp_len, &have_co, &have_uuid, &out->company_id, out->mfg, &out->mfg_len, &out->uuid16, 0);
+    }
+    out->fp_hash = (uint8_t)((info_hash ^ (info_hash >> 8)) & 0xFF);
+    out->pod_dev_class = 0;
+}
+
 static int class_rank(uint8_t c) {
     switch (c) {
     case BTRX_BEARING_CLASS_UNKNOWN: return 0;
@@ -95,13 +161,17 @@ void btrx_bearing_interpret_advert(const btrx_bearing_advert_t *a, btrx_bearing_
     }
 }
 
-int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
-        bool tentative, char *out, size_t out_size) {
+int32_t btrx_bearing_format_label(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
+        bool tentative, uint16_t src_id, const char *short_id, char *out, size_t out_size) {
     if (!out || out_size == 0) return 0;
-    char make_buf[16], model_buf[16];
+    char make_buf[24], model_buf[16];
     const char *make_s;
-    if (make == 0) make_s = "?";
-    else {
+    if (make == 0) {
+        if (short_id && short_id[0]) {
+            snprintf(make_buf, sizeof make_buf, "@%s", short_id);
+            make_s = make_buf;
+        } else make_s = "?";
+    } else {
         const char *cn = btrx_bearing_company_name(make);
         if (cn) make_s = cn;
         else {
@@ -116,6 +186,9 @@ int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t mod
     } else if (model_kind == BTRX_BEARING_MODEL_MFG_TYPE) {
         snprintf(model_buf, sizeof model_buf, "0x%02X", (unsigned)(model & 0xFFu));
         model_s = model_buf;
+    } else if (src_id != 0) {
+        snprintf(model_buf, sizeof model_buf, "#%04X", src_id);
+        model_s = model_buf;
     } else model_s = "?";
     int n;
     if (instance > 0)
@@ -127,10 +200,17 @@ int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t mod
     return (int32_t)n;
 }
 
+int32_t btrx_bearing_format_name(uint16_t make, uint8_t model_kind, uint16_t model, int32_t instance,
+        bool tentative, char *out, size_t out_size) {
+    return btrx_bearing_format_label(make, model_kind, model, instance, tentative, 0, NULL, out, out_size);
+}
+
 void bb_ident_name(const bb_source_t *s, char *out, size_t n) {
     if (!s || !out || n == 0) { if (out && n) out[0] = 0; return; }
-    btrx_bearing_format_name(s->make, s->model_kind, s->model, s->instance,
-            s->link == BTRX_BEARING_LINK_TENTATIVE, out, n);
+    char sid[8];
+    btrx_bearing_short_id(s->key, sid);
+    btrx_bearing_format_label(s->make, s->model_kind, s->model, s->instance,
+            s->link == BTRX_BEARING_LINK_TENTATIVE, s->src_id, sid, out, n);
 }
 
 /* ---------- source helpers ---------- */

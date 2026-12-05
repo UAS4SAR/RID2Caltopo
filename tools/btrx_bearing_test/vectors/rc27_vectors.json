@@ -1,0 +1,55 @@
+{
+  "detect2": {
+    "payload": "211609001908fdff00000307238aa0a1a2a3a4a5f845d20411c380c909000902010605ff4c00100507060957617463682280e33f1122334491f9fa0014a4a1a603020f02011a0bff750042098102141503000011350102030405c6d2c984030580b3b60004",
+    "frame": "b75201782a83c8436c0065211609001908fdff00000307238aa0a1a2a3a4a5f845d20411c380c909000902010605ff4c00100507060957617463682280e33f1122334491f9fa0014a4a1a603020f02011a0bff750042098102141503000011350102030405c6d2c984030580b3b600043759",
+    "windowEndMs": 595489,
+    "rollX2": 25,
+    "pitchX2": 8,
+    "rollRateDps": -3,
+    "n": 3,
+    "nSeen": 7,
+    "seq": 42,
+    "podId": 1816381571
+  },
+  "ad": [
+    {"name": "adv1", "adv": "02010605ff4c001005", "rsp": "", "infoHash": 15644, "company": 76, "uuid": 0, "mfg": "1005"},
+    {"name": "adv1+rsp1", "adv": "02010605ff4c001005", "rsp": "06095761746368", "infoHash": 17912, "company": 76, "uuid": 0, "mfg": "1005"},
+    {"name": "empty", "adv": "", "rsp": "", "infoHash": 34491, "company": 0, "uuid": 0, "mfg": ""},
+    {"name": "adv2", "adv": "02011a0bff75004209810214150300", "rsp": "", "infoHash": 63889, "company": 117, "uuid": 0, "mfg": "4209810214150300"},
+    {"name": "adv3", "adv": "03039ffe0b169ffe010203040506070809", "rsp": "", "infoHash": 51666, "company": 0, "uuid": 65183, "mfg": ""}
+  ],
+  "ack": {
+    "have": "000202a0a1a2a3a4a5f84500e33f1122334491f9",
+    "need": "0101010102030405c6d2c9"
+  },
+  "labels": [
+    {"make": 117, "makeName": "Samsung", "modelKind": 0, "model": 0, "instance": 1, "tentative": false, "srcId": 60811, "shortId": null, "expect": "Samsung/#ED8B-1"},
+    {"make": 0, "makeName": null, "modelKind": 0, "model": 0, "instance": 1, "tentative": false, "srcId": 50203, "shortId": "KPeaIV", "expect": "@KPeaIV/#C41B-1"},
+    {"make": 76, "makeName": "Apple", "modelKind": 2, "model": 16, "instance": 1, "tentative": false, "srcId": 0, "shortId": null, "expect": "Apple/0x10-1"},
+    {"make": 4660, "makeName": null, "modelKind": 1, "model": 65183, "instance": 2, "tentative": true, "srcId": 0, "shortId": null, "expect": "0x1234/0xFE9F-2~"},
+    {"make": 0, "makeName": null, "modelKind": 1, "model": 64753, "instance": 2, "tentative": false, "srcId": 0, "shortId": null, "expect": "?/0xFCF1-2"},
+    {"make": 0, "makeName": null, "modelKind": 0, "model": 0, "instance": 0, "tentative": false, "srcId": 0, "shortId": null, "expect": "?/?"},
+    {"make": 0, "makeName": null, "modelKind": 0, "model": 0, "instance": 1, "tentative": false, "srcId": 0, "shortId": "KPeaIV", "expect": "@KPeaIV/?-1"},
+    {"make": 117, "makeName": "Samsung", "modelKind": 0, "model": 0, "instance": 1, "tentative": false, "srcId": 0, "shortId": null, "expect": "Samsung/?-1"},
+    {"make": 76, "makeName": "Apple", "modelKind": 2, "model": 16, "instance": 0, "tentative": false, "srcId": 1, "shortId": null, "expect": "Apple/0x10"},
+    {"make": 76, "makeName": "Apple", "modelKind": 2, "model": 16, "instance": 1, "tentative": true, "srcId": 9, "shortId": null, "expect": "Apple/0x10-1~"},
+    {"make": 4660, "makeName": null, "modelKind": 2, "model": 10, "instance": 1, "tentative": false, "srcId": 0, "shortId": null, "expect": "0x1234/0x0A-1"},
+    {"make": 0, "makeName": null, "modelKind": 1, "model": 6157, "instance": 3, "tentative": false, "srcId": 1, "shortId": "AbCdEf", "expect": "@AbCdEf/0x180D-3"},
+    {"make": 0, "makeName": null, "modelKind": 0, "model": 0, "instance": 1, "tentative": false, "srcId": 60811, "shortId": null, "expect": "?/#ED8B-1"},
+    {"make": 117, "makeName": "Samsung", "modelKind": 1, "model": 65183, "instance": 2, "tentative": true, "srcId": 1, "shortId": "KPeaIV", "expect": "Samsung/0xFE9F-2~"}
+  ],
+  "quiet": [
+    {"name": "under threshold", "now": 100000, "watchedLast": 91000, "lastPod": 100000, "lastOther": null, "othersIgnored": false, "healthSum": null, "healthAge": null, "newSince": 0, "expect": null},
+    {"name": "pod silent", "now": 100000, "watchedLast": 58000, "lastPod": null, "lastOther": 99000, "othersIgnored": false, "healthSum": 4, "healthAge": 1000, "newSince": 3, "expect": "No reports from the Drone Pod for 0:42 (radio link)"},
+    {"name": "pod gap wins", "now": 100000, "watchedLast": 50000, "lastPod": 58000, "lastOther": 99000, "othersIgnored": true, "healthSum": 4, "healthAge": 1000, "newSince": 2, "expect": "No reports from the Drone Pod for 0:42 (radio link)"},
+    {"name": "others heard", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": 95000, "othersIgnored": false, "healthSum": null, "healthAge": null, "newSince": 0, "expect": "Only this one is quiet (0:42); others still heard: it may have changed address or stopped"},
+    {"name": "others heard new", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": 90000, "othersIgnored": false, "healthSum": 0, "healthAge": 0, "newSince": 3, "expect": "Only this one is quiet (0:42); others still heard: it may have changed address or stopped · 3 new since"},
+    {"name": "isolate health", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": 20000, "othersIgnored": true, "healthSum": 4, "healthAge": 1000, "newSince": 0, "expect": "Only this one is quiet (0:42); the Drone Pod still hears others: it may have changed address or stopped"},
+    {"name": "isolate no health", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": null, "othersIgnored": true, "healthSum": null, "healthAge": null, "newSince": 0, "expect": "Quiet for 0:42; the others are ignored, so the cause is unknown"},
+    {"name": "isolate health old", "now": 200000, "watchedLast": 158000, "lastPod": 199000, "lastOther": 100000, "othersIgnored": true, "healthSum": 4, "healthAge": 91000, "newSince": 0, "expect": "Quiet for 0:42; the others are ignored, so the cause is unknown"},
+    {"name": "isolate health zero", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": 20000, "othersIgnored": true, "healthSum": 0, "healthAge": 1000, "newSince": 0, "expect": "Quiet for 0:42; the others are ignored, so the cause is unknown"},
+    {"name": "reception", "now": 100000, "watchedLast": 58000, "lastPod": 99000, "lastOther": 20000, "othersIgnored": false, "healthSum": 4, "healthAge": 1000, "newSince": 0, "expect": "Nothing heard for 0:42: likely reception (range, height or blocking)"},
+    {"name": "hour", "now": 4000000, "watchedLast": 339000, "lastPod": 3999000, "lastOther": 100000, "othersIgnored": false, "healthSum": null, "healthAge": null, "newSince": 0, "expect": "Nothing heard for 1:01:01: likely reception (range, height or blocking)"},
+    {"name": "three twelve", "now": 200000, "watchedLast": 8000, "lastPod": 199000, "lastOther": 10000, "othersIgnored": false, "healthSum": null, "healthAge": null, "newSince": 0, "expect": "Nothing heard for 3:12: likely reception (range, height or blocking)"}
+  ]
+}

@@ -227,6 +227,7 @@ static void fine_clear_slot(btrx_bearing_t *h, int32_t slot) {
 
 void bb_source_evict(btrx_bearing_t *h, int32_t slot) {
     bb_source_t *s = &h->sources[slot];
+    if (h->focus_key && h->focus_key == s->key) h->focus_key = 0;
     colour_remember(h, s->key, s->colour);
     for (int32_t a = 0; a < s->alias_count; a++) colour_remember(h, s->aliases[a], s->colour);
     fine_clear_slot(h, slot);

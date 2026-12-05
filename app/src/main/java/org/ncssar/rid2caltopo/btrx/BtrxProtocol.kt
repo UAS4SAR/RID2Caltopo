@@ -131,6 +131,10 @@ object BtrxProtocol {
     const val IMU_CAL_ACK = 0x76
     /** Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session). */
     const val ORIENT = 0x77
+    /** Pod A to R2C: raw advertising, full or digest records (build 0x010E). */
+    const val DETECT2 = 0x78
+    /** R2C to pod A: full records received, or a request to send them again (build 0x010E). */
+    const val DETECT_ACK = 0x79
     const val HEALTH = 0x80
     const val DFU_REQ = 0x90
     const val DFU_ACK = 0x91
@@ -147,7 +151,8 @@ object BtrxProtocol {
         SCAN_CFG to "SCAN_CFG", SCAN_CFG_ACK to "SCAN_CFG_ACK", FILTER_LIST to "FILTER_LIST",
         FILTER_ACK to "FILTER_ACK", DETECT to "DETECT", IMU_SAMPLE to "IMU_SAMPLE",
         ADV_SAMPLE to "ADV_SAMPLE", STEER to "STEER", STEER_MUTE to "STEER_MUTE",
-        IMU_CAL to "IMU_CAL", IMU_CAL_ACK to "IMU_CAL_ACK", ORIENT to "ORIENT", HEALTH to "HEALTH",
+        IMU_CAL to "IMU_CAL", IMU_CAL_ACK to "IMU_CAL_ACK", ORIENT to "ORIENT",
+        DETECT2 to "DETECT2", DETECT_ACK to "DETECT_ACK", HEALTH to "HEALTH",
         DFU_REQ to "DFU_REQ", DFU_ACK to "DFU_ACK",
     )
 
@@ -784,6 +789,118 @@ object BtrxProtocol {
         }
         return Detect(u32(p, 0), i8(p, 4), i8(p, 5), i16(p, 6), u8(p, 8), u8(p, 9), records)
     }
+
+    const val DETECT2_HDR_LEN = 12
+    const val DETECT2_DIGEST_LEN = 18
+    const val DETECT2_FULL_MIN = 20
+    const val DETECT2_MAX_REC = 11
+    const val DETECT_ACK_MAX = 24
+    const val DETECT_ACK_ENT = 9
+    const val ADV_CAP = 31
+    const val DACK_HAVE = 0
+    const val DACK_NEED_FULL = 1
+    const val D2_ADDR_MASK = 0x03
+    const val D2_PDU_MASK = 0x0C
+    const val D2_CODED = 0x10
+    const val D2_VARIED = 0x20
+    const val D2_FULL = 0x80
+
+    class Detect2Record(
+        val addrType: Int, val pdu: Int, val coded: Boolean, val varied: Boolean, val full: Boolean,
+        /** Bluetooth address, least significant byte first as on the wire. Not for logs or the screen. */
+        val macLsbFirst: ByteArray,
+        val infoHash: Int, val ageMs: Int, val spanDs: Int,
+        val rssiPort: Int, val rssiStbd: Int, val peakRssi: Int, val hitsPort: Int, val hitsStbd: Int,
+        val adv: ByteArray, val rsp: ByteArray,
+    )
+
+    class Detect2(
+        val windowEndMs: Long, val rollX2: Int, val pitchX2: Int, val rollRateDps: Int,
+        val attitudeFlags: Int, val tiltCode: Int, val n: Int, val nSeen: Int,
+        val records: List<Detect2Record>,
+    )
+
+    /**
+     * DETECT2 (0x78). A record is skipped when it is shorter than a digest, a full record is
+     * shorter than 20 bytes, or adv_len/rsp_len exceed 31 or their own record. Bytes after the
+     * known fields are skipped by the record's own length. Stops at [n] records or the payload end.
+     */
+    fun parseDetect2(p: ByteArray): Detect2 {
+        need(p, DETECT2_HDR_LEN, "DETECT2")
+        val n = u8(p, 10)
+        val records = ArrayList<Detect2Record>()
+        var o = DETECT2_HDR_LEN
+        var got = 0
+        while (got < n && o < p.size) {
+            val size = u8(p, o) + 1
+            if (o + size > p.size) break
+            parseDetect2Record(p, o, size)?.let { records += it }
+            o += size
+            got++
+        }
+        return Detect2(u32(p, 0), i8(p, 4), i8(p, 5), i16(p, 6), u8(p, 8), u8(p, 9), n, u8(p, 11), records)
+    }
+
+    private fun parseDetect2Record(p: ByteArray, o: Int, size: Int): Detect2Record? {
+        if (size < DETECT2_DIGEST_LEN) return null
+        val meta = u8(p, o + 1)
+        val full = meta and D2_FULL != 0
+        if (full && size < DETECT2_FULL_MIN) return null
+        var adv = ByteArray(0)
+        var rsp = ByteArray(0)
+        if (full) {
+            val advLen = u8(p, o + 18)
+            if (advLen > ADV_CAP || 19 + advLen + 1 > size) return null
+            val rspLen = u8(p, o + 19 + advLen)
+            if (rspLen > ADV_CAP || 20 + advLen + rspLen > size) return null
+            adv = p.copyOfRange(o + 19, o + 19 + advLen)
+            rsp = p.copyOfRange(o + 20 + advLen, o + 20 + advLen + rspLen)
+        }
+        return Detect2Record(
+            addrType = meta and D2_ADDR_MASK, pdu = (meta and D2_PDU_MASK) ushr 2,
+            coded = meta and D2_CODED != 0, varied = meta and D2_VARIED != 0, full = full,
+            macLsbFirst = p.copyOfRange(o + 2, o + 8), infoHash = u16(p, o + 8), ageMs = u16(p, o + 10),
+            spanDs = u8(p, o + 12), rssiPort = i8(p, o + 13), rssiStbd = i8(p, o + 14), peakRssi = i8(p, o + 15),
+            hitsPort = u8(p, o + 16), hitsStbd = u8(p, o + 17), adv = adv, rsp = rsp,
+        )
+    }
+
+    class DetectAck(val op: Int, val entries: List<DetectAckEntry>) {
+        val n: Int get() = entries.size
+    }
+
+    /** One DETECT_ACK entry. The address is for the frame only. */
+    class DetectAckEntry(val addrType: Int, val macLsbFirst: ByteArray, val infoHash: Int)
+
+    fun parseDetectAck(p: ByteArray): DetectAck {
+        need(p, 2, "DETECT_ACK")
+        val n = u8(p, 1)
+        if (n > DETECT_ACK_MAX || p.size < 2 + n * DETECT_ACK_ENT) throw PayloadException("DETECT_ACK payload truncated")
+        val entries = (0 until n).map { i ->
+            val q = 2 + i * DETECT_ACK_ENT
+            DetectAckEntry(u8(p, q), p.copyOfRange(q + 1, q + 7), u16(p, q + 7))
+        }
+        return DetectAck(u8(p, 0), entries)
+    }
+
+    fun detectAckPayload(op: Int, entries: List<DetectAckEntry>): ByteArray {
+        val n = minOf(entries.size, DETECT_ACK_MAX)
+        val out = ByteArray(2 + n * DETECT_ACK_ENT)
+        out[0] = op.toByte()
+        out[1] = n.toByte()
+        for (i in 0 until n) {
+            val e = entries[i]
+            val q = 2 + i * DETECT_ACK_ENT
+            out[q] = e.addrType.toByte()
+            e.macLsbFirst.copyInto(out, q + 1, 0, minOf(6, e.macLsbFirst.size))
+            out[q + 7] = (e.infoHash and 0xFF).toByte()
+            out[q + 8] = ((e.infoHash ushr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    fun detectAckFrame(seq: Int, podId: Long, op: Int, entries: List<DetectAckEntry>): ByteArray =
+        encodeFrame(DETECT_ACK, seq = seq, podId = podId, payload = detectAckPayload(op, entries))
 
     const val STEER_LEN = 27
     /** STEER RSSI value for "not heard on this patch". */

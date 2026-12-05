@@ -1727,6 +1727,45 @@ class BtrxDeskPodModelTest {
         assertTrue(logs.any { it.startsWith("W ignore all except: stopped, 2 request(s) dropped: the link to the Desk Pod was lost") })
     }
 
+    @Test
+    fun ignoreWarningSetClearedAndDismissed() {
+        savedIgnoreReady()
+        model.ignoreSourceSaved(0x0003)
+        advance(BtrxDeskPodModel.FILTER_ACK_TIMEOUT_MS + 1000)
+        assertEquals(BtrxIgnoreWarning.unconfirmed("source 0003"), model.snapshot().ignoreWarning)
+        assertEquals("No answer from the Drone Pod for source 0003. Try again.", model.snapshot().filterMessage)
+        model.dismissIgnoreWarning()
+        assertNull(model.snapshot().ignoreWarning)
+
+        model.ignoreSourceSaved(0x0003)
+        filterAck(P.FILTER_OP_ADD, 0, 0, srcId = 0x0003)
+        assertEquals(BtrxIgnoreWarning.refused("source 0003"), model.snapshot().ignoreWarning)
+        assertTrue(model.snapshot().filterMessage!!.contains("did not save source 0003"))
+        model.ignoreSourceSaved(0x0004)
+        filterAck(P.FILTER_OP_ADD, 1, 1, srcId = 0x0004)
+        assertEquals(BtrxIgnoreWarning.refused("source 0003"), model.snapshot().ignoreWarning)
+        model.ignoreSourceSaved(0x0003)
+        filterAck(P.FILTER_OP_ADD, 1, 2, srcId = 0x0003)
+        assertNull(model.snapshot().ignoreWarning)
+
+        sender.sent.clear()
+        model.ignoreAllExcept(listOf(0x0010, 0x0011), "QBXFvg", 2)
+        filterAck(P.FILTER_OP_ADD, 0, 3, srcId = 0x0010)
+        filterAck(P.FILTER_OP_ADD, 0, 3, srcId = 0x0011)
+        assertEquals(BtrxIgnoreWarning.bulk(2, 2), model.snapshot().ignoreWarning)
+        model.ignoreAllExcept(listOf(0x0012), "QBXFvg", 1)
+        filterAck(P.FILTER_OP_ADD, 1, 4, srcId = 0x0012)
+        assertNull(model.snapshot().ignoreWarning)
+
+        model.ignoreSourceSaved(0x0020)
+        model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.USB, BtrxDeskPodModel.LinkPhase.RETRY_WAIT))
+        model.detach(sender, "test")
+        assertEquals(BtrxIgnoreWarning.linkLost(), model.snapshot().ignoreWarning)
+        assertEquals("No answer from the Drone Pod: the link to the Desk Pod was lost.", model.snapshot().filterMessage)
+        model.forgetPairedPod()
+        assertNull(model.snapshot().ignoreWarning)
+    }
+
 
     // ---- Re-pair broadcasts; no automatic pairing or stored-pod change ----
 

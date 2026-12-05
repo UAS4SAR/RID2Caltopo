@@ -280,7 +280,7 @@ class BtrxBearingLayerTest {
         assertTrue(s.sources[1].srcKeyed)
         assertEquals(18f, s.sources[0].estimate!!.plusMinus2sM, 1e-3f)
         assertNull(s.sources[1].estimate)
-        assertEquals("?/?-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
+        assertEquals("@ID0000/#F1A3-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
         assertEquals("Reports lost while no app: 3 since connect (40 since the Desk Pod started)", BtrxBearingText.lostLine(s.stats))
         assertEquals(800, s.stats.lag[7].p50Ms)
         e.sourcesAtResult = intArrayOf(1, 0)

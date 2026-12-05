@@ -2060,23 +2060,23 @@ static void test_staleness(void) {
     CHECK(sn && sn->focus_key == 0xA1 && fading > 0 && fading < full, "fading: dimmer (%llu < %llu), still focused",
         (unsigned long long)fading, (unsigned long long)full);
     btrx_bearing_snapshot_release(h, sn);
-    /* 61 s: nothing drawn, focus gone, the sources and their evidence kept */
+    /* 61 s: nothing drawn, focus kept (RC-27), the sources and their evidence kept */
     btrx_bearing_tick(h, last + 61000000, NULL);
     btrx_bearing_tick(ho, last + 61000000, NULL);
     sn = btrx_bearing_snapshot_acquire(h);
     a = snap_src(sn, 0xA1);
     CHECK(sn && rgba_alpha_sum(sn) == 0, "stale: nothing in the RGBA");
-    CHECK(sn && sn->focus_key == 0 && sn->trail_count == 0, "stale: focus lost");
+    CHECK(sn && sn->focus_key == 0xA1, "stale: focus kept past 60 s");
     CHECK(sn && sn->source_count == 2 && a && a->reports_used > 0 && a->peak_alpha > 0, "stale: sources and evidence kept");
     btrx_bearing_snapshot_release(h, sn);
     sn = btrx_bearing_snapshot_acquire(ho);
     CHECK(sn && sn->focus_key == 0xA1 && rgba_alpha_sum(sn) > 0, "off: focused and drawn at 61 s");
     btrx_bearing_snapshot_release(ho, sn);
-    /* heard again: drawn again (focus stays off until chosen again) */
+    /* heard again: drawn again, focus still held */
     feed_two(h, &s, last + 62000000, 3);
     btrx_bearing_tick(h, last + 66000000, NULL);
     sn = btrx_bearing_snapshot_acquire(h);
-    CHECK(sn && rgba_alpha_sum(sn) > 0 && sn->focus_key == 0, "heard again: drawn, not refocused");
+    CHECK(sn && rgba_alpha_sum(sn) > 0 && sn->focus_key == 0xA1, "heard again: drawn, focus kept");
     btrx_bearing_snapshot_release(h, sn);
     btrx_bearing_destroy(h); btrx_bearing_destroy(ho);
 }
@@ -2367,6 +2367,7 @@ static void test_ident(void) {
         bb_source_t *sa = src_of(h, ka);
         CHECK(sa && sa->instance > 0, "A numbered");
         uint32_t logical = sa->logical;
+        int32_t inst = sa->instance;
         char name0[64]; bb_ident_name(sa, name0, sizeof name0);
         CHECK(strstr(name0, "~") == NULL, "A name without tilde (%s)", name0);
         /* A -> B, confirm */
@@ -2377,7 +2378,8 @@ static void test_ident(void) {
         CHECK(surv && src_of(h, kb) == surv && surv->logical == logical
                 && surv->link == BTRX_BEARING_LINK_NONE && !surv->superseded, "B confirmed into A");
         char name1[64]; bb_ident_name(surv, name1, sizeof name1);
-        CHECK(strcmp(name0, name1) == 0, "name stable after first confirm (%s vs %s)", name0, name1);
+        CHECK(surv->instance == inst && strstr(name1, "~") == NULL && strncmp(name1, "Samsung/", 8) == 0,
+                "instance stable after confirm (%s)", name1);
         /* later B (survivor) -> C, confirm */
         btrx_bearing_report_source_t csrc = entry_ident(kc, 0xE3, -60, -62, 5, 0x0075, 2);
         for (int i = 0; i < 30; i++)
@@ -2392,8 +2394,8 @@ static void test_ident(void) {
         CHECK(n_logical == 1 && one && one->link == BTRX_BEARING_LINK_NONE && !one->superseded,
                 "two rotations -> one source");
         char name2[64]; bb_ident_name(one, name2, sizeof name2);
-        CHECK(strcmp(name0, name2) == 0 && strstr(name2, "~") == NULL,
-                "same name throughout (%s)", name2);
+        CHECK(one->instance == inst && strstr(name2, "~") == NULL && strncmp(name2, "Samsung/", 8) == 0,
+                "instance stable across two rotations (%s)", name2);
         btrx_bearing_destroy(h);
     }
 
@@ -2476,6 +2478,55 @@ static void test_ident(void) {
     (void)snap_by_logical;
 }
 
+/* RC-27 labels, info_hash and advert_from_ad. Same cases as tools/btrx_bearing_test/vectors/rc27_vectors.json. */
+static void test_rc27(void) {
+    printf("RC-27 labels and DETECT2 hashes\n");
+    const uint8_t adv1[] = { 0x02, 0x01, 0x06, 0x05, 0xff, 0x4c, 0x00, 0x10, 0x05 };
+    const uint8_t rsp1[] = { 0x06, 0x09, 0x57, 0x61, 0x74, 0x63, 0x68 };
+    const uint8_t adv2[] = { 0x02, 0x01, 0x1a, 0x0b, 0xff, 0x75, 0x00, 0x42, 0x09, 0x81, 0x02, 0x14, 0x15, 0x03, 0x00 };
+    const uint8_t adv3[] = { 0x03, 0x03, 0x9f, 0xfe, 0x0b, 0x16, 0x9f, 0xfe, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09 };
+    CHECK(btrx_bearing_info_hash(adv1, sizeof adv1, NULL, 0) == 0x3D1C, "info_hash adv1");
+    CHECK(btrx_bearing_info_hash(adv1, sizeof adv1, rsp1, sizeof rsp1) == 0x45F8, "info_hash adv1+rsp1");
+    CHECK(btrx_bearing_info_hash(NULL, 0, NULL, 0) == 0x86BB, "info_hash empty");
+    CHECK(btrx_bearing_info_hash(adv2, sizeof adv2, NULL, 0) == 0xF991, "info_hash adv2");
+    CHECK(btrx_bearing_info_hash(adv3, sizeof adv3, NULL, 0) == 0xC9D2, "info_hash adv3");
+    btrx_bearing_advert_t ad;
+    btrx_bearing_advert_from_ad(adv1, sizeof adv1, NULL, 0, 0x3D1C, &ad);
+    CHECK(ad.company_id == 0x004C && ad.mfg_len == 2 && ad.mfg[0] == 0x10 && ad.mfg[1] == 0x05
+            && ad.uuid16 == 0 && ad.pod_dev_class == 0, "ad adv1 company");
+    CHECK(ad.fp_hash == (uint8_t)((0x3D1C ^ (0x3D1C >> 8)) & 0xFF), "ad adv1 fp");
+    btrx_bearing_advert_from_ad(adv2, sizeof adv2, NULL, 0, 0xF991, &ad);
+    const uint8_t mfg2[] = { 0x42, 0x09, 0x81, 0x02, 0x14, 0x15, 0x03, 0x00 };
+    CHECK(ad.company_id == 0x0075 && ad.mfg_len == 8 && memcmp(ad.mfg, mfg2, 8) == 0 && ad.uuid16 == 0, "ad adv2");
+    btrx_bearing_advert_from_ad(adv3, sizeof adv3, NULL, 0, 0xC9D2, &ad);
+    CHECK(ad.company_id == 0 && ad.uuid16 == 0xFE9F && ad.mfg_len == 0, "ad adv3 uuid");
+
+    struct { uint16_t make; uint8_t kind; uint16_t model; int32_t inst; int tent; uint16_t src; const char *sid; const char *expect; } lab[] = {
+        { 0x0075, 0, 0, 1, 0, 60811, NULL, "Samsung/#ED8B-1" },
+        { 0, 0, 0, 1, 0, 0xC41B, "KPeaIV", "@KPeaIV/#C41B-1" },
+        { 0x004C, BTRX_BEARING_MODEL_MFG_TYPE, 0x10, 1, 0, 0, NULL, "Apple/0x10-1" },
+        { 0x1234, BTRX_BEARING_MODEL_SERVICE, 0xFE9F, 2, 1, 0, NULL, "0x1234/0xFE9F-2~" },
+        { 0, BTRX_BEARING_MODEL_SERVICE, 0xFCF1, 2, 0, 0, NULL, "?/0xFCF1-2" },
+        { 0, 0, 0, 0, 0, 0, NULL, "?/?" },
+        { 0, 0, 0, 1, 0, 0, "KPeaIV", "@KPeaIV/?-1" },
+        { 0x0075, 0, 0, 1, 0, 0, NULL, "Samsung/?-1" },
+        { 0x004C, BTRX_BEARING_MODEL_MFG_TYPE, 0x10, 0, 0, 1, NULL, "Apple/0x10" },
+        { 0x004C, BTRX_BEARING_MODEL_MFG_TYPE, 0x10, 1, 1, 9, NULL, "Apple/0x10-1~" },
+        { 0x1234, BTRX_BEARING_MODEL_MFG_TYPE, 0x0A, 1, 0, 0, NULL, "0x1234/0x0A-1" },
+        { 0, BTRX_BEARING_MODEL_SERVICE, 0x180D, 3, 0, 1, "AbCdEf", "@AbCdEf/0x180D-3" },
+        { 0, 0, 0, 1, 0, 60811, NULL, "?/#ED8B-1" },
+        { 0x0075, BTRX_BEARING_MODEL_SERVICE, 0xFE9F, 2, 1, 1, "KPeaIV", "Samsung/0xFE9F-2~" },
+    };
+    char name[64];
+    for (size_t i = 0; i < sizeof lab / sizeof lab[0]; i++) {
+        btrx_bearing_format_label(lab[i].make, lab[i].kind, lab[i].model, lab[i].inst, lab[i].tent != 0,
+                lab[i].src, lab[i].sid, name, sizeof name);
+        CHECK(strcmp(name, lab[i].expect) == 0, "label %s vs %s", lab[i].expect, name);
+    }
+    btrx_bearing_format_name(0, 0, 0, 0, false, name, sizeof name);
+    CHECK(strcmp(name, "?/?") == 0, "format_name wrapper still ?/? (%s)", name);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -2502,6 +2553,7 @@ int main(int argc, char **argv) {
     test_launch_zone();
     test_nov20_fixture();
     test_ident();
+    test_rc27();
     test_threads();
     test_worker_and_abi();
     scenarios();

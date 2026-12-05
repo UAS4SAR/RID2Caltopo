@@ -95,6 +95,10 @@ object BtrxFrameLog {
         }
         P.CONFIRM_RSP -> P.parseConfirmRsp(p).let { "version=${it.version} token=${it.token} answer=${P.confirmAnswerName(it.answer)}" }
         P.PAIR_OPEN -> if (p.isEmpty()) "seconds=default" else "seconds=${p[0].toInt() and 0xFF}"
+        P.DETECT2 -> BtrxDetect2Log.describe(P.parseDetect2(p)).removePrefix("DETECT2 ")
+        P.DETECT_ACK -> P.parseDetectAck(p).let {
+            "op=${if (it.op == P.DACK_HAVE) "have" else "need-full"} n=${it.n}"
+        }
         P.DETECT -> P.parseDetect(p).let { d ->
             val head = "window_end_ms=${d.windowEndMs} roll=${d.rollX2 / 2.0} pitch=${d.pitchX2 / 2.0} roll_rate=${d.rollRateDps} " +
                 "attitude=0x%02x n=${d.records.size}".format(d.attitudeFlags)

@@ -22,6 +22,11 @@ interface BtrxBearingEngine {
     ): Int = 0
     /** Bundled company short name, or null. Default null for JVM fakes. */
     fun companyName(id: Int): String? = null
+    /** DETECT2 info_hash. The native engine calls the C function; the default is the Kotlin twin. */
+    fun infoHash(adv: ByteArray, rsp: ByteArray): Int = BtrxDetect2Fields.infoHash(adv, rsp)
+    /** Advertising data to company, uuid, manufacturer bytes and fp_hash. */
+    fun advertFromAd(adv: ByteArray, rsp: ByteArray, infoHash: Int): BtrxDetect2Fields.Advert =
+        BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
     fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long): Int
     /** [out]: role, uptime_s, lost_known (0/1), phone_lost. */
     fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
@@ -134,6 +139,17 @@ object BtrxBearingNative : BtrxBearingEngine {
         mfg, fpHash, rssiPort, rssiStbd,
     )
     override fun companyName(id: Int): String? = if (available) nativeCompanyName(id) else null
+    override fun infoHash(adv: ByteArray, rsp: ByteArray): Int =
+        if (available) nativeInfoHash(adv, adv.size, rsp, rsp.size) else BtrxDetect2Fields.infoHash(adv, rsp)
+    override fun advertFromAd(adv: ByteArray, rsp: ByteArray, infoHash: Int): BtrxDetect2Fields.Advert {
+        if (!available) return BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
+        val out = IntArray(12)
+        if (nativeAdvertFromAd(adv, adv.size, rsp, rsp.size, infoHash, out) < 0) {
+            return BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
+        }
+        val n = out[2].coerceIn(0, 8)
+        return BtrxDetect2Fields.Advert(out[0], out[1], ByteArray(n) { out[4 + it].toByte() }, out[3])
+    }
     override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long) =
         nativePushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
     override fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray) = nativePushHealth(handle, hostUs, payload, out)
@@ -168,6 +184,8 @@ object BtrxBearingNative : BtrxBearingEngine {
         rssiPort: Int, rssiStbd: Int,
     ): Int
     private external fun nativeCompanyName(id: Int): String?
+    private external fun nativeInfoHash(adv: ByteArray, advLen: Int, rsp: ByteArray, rspLen: Int): Int
+    private external fun nativeAdvertFromAd(adv: ByteArray, advLen: Int, rsp: ByteArray, rspLen: Int, infoHash: Int, out: IntArray): Int
     private external fun nativePushTimeSync(handle: Long, t1: Long, t2: Long, t3: Long, t4: Long): Int
     private external fun nativePushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
     private external fun nativeNoteConnected(handle: Long, hostUs: Long): Int

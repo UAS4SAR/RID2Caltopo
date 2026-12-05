@@ -22,8 +22,11 @@ object BtrxIdentText {
         instance: Int,
         tentative: Boolean,
         makeName: String? = null,
+        srcId: Int = 0,
+        shortId: String? = null,
     ): String {
         val makePart = when {
+            make == 0 && !shortId.isNullOrEmpty() -> "@$shortId"
             make == 0 -> "?"
             !makeName.isNullOrEmpty() -> makeName
             else -> "0x%04X".format(Locale.US, make and 0xFFFF)
@@ -31,7 +34,7 @@ object BtrxIdentText {
         val modelPart = when (modelKind) {
             MODEL_SERVICE -> "0x%04X".format(Locale.US, model and 0xFFFF)
             MODEL_MFG_TYPE -> "0x%02X".format(Locale.US, model and 0xFF)
-            else -> "?"
+            else -> if (srcId != 0) "#%04X".format(Locale.US, srcId and 0xFFFF) else "?"
         }
         val inst = if (instance > 0) "-$instance" else ""
         val tilde = if (tentative) "~" else ""

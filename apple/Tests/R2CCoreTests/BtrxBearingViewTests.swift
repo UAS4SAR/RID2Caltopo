@@ -10,10 +10,10 @@ final class BtrxBearingViewTests: XCTestCase {
                      pm: Float? = 18, pinned: Bool = false, focusMatch: Bool = false,
                      make: Int = 0, modelKind: Int = 0, model: Int = 0, instance: Int = 0,
                      makeName: String? = nil, lastRssi: Int? = nil, linkState: Int = BtrxIdentText.linkNone,
-                     logicalId: Int = 0) -> BtrxBearingSource {
+                     logicalId: Int = 0, shortID: String = "Q3x9Kd") -> BtrxBearingSource {
         let est = pm.map { BtrxBearingEstimate(lat: 39, lon: -121, axisMajor1sM: $0 / 2, axisMinor1sM: $0 / 4, axisMajorDeg: 30,
                                                ambiguous: false, secondLat: 0, secondLon: 0, secondMass: 0) }
-        return BtrxBearingSource(index: 0, key: key, shortID: "Q3x9Kd", provisional: false, devClass: devClass, rgb: 0x2196F3, flags: flags,
+        return BtrxBearingSource(index: 0, key: key, shortID: shortID, provisional: false, devClass: devClass, rgb: 0x2196F3, flags: flags,
                                  firstHeardUs: 0, lastHeardUs: 5_000_000, reportsIn: 40, reportsUsed: 30, reportsInWindow: reports,
                                  peakAlpha: 0.6, estimate: est, latestRay: nil, lastRssiDbm: lastRssi, pinned: pinned,
                                  companyId: companyId, focusMatch: focusMatch, make: make, modelKind: modelKind, model: model,
@@ -124,7 +124,7 @@ final class BtrxBearingViewTests: XCTestCase {
         let apple = src(1, make: 0x004C, modelKind: BtrxIdentText.modelMfgType, model: 0x10, instance: 1,
                         makeName: "Apple", lastRssi: -61)
         XCTAssertEqual(BtrxBearingText.label(apple), "Apple/0x10-1 · 25 · -61 dBm · ±18 m")
-        XCTAssertEqual(BtrxBearingText.label(src(1, pm: nil, lastRssi: nil)), "?/? · 25")
+        XCTAssertEqual(BtrxBearingText.label(src(1, pm: nil, lastRssi: nil)), "@Q3x9Kd/? · 25")
         XCTAssertEqual(BtrxBearingText.className(6), "computer")
         let l = src(1, companyId: 0x0087, flags: launch | muted, make: 0x0087, modelKind: BtrxIdentText.modelMfgType,
                     model: 0x01, instance: 2, makeName: "Garmin")
@@ -161,7 +161,7 @@ final class BtrxBearingViewTests: XCTestCase {
             XCTAssertEqual(name, c[col("expected_name")], line)
             let s = src(1, reports: reports, pm: plus > 0 ? plus : nil, make: make, modelKind: kind, model: model,
                         instance: instance, makeName: makeName, lastRssi: rssi,
-                        linkState: tentative ? BtrxIdentText.linkTentative : BtrxIdentText.linkNone)
+                        linkState: tentative ? BtrxIdentText.linkTentative : BtrxIdentText.linkNone, shortID: "")
             XCTAssertEqual(BtrxBearingText.label(s), c[col("expected_label")], line)
         }
     }

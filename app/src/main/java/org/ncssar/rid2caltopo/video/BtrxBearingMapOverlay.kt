@@ -85,6 +85,7 @@ class BtrxBearingMapOverlay(
     private val pinFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * density; color = 0xFFD50000.toInt() }
+    private val lastHeardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * density }
 
     /** Main thread: show [snap] with its prebuilt [bmp] and [fineBmp] (built off the main thread by [bitmapOf]). */
     fun show(snap: BtrxBearingSnapshot?, bmp: Bitmap?, fineBmp: Bitmap? = null) {
@@ -125,6 +126,10 @@ class BtrxBearingMapOverlay(
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
             if (mode == BtrxBearingDrawMode.HIDDEN) continue
+            if (mode == BtrxBearingDrawMode.LAST_HEARD) {
+                drawLastHeard(c, proj, s, snap)
+                continue
+            }
             val dim = mode == BtrxBearingDrawMode.DIM
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             val presence = BtrxStaleness.presence(s, snap.tUs)
@@ -198,6 +203,7 @@ class BtrxBearingMapOverlay(
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
         // "Strongest here" for the focused source, on top.
         BtrxBearingView.focusedSource(snap.sources, snap.focusKey)?.let { f ->
+            if (BtrxBearingView.drawMode(f, snap) == BtrxBearingDrawMode.LAST_HEARD) return@let
             val lat = f.strongestLat ?: return@let
             val lon = f.strongestLon ?: return@let
             proj.toPixels(GeoPoint(lat, lon), pt)
@@ -216,6 +222,18 @@ class BtrxBearingMapOverlay(
             val pad = 3f * density
             labelTexts[id]?.let { drawLabel(c, it, p.box.left + pad, p.box.top + labelPaint.textSize + pad / 2) }
         }
+    }
+
+    /** Hollow ring at the strongest point. No ray and no change to the shading. */
+    private fun drawLastHeard(c: Canvas, proj: org.osmdroid.views.Projection, s: BtrxBearingSource, snap: BtrxBearingSnapshot) {
+        val (lat, lon) = BtrxBearingView.lastHeardPoint(s) ?: return
+        proj.toPixels(GeoPoint(lat, lon), pt)
+        val x = pt.x.toFloat(); val y = pt.y.toFloat()
+        val rgb = s.rgb
+        lastHeardPaint.color = android.graphics.Color.argb(153, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        c.drawCircle(x, y, 14f * density, lastHeardPaint)
+        val text = BtrxBearingView.lastHeardLabel(s, snap.tUs)
+        addLabel(s.key, text, x, y, BtrxBearingView.labelPriority(s, snap))
     }
 
     /** A label to place: its box is the text plus padding, as [drawLabel] draws it. */
