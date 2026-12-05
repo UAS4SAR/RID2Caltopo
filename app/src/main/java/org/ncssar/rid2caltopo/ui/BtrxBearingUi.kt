@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import org.ncssar.rid2caltopo.btrx.BtrxPopupPlacement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +70,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
 import org.ncssar.rid2caltopo.btrx.BtrxShowLaunch
 import org.ncssar.rid2caltopo.btrx.BtrxManager
+import org.ncssar.rid2caltopo.btrx.BtrxReadiness
 import org.ncssar.rid2caltopo.btrx.BtrxScan
 
 /**
@@ -781,7 +784,8 @@ fun BtrxRestoreIgnoredButton(color: Color = Color.Unspecified) {
 @Composable
 fun BtrxMapStatusChip(modifier: Modifier = Modifier) {
     val status by BtrxManager.mapStatus.collectAsState()
-    val s = status ?: return
+    val readiness by BtrxManager.readiness.collectAsState()
+    val s = BtrxReadiness.chip(status, readiness) ?: return
     androidx.compose.material3.AssistChip(
         onClick = { BtrxManager.openDeskPodScreenFromStatus() },
         label = {
@@ -800,4 +804,80 @@ fun BtrxMapStatusChip(modifier: Modifier = Modifier) {
         ),
         modifier = modifier,
     )
+}
+
+/**
+ * RC-31 readiness. [dismissible] is the map banner (session ×). The Desk Pod screen passes
+ * false: that card stays up, lists every fail and advisory, and can scroll to IMU calibration.
+ * The map copy shows [BtrxReadiness.Report.bannerBody], at most about three lines, then "and N more".
+ */
+@Composable
+fun BtrxReadinessBanner(
+    modifier: Modifier = Modifier,
+    dismissible: Boolean = false,
+    onCalibrate: (() -> Unit)? = null,
+) {
+    val report by BtrxManager.readiness.collectAsState()
+    if (dismissible) {
+        val shown by BtrxManager.readinessBannerVisible.collectAsState()
+        if (!shown || report.bannerBody.isNullOrEmpty()) return
+        val fails = report.fails
+        var overflow by remember(report.bannerBody) { mutableStateOf(false) }
+        Surface(
+            modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable { BtrxManager.openDeskPodScreenFromStatus() },
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFFF57C00),
+        ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).padding(start = 10.dp, top = 6.dp, bottom = 6.dp)) {
+                    Text(
+                        report.bannerBody.orEmpty(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { overflow = it.hasVisualOverflow },
+                    )
+                    if (overflow && fails.size > 1) {
+                        Text("and ${fails.size - 1} more", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                TextButton(
+                    onClick = { BtrxManager.dismissReadinessBanner() },
+                    modifier = Modifier.semantics { contentDescription = "Dismiss" },
+                ) { Text("×", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+            }
+        }
+        return
+    }
+    val ready = report.ready
+    val showCalibrate = onCalibrate != null && (
+        report.fails.any { it.id in BtrxReadiness.CALIBRATE_IDS } ||
+            report.advisories.any { it.id in BtrxReadiness.CALIBRATE_IDS }
+        )
+    Surface(
+        modifier.fillMaxWidth().padding(bottom = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = if (ready) Color(0xFF2E7D32) else MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (ready) BtrxReadiness.BADGE_READY else (report.bannerTitle ?: BtrxReadiness.NOT_READY_TITLE),
+                color = if (ready) Color.White else MaterialTheme.colorScheme.onErrorContainer,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (!ready) {
+                report.fails.forEach { item ->
+                    Text(item.text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                report.advisories.forEach { item ->
+                    Text(item.text, color = Color(0xFFF57C00), style = MaterialTheme.typography.bodyMedium)
+                }
+                if (showCalibrate) {
+                    Button(onClick = { onCalibrate?.invoke() }) { Text(BtrxReadiness.CALIBRATE) }
+                }
+            }
+        }
+    }
 }

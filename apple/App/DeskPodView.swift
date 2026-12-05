@@ -22,8 +22,12 @@ struct DeskPodView: View {
     var body: some View {
         let s = center.snapshot
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    BtrxReadinessDeskCard(report: s.readiness) {
+                        withAnimation { proxy.scrollTo("btrx-imu", anchor: .top) }
+                    }
                     // The map's button panel is behind this sheet: show it here too.
                     if let v = s.buttonConfirm { BtrxButtonConfirmCard(center: center, view: v).padding(.bottom, 8) }
                     if case .asking(let prompt) = s.deskPodChoice {
@@ -84,7 +88,7 @@ struct DeskPodView: View {
                     pairing(s.pairing)
 
                     Divider().padding(.vertical, 6)
-                    section(Text_.imuCalTitle)
+                    section(Text_.imuCalTitle).id("btrx-imu")
                     imuCalSection(s)
 
                     Divider().padding(.vertical, 6)
@@ -142,12 +146,44 @@ struct DeskPodView: View {
                 case .deskPod: Text(Text_.replaceDeskMessage(s))
                 }
             }
+            }
         }
     }
 
     private func section(_ title: String) -> some View {
         Text(title).font(.headline).padding(.top, 4)
     }
+}
+
+/// Pre-flight card (RC-31). Not dismissible: this is where the pilot fixes it.
+private struct BtrxReadinessDeskCard: View {
+    let report: BtrxReadiness.Report
+    let onCalibrate: () -> Void
+    private static let green = Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(report.ready ? BtrxReadiness.readyBadge : BtrxReadiness.notReadyTitle)
+                .font(.headline)
+                .foregroundStyle(report.ready ? Self.green : Color.red)
+            ForEach(Array(report.fails.enumerated()), id: \.offset) { _, item in
+                Text(item.text).foregroundStyle(.red)
+            }
+            ForEach(Array(report.advisories.enumerated()), id: \.offset) { _, item in
+                Text(item.text).foregroundStyle(.orange)
+            }
+            if report.needsCalibrate {
+                Button("Calibrate IMU", action: onCalibrate).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background((report.ready ? Self.green : Color.red).opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.bottom, 8)
+    }
+}
+
+private extension DeskPodView {
 
     /// Drone Pod IMU calibration (design doc section 29.3): Calibrate (level step at once),
     /// then Start starboard step (countdown, then starboard down), results in plain words,

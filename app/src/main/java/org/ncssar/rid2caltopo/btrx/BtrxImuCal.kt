@@ -141,6 +141,8 @@ class BtrxImuCal {
     private var magUt: Int? = null
     private var headingDeg: Double? = null
     private var lastOrientMs = 0L
+    /** 63-byte HEALTH imu_cal, a 20-byte ACK, or an ORIENT. */
+    private var sawBno = false
 
     val currentStep: Step get() = step
 
@@ -149,8 +151,12 @@ class BtrxImuCal {
         step = Step.IDLE; message = ""; pending = null; pendingTarget = null; timeoutNotice = null; countdownEndMs = 0
         lastAck = null; failedStatus = null; levelHeld = false
         calibrated = null; calibratedFromSteer = false
+        sawBno = false
         clearCompass(keepFacts = false)
     }
+
+    /** True once a BNO055 calibration tail, extended ack, or ORIENT has been seen. */
+    fun sawBno055(): Boolean = sawBno
 
     private fun busy(): Boolean = pending != null || step == Step.STBD_COUNTDOWN
 
@@ -337,6 +343,7 @@ class BtrxImuCal {
     fun onOrient(o: P.Orient, nowMs: Long) {
         lastNowMs = nowMs
         lastOrientMs = nowMs
+        sawBno = true
         noteCal(o.cal, nowMs)
         noteTrusted(o.trusted, nowMs)
         if (o.trusted) noteHdg(3, nowMs)
@@ -353,6 +360,7 @@ class BtrxImuCal {
     fun onHealth(imuCal: P.HealthImuCal?, nowMs: Long) {
         lastNowMs = nowMs
         if (imuCal == null) return
+        sawBno = true
         noteCal(imuCal.cal, nowMs)
         noteHdg(imuCal.hdgQ, nowMs)
         noteTrusted(imuCal.flags and P.IMUCAL_F_TRUSTED != 0, nowMs)
@@ -373,6 +381,7 @@ class BtrxImuCal {
      */
     fun onAck(ack: P.ImuCalAck, nowMs: Long = Long.MIN_VALUE): Boolean {
         sessionResult = false
+        if (ack.cal != null) sawBno = true
         val t = if (nowMs == Long.MIN_VALUE) lastNowMs else nowMs.also { lastNowMs = it }
         if (ack.op == P.IMUCAL_OP_SESSION && startTag != null && ack.tag != startTag) return false
         calibrated = ack.calibrated

@@ -699,6 +699,8 @@ struct RIDTrackMapView: View {
     /// "Focus this source": handed to the map once (zoom).
     @State private var btrxFocusRequest: BtrxFocusRequest?
     @State private var showDeskPodFromMap = false
+    /// Session dismiss of the RC-31 map banner. Cleared when ready, or when a dismissed fail id leaves.
+    @State private var btrxReadinessDismiss = BtrxReadiness.BannerDismiss()
     let onReturnToMain: () -> Void
     let onConfirmPairedDrone: (RidAircraftIdentity) -> Void
     @State private var mapSettingsOpen = false
@@ -1631,9 +1633,17 @@ struct RIDTrackMapView: View {
                 btrxFocusRequest: inset ? nil : btrxFocusRequest,
                 btrxCrosshairKey: inset ? nil : btrxInspect
             )
-            // Why the bearing layer draws nothing (main map only).
+            // Why the bearing layer draws nothing, and the RC-31 readiness banner (main map only; 2D overlay).
             .overlay(alignment: .top) {
-                if !inset, btrxOnMap, let btrxCenter { BtrxBearingStatusChip(center: btrxCenter) }
+                if !inset, let btrxCenter {
+                    VStack(spacing: 4) {
+                        BtrxReadinessMapBanner(center: btrxCenter, dismiss: $btrxReadinessDismiss) {
+                            btrxCenter.openDeskPodScreenFromStatus()
+                            showDeskPodFromMap = true
+                        }
+                        if btrxOnMap { BtrxBearingStatusChip(center: btrxCenter) }
+                    }
+                }
             }
             // Double tap while the Desk Pod is talking opens its view (Ken, Nov 13).
             .sheet(isPresented: $showDeskPodFromMap) {
@@ -8248,6 +8258,60 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
     }
 }
 
+/// Dismissible RC-31 banner on the map's top overlay. Tap opens the Desk Pod screen. × hides it
+/// until a new fail id appears. The Desk Pod card is a separate, non-dismissible copy.
+struct BtrxReadinessMapBanner: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    @Binding var dismiss: BtrxReadiness.BannerDismiss
+    let onOpen: () -> Void
+
+    var body: some View {
+        let report = center.snapshot.readiness
+        let ids = Set(report.failIds)
+        Group {
+            if center.mapStatus != nil, !dismiss.hidden(ids), let body = report.bannerBody {
+                banner(report, body: body, ids: ids)
+            }
+        }
+        .onChange(of: report.failIds, initial: true) { _, next in
+            dismiss.observe(failIds: Set(next))
+        }
+    }
+
+    private func banner(_ report: BtrxReadiness.Report, body: String, ids: Set<String>) -> some View {
+        let shown = report.fails.prefix(3).map(\.text).joined(separator: "\n")
+        let extra = max(0, report.fails.count - 3)
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(report.bannerTitle ?? BtrxReadiness.notReadyTitle)
+                    .font(.caption.weight(.semibold))
+                Text(shown.isEmpty ? body : shown)
+                    .font(.caption2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if extra > 0 {
+                    Text("and \(extra) more").font(.caption2.weight(.semibold))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+            Button {
+                dismiss.dismiss(ids)
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(white: 0.125).opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+        .foregroundStyle(.white)
+        .frame(maxWidth: 560)
+        .padding(.top, 8).padding(.horizontal, 56)
+    }
+}
+
 /// Map status (field test, Nov 13): why the bearing layer draws nothing. Not tappable. Same as Android.
 struct BtrxBearingStatusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
@@ -8275,7 +8339,7 @@ struct BtrxMapStatusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
     @State private var showDeskPod = false
     var body: some View {
-        if let status = center.mapStatus {
+        if let status = BtrxReadiness.chip(existing: center.mapStatus, report: center.snapshot.readiness) {
             Button {
                 center.openDeskPodScreenFromStatus()
                 showDeskPod = true

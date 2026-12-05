@@ -1782,3 +1782,69 @@ The focus chip always has a second line. A valid estimate keeps the existing est
 While there is no valid estimate that line also ends with ` · need ~<k> more reports: fly a slow turn`, where `k = ceil(8 − effective_reports)` and at least 1. With no ray yet: `No direction yet: need ~<k> more reports. Fly a slow turn near where it was heard.`
 
 The same text is the BBDRAW `cue=` field (`cue="-"` when the source is not the focused one, or it has a valid estimate). Drawing of ellipses and rays is unchanged; the cue is text on the chip and in the log.
+
+## RC-31
+
+Pre-flight readiness (December 5 2026). The 4e92a724 field install stayed `imu_cal=no` for the whole flight (STEER bit 6 never set). Bit 4 (IMU ok) was usually set. 404 of 1009 STEER reports had an impossible roll; the engine sets `roll_distrusted`. That session log contained only Desk Pod HEALTH (build 0x010F, `key_state=btrx-key`): no Drone Pod HEALTH lines. Mount-cal and IMU-ok must be readable from STEER when Drone Pod HEALTH is missing. A missing Drone Pod HEALTH is not, by itself, a failure.
+
+Android and iOS share `BtrxReadiness.evaluate`. Same check ids, numbers, strings, `BBREADY` lines, badge text, and dismiss rules. Android wins if they disagree. The evaluator does no I/O. It does not block takeoff, arming, recording, or the link. Nothing new is sent: calibration is still `IMU_CAL` (0x75) from the Desk Pod screen.
+
+### What is read
+
+Only fields the app already decodes.
+
+- **STEER** (about 1 Hz while the Drone Pod is up). Bit 4 IMU ok, bit 5 a source is muted, bit 6 a saved mount calibration is in use (build 0x0102+; it is 0 on older builds and must be ignored). Roll distrust is the engine's `roll_distrusted` (saturated or implausible roll), not a new pod flag.
+- **HEALTH** (0x80), 30–63 bytes. Desk Pod about every 30 s. Drone Pod starboard, relayed, about every 30 s, or 60 s while scanning. Used fields: `build_hash`, `flags` (bit 1 pod B missing, bit 2 IMU missing, bit 5 clock unsynced), `b_link_age_s` (0xFFFF = never, treated as unknown), `imu_ok`, Desk Pod `lora_rssi` / `lora_snr` (0 = none heard; not the phone's BLE RSSI), `scanning`, `key_state` (build 0x010E, bit 2 = active scanning), and on a 63-byte 0x010F BNO055 starboard HEALTH only: `imu_cal`, `imu_cal_flags` (bit 0 mount calibrated, bit 2 IMU ok, bit 3 compass session, bit 4 compass saved, bit 5 trusted, bit 6 repeat Part A), `hdg_q`.
+- **IMU_CAL_ACK** and **ORIENT**. A 20-byte ACK, a 63-byte HEALTH `imu_cal`, or any ORIENT means `hasBno055`. An LSM6DSOX and a 60-byte HEALTH have no compass flags and no compass check.
+- **SCAN_CFG_ACK** and the existing `BtrxScan.WARN_*` strings. A warning means the send already retried. Waiting for the first ACK inside the SCAN_CFG timeout is unknown, not a fail.
+- **Aircraft heading**: DJI SEI camera yaw − 90, aged as `yawAgeS` (stale after 3 s). Bearings use this, not the pod compass.
+- **Pod mutes (RC-30)** and the Desk Pod link (`LinkPhase.READY`, not paused).
+
+`mountCalibrated` is HEALTH or ACK flags bit 0 when either has been seen, otherwise STEER bit 6 when the build is unknown or at least 0x0102.
+
+### Grace
+
+For 3 s after pair or adopt, `imu_ok`, `imu_mount`, and `link` are unknown until a STEER arrives. After that, no STEER is a `link` fail. Unknown checks are not fails. Advisories never block `ready`. `ready` is true when every applicable fail-check passed.
+
+### Checks
+
+Order is the badge order (the first fail's `short`). Ids are stable.
+
+1. `desk_link` — fail if the Desk Pod link is not READY or is paused. Short `Desk Pod not connected`. Text `Desk Pod not connected. Turn the Desk Pod on and wait until the link is ready.` Other checks that do not need the pod still run. `pod_pair` and pod-side checks stay unknown. Heading is skipped until the desk is ready.
+2. `pod_pair` — fail if the desk is ready and no Drone Pod is paired. Short `no Drone Pod`. Text `No Drone Pod is paired. Pair or adopt the Drone Pod on the Desk Pod screen before flight.` Remaining pod-side checks stay unknown.
+3. `firmware` — fail if paired and `droneBuild < 0x0102`. Short `pod firmware too old`. Text `Drone Pod firmware 0x%04x is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH).` The build is lowercase hex (`0x0101`). Advisory `firmware_old` when `0x0102 <= build < 0x010F` (does not block ready): short `pod firmware older than 0x010f`, text `Drone Pod firmware 0x%04x works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.` Build 0x010F has no firmware item. A null build with fresh STEER is unknown, not a fail. `desk_firmware` fails when the Desk Pod build is below 0x0100: short `Desk Pod firmware too old`, text `Desk Pod firmware 0x%04x is older than this app supports. Update the Desk Pod to 0x0100 or later.`
+4. `imu_ok` — fail when a STEER or a Drone Pod HEALTH that has arrived says the IMU is not answering (`steerImuOk == false`, HEALTH `imu_ok == 0`, or flags bit 2). Short `IMU not answering`. Text `The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board and the cable between the two Drone Pod boards.`
+5. `imu_mount` — fail when mount is known uncalibrated, or a usable STEER bit 6 is clear. Short `IMU not calibrated`. Text `Drone Pod IMU is not calibrated (mount). Bearings will be less accurate. On the Desk Pod screen, set the pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked. Do this once after the lid goes on, and again if the IMU board is refitted. Motors off, on the bench — not in flight.` Bit 6 is not used when `droneBuild < 0x0102` (the firmware check covers that; the bit is always 0). Advisory `imu_remount` when `repeatPartA` is set and the mount is otherwise calibrated: short `repeat IMU mount cal`, text `The Drone Pod asks you to repeat the level and starboard steps (the chip's accelerometer offsets moved). Use Calibrate on the Desk Pod screen.`
+6. `imu_roll` — fail when `roll_distrusted`. Short `pod roll looks wrong`. Text `Drone Pod roll looks wrong (IMU not calibrated?). Roll is ignored for bearings. Calibrate the IMU on the Desk Pod screen: pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked.` This replaces the RC-30 status-line sentence so there is one roll warning.
+7. `heading` — fail if the desk is ready, a pod is paired, and yaw is missing or older than 3 s. Short `no aircraft heading`. No live stream: `No heading from the aircraft: no live drone video is on. Open the live stream of the drone carrying the Drone Pod; bearings need that heading.` Streams on but no "Drone Pod is on this drone": `No heading from the aircraft. On the live stream of the drone carrying the Drone Pod, tap "Drone Pod is on this drone".` Designator set but no fresh yaw: `No heading from the aircraft (the live video has no yaw). Keep that camera stream on; bearings need that heading.`
+8. `scan` — fail when active scanning was requested and confirmation failed. `BtrxScan.WARN_NO_ACK`: short `scan not confirmed`, text `The Drone Pod did not confirm the scanning change; it may still scan the other way. On the Desk Pod screen, turn Active scanning on and wait for the pod to confirm.` `WARN_REFUSED`: short `scan refused`, text `The Drone Pod refused the scanning change. On the Desk Pod screen, turn Active scanning on again.` `WARN_MISMATCH_PASSIVE`, or HEALTH passive / not scanning after an ack: short `active scan off`, text `The Drone Pod is not using active scanning, so some Remote ID advertisements may be missed. On the Desk Pod screen, turn Active scanning on and wait for the pod to confirm.` `WARN_MISMATCH_ACTIVE`: short `scan mismatch`, text `The Drone Pod reports active scanning, not the passive scanning you chose.`
+9. `mutes` — one fail item per RC-30 mute warning, text unchanged. Short `pod mute not accepted`.
+10. `link` — fail if paired, grace has ended, and STEER is missing or older than 10 s. Short `no Drone Pod reports`. No STEER yet: `No reports from the Drone Pod yet. Check that the Drone Pod is on, in range of the Desk Pod, and paired.` Otherwise `No reports from the Drone Pod for %d s. Check that the Drone Pod is on, in range of the Desk Pod, and paired.` `link_weak` also fails when Desk Pod HEALTH has a real LoRa reading (`rssi != 0`) and (`rssi <= -110` or `snr <= 0`): short `radio link weak`, text `The radio link to the Drone Pod is weak (RSSI %d dBm). Stay closer, or check the antennas, before relying on detections.`
+11. `cable` — fail if HEALTH says pod B is missing, or `b_link_age_s > 10`. Short `pod boards not talking`. Text `The Drone Pod's port board (IMU) is not answering the starboard board. Check the cable between the two boards.`
+12. `clock` — fail if HEALTH flags bit 5 (clock unsynced). Short `pod clock not synced`. Text `The Drone Pod clock is not synced to the Desk Pod. Bearings may be mistimed. Wait a few seconds; if it stays unsynced, re-pair the pods.`
+13. `imu_compass` — fail only when `hasBno055` and the mount is calibrated or still unknown, and compass-saved or compass-trusted is false. Skipped for LSM6DSOX and for HEALTH with no calibration tail. Short `compass not calibrated`. Text `Drone Pod compass is not calibrated (or not trusted). On the Desk Pod screen, start a compass session with the pod fitted to the drone, outdoors, motors off, away from vehicles and steel, then slowly turn the drone through figure-eights and quarter turns until it saves (about 2 minutes).`
+
+### Badge, banner, dismiss, log
+
+`ready` and the existing chip is the plain active chip: badge `BTRX ready` (green). One or more fails: badge `BTRX: <first fail short>` (orange). `BtrxMapStatus.status()` is unchanged. `BtrxReadiness.chip` overlays that text: hidden stays hidden; inactive and connecting stay as they are; `BTRX: Active` plus ready becomes `BTRX ready`; an active chip with fails uses the readiness badge (including "no Drone Pod reports" via `link`); a desk restart notice (`BTRX: Active - <notice>`) stays while ready and yields to the readiness badge when not ready.
+
+The map banner shows the fail texts (`bannerTitle` `BTRX is not ready for flight`, `bannerBody` one line per fail). It prefers the full texts, wrapped, and after about three lines shows `and N more`. Tap opens the Desk Pod screen. × hides the banner while the current fail-id set is a subset of the ids that were visible when dismissed. A new id shows it again. Ready clears the dismiss set. An id that passes and later fails again shows it again. The badge stays while the chip is visible. The Desk Pod card is not dismissible: green `BTRX ready`, or the title plus every fail and advisory. `Calibrate IMU` is shown for `imu_mount`, `imu_roll`, `imu_remount`, or `imu_compass` and scrolls to the existing IMU section.
+
+Log on a check's result change, including the first observation: `BBREADY check=<id> result=<pass|fail|unknown|advisory> text=<warning or ->`. When `ready` flips: `BBREADY ready=<0|1> fails=<id,id or ->`.
+
+The Desk Pod model builds the input at about 1 Hz from the snapshot, the last STEER flags, `BtrxImuCal`, bearing yaw age and `roll_distrusted`, the scan warning, mute warnings, Desk Pod HEALTH LoRa, and Drone Pod HEALTH flags.
+
+### Calibration
+
+Part A, on the bench, about a minute, once per lid or board, not per flight: pod level and still, tap Calibrate, then tip the starboard side down 15–30° and hold still. Needs Drone Pod firmware 0x0102+. Part B, BNO055 only, about two minutes, pod fitted, outdoors, motors off, away from vehicles and steel: start a compass session on the Desk Pod screen and slowly fly figure-eights and quarter turns until the pod saves (pod B LED: 1–4 short flashes, then 3 long flashes). The warning text stands alone if the screen cannot scroll to that section.
+
+### Firmware gaps
+
+Not changed in this app.
+
+- No ack or mute-list readback for STEER_MUTE op 1/2 (RC-30). The pod keeps at most 8 mutes.
+- Drone Pod HEALTH may not reach the app every 60 s (zero Drone Pod HEALTH lines in the December 5 session log). Relaying HEALTH at STEER cadence, or repeating cal flags on STEER, would make mount, compass, scan, and cable checks faster.
+- STEER bit 6 means a saved mount calibration is in use, not that the compass is trusted. Compass flags exist only on 0x010F BNO055 HEALTH and the 20-byte ACK. An LSM6DSOX, or a shorter HEALTH, cannot report compass state and has no compass.
+- No aggregated "pod ready" bit, and no unsolicited "calibrate now" prompt before flight.
+- Roll plausibility is inferred by the app. The pod does not flag it beyond bit 6.
+- Performing a calibration already exists (`IMU_CAL` 0x75 and the Desk Pod UI). This change only notices that one is needed.

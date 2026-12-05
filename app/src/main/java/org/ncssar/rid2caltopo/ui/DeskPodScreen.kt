@@ -1,5 +1,7 @@
 package org.ncssar.rid2caltopo.ui
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +28,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +63,8 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
     val usbDebugOn by BtrxManager.usbDebugEnabled.collectAsState()
     val telemetryWindow by BtrxManager.telemetryWindow.collectAsState()
     val config = LocalConfiguration.current
+    val scope = rememberCoroutineScope()
+    val imuBring = remember { BringIntoViewRequester() }
     var replacing by remember { mutableStateOf<Replacing?>(null) }
     replacing?.let { r ->
         AlertDialog(
@@ -104,6 +110,11 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                 // The map's button panel is behind this dialog: show it here too.
                 s.buttonConfirm?.let { BtrxButtonConfirmCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
                 s.deskPodChoice?.let { BtrxDeskPodChoiceCard(it, Modifier.fillMaxWidth().padding(bottom = 8.dp)) }
+                BtrxReadinessBanner(
+                    Modifier.fillMaxWidth(),
+                    dismissible = false,
+                    onCalibrate = { scope.launch { imuBring.bringIntoView() } },
+                )
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LearnMoreLink()
                     SectionTitle("Connection")
@@ -175,7 +186,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
 
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     SectionTitle(BtrxDeskPodText.IMU_CAL_TITLE)
-                    ImuCalSection(s)
+                    Column(Modifier.bringIntoViewRequester(imuBring)) { ImuCalSection(s) }
 
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     SectionTitle("Steering")

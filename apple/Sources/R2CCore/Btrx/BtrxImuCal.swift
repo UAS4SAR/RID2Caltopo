@@ -151,6 +151,8 @@ public final class BtrxImuCal {
     private var levelHeld = false
     private var calibrated: Bool?
     private var calibratedFromSteer = false
+    /// A 63-byte HEALTH tail, a 20-byte ACK, or an ORIENT has been seen (BNO055).
+    private var sawBno = false
     private var lastNowMs: Int64 = 0
 
     private var compassState: CompassState = .NONE
@@ -182,11 +184,15 @@ public final class BtrxImuCal {
 
     public var currentStep: Step { step }
 
+    /// True once a BNO055 calibration tail, extended ack, or ORIENT has been seen.
+    public func sawBno055() -> Bool { sawBno }
+
     /// Forget everything (the paired pod was forgotten or replaced).
     public func reset() {
         step = .IDLE; message = ""; pending = nil; pendingTarget = nil; timeoutNotice = nil; countdownEndMs = 0
         lastAck = nil; failedStatus = nil; levelHeld = false
         calibrated = nil; calibratedFromSteer = false
+        sawBno = false
         clearCompass(keepFacts: false)
     }
 
@@ -364,6 +370,7 @@ public final class BtrxImuCal {
     /// and does not end a session.
     public func onOrient(_ o: BtrxProtocol.Orient, nowMs: Int64) {
         lastNowMs = nowMs
+        sawBno = true
         lastOrientMs = nowMs
         noteCal(o.cal, nowMs)
         noteTrusted(o.trusted, nowMs)
@@ -379,6 +386,7 @@ public final class BtrxImuCal {
     public func onHealth(_ imuCal: BtrxProtocol.HealthImuCal?, nowMs: Int64) {
         lastNowMs = nowMs
         guard let imuCal else { return }
+        sawBno = true
         noteCal(imuCal.cal, nowMs)
         noteHdg(imuCal.hdgQ, nowMs)
         noteTrusted(imuCal.flags & P.IMUCAL_F_TRUSTED != 0, nowMs)
@@ -398,6 +406,7 @@ public final class BtrxImuCal {
     @discardableResult
     public func onAck(_ ack: BtrxProtocol.ImuCalAck, nowMs: Int64? = nil) -> Bool {
         sessionResult = false
+        if ack.cal != nil { sawBno = true }
         let t: Int64
         if let nowMs { lastNowMs = nowMs; t = nowMs } else { t = lastNowMs }
         if ack.op == P.IMUCAL_OP_SESSION, let startTag, ack.tag != startTag { return false }

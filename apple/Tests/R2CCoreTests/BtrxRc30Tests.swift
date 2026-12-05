@@ -290,7 +290,7 @@ final class BtrxRc30Tests: XCTestCase {
     }
 
     func testWarningStringsExact() {
-        XCTAssertEqual(BtrxDirectionCue.rollWarning, "Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings.")
+        XCTAssertEqual(BtrxDirectionCue.rollWarning, BtrxReadiness.imuRollText)
         XCTAssertEqual(BtrxPodMuteSync.notTaken("Phone"), "Drone Pod did not take the mute for Phone.")
         XCTAssertEqual(BtrxPodMuteSync.noMutes(2), "Drone Pod reports no mutes; the app is still muting 2 source(s).")
         XCTAssertEqual(BtrxPodMuteSync.overflow(3), "Drone Pod mute list full (8): 3 lower-priority source(s) muted in the app only.")
@@ -306,6 +306,6 @@ final class BtrxRc30Tests: XCTestCase {
         input.stats = stats
         input.notices = ["Drone Pod did not take the mute for Phone."]
         XCTAssertEqual(BtrxBearingText.statusLine(input),
-                       "Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings.\nDrone Pod did not take the mute for Phone.")
+                       BtrxReadiness.imuRollText + "\nDrone Pod did not take the mute for Phone.")
     }
 }

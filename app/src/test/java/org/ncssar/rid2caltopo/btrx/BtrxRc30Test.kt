@@ -297,7 +297,7 @@ class BtrxRc30Test {
         assertNull(BtrxDirectionCue.line(src(est = est, ray = ray(0f, 0L)), 0.0, 0L))
         assertEquals(1, BtrxDirectionCue.needK(8f))
         assertEquals(1, BtrxDirectionCue.needK(7.1f))
-        assertEquals(BtrxDirectionCue.ROLL_WARNING, "Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings.")
+        assertEquals(BtrxDirectionCue.ROLL_WARNING, BtrxReadiness.IMU_ROLL_TEXT)
         assertEquals(
             "BBHDG t_ms=5 raw_cam_yaw=1.500 rule=cam_minus_90 yaw_true=-88.500 stream=DJI",
             BtrxHeadingLog.line(5L, 1.5, -88.5, "DJI"),

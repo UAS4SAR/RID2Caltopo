@@ -435,6 +435,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         lastRenderedSeq = .max
         pingT1Ms = [Int64](repeating: -1, count: 256)
         stateLock.lock(); lastSteerUs = 0; lastYawUs = 0; lastPositionUs = 0; stateLock.unlock()
+        BtrxReadinessFlightFeed.publish(BtrxReadinessFlight())
         nextStatusUs = 0
         lastStatus = nil
         let now = monoUs()
@@ -460,6 +461,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         onSnapshot?(nil)
         lastStatus = nil
         onStatus?(nil)
+        BtrxReadinessFlightFeed.publish(BtrxReadinessFlight())
         burstLeft = 0
         nextPingUs = .max
         log("bearing: layer off")
@@ -810,6 +812,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             steerAgeS: Self.ageS(lastSteerUs, now), yawAgeS: Self.ageS(lastYawUs, now), positionAgeS: Self.ageS(lastPositionUs, now),
             drawing: drawing, allHidden: !shaded.isEmpty && !drawing, notices: statusNotices)
         stateLock.unlock()
+        BtrxReadinessFlightFeed.publish(BtrxReadinessFlight(
+            yawAgeS: input.yawAgeS.map(Double.init),
+            hasDesignator: !(input.designator ?? "").isEmpty,
+            liveStreams: input.liveStreams,
+            rollDistrusted: stats?.rollDistrusted == true))
         let next = BtrxBearingStatus(line: BtrxBearingText.statusLine(input), stats: stats)
         if lastStatus?.line != next.line { log("bearing: status \(next.line?.replacingOccurrences(of: "\n", with: " ") ?? "drawing")") }
         lastStatus = next

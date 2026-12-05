@@ -473,6 +473,8 @@ fun StreamsScreen(
                     StreamsMapStatusButton(mapName = mapName, onClick = onMapStatusTap, compact = true)
                 }
             }
+            // RC-31 map banner, under the header chip row. It is not on the map canvas.
+            org.ncssar.rid2caltopo.ui.BtrxReadinessBanner(dismissible = true)
 
             if (externalContentMode == null && showNavigation) {
                 // Compact strip (not an overlay): a live stream is not recorded because Capture Streams is off.

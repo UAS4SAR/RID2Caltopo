@@ -12,6 +12,10 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-31 BTRX pre-flight readiness (December 5, 2026)
+
+- **F.** Both: `BtrxReadiness` warns before flight when the Desk Pod link, Drone Pod pairing, firmware, IMU, roll, aircraft heading, active scan, pod mutes, STEER reports, LoRa, the board cable, the pod clock, or a BNO055 compass is not ready. Same check ids (`desk_link`, `pod_pair`, `firmware`, `firmware_old`, `desk_firmware`, `imu_ok`, `imu_mount`, `imu_remount`, `imu_roll`, `heading`, `scan`, `mutes`, `link`, `link_weak`, `cable`, `clock`, `imu_compass`), strings, `BBREADY` lines, badge (`BTRX ready` or `BTRX: <first fail short>`), and session dismiss of the map banner. The Desk Pod card is not dismissible and is where the pilot fixes it. Unknown checks in the 3 s grace after pair are not fails; advisories do not block ready. Nothing blocks takeoff, arming, recording, or the link. The RC-30 status-line roll sentence is replaced by the `imu_roll` text. Firmware gaps (no STEER_MUTE ack, Drone Pod HEALTH often missing, STEER bit 6 is mount-only, no pod-ready bit) are in `docs/btrx/BEARING-LAYER-spec.md` (RC-31).
+
 ### Unreleased — RC-30 pod mutes, roll trust, labels, recent sources, direction cue (December 5, 2026)
 
 - **A.** Both: app mutes (own aircraft, user, launch) are sent to the paired Drone Pod as STEER_MUTE op 1/2, at most 8, op 0 on reconnect or pod restart. Same planner rules, warning strings and `BBMUTE` lines. Firmware still has no ack or list readback and only 8 slots.

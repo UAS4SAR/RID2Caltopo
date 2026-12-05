@@ -614,6 +614,47 @@ object BtrxManager {
     private fun publish() {
         _snapshot.value = model.snapshot()
         updateMapStatus()
+        updateReadiness()
+    }
+
+    private val _readiness = MutableStateFlow(BtrxReadiness.evaluate(BtrxReadiness.Input()))
+    /** RC-31 pre-flight report, refreshed with [snapshot] (about 1 Hz, and on link events). */
+    val readiness: StateFlow<BtrxReadiness.Report> = _readiness.asStateFlow()
+    private val _readinessBannerVisible = MutableStateFlow(false)
+    /** Map banner: hidden while the current fail ids are a subset of the dismissed set, and while ready. */
+    val readinessBannerVisible: StateFlow<Boolean> = _readinessBannerVisible.asStateFlow()
+    private val readinessLock = Any()
+    private var loggedReadiness: BtrxReadiness.Report? = null
+    private var readinessDismiss = BtrxReadiness.DismissState()
+
+    private fun updateReadiness() {
+        val roll = bearing.snapshot.value?.stats?.rollDistrusted
+            ?: bearing.status.value?.stats?.rollDistrusted
+            ?: false
+        val input = model.readinessInput(
+            yawAgeS = bearing.yawAgeS(),
+            rollDistrusted = roll,
+            hasDesignator = bearing.steeringDesignator != null,
+            liveStreams = bearing.liveStreamCount,
+        )
+        val report = BtrxReadiness.evaluate(input)
+        report.logTransitions(loggedReadiness).forEach { logger.info(it) }
+        loggedReadiness = report
+        _readiness.value = report
+        val shown = synchronized(readinessLock) {
+            readinessDismiss = BtrxReadiness.advanceDismiss(readinessDismiss, report)
+            BtrxReadiness.bannerVisible(report, readinessDismiss.dismissed)
+        }
+        _readinessBannerVisible.value = shown
+    }
+
+    /** Session dismiss of the map banner. The Desk Pod card stays. A new fail id shows the banner again. */
+    fun dismissReadinessBanner() {
+        synchronized(readinessLock) {
+            val ids = _readiness.value.fails.map { it.id }.toSet()
+            readinessDismiss = readinessDismiss.copy(dismissed = ids, previousIds = ids)
+            _readinessBannerVisible.value = false
+        }
     }
 
     private var lastQuietReason: String? = null

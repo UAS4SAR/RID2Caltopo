@@ -251,6 +251,8 @@ public final class BtrxDeskPodModel {
         public var deskDeviceMetricsAtMs: Int64?
         /// Drone Pod mute sync warnings (RC-30), also on the map status line.
         public var podMuteWarnings: [String] = []
+        /// Pre-flight readiness (RC-31). Recomputed in ``snapshot()`` about once a second.
+        public var readiness = BtrxReadiness.evaluate(BtrxReadiness.Input())
         public init() {}
         /// An op 3 / 4 for `srcId` is waiting for its FILTER_ACK.
         public func filterPendingFor(_ srcId: Int) -> Bool { filterPending.contains { $0.srcId == srcId } }
@@ -424,6 +426,18 @@ public final class BtrxDeskPodModel {
     private var buttonPanelAvailable = false
     /// The Desk Pod's build from its own HEALTH, when no ROLE_REPORT gave it.
     private var deskHealthBuild: Int?
+    /// Desk Pod HEALTH LoRa of the last packet that board heard. 0 = none yet.
+    private var deskLoraRssi: Int?
+    private var deskLoraSnr: Int?
+    /// When the current pod was paired or adopted. Nil while unpaired. Grace starts here.
+    private var pairedAtMs: Int64?
+    /// Latest paired-pod STEER, including when the IMU is not ok (``BtrxImuCal`` ignores that case).
+    private var lastSteerAtMs: Int64?
+    private var lastSteerImuOk: Bool?
+    private var lastSteerImuCal: Bool?
+    /// Last accepted SCAN_CFG_ACK: true active, false passive, nil until one is accepted.
+    private var scanAckedActive: Bool?
+    private var lastReadiness: BtrxReadiness.Report?
     private var deskResetAtMs: Int64?
     private let power = BtrxDeskPodPower()
 
@@ -522,6 +536,7 @@ public final class BtrxDeskPodModel {
         deskHealthPower = nil
         deskUptimeS = nil; deskHealthAtMs = 0
         deskHealthFlags = nil
+        deskLoraRssi = nil; deskLoraSnr = nil
         droppedEncrypted = 0; droppedOtherPort = 0
         liveCounts = [:]; backlogCounts = [:]
         detectTimes.removeAll()
@@ -634,6 +649,7 @@ public final class BtrxDeskPodModel {
         let had = pairedPod != nil
         clearPodState(why: "the Drone Pod was unpaired")
         pairedPod = nil
+        pairedAtMs = nil
         lastHealth = nil
         lastPairedHeardMs = 0
         pairedVia = nil
@@ -659,6 +675,7 @@ public final class BtrxDeskPodModel {
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
         steering.reset()
+        clearSteerSample()
         imuCal.reset()
         mutePlanner = BtrxPodMutePlanner()
         podMuteWarnings = []
@@ -787,6 +804,7 @@ public final class BtrxDeskPodModel {
         let pod = PairedPod(node: node, podId: podId, devA: devA, devB: devB)
         imuCal.reset()
         steering.reset()
+        clearSteerSample()
         savedIgnores = ignores
         pendingFilters.removeAll(); filterMessage = nil
         clearIgnoreWarning()
@@ -794,6 +812,7 @@ public final class BtrxDeskPodModel {
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
         pairedPod = pod
+        pairedAtMs = clock()
         pairedVia = localNode
         pairedFromFallback = fromFallback
         if !fromFallback { seenInTable.insert(node) }
@@ -867,6 +886,8 @@ public final class BtrxDeskPodModel {
                     deskUptimeS = h.uptimeS
                     deskHealthBuild = h.buildHash
                     deskHealthFlags = h.flags
+                    deskLoraRssi = h.loraRssi
+                    deskLoraSnr = h.loraSnr
                     deskHealthAtMs = meta.arrivalMs
                     if let line = power.onDeskHealth(uptimeS: Int64(h.uptimeS), resetReason: h.ext?.resetReason, arrivalMs: meta.arrivalMs) {
                         log.warn(line)
@@ -937,6 +958,9 @@ public final class BtrxDeskPodModel {
                 let step = mutePlanner.onSteer(nowMs: meta.arrivalMs, mutedBit: st.muted, fresh: Self.freshMuteSrcs(st))
                 applyMuteStep(step)
                 imuCal.onSteer(imuOk: st.imuOk, imuCal: st.imuCal)
+                lastSteerAtMs = meta.arrivalMs
+                lastSteerImuOk = st.imuOk
+                lastSteerImuCal = st.imuCal
             }
         case BtrxProtocol.FILTER_ACK:
             if pairedPod != nil { onFilterAck(try BtrxProtocol.parseFilterAck(frame.payload), frameFlags: frame.flags) }
@@ -1104,12 +1128,14 @@ public final class BtrxDeskPodModel {
         let pod = PairedPod(node: c.node, podId: c.assignedPodId, devA: c.devA, devB: c.devB)
         if pairedPod?.node != pod.node {
             steering.reset()
+            clearSteerSample()
             if !savedIgnores.isEmpty { savedIgnores.removeAll(); onSavedIgnores([]) }
             bulkStop(forget: true, why: "another Drone Pod was paired")
         }
         if pairedPod != pod { imuCal.reset() }
         let bOk = pairing.bOk
         pairedPod = pod
+        pairedAtMs = meta.arrivalMs
         otherPods.removeAll()
         podIdMismatches = 0; lastMismatchPodId = nil
         quietWatchSinceMs = meta.arrivalMs
@@ -1386,7 +1412,67 @@ public final class BtrxDeskPodModel {
         s.deskDeviceMetrics = power.metrics
         s.deskDeviceMetricsAtMs = power.metricsAtMs
         s.podMuteWarnings = podMuteWarnings
+        let report = BtrxReadiness.evaluate(readinessInput(now: now), previous: lastReadiness)
+        for line in report.logTransitions { log.info(line) }
+        lastReadiness = report
+        s.readiness = report
         return s
+    }
+
+    /// RC-31 input from this model plus the bearing layer's latest yaw / roll sample.
+    private func readinessInput(now: Int64) -> BtrxReadiness.Input {
+        let flight = BtrxReadinessFlightFeed.read()
+        let imu = imuCal.view(nowMs: now)
+        let health = (pairedPod != nil) ? lastHealth?.health : nil
+        var input = BtrxReadiness.Input()
+        input.nowMs = now
+        input.deskReady = link.phase == .ready && !pausedForUSB
+        input.paired = pairedPod != nil
+        input.pairedAgeMs = pairedPod == nil ? 0 : pairedAtMs.map { max(Int64(0), now - $0) } ?? 0
+        input.droneBuild = health?.buildHash
+        input.deskBuild = deskBuild
+        input.steerAgeS = lastSteerAtMs.map { Double(max(Int64(0), now - $0)) / 1000 }
+        input.steerImuOk = lastSteerImuOk
+        input.steerImuCal = lastSteerImuCal
+        input.rollDistrusted = flight.rollDistrusted
+        input.mountCalibrated = readinessMount(imu, health)
+        input.compassSaved = imu.compass.compassSaved
+        input.compassTrusted = imu.compass.trusted
+        input.repeatPartA = imu.compass.repeatPartA
+        input.hasBno055 = imuCal.sawBno055()
+        input.yawAgeS = flight.yawAgeS
+        input.hasDesignator = flight.hasDesignator
+        input.liveStreams = flight.liveStreams
+        input.activeScanRequested = activeScanRequested
+        input.scanWarning = scanWarning
+        input.healthScanMode = podScanMode
+        input.scanAckedActive = scanAckedActive
+        input.scanAwaitingAck = scanPhase == .waitAck
+        input.muteWarnings = podMuteWarnings
+        input.deskLoraRssi = deskLoraRssi
+        input.deskLoraSnr = deskLoraSnr
+        input.podBMissing = health.map { ($0.flags & BtrxProtocol.FLAG_B_MISSING) != 0 } ?? false
+        input.bLinkAgeS = health.flatMap { $0.bLinkAgeS == 0xFFFF ? nil : $0.bLinkAgeS }
+        input.clockUnsynced = health.map { ($0.flags & BtrxProtocol.FLAG_CLOCK_UNSYNCED) != 0 } ?? false
+        input.droneHealthAgeS = lastHealth.flatMap { pairedPod == nil ? nil : Double(max(Int64(0), now - $0.arrivalMs)) / 1000 }
+        input.healthImuOk = health.map { $0.imuOk != 0 }
+        input.healthImuMissing = health.map { ($0.flags & BtrxProtocol.FLAG_IMU_MISSING) != 0 } ?? false
+        return input
+    }
+
+    /// HEALTH flags bit 0, else the latest ACK's bit 0, else STEER bit 6 when the build can mean it.
+    private func readinessMount(_ imu: BtrxImuCal.View, _ health: BtrxProtocol.Health?) -> Bool? {
+        if let flags = health?.imuCal?.flags { return flags & BtrxProtocol.IMUCAL_F_CALIBRATED != 0 }
+        if let ack = imu.lastAck { return ack.calibrated }
+        let usable = health == nil || health!.buildHash >= BtrxReadiness.firmwareCal
+        if usable, lastSteerAtMs != nil { return lastSteerImuCal }
+        return nil
+    }
+
+    private func clearSteerSample() {
+        lastSteerAtMs = nil
+        lastSteerImuOk = nil
+        lastSteerImuCal = nil
     }
 
     private var savedIgnoreSupportedNow: Bool {
@@ -1663,6 +1749,11 @@ public final class BtrxDeskPodModel {
         scanAckRetries = 0
         if !scanAwaitingMismatchAck { scanHealthResend = false }
         scanAwaitingMismatchAck = false
+        switch cfg?.activeScan {
+        case 0, 1: scanAckedActive = true
+        case 2: scanAckedActive = false
+        default: break
+        }
         scanPhase = .waitHealth
     }
 
@@ -1704,6 +1795,7 @@ public final class BtrxDeskPodModel {
         scanAckRetries = 0
         scanHealthResend = false
         scanAwaitingMismatchAck = false
+        scanAckedActive = nil
         podScanMode = .UNKNOWN
     }
 

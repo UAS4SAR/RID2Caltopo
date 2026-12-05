@@ -605,6 +605,9 @@ class BtrxBearingLayer(
 
     private fun ageS(t: Long, now: Long): Float? = if (t == 0L) null else (now - t).coerceAtLeast(0L) / 1e6f
 
+    /** Seconds since the last aircraft yaw (DJI SEI camera yaw − 90). Null when none has arrived. */
+    fun yawAgeS(nowUs: Long = monoUs()): Float? = ageS(lastYawUs, nowUs)
+
     /** Worker, about once a second: the map status line from the stats and the pose feeds. */
     private fun updateStatus(now: Long) {
         val stats = if (withHandle(-1) { h -> engine.copyStats(h, statsBuf) } == 0) decodeStats(statsBuf, 0) else _snapshot.value?.stats

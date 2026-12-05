@@ -497,7 +497,7 @@ public enum BtrxNewSourceChip {
 public enum BtrxDirectionCue {
     public static let rayMaxAgeS: Int64 = 30
     public static let minEffective = 8.0
-    public static let rollWarning = "Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings."
+    public static let rollWarning = BtrxReadiness.imuRollText
 
     public static func wrap180(_ deg: Double) -> Double {
         var x = deg.truncatingRemainder(dividingBy: 360)

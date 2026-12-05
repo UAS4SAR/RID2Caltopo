@@ -160,7 +160,7 @@ object BtrxNewSourceChip {
 object BtrxDirectionCue {
     const val RAY_MAX_AGE_S = 30L
     const val MIN_EFFECTIVE = 8.0
-    const val ROLL_WARNING = "Drone Pod roll looks wrong (IMU not calibrated?): roll ignored for bearings."
+    const val ROLL_WARNING = BtrxReadiness.IMU_ROLL_TEXT
 
     fun wrap180(deg: Double): Double {
         var x = deg % 360.0

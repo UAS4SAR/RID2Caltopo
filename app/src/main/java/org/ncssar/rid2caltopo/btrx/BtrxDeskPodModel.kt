@@ -342,6 +342,17 @@ class BtrxDeskPodModel(
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
     private var lastPairedHeardMs = 0L
     private var lastHealth: HealthReading? = null
+    /** Elapsed time when [pairedPod] was last paired or adopted. 0 when unpaired. */
+    private var pairedAtMs = 0L
+    /** Latest live STEER flags from the paired pod. Null until one arrives. */
+    private var steerImuOk: Boolean? = null
+    private var steerImuCal: Boolean? = null
+    private var steerAtMs: Long? = null
+    /** Desk Pod HEALTH LoRa of the last packet that board heard. Null before one arrives. 0 = none. */
+    private var deskLoraRssi: Int? = null
+    private var deskLoraSnr: Int? = null
+    /** Last SCAN_CFG_ACK scan mode was active. Null until an ack arrives. */
+    private var scanAckedActive: Boolean? = null
     /** HEALTH flags bit 7 seen on a live pod that is not the remembered one, during an active pairing. */
     private var peekedWaitNod = false
     /** HEALTH flags bit 4 seen on the candidate node while it is not the remembered pod, during WAIT_KEY. */
@@ -522,6 +533,8 @@ class BtrxDeskPodModel(
             liveCounts.clear(); backlogCounts.clear()
             detectTimes.clear()
             deskHealthBuild = null
+            deskLoraRssi = null
+            deskLoraSnr = null
             buttonConfirm.newSession()
             quietWatchSinceMs = clock()
             lastPairedHeardMs = 0L
@@ -600,8 +613,14 @@ class BtrxDeskPodModel(
      */
     @Synchronized
     fun restorePairedPod(pod: PairedPod?, savedIgnoreIds: Collection<Int> = emptyList()) {
-        if (pod != pairedPod) imuCal.reset() // another pod: its calibration state is not known
+        if (pod != pairedPod) {
+            imuCal.reset() // another pod: its calibration state is not known
+            steerImuOk = null
+            steerImuCal = null
+            steerAtMs = null
+        }
         pairedPod = pod
+        pairedAtMs = if (pod != null) clock() else 0L
         pairedVia = if (pod != null) localNode else null
         pairedSeenInTable = false
         pairedFromHealth = false
@@ -675,6 +694,7 @@ class BtrxDeskPodModel(
         if (pairedPod == null) return
         clearPodStateLocked("the Drone Pod was unpaired")
         pairedPod = null
+        pairedAtMs = 0L
         lastHealth = null
         lastPairedHeardMs = 0L
         pairedVia = null
@@ -704,6 +724,9 @@ class BtrxDeskPodModel(
         podIdMismatches = 0; lastMismatchPodId = null
         steering.reset()
         imuCal.reset()
+        steerImuOk = null
+        steerImuCal = null
+        steerAtMs = null
     }
 
     // ---- client listener ----
@@ -787,6 +810,8 @@ class BtrxDeskPodModel(
                         deskUptimeS = h.uptimeS
                         deskHealthBuild = h.buildHash
                         deskHealthFlags = h.flags
+                        deskLoraRssi = h.loraRssi
+                        deskLoraSnr = h.loraSnr
                         deskHealthAtMs = meta.arrivalMs
                         power.onDeskHealth(h.uptimeS, h.ext?.resetReason, meta.arrivalMs)?.let { log.warn(it) }
                         if (pairing.step == PairStep.WAIT_KEY && h.flags and P.FLAG_PAIRING_HELD != 0) failKeyHeld()
@@ -853,6 +878,9 @@ class BtrxDeskPodModel(
                 }
                 notePodMuteSteerLocked(st)
                 imuCal.onSteer(st.imuOk, st.imuCal)
+                steerImuOk = st.imuOk
+                steerImuCal = st.imuCal
+                steerAtMs = meta.arrivalMs
             }
             P.FILTER_ACK -> if (pairedPod != null) onFilterAck(P.parseFilterAck(frame.payload), frame.flags)
             // Only from the paired pod: an answer before pairing is not ours.
@@ -1012,6 +1040,7 @@ class BtrxDeskPodModel(
         if (pairedPod != pod) imuCal.reset()
         val bOk = pairing.bOk
         pairedPod = pod
+        pairedAtMs = meta.arrivalMs
         otherPods.clear()
         podIdMismatches = 0; lastMismatchPodId = null
         quietWatchSinceMs = meta.arrivalMs
@@ -1322,6 +1351,64 @@ class BtrxDeskPodModel(
         )
     }
 
+    /**
+     * RC-31 input, about once a second. [yawAgeS], [rollDistrusted], [hasDesignator] and
+     * [liveStreams] come from the bearing layer (the model does not own that pose).
+     */
+    @Synchronized
+    fun readinessInput(yawAgeS: Float?, rollDistrusted: Boolean, hasDesignator: Boolean, liveStreams: Int): BtrxReadiness.Input {
+        val now = clock()
+        val paired = pairedPod != null
+        val health = lastHealth?.health
+        val droneBuild = health?.buildHash
+        val bit6Usable = droneBuild == null || droneBuild >= BtrxReadiness.BUILD_MOUNT
+        val cal = imuCal.view(now)
+        val healthFlags = health?.imuCal?.flags
+        val ackFlags = cal.lastAck?.flags
+        val mountFromFlags = when {
+            healthFlags != null -> healthFlags and P.IMUCAL_F_CALIBRATED != 0
+            ackFlags != null -> ackFlags and P.IMUCAL_F_CALIBRATED != 0
+            bit6Usable && steerAtMs != null -> steerImuCal
+            else -> null
+        }
+        val ageS = steerAtMs?.let { ((now - it).coerceAtLeast(0L) / 1000f) }
+        val linkAge = health?.bLinkAgeS?.takeUnless { it == 0xFFFF }
+        return BtrxReadiness.Input(
+            nowMs = now,
+            deskReady = link.phase == LinkPhase.READY && !pausedForUsb,
+            paired = paired,
+            pairedAgeMs = if (!paired || pairedAtMs == 0L) 0L else (now - pairedAtMs).coerceAtLeast(0L),
+            droneBuild = droneBuild,
+            deskBuild = deskBuildLocked(),
+            steerAgeS = ageS,
+            steerImuOk = if (steerAtMs != null) steerImuOk else null,
+            steerImuCal = if (steerAtMs != null) steerImuCal else null,
+            rollDistrusted = rollDistrusted,
+            mountCalibrated = mountFromFlags,
+            compassSaved = cal.compass.compassSaved,
+            compassTrusted = cal.compass.trusted,
+            repeatPartA = cal.compass.repeatPartA,
+            hasBno055 = imuCal.sawBno055(),
+            yawAgeS = yawAgeS,
+            hasDesignator = hasDesignator,
+            liveStreams = liveStreams,
+            activeScanRequested = activeScanRequested,
+            scanWarning = scanWarning,
+            healthScanMode = podScanMode,
+            scanAckedActive = scanAckedActive,
+            scanAwaitingAck = scanInFlight,
+            muteWarnings = podMuteWarnings.toList(),
+            deskLoraRssi = deskLoraRssi,
+            deskLoraSnr = deskLoraSnr,
+            podBMissing = health != null && health.flags and P.FLAG_B_MISSING != 0,
+            bLinkAgeS = if (health == null) null else linkAge,
+            clockUnsynced = health != null && health.flags and P.FLAG_CLOCK_UNSYNCED != 0,
+            droneHealthAgeS = lastHealth?.let { ((now - it.arrivalMs).coerceAtLeast(0L) / 1000f) },
+            healthImuOk = health?.let { it.imuOk != 0 },
+            healthImuMissing = health != null && health.flags and P.FLAG_IMU_MISSING != 0,
+        )
+    }
+
     private fun savedIgnoreSupportedLocked(): Boolean {
         val pod = pairedPod ?: return false
         return P.savedIgnoreSupported(lastHealth?.takeIf { it.node == pod.node }?.health?.buildHash)
@@ -1577,6 +1664,7 @@ class BtrxDeskPodModel(
         scanHealthResent = false
         scanRetried = false
         scanSentForMismatch = false
+        scanAckedActive = null
     }
 
     /** A send was outstanding when the Desk Pod link dropped. No warning; the next ready link sends it. */
@@ -1639,6 +1727,7 @@ class BtrxDeskPodModel(
             cfg.result == 1 -> "applied-with-change"
             else -> "ok"
         }
+        scanAckedActive = cfg.activeScan == BtrxScan.SCAN_MODE_ACTIVE
         log.debug("rx SCAN_CFG_ACK scan_mode=$mode $outcome")
         if (refused) {
             scanInFlight = false
@@ -2197,9 +2286,13 @@ class BtrxDeskPodModel(
         val pod = PairedPod(node, podId, devA, devB)
         steering.reset()
         imuCal.reset()
+        steerImuOk = null
+        steerImuCal = null
+        steerAtMs = null
         savedIgnores.clear()
         if (sameNode) savedIgnores += pairedHintIgnores
         pairedPod = pod
+        pairedAtMs = clock()
         pairedVia = localNode
         pairedFromHealth = fromHealth
         pairedSeenInTable = !fromHealth && node in podChannels
