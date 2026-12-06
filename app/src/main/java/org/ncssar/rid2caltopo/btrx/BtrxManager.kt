@@ -148,6 +148,23 @@ object BtrxManager {
 
     init {
         bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
+        bearing.djiOwnPath = {
+            val pod = model.snapshot()
+            when {
+                pod.podLearnedOwnAircraft -> BtrxOwnIgnore.Path.POD_LEARNED
+                pod.savedIgnoreSupported -> BtrxOwnIgnore.Path.SAVED_IGNORE
+                else -> BtrxOwnIgnore.Path.LOCAL_MUTE
+            }
+        }
+        bearing.onUndoAutoOwn = { srcId ->
+            if (model.snapshot().savedIgnoreSupported) model.undoAutoOwnSaved(srcId)
+        }
+        model.onOwnSaved = { srcId ->
+            worker.execute {
+                val src = bearing.snapshot.value?.sources?.firstOrNull { it.srcId == srcId } ?: return@execute
+                bearing.answerOwnSuggestion(src, own = true)
+            }
+        }
             bearing.onPublished = { snap ->
             val decision = hideSession.decide(rc33Subjects(snap), _ignores.value, snap.focusKey)
             decision.logs.forEach { logger.debug(it) }
@@ -360,6 +377,7 @@ object BtrxManager {
             model.onConfigured(localNode)
             worker.execute { bearing.onConnected() }
         }
+        override fun onConnectBacklogDrained() = model.onConnectBacklogDrained()
         override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) = model.onLocalRoleReport(report)
         override fun onPacketDropped(encrypted: Boolean) = model.onPacketDropped(encrypted)
         override fun onDeskDeviceMetrics(metrics: MeshtasticSerial.DeviceMetrics, source: String) = model.onDeskDeviceMetrics(metrics, source)

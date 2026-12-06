@@ -636,7 +636,12 @@ object BtrxProtocol {
     const val EXCL_OTHER_BOARD = 0x02
     const val EXCL_DESK_POD = 0x04
     const val EXCL_DJI = 0x08
-    private val EXCLUDE_FLAGS = listOf(EXCL_OWN to "own-board", EXCL_OTHER_BOARD to "other-board", EXCL_DESK_POD to "desk-pod", EXCL_DJI to "dji")
+    /** Own-aircraft address learned this boot (after build 0x010F). */
+    const val EXCL_DJI_OWN = 0x10
+    private val EXCLUDE_FLAGS = listOf(
+        EXCL_OWN to "own-board", EXCL_OTHER_BOARD to "other-board", EXCL_DESK_POD to "desk-pod",
+        EXCL_DJI to "dji", EXCL_DJI_OWN to "dji-own",
+    )
     fun excludeFlagNames(value: Int): String = flagNames(value, EXCLUDE_FLAGS)
 
     // HEALTH reset_reason: nRF52 RESETREAS bits; 0 = power-on or brown-out.

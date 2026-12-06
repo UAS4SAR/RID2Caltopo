@@ -1995,3 +1995,29 @@ A source that is not ignored collects rays from every report kind plus aircraft 
 A mute the pod has taken is not removed with `reason=gone`. Silence is expected. It lasts the session unless the user restores it or a higher-priority mute evicts it. A source named `DJI …` whose launch RSSI is the strongest and at least −50 dBm, while a DJI aircraft is the telemetry source, is `prio=own`, not `prio=launch`. The full mute table is not a banner, not orange status text, and not a readiness fail. Debug, once per change: `BBMUTE full n=<8 or 0> app_only=<n>`.
 
 An empty POD_KEYS table does not count as an answer, so a confirmed HEALTH on the first ready link can still adopt the Drone Pod. A saved hint whose node and pod id match a live frame adopts on that frame, without waiting for HEALTH. A non-empty table remains the authority. Pairing lines are debug so they reach the flight log. The map does not show `Heading: drone camera (heading_src=…)`. `BBHEAD` stays in the log.
+
+## RC-36b
+
+Android `versionCode` 454. `versionName` stays 2.6.1. The C bearing engine is unchanged. iOS uses the same strings and log lines when that side lands.
+
+### Mute cap
+
+`POD_MUTE_LIMIT_LEGACY` is 8. `POD_MUTE_LIMIT_MAX` is 32. `MUTE32_FIRST_BUILD` is 0x0110: HEALTH `build_hash` at or above that uses 32 slots; an older or unknown build uses 8. Op 1 and op 2 still have no ack. When an add is `not_taken` and fewer than the current cap are already taken, the planner learns `n` = the number taken (at least 1), logs `BBMUTE limit n=<n> learned=1`, and does not raise that cap until the pod id or the build changes. `BBMUTE full` uses that per-pod cap. Eviction order is unchanged. Scan and Ignore still never take a mute slot.
+
+### Own aircraft via op 3
+
+The RC-36 rule (name starts with `DJI `, launch RSSI strongest and at least −50 dBm, DJI telemetry active) is not an op 1 mute when the pod supports saved ignores (build 0x0106+). It has to hold on 3 consecutive reports spanning at least 3 s, with no weaker named sample between them. The app then sends STEER_MUTE op 3 through the existing saved-ignore path, keeps that src id for op 4, and shows it under Own aircraft saved on the Drone Pod. Debug: `BBMUTE own_ignore src=<id> label=<name> op=3 result=sent|ok|refused|retry`.
+
+FILTER_ACK ok=0 falls back to the op 1 mute and retries op 3 at most every 30 s while the source is still heard. A full ignore list stays on the mute. HEALTH `exclude_flags` bit 0x10 (`dji-own`), a source that stops being heard, and a source marked Not mine send no op 3 and no op 1. Firmware without saved ignores keeps the RC-36 op 1 mute.
+
+`exclude_flags` names, low bit to high, are `own-board`, `other-board`, `desk-pod`, `dji`, `dji-own`. An unknown higher bit is still printed as one hex mask.
+
+### DETECT2 rays
+
+DETECT2 `rssi_port` and `rssi_stbd` feed the provisional ellipse. The mapping is the engine's (`HPBW_DEG` 90, Student-t `STUDENT_NU` 4, `SIGMA_SAMPLE_DB` 5.5, `SIGMA_C0_DB` 0.5, `SIGMA_MODEL_DB` 2, `RAY_HALFWIDTH_LL` −0.5, `RAY_AMBIGUOUS_LL` 0.5, `FOOTPRINT_M` 400, `DEFAULT_AGL_M` 30, `ROLL_MAX_DEG` 45). A record is used only in Scan, when the header is not gated and the IMU is ok, both patches have at least two hits, roll is inside that gate, and the source is not ignored, superseded, or own aircraft. Sample time is arrival minus `DETECT2_LATENCY_MS` (600) minus `age_ms`. Position and circular-mean yaw are taken over `[sample − span, sample]`. No pose within 2 s, yaw range over the span above 15°, or a missing position skips the record with no log. One observation per source per window.
+
+STEER rays keep equal weight (`STEER_RAY_SIGMA_DEG` 10). A DETECT2 ray uses sigma = max(2 × that half-width, 25°) and counts as 0.5 toward the 3-ray gate. The 50 m and 20° gates are unchanged. Mixed rays are weighted by 1/sigma². `BBELL` appends `d2=<n>`.
+
+### POD_KEYS after the connect backlog
+
+A POD_KEYS reply that arrives while the connect backlog is draining is still ignored. When the drain ends, the app sends one more POD_KEYS request if no live table has been applied on this link, and logs `pairing: POD_KEYS re-request after connect backlog`. An empty table is still not authority. The first confirmed HEALTH can adopt in both the live-reply and the backlog-reply orderings.

@@ -90,6 +90,56 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertFalse(louder.frames.contains { $0.reason == "gone" })
     }
 
+    func testRc36bMuteCapFollowsThePodBuildLearnsARefusalAndResets() {
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: nil), BtrxPodMuteSync.POD_MUTE_LIMIT_LEGACY)
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: 0x010F), 8)
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: BtrxPodMuteSync.MUTE32_FIRST_BUILD), 32)
+
+        var legacy = BtrxPodMutePlanner()
+        legacy.notePod(podId: 1, buildHash: 0x010F)
+        let nine = (1...9).map { row($0, first: Int64($0), prio: "user") }
+        var adds: [Int] = []
+        for t in stride(from: 0, through: 4_000, by: 1_000) {
+            adds += legacy.push(nowMs: Int64(t), sources: nine).frames.filter { $0.op == 1 }.map(\.srcId)
+        }
+        XCTAssertEqual(adds, Array(1...8))
+
+        var wide = BtrxPodMutePlanner()
+        wide.notePod(podId: 2, buildHash: 0x0110)
+        let many = (1...33).map { row($0, first: Int64($0), prio: "user") }
+        var wideAdds: [Int] = []
+        for t in stride(from: 0, through: 12_000, by: 1_000) {
+            wideAdds += wide.push(nowMs: Int64(t), sources: many).frames.filter { $0.op == 1 }.map(\.srcId)
+        }
+        XCTAssertEqual(wideAdds, Array(1...32))
+
+        var learn = BtrxPodMutePlanner()
+        learn.notePod(podId: 7, buildHash: 0x0110)
+        let seven = (1...7).map { row($0, first: Int64($0), prio: "user") }
+        _ = learn.push(nowMs: 0, sources: seven)
+        _ = learn.push(nowMs: 1_000, sources: seven)
+        var saw = ""
+        for t in stride(from: 4_000, through: 12_000, by: 1) {
+            let step = learn.onSteer(nowMs: Int64(t), mutedBit: true, fresh: [7])
+            if let line = step.logs.first(where: { $0.hasPrefix("BBMUTE limit ") }) { saw = line; break }
+        }
+        XCTAssertEqual(saw, "BBMUTE limit n=6 learned=1")
+        var later: [Int] = []
+        for t in stride(from: 13_000, through: 20_000, by: 1_000) {
+            later += learn.push(nowMs: Int64(t), sources: (1...9).map { row($0, first: Int64($0), prio: "user") })
+                .frames.filter { $0.op == 1 }.map(\.srcId)
+        }
+        XCTAssertFalse(later.contains { $0 > 6 })
+
+        learn.notePod(podId: 8, buildHash: 0x0110)
+        var reset: [Int] = []
+        for t in stride(from: 21_000, through: 28_000, by: 1_000) {
+            reset += learn.push(nowMs: Int64(t), sources: (1...9).map { row($0, first: Int64($0), prio: "user") })
+                .frames.filter { $0.op == 1 }.map(\.srcId)
+        }
+        XCTAssertTrue(reset.contains(8) && reset.contains(9))
+    }
+
     func testDjiNameAndStrongestLaunchRssiIsOwnAircraft() {
         var dji = src(1, srcId: 50203, flags: launch | muted, name: "DJI UAV-16148C")
         dji.maxRssiDbm = -35
@@ -149,7 +199,7 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertTrue(resent.logs.contains("BBMUTE send op=add src=9 label=Phone prio=user reason=resend"))
         XCTAssertTrue(fresh.onSteer(nowMs: 6_100, mutedBit: true, fresh: [9]).frames.isEmpty)
         let failed = fresh.onSteer(nowMs: 6_200, mutedBit: true, fresh: [9])
-        XCTAssertEqual(failed.logs, ["BBMUTE not_taken src=9"])
+        XCTAssertEqual(failed.logs, ["BBMUTE not_taken src=9", "BBMUTE limit n=1 learned=1"])
         XCTAssertEqual(failed.warnings, ["Drone Pod did not take the mute for Phone."])
 
         var quiet = BtrxPodMutePlanner()

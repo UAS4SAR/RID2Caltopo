@@ -220,6 +220,8 @@ class BtrxDeskPodModel(
         val deskHealthFlags: Int? = null,
         /** Paired pod build 0x0106+: "Own aircraft (saved)" is offered; else the local toggle only. */
         val savedIgnoreSupported: Boolean = false,
+        /** Latest paired-pod HEALTH exclude_flags bit 0x10: the pod learned an own aircraft this boot. */
+        val podLearnedOwnAircraft: Boolean = false,
         /** src ids the paired pod confirmed on its saved ignore list (FILTER_ACK ok=1). */
         val savedIgnores: List<Int> = emptyList(),
         /** Op 3 / 4 requests waiting for FILTER_ACK, oldest first. */
@@ -421,8 +423,10 @@ class BtrxDeskPodModel(
     private val backlogCounts = sortedMapOf<String, Int>()
     /** Node -> channel from the latest POD_KEYS, state 0 or 1 only. Channel 0 is stored and sends as 0. */
     private val podChannels = HashMap<Long, Int>()
-    /** A POD_KEYS table has been applied on this link. Until then the confirmed-HEALTH fallback may adopt. */
+    /** A non-empty POD_KEYS table has been applied. Until then the confirmed-HEALTH fallback may adopt. */
     private var podKeysOnThisLink = false
+    /** Any live POD_KEYS, including an empty table. A backlog reply does not set this. */
+    private var livePodKeysApplied = false
     /** Node -> last live frame and last non-zero header pod_id. Backlog is not recorded. Cleared with the link. */
     private val podHeard = HashMap<Long, HeardPod>()
     /** Confirmed HEALTH (confirmed == 1, non-zero pod_id) while this link has no POD_KEYS. Cleared with the link. */
@@ -434,6 +438,9 @@ class BtrxDeskPodModel(
     private var quietWatchSinceMs = 0L
     private val steering = BtrxSteering()
     private val podMutes = BtrxPodMutePlanner()
+    private val ownIgnore = BtrxOwnIgnore()
+    /** src id the automatic DJI rule just saved. The bearing layer ignores it locally. */
+    var onOwnSaved: ((Int) -> Unit)? = null
     /** Src ids already logged as kept visible despite STEER bit 5. */
     private val bit5Kept = HashSet<Int>()
     private var podMuteWarnings: List<String> = emptyList()
@@ -612,6 +619,7 @@ class BtrxDeskPodModel(
     private fun clearLinkPodTables() {
         podChannels.clear()
         podKeysOnThisLink = false
+        livePodKeysApplied = false
         podHeard.clear()
         confirmedHealth.clear()
     }
@@ -751,6 +759,7 @@ class BtrxDeskPodModel(
         podIdMismatches = 0; lastMismatchPodId = null
         steering.reset()
         imuCal.reset()
+        ownIgnore.reset()
         clearMountEvidenceLocked()
         steerImuOk = null
         steerImuCal = null
@@ -760,6 +769,22 @@ class BtrxDeskPodModel(
     }
 
     // ---- client listener ----
+
+    /**
+     * The connect backlog has drained. A POD_KEYS reply that arrived inside it was ignored,
+     * so ask once more unless a live table has already been applied on this link.
+     */
+    fun onConnectBacklogDrained() {
+        val sends = synchronized(this) {
+            if (livePodKeysApplied) return@synchronized emptyList()
+            val node = localNode ?: return@synchronized emptyList()
+            if (sender?.isReady != true) return@synchronized emptyList()
+            log.debug("pairing: POD_KEYS re-request after connect backlog")
+            enqueue(node, channel0 = true) { seq -> P.podKeysRequestFrame(seq) }
+            takeOutbox()
+        }
+        deliver(sends)
+    }
 
     /** The link knows the Desk Pod's node. Asks for POD_KEYS and does not wait for the answer. */
     fun onConfigured(node: Long) {
@@ -1369,6 +1394,7 @@ class BtrxDeskPodModel(
             deskHealthPower = deskHealthPower,
             deskHealthFlags = deskHealthFlags,
             savedIgnoreSupported = savedIgnoreSupportedLocked(),
+            podLearnedOwnAircraft = podLearnedOwnLocked(),
             savedIgnores = savedIgnores.toList(),
             filterPending = pendingFilters.toList(),
             filterMessage = filterMessage,
@@ -1511,6 +1537,17 @@ class BtrxDeskPodModel(
     private fun savedIgnoreSupportedLocked(): Boolean {
         val pod = pairedPod ?: return false
         return P.savedIgnoreSupported(lastHealth?.takeIf { it.node == pod.node }?.health?.buildHash)
+    }
+
+    private fun podLearnedOwnLocked(): Boolean {
+        val pod = pairedPod ?: return false
+        val flags = lastHealth?.takeIf { it.node == pod.node }?.health?.ext?.excludeFlags ?: return false
+        return flags and P.EXCL_DJI_OWN != 0
+    }
+
+    private fun pairedBuildLocked(): Int? {
+        val pod = pairedPod ?: return null
+        return lastHealth?.takeIf { it.node == pod.node }?.health?.buildHash
     }
 
     // ---- own aircraft (saved): STEER_MUTE op 3 / 4, FILTER_ACK (firmware 0x0106) ----
@@ -1677,6 +1714,9 @@ class BtrxDeskPodModel(
         }
         pendingFilters.remove(pend)
         podListStored = ack.stored
+        val ownStep = ownIgnore.onAck(clock(), pend.srcId, ack.ok, listFull = ack.stored >= FILTER_LIST_MAX)
+        for (line in ownStep.logs) BtrxFieldLog.debug(log, line)
+        if (ack.ok == 1 && pend.op == P.MUTE_IGNORE && pend.srcId in ownIgnore.savedSrcIds()) onOwnSaved?.invoke(pend.srcId)
         val id = BtrxDeskPodText.srcIdText(pend.srcId)
         log.debug("own aircraft (saved): FILTER_ACK op=${ack.op} ok=${ack.ok} list_crc=0x%04x stored=${ack.stored} flags=0x%02x for src=0x%04x (%s)".format(
             ack.listCrc, frameFlags, pend.srcId, if (ack.srcId != null) "by src_id" else "6-byte ack, oldest waiting"))
@@ -1932,11 +1972,60 @@ class BtrxDeskPodModel(
      */
     fun notePodMuteSources(sources: List<BtrxPodMuteSync.Source>) {
         val sends = synchronized(this) {
-            val step = if (scanLinkReadyLocked()) podMutes.push(clock(), sources) else podMutes.remember(sources)
+            val now = clock()
+            podMutes.setPodCap(pairedPod?.podId ?: 0L, pairedBuildLocked())
+            val adjusted = applyOwnIgnoreLocked(now, sources)
+            val step = if (scanLinkReadyLocked()) podMutes.push(now, adjusted) else podMutes.remember(adjusted)
             emitMuteStepLocked(step)
             takeOutbox()
         }
         deliver(sends)
+    }
+
+    /**
+     * When the pod saves ignores, the DJI own-aircraft rule is op 3 instead of a mute slot.
+     * Op 1 is used only as the fallback after FILTER_ACK ok=0, or when the firmware has no saved list.
+     */
+    private fun applyOwnIgnoreLocked(now: Long, sources: List<BtrxPodMuteSync.Source>): List<BtrxPodMuteSync.Source> {
+        val supported = savedIgnoreSupportedLocked()
+        if (pairedPod == null) ownIgnore.reset()
+        if (!supported) return sources
+        val views = sources.filter {
+            it.srcId != 0 && (it.namedOwn || it.ownBlocked || it.label.startsWith("DJI ") || ownIgnore.knows(it.srcId))
+        }.map {
+            BtrxOwnIgnore.View(
+                srcId = it.srcId,
+                label = it.label.ifEmpty { "-" },
+                rule = it.namedOwn && !it.ownBlocked,
+                named = it.label.startsWith("DJI "),
+                heard = true,
+                blocked = it.ownBlocked,
+            )
+        }
+        val decided = ownIgnore.note(now, views, savedIgnoreSupported = true, podLearnedOwn = podLearnedOwnLocked(), listFull = podListFullLocked())
+        for (send in decided.ignore) {
+            val result = if (send.retry) "retry" else "sent"
+            if (scanLinkReadyLocked() && filterActionLocked(P.MUTE_IGNORE, send.srcId)) {
+                BtrxFieldLog.debug(log, BtrxOwnIgnore.line(send.srcId, send.label, result))
+            } else ownIgnore.abort(send.srcId, now)
+        }
+        val saved = ownIgnore.savedSrcIds()
+        return sources.map { s ->
+            val fallback = s.srcId in decided.muteSrc
+            when {
+                s.prio == BtrxPodMuteSync.PRIO_OWN && s.srcId in saved -> s.copy(prio = null)
+                podLearnedOwnLocked() && s.namedOwn && s.prio == BtrxPodMuteSync.PRIO_OWN -> s.copy(prio = null)
+                s.namedOwn && fallback -> s.copy(prio = BtrxPodMuteSync.PRIO_OWN)
+                s.namedOwn -> s.copy(prio = null)
+                else -> s
+            }
+        }
+    }
+
+    /** Undo of an automatic own-aircraft ignore: op 4 with the src id op 3 used. */
+    fun undoAutoOwnSaved(srcId: Int) {
+        ownIgnore.undo(srcId)
+        unignoreSourceSaved(srcId)
     }
 
     private fun notePodMuteSteerLocked(st: P.Steer) {
@@ -2299,6 +2388,7 @@ class BtrxDeskPodModel(
         // An empty table is not authority: it must not turn off the HEALTH / hint fallback,
         // and it must not drop a pod that was only adopted from HEALTH or a saved hint.
         val authoritative = next.isNotEmpty()
+        livePodKeysApplied = true
         if (authoritative) podKeysOnThisLink = true
         if (authoritative || podKeysOnThisLink) {
             podChannels.clear()

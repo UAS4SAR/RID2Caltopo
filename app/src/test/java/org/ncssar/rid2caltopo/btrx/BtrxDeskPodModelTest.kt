@@ -1464,10 +1464,10 @@ class BtrxDeskPodModelTest {
         val lines = BtrxDeskPodText.healthLines(model.snapshot())
         assertTrue(lines.toString(), "Drone Pod last reset: power on or brown-out" in lines)
         assertTrue(lines.toString(), "Drone Pod pairing window last opened by: a nod (not paired yet); nods ignored while paired: 38" in lines)
-        assertTrue(lines.toString(), "Drone Pod leaves out: its own board, the other board, DJI (not yet: the Desk Pod); 12 ad(s) left out per second" in lines)
+        assertTrue(lines.toString(), "Drone Pod leaves out: its own board, the other board, DJI (not yet: the Desk Pod, an own aircraft); 12 ad(s) left out per second" in lines)
         assertTrue(lines.toString(), "Desk Pod last reset: watchdog (0x2)" in lines)
         assertEquals(2L, model.snapshot().deskHealthExt!!.resetReason)
-        assertEquals("nothing yet (its own board, the other board, the Desk Pod, DJI not known)", BtrxDeskPodText.excludeText(0))
+        assertEquals("nothing yet (its own board, the other board, the Desk Pod, DJI, an own aircraft not known)", BtrxDeskPodText.excludeText(0))
         assertEquals("software reset, wake from pin (0x10004)", BtrxDeskPodText.resetReasonText(0x10004))
     }
 

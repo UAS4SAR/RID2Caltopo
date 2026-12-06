@@ -4,7 +4,17 @@ import Foundation
 /// Priority, then first-heard order: own aircraft, then the user's mutes, then launch-site auto mutes.
 /// A rotation link follows the device's current src id (op 2 on the old id).
 public enum BtrxPodMuteSync {
-    public static let limit = 8
+    public static let POD_MUTE_LIMIT_MAX = 32
+    public static let POD_MUTE_LIMIT_LEGACY = 8
+    /// First HEALTH build_hash that keeps 32 mute slots. 8 at or below 0x010F, and when the build is unknown.
+    public static let MUTE32_FIRST_BUILD = 0x0110
+    /// Legacy cap. The planner uses ``muteLimit(buildHash:)`` per paired pod.
+    public static let limit = POD_MUTE_LIMIT_LEGACY
+
+    public static func muteLimit(buildHash: Int?) -> Int {
+        guard let buildHash, buildHash >= MUTE32_FIRST_BUILD else { return POD_MUTE_LIMIT_LEGACY }
+        return POD_MUTE_LIMIT_MAX
+    }
     public static let maxPerSecond = 4
     public static let goneMs: Int64 = 120_000
     public static let graceMs: Int64 = 3_000
@@ -29,7 +39,9 @@ public enum BtrxPodMuteSync {
 
     public static func notTaken(_ label: String) -> String { "Drone Pod did not take the mute for \(label)." }
     public static func noMutes(_ n: Int) -> String { "Drone Pod reports no mutes; the app is still muting \(n) source(s)." }
-    public static func overflow(_ n: Int) -> String { "Drone Pod mute list full (8): \(n) lower-priority source(s) muted in the app only." }
+    public static func overflow(_ n: Int, limit: Int = POD_MUTE_LIMIT_LEGACY) -> String {
+        "Drone Pod mute list full (\(limit)): \(n) lower-priority source(s) muted in the app only."
+    }
 
     public static func sendLog(op: String, srcId: Int, label: String, prio: String, reason: String) -> String {
         "BBMUTE send op=\(op) src=\(srcId) label=\(label) prio=\(prio) reason=\(reason)"
@@ -83,8 +95,8 @@ public enum BtrxPodMuteSync {
         }
     }
 
-    /// Desired mutes in priority order, deduped by src id, capped at 8.
-    public static func desired(_ sources: [Source]) -> (kept: [Source], overflow: Int) {
+    /// Desired mutes in priority order, deduped by src id, capped at `limit`.
+    public static func desired(_ sources: [Source], limit: Int = POD_MUTE_LIMIT_LEGACY) -> (kept: [Source], overflow: Int) {
         let ranked = sources.filter { $0.srcId != 0 && $0.prio != nil }.sorted { a, b in
             let pa = rank(a.prio), pb = rank(b.prio)
             if pa != pb { return pa < pb }
@@ -120,7 +132,7 @@ public enum BtrxPodMuteSync {
                                 userKeys: Set<UInt64>, userSrc: Set<Int>, userLogical: Set<Int>,
                                 rowKeys: Set<UInt64> = [], rowSrc: Set<Int> = [], rowLogical: Set<Int> = [],
                                 ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = [],
-                                djiTelemetry: Bool = false) -> [Source] {
+                                djiTelemetry: Bool = false, blockedSrc: Set<Int> = []) -> [Source] {
         let djiIds = djiOwnIds(sources, telemetry: djiTelemetry)
         return sources.filter { $0.srcId != 0 && !$0.superseded }.map { s in
             let user = userKeys.contains(s.key) || (s.srcId != 0 && userSrc.contains(s.srcId))
@@ -129,7 +141,8 @@ public enum BtrxPodMuteSync {
                 || (s.logicalId != 0 && rowLogical.contains(s.logicalId))
             let rule = ruleKeys.contains(s.key) || (s.srcId != 0 && ruleSrc.contains(s.srcId))
                 || (s.logicalId != 0 && ruleLogical.contains(s.logicalId))
-            let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted) || djiIds.contains(s.srcId)
+            let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
+                || (djiIds.contains(s.srcId) && !s.ownCleared && !blockedSrc.contains(s.srcId))
             let prio: String? = own ? prioOwn : row ? prioRow : user ? prioUser : rule ? prioRule : (s.launch && s.muted && !user && !own && !row && !rule ? prioLaunch : nil)
             let age = max(Int64(0), (nowUs - s.lastHeardUs) / 1_000)
             return Source(srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, ageMs: age, firstHeardUs: s.firstHeardUs,
@@ -180,8 +193,25 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     private var notTaken: [Int] = []
     private var notTakenLabel: [Int: String] = [:]
     private var sessionReason: String?
+    private var firmwareLimit = BtrxPodMuteSync.POD_MUTE_LIMIT_LEGACY
+    private var learnedLimit: Int?
+    private var notedPod: UInt32 = 0
+    private var notedBuild = Int.min
+
+    /// Cap for this pod: firmware limit, lowered when the pod refuses an add before the list is full.
+    private var limit: Int { learnedLimit.map { min(firmwareLimit, $0) } ?? firmwareLimit }
 
     public init() {}
+
+    /// Per-pod mute cap from HEALTH. A new pod id or build clears a limit learned earlier in the session.
+    public mutating func notePod(podId: UInt32, buildHash: Int?) {
+        let build = buildHash ?? -1
+        guard podId != notedPod || build != notedBuild else { return }
+        notedPod = podId
+        notedBuild = build
+        learnedLimit = nil
+        firmwareLimit = BtrxPodMuteSync.muteLimit(buildHash: buildHash)
+    }
 
     public var appliedIds: [Int] { appliedOrder.filter { applied[$0] != nil } }
 
@@ -195,7 +225,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public mutating func push(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
         present = sources.filter { $0.srcId != 0 }
-        let pick = BtrxPodMuteSync.desired(sources)
+        let pick = BtrxPodMuteSync.desired(sources, limit: limit)
         desired = pick.kept
         var logs: [String] = []
         noteOverflow(pick.overflow, &logs)
@@ -253,8 +283,8 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public func warnings() -> [String] {
         var out: [String] = []
-        let overflow = BtrxPodMuteSync.desired(present).overflow
-        if overflow > 0 { out.append(BtrxPodMuteSync.overflow(overflow)) }
+        let overflow = BtrxPodMuteSync.desired(present, limit: limit).overflow
+        if overflow > 0 { out.append(BtrxPodMuteSync.overflow(overflow, limit: limit)) }
         if noMutesWarned && !applied.isEmpty { out.append(BtrxPodMuteSync.noMutes(applied.count)) }
         for id in notTaken { if let label = notTakenLabel[id] { out.append(BtrxPodMuteSync.notTaken(label)) } }
         return out
@@ -276,6 +306,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
                 if !notTaken.contains(a.srcId) { notTaken.append(a.srcId) }
                 notTakenLabel[a.srcId] = a.label.isEmpty ? String(a.srcId) : a.label
                 logs.append("BBMUTE not_taken src=\(a.srcId)")
+                noteLearnedLimit(&logs)
             }
         } else if a.hits == 0 {
             a.taken = true
@@ -283,6 +314,17 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
             notTakenLabel.removeValue(forKey: a.srcId)
             logs.append("BBMUTE taken src=\(a.srcId)")
         }
+    }
+
+    /// A refused add while fewer than the current cap are taken means the pod's real cap is lower.
+    /// Never raise a learned limit. ``notePod`` clears it when the pod or its build changes.
+    private mutating func noteLearnedLimit(_ logs: inout [String]) {
+        let takenNow = applied.values.filter(\.taken).count
+        guard takenNow < limit else { return }
+        let learned = max(1, takenNow)
+        guard learnedLimit == nil || learned < learnedLimit! else { return }
+        learnedLimit = learned
+        logs.append("BBMUTE limit n=\(learned) learned=1")
     }
 
     private mutating func queueDiff() {
@@ -307,7 +349,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         }
         var adds: [BtrxPodMuteSync.Send] = []
         for s in desired where applied[s.srcId] == nil { adds.append(add(s, BtrxPodMuteSync.reasonNew)) }
-        let spare = BtrxPodMuteSync.limit - (applied.count - removals.count)
+        let spare = limit - (applied.count - removals.count)
         let mustEvict = max(0, adds.count - spare)
         if mustEvict > 0 {
             let victims = silentTaken.sorted { prioRank($0.prio) > prioRank($1.prio) }
@@ -352,7 +394,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         let prev = lastOverflow
         lastOverflow = n
         if n > 0 || prev > 0 {
-            let slots = n > 0 ? BtrxPodMuteSync.limit : 0
+            let slots = n > 0 ? limit : 0
             logs.append("BBMUTE full n=\(slots) app_only=\(n)")
         }
     }

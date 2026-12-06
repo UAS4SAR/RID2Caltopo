@@ -220,6 +220,8 @@ public final class BtrxDeskPodModel {
         public var deskHealthFlags: Int?
         /// Paired pod build 0x0106+: "Own aircraft (saved)" is offered; else the local toggle only.
         public var savedIgnoreSupported = false
+        /// Latest paired-pod HEALTH exclude_flags bit 0x10: the pod learned an own aircraft this boot.
+        public var podLearnedOwnAircraft = false
         /// src ids the paired pod confirmed on its saved ignore list (FILTER_ACK ok=1).
         public var savedIgnores: [Int] = []
         /// Op 3 / 4 requests waiting for FILTER_ACK, oldest first.
@@ -370,6 +372,8 @@ public final class BtrxDeskPodModel {
     private var adoptionSuppressed = false
     /// A live POD_KEYS table has been parsed on this link. Until then the confirmed-HEALTH fallback may adopt.
     private var podKeysReceived = false
+    /// Any live POD_KEYS (including an empty table) has been parsed. A connect-backlog reply does not count.
+    private var livePodKeysApplied = false
     /// A table arrived during a user pairing. Applied once that pairing is no longer in an active step.
     private var pendingTableRecheck = false
     /// Last live non-backlog frame from a pod node: last non-zero header pod_id and when it arrived.
@@ -439,6 +443,9 @@ public final class BtrxDeskPodModel {
     private var quietWatchSinceMs: Int64 = 0
     private let steering = BtrxSteering()
     private var mutePlanner = BtrxPodMutePlanner()
+    private var ownIgnore = BtrxOwnIgnore()
+    /// FILTER_ACK ok=1 for an automatic op 3. The layer answers that source as own aircraft.
+    public var onOwnSaved: ((Int) -> Void)?
     private var podMuteWarnings: [String] = []
     private var dronePodUptimeS: UInt32?
     private let imuCal = BtrxImuCal()
@@ -584,6 +591,7 @@ public final class BtrxDeskPodModel {
         // The paired pod, pairedVia, and seen-in-table flags stay (re-checked by the next table
         // and by onConfigured when the Desk Pod node changes).
         podKeysReceived = false
+        livePodKeysApplied = false
         pendingTableRecheck = false
         confirmedHealth.removeAll()
         adoptionSuppressed = false
@@ -620,6 +628,7 @@ public final class BtrxDeskPodModel {
         // cleared), and onConfigured clears it when the Desk Pod node changed. The confirmed-HEALTH
         // fallback map is per link and does not survive this drop.
         podKeysReceived = false
+        livePodKeysApplied = false
         pendingTableRecheck = false
         confirmedHealth.removeAll()
         podChannels.removeAll()
@@ -713,6 +722,7 @@ public final class BtrxDeskPodModel {
         imuCal.reset()
         clearCalEvidence()
         mutePlanner = BtrxPodMutePlanner()
+        ownIgnore = BtrxOwnIgnore()
         podMuteWarnings = []
         dronePodUptimeS = nil
     }
@@ -748,6 +758,7 @@ public final class BtrxDeskPodModel {
     /// seen in a table, and one listed only as state 2, stays. Neither clear nor adoption runs
     /// while the operator's pairing is in an active step.
     private func onPodKeys(_ table: BtrxProtocol.PodKeys) {
+        livePodKeysApplied = true
         var next: [UInt32: Int] = [:]
         for entry in table.pods where entry.state == 0 || entry.state == 1 {
             next[entry.node] = entry.ch
@@ -861,6 +872,8 @@ public final class BtrxDeskPodModel {
         steering.reset()
         clearSteerSample()
         savedIgnores = ignores
+        ownIgnore = BtrxOwnIgnore()
+        mutePlanner.notePod(podId: podId, buildHash: lastHealth.flatMap { $0.node == node ? $0.health.buildHash : nil })
         pendingFilters.removeAll(); filterMessage = nil
         clearIgnoreWarning()
         bulkStop(forget: true, why: nil)
@@ -993,6 +1006,9 @@ public final class BtrxDeskPodModel {
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
             refreshWaitNodMessage()
+            if let pod = pairedPod, meta.fromNode == pod.node {
+                mutePlanner.notePod(podId: pod.podId, buildHash: h.buildHash)
+            }
             if pairedPod != nil {
                 imuCal.onHealth(h.imuCal, nowMs: meta.arrivalMs)
                 if let imu = h.imuCal {
@@ -1462,6 +1478,7 @@ public final class BtrxDeskPodModel {
         s.deskHealthPower = deskHealthPower
         s.deskHealthFlags = deskHealthFlags
         s.savedIgnoreSupported = savedIgnoreSupportedNow
+        s.podLearnedOwnAircraft = podLearnedOwnAircraftNow
         s.savedIgnores = savedIgnores.sorted()
         s.filterPending = pendingFilters
         s.filterMessage = filterMessage
@@ -1607,6 +1624,19 @@ public final class BtrxDeskPodModel {
         return BtrxProtocol.savedIgnoreSupported(lastHealth.flatMap { $0.node == pod.node ? $0.health.buildHash : nil })
     }
 
+    private var podLearnedOwnAircraftNow: Bool {
+        guard let pod = pairedPod, let h = lastHealth, h.node == pod.node else { return false }
+        return (h.health.ext?.excludeFlags ?? 0) & BtrxProtocol.EXCL_DJI_OWN != 0
+    }
+
+    /// After the connect backlog drains, ask again if this link has not yet applied a live POD_KEYS.
+    public func onConnectBacklogEnded() {
+        guard !livePodKeysApplied else { return }
+        guard let s = sender, s.isReady, let node = localNode else { return }
+        log.debug("pairing: POD_KEYS re-request after connect backlog")
+        s.sendFrame(to: node, frame: BtrxProtocol.podKeysRequestFrame(seq: s.nextSeq()), channel: 0)
+    }
+
     // MARK: own aircraft (saved): STEER_MUTE op 3 / 4, FILTER_ACK (firmware 0x0106)
 
     /// "Own aircraft (saved)": the pod puts the address behind `srcId` on its saved ignore list.
@@ -1614,6 +1644,12 @@ public final class BtrxDeskPodModel {
 
     /// "Remove": the pod takes the address behind `srcId` off its saved ignore list.
     public func unignoreSourceSaved(_ srcId: Int) { filterAction(op: BtrxProtocol.MUTE_UNIGNORE, srcId: srcId) }
+
+    /// Undo of an automatic own-aircraft ignore: op 4 with the src id op 3 used.
+    public func undoAutoOwnSaved(_ srcId: Int) {
+        ownIgnore.undo(srcId)
+        unignoreSourceSaved(srcId)
+    }
 
     @discardableResult
     private func filterAction(op: Int, srcId: Int) -> Bool {
@@ -1763,6 +1799,10 @@ public final class BtrxDeskPodModel {
         log.debug(String(format: "own aircraft (saved): FILTER_ACK op=%d ok=%d list_crc=0x%04x stored=%d flags=0x%02x for src=0x%04x (%@)",
                         ack.op, ack.ok, ack.listCrc, ack.stored, frameFlags, pend.srcId, ack.srcId != nil ? "by src_id" : "6-byte ack, oldest waiting"))
         let added = pend.op == P.MUTE_IGNORE
+        if let line = ownIgnore.onAck(srcId: pend.srcId, ok: ack.ok, listFull: ack.stored >= Self.filterListMax, nowMs: clock()) {
+            log.debug(line)
+            if ack.ok == 1 { onOwnSaved?(pend.srcId) }
+        }
         if ack.ok == 1 {
             let changed = added ? savedIgnores.insert(pend.srcId).inserted : savedIgnores.remove(pend.srcId) != nil
             if changed { onSavedIgnores(savedIgnores.sorted()) }
@@ -2096,8 +2136,27 @@ public final class BtrxDeskPodModel {
     }
 
     /// Bearing snapshot (≤ 1 Hz): recompute the pod mute list and send the diff. Returns the warning lines.
-    public func noteBearingMutes(_ sources: [BtrxPodMuteSync.Source]) -> [String] {
-        let step = mutePlanner.push(nowMs: clock(), sources: sources)
+    /// `blockedSrc` is "Not mine": those sources get neither op 3 nor an own-aircraft op 1.
+    public func noteBearingMutes(_ sources: [BtrxPodMuteSync.Source], blockedSrc: Set<Int> = []) -> [String] {
+        let own = ownIgnore.note(nowMs: clock(), sources: sources, blocked: blockedSrc,
+                                 savedIgnore: savedIgnoreSupportedNow, podLearned: podLearnedOwnAircraftNow)
+        var rows = sources
+        if !own.suppressMute.isEmpty {
+            rows = rows.map { s in
+                guard own.suppressMute.contains(s.srcId), s.prio == BtrxPodMuteSync.prioOwn else { return s }
+                var copy = s
+                copy.prio = nil
+                return copy
+            }
+        }
+        let step = mutePlanner.push(nowMs: clock(), sources: rows)
+        for req in own.send {
+            if filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: req.srcId) {
+                log.debug(BtrxOwnIgnore.line(src: req.srcId, label: req.label, result: req.result))
+            } else {
+                ownIgnore.revert(req.srcId)
+            }
+        }
         applyMuteStep(step)
         return []
     }

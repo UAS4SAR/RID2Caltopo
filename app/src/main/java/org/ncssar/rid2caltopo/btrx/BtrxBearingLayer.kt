@@ -405,6 +405,17 @@ class BtrxBearingLayer(
     @Volatile var djiTelemetry: Boolean = false
         private set
 
+    /**
+     * How the DJI own-aircraft rule is answered. [BtrxOwnIgnore.Path.LOCAL_MUTE] is the RC-36
+     * op 1 mute. [BtrxOwnIgnore.Path.SAVED_IGNORE] leaves op 3 to the Desk Pod model.
+     * [BtrxOwnIgnore.Path.POD_LEARNED] sends nothing: HEALTH exclude bit 0x10 is already set.
+     */
+    var djiOwnPath: () -> BtrxOwnIgnore.Path = { BtrxOwnIgnore.Path.LOCAL_MUTE }
+
+    /** Undo of an automatic own-aircraft save: op 4 with the src id op 3 used. */
+    var onUndoAutoOwn: ((Int) -> Unit)? = null
+
+    private val detect2Rays = BtrxDetect2Rays()
     private val djiCandidates = LinkedHashMap<Int, BtrxPodMuteSync.Source>()
 
     private fun dropSrc(srcId: Int) {
@@ -418,7 +429,7 @@ class BtrxBearingLayer(
         if (prev != null && (prev.rssiDbm ?: Int.MIN_VALUE) >= rssi) return
         djiCandidates[srcId] = BtrxPodMuteSync.Source(
             srcId = srcId, logicalId = 0, label = name, ageMs = 0L, firstHeardUs = 0L,
-            prio = BtrxPodMuteSync.PRIO_OWN, rssiDbm = rssi,
+            prio = BtrxPodMuteSync.PRIO_OWN, rssiDbm = rssi, namedOwn = true,
         )
     }
 
@@ -550,6 +561,45 @@ class BtrxBearingLayer(
         if (plan.have.isNotEmpty()) sendDetectAck(P.DACK_HAVE, plan.have)
         if (plan.need.isNotEmpty() && sendDetectAck(P.DACK_NEED_FULL, plan.need)) detect2.noteAsked(plan.need, nowMs)
         noteDeviceInfo(d.records, nowMs)
+        noteDetect2Rays(d, arrivalUs)
+    }
+
+    /** DETECT2 port/stbd means become ellipse rays. Ignored, own-aircraft, and gated records add nothing. */
+    private fun noteDetect2Rays(d: P.Detect2, arrivalUs: Long) {
+        val answers = _ownAnswers.value
+        val known = _snapshot.value?.sources.orEmpty()
+        val live = known.filter { !it.superseded && it.srcId != 0 }
+        val strongest = live.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
+        for (r in d.records) {
+            val src = BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addrType)
+            val rows = known.filter { it.srcId == src }
+            val excluded = rows.any { s ->
+                s.ignored || s.superseded || (s.ownSuspect && s.muted) ||
+                    (answers.answered(s) && !s.ownCleared) ||
+                    BtrxPodMuteSync.djiOwnAircraft(
+                        advertisedName(s, known) ?: s.uiName,
+                        s.maxRssiDbm ?: s.lastRssiDbm,
+                        strongest,
+                        djiTelemetry,
+                    )
+            }
+            val obs = detect2Rays.observe(
+                scan = true,
+                attitudeFlags = d.attitudeFlags,
+                rollX2 = d.rollX2,
+                arrivalHostUs = arrivalUs,
+                ageMs = r.ageMs,
+                spanDs = r.spanDs,
+                rssiPort = r.rssiPort,
+                rssiStbd = r.rssiStbd,
+                hitsPort = r.hitsPort,
+                hitsStbd = r.hitsStbd,
+                windowEndMs = d.windowEndMs,
+                srcId = src,
+                excluded = excluded,
+            ) ?: continue
+            BtrxRc35.EllipseBook.add(obs.srcId, obs.lat, obs.lon, obs.bearingDeg, obs.windowEndMs, obs.sigmaDeg, detect2 = true)
+        }
     }
 
     /**
@@ -626,6 +676,7 @@ class BtrxBearingLayer(
         if (handle == 0L || !yawTrueDeg.isFinite() || !sameDrone(designator)) return
         val now = monoUs()
         val t = hostUsOfWall(decodedAtWallMs, now, MAX_YAW_BACK_MS)
+        detect2Rays.notePose(t, null, null, yawTrueDeg)
         withHandle(Unit) { h -> engine.pushPose(h, t, now, BtrxBearingNative.POSE_YAW, 0.0, 0.0, 0f, yawTrueDeg.toFloat()) }
         lastYawUs = now
         if (lagTrace) traceLog("BBv1 P $t ${BtrxBearingNative.POSE_YAW} 0 0 0 ${"%.3f".format(Locale.US, yawTrueDeg)} 0 0")
@@ -694,6 +745,7 @@ class BtrxBearingLayer(
         var mask = BtrxBearingNative.POSE_POSITION
         val agl = aglByDesignator[designator.trim().uppercase()]?.takeIf { now - it.second <= AGL_MAX_AGE_US }?.first
         if (agl != null) mask = mask or BtrxBearingNative.POSE_AGL
+        detect2Rays.notePose(t, lat, lon, null)
         withHandle(Unit) { h -> engine.pushPose(h, t, now, mask, lat, lon, agl ?: 0f, 0f) }
         lastPositionUs = now
         val wall = wallMs()
@@ -818,7 +870,7 @@ class BtrxBearingLayer(
             log(BtrxOwnResolve.log(s.shortId, why))
             changed = true
         }
-        if (djiTelemetry) {
+        if (djiTelemetry && djiOwnPath() == BtrxOwnIgnore.Path.LOCAL_MUTE) {
             val live = snap.sources.filter { !it.superseded && it.srcId != 0 }
             val strongest = live.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
             for (s in live) {
@@ -913,7 +965,7 @@ class BtrxBearingLayer(
         val snap = snapshot ?: return emptyList()
         val classified = BtrxPodMuteSync.classify(
             snap.sources, snap.tUs, _ownAnswers.value, userMutedKeys, userMutedSrc, userMutedLogical,
-            rowSrc, rowLogical, ruleSrc, ruleLogical, djiTelemetry = djiTelemetry,
+            rowSrc, rowLogical, ruleSrc, ruleLogical, djiTelemetry = djiTelemetry, blocked = _ownBlocked.value,
         )
         if (!djiTelemetry || djiCandidates.isEmpty()) return classified
         val blocked = _ownBlocked.value.srcIds
@@ -1160,6 +1212,7 @@ class BtrxBearingLayer(
     fun resetForScan() {
         reset()
         BtrxRc35.EllipseBook.clear()
+        detect2Rays.clearWindows()
         explicitFocusKey = 0L
         val published = synchronized(snapLock) {
             val snap = _snapshot.value ?: return@synchronized null
@@ -1280,6 +1333,7 @@ class BtrxBearingLayer(
         _ownAutoNote.value = null
         ownSuspectSinceUs.remove(note.key)
         setIgnored(note.key, false)
+        if (note.srcId != 0) onUndoAutoOwn?.invoke(note.srcId)
     }
 
     /** UI thread: × on the new-source chip. */

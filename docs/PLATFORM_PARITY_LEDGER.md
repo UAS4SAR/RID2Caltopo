@@ -12,6 +12,13 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-36b mute cap, saved own-aircraft, DETECT2 rays, backlog POD_KEYS (December 6, 2026)
+
+- **A.** Both (`versionCode` / `CURRENT_PROJECT_VERSION` 454, `versionName` 2.6.1): pod mute cap is 8 through build 0x010F and 32 from build 0x0110. A refused add teaches a lower cap for that pod until the pod or build changes.
+- **B.** Both: HEALTH `exclude_flags` bit 0x10 is `dji-own` in the log and "an own aircraft" in the Desk Pod sentence. A DJI own-aircraft match is saved with STEER_MUTE op 3 after three reports over at least 3 s. FILTER_ACK ok=0 falls back to op 1 and retries op 3 every 30 s. Bit 0x10 or "Not mine" sends nothing. Undo sends op 4 with that src id.
+- **C.** Both: DETECT2 port/stbd RSSI becomes an ellipse ray with the engine's RSSI-to-ray constants. A roll past 45° is unknown (correction 0), the same as a saturated roll. DETECT2 rays use a wider sigma and count as half a ray. `BBELL` appends `d2=<n>`.
+- **D.** Both: when the connect backlog drains, one more POD_KEYS request goes out unless a live table, empty or not, was already applied (`pairing: POD_KEYS re-request after connect backlog`). An empty table still does not block adoption from confirmed HEALTH.
+
 ### Unreleased — RC-36 listen chip, ellipses, own-aircraft mute, pod adoption (December 6, 2026)
 
 - **A.** Android (`versionCode` 453, `versionName` 2.6.1): every launch starts in Ignore. One Scan/Ignore chip replaces the banner and the segmented control. Reports during Ignore never reach the bearing engine. Scan resets engine sources, the panel queue, and provisional ellipses. User ignores, own aircraft, and pod mutes stay.

@@ -541,6 +541,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta) { model.onFrame(frame, meta: meta) }
         func onVersionRefused(fromNode: UInt32, version: Int) {}
         func onPacketDropped(encrypted: Bool) { model.onPacketDropped(encrypted: encrypted) }
+        func onConnectBacklogEnded() { model.onConnectBacklogEnded() }
     }
 
     func testDroppedPacketsShowOnTheLiveFramesLineAndRestartWithTheSession() throws {
@@ -1498,10 +1499,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
         let lines = BtrxDeskPodText.healthLines(model.snapshot())
         XCTAssertTrue(lines.contains("Drone Pod last reset: power on or brown-out"), "\(lines)")
         XCTAssertTrue(lines.contains("Drone Pod pairing window last opened by: a nod (not paired yet); nods ignored while paired: 38"), "\(lines)")
-        XCTAssertTrue(lines.contains("Drone Pod leaves out: its own board, the other board, DJI (not yet: the Desk Pod); 12 ad(s) left out per second"), "\(lines)")
+        XCTAssertTrue(lines.contains("Drone Pod leaves out: its own board, the other board, DJI (not yet: the Desk Pod, an own aircraft); 12 ad(s) left out per second"), "\(lines)")
         XCTAssertTrue(lines.contains("Desk Pod last reset: watchdog (0x2)"), "\(lines)")
         XCTAssertEqual(model.snapshot().deskHealthExt?.resetReason, 2)
-        XCTAssertEqual(BtrxDeskPodText.excludeText(0), "nothing yet (its own board, the other board, the Desk Pod, DJI not known)")
+        XCTAssertEqual(BtrxDeskPodText.excludeText(0), "nothing yet (its own board, the other board, the Desk Pod, DJI, an own aircraft not known)")
         XCTAssertEqual(BtrxDeskPodText.resetReasonText(0x10004), "software reset, wake from pin (0x10004)")
     }
 

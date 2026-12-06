@@ -383,6 +383,11 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertEqual(P.resetReasonNames(0), "power-on")
         XCTAssertEqual(P.resetReasonNames(0x4000_0002), "watchdog,0x40000000")
         XCTAssertEqual(P.excludeFlagNames(0x0B), "own-board,other-board,dji")
+        XCTAssertEqual(P.excludeFlagNames(0x10), "dji-own")
+        XCTAssertEqual(P.excludeFlagNames(0x18), "dji,dji-own")
+        XCTAssertEqual(P.excludeFlagNames(0x1F), "own-board,other-board,desk-pod,dji,dji-own")
+        XCTAssertEqual(P.excludeFlagNames(0x20), "0x20")
+        XCTAssertEqual(P.excludeFlagNames(0x30), "dji-own,0x20")
         XCTAssertEqual(P.pairSourceName(P.pairSrcApp), "app (PAIR_OPEN)")
         XCTAssertEqual(try P.parseHealth(p + [UInt8](repeating: 0, count: 6)).ext, h.ext)
         XCTAssertNil(try P.parseHealth(Array(p[0..<34])).ext)
@@ -736,5 +741,19 @@ final class BtrxProtocolTests: XCTestCase {
         let ch1 = MeshtasticPhoneAPI.toRadioPacket(to: 0x0A0B_0C0D, packetId: 0x1234_5678, portnum: 256, payload: ping, channel: 1)
         XCTAssertEqual(P.hex(ch0), "0a2e150d0c0b0a2222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412")
         XCTAssertEqual(P.hex(ch1), "0a30150d0c0b0a18012222088002121db7520130070110006c00100300e803000000000000000000000000e6813578563412")
+    }
+
+    func testExcludeFlagsNameDjiOwnAndUnknownBits() throws {
+        func line(_ flags: Int) throws -> String {
+            var p = [UInt8](repeating: 0, count: 44)
+            p[4] = 0x0F; p[5] = 0x01; p[6] = UInt8(P.roleStarboard)
+            p[43] = UInt8(flags)
+            return try BtrxFrameLog.describe(P.HEALTH, p)
+        }
+        XCTAssertTrue(try line(0x10).contains("exclude_flags=dji-own"))
+        XCTAssertTrue(try line(0x18).contains("exclude_flags=dji,dji-own"))
+        XCTAssertTrue(try line(0x1F).contains("exclude_flags=own-board,other-board,desk-pod,dji,dji-own"))
+        XCTAssertTrue(try line(0x20).contains("exclude_flags=0x20"))
+        XCTAssertEqual(BtrxDeskPodText.excludeText(0x10), "an own aircraft (not yet: its own board, the other board, the Desk Pod, DJI)")
     }
 }

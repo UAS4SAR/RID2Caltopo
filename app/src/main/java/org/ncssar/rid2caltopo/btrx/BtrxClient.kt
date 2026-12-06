@@ -55,6 +55,8 @@ class BtrxClient(
     interface Listener {
         /** The handshake finished; [localNode] is the Desk Pod's node number. */
         fun onConfigured(localNode: Long) {}
+        /** The connect backlog has finished draining. Live frames follow. */
+        fun onConnectBacklogDrained() {}
         /** ROLE_REPORT from the Desk Pod itself. A role other than 3 means this board is not a Desk Pod. */
         fun onLocalRoleReport(report: P.RoleReport) {}
         /** Every frame that passed the preamble, version and CRC checks. */
@@ -214,6 +216,7 @@ class BtrxClient(
     private fun endConnectBacklog(how: String) {
         firstDrainPending = false
         log.info("connect backlog drained $how: $firstDrainFrames frame(s) queued while R2C was away")
+        listener.onConnectBacklogDrained()
         sendRoleGet()
     }
 

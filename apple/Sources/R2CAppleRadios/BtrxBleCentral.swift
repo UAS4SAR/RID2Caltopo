@@ -165,9 +165,20 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             }, activeScan: activeScan, onActiveScanChanged: { events.onActiveScanChanged($0) })
             model = m
             layer.sendDetectAck = { [weak m] op, entries in m?.sendDetectAck(op: op, entries: entries) ?? false }
+            layer.onUndoAutoOwn = { [weak self] srcId in
+                self?.queue.async {
+                    guard let self, self.model.snapshot().savedIgnoreSupported else { return }
+                    self.model.undoAutoOwnSaved(srcId)
+                }
+            }
+            m.onOwnSaved = { [weak layer] srcId in
+                guard let layer else { return }
+                let sources = layer.currentSnapshot()?.sources ?? []
+                if let s = sources.first(where: { $0.srcId == srcId }) { layer.answerOwnSuggestion(s, own: true) }
+            }
             layer.onPublished = { [weak self] snap in
                 guard let self else { return }
-                let warnings = self.model.noteBearingMutes(self.bearing.podMuteSources(snap))
+                let warnings = self.model.noteBearingMutes(self.bearing.podMuteSources(snap), blockedSrc: self.bearing.ownBlocked.srcIds)
                 self.bearing.setStatusNotices(warnings)
                 self.publish()
             }
@@ -996,6 +1007,7 @@ extension BtrxBleCentral: BtrxClientListener {
 
     func onPacketDropped(encrypted: Bool) { model.onPacketDropped(encrypted: encrypted) }
     func onDeskDeviceMetrics(_ metrics: MeshtasticPhoneAPI.DeviceMetrics, source: String) { model.onDeskDeviceMetrics(metrics, source: source) }
+    func onConnectBacklogEnded() { model.onConnectBacklogEnded() }
 }
 
 /// UserDefaults is safe to touch from the Bluetooth queue. This wrapper is what the

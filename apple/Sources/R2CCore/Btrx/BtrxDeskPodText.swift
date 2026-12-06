@@ -389,7 +389,7 @@ public enum BtrxDeskPodText {
     /// exclude_flags: which of its own boards, the Desk Pod and DJI the pod leaves out of STEER and DETECT.
     public static func excludeText(_ flags: Int) -> String {
         let items: [(Int, String)] = [(BtrxProtocol.EXCL_OWN, "its own board"), (BtrxProtocol.EXCL_OTHER_BOARD, "the other board"),
-                                      (BtrxProtocol.EXCL_DESK_POD, "the Desk Pod"), (BtrxProtocol.EXCL_DJI, "DJI")]
+                                      (BtrxProtocol.EXCL_DESK_POD, "the Desk Pod"), (BtrxProtocol.EXCL_DJI, "DJI"), (BtrxProtocol.EXCL_DJI_OWN, "an own aircraft")]
         let on = items.filter { flags & $0.0 != 0 }.map { $0.1 }
         let off = items.filter { flags & $0.0 == 0 }.map { $0.1 }
         if on.isEmpty { return "nothing yet (\(off.joined(separator: ", ")) not known)" }

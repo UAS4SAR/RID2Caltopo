@@ -211,7 +211,7 @@ object BtrxDeskPodText {
     fun excludeText(flags: Int): String {
         val items = listOf(
             P.EXCL_OWN to "its own board", P.EXCL_OTHER_BOARD to "the other board",
-            P.EXCL_DESK_POD to "the Desk Pod", P.EXCL_DJI to "DJI",
+            P.EXCL_DESK_POD to "the Desk Pod", P.EXCL_DJI to "DJI", P.EXCL_DJI_OWN to "an own aircraft",
         )
         val on = items.filter { flags and it.first != 0 }.map { it.second }
         val off = items.filter { flags and it.first == 0 }.map { it.second }

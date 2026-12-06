@@ -707,6 +707,55 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if !plan.need.isEmpty && sendDetectAck(BtrxProtocol.DACK_NEED_FULL, plan.need) {
             detect2.noteAsked(plan.need, nowMs)
         }
+        noteDetect2Rays(d, arrivalUs: arrivalUs)
+    }
+
+    /// DETECT2 port/stbd means, placed with the app's own pose. One ray per record per window.
+    private func noteDetect2Rays(_ d: BtrxProtocol.Detect2, arrivalUs: Int64) {
+        guard BtrxListenSession.shared.mode == .scan else { return }
+        let flags = d.attitudeFlags
+        stateLock.lock()
+        let fixes = poseRing
+        let answers = _ownAnswers
+        stateLock.unlock()
+        snapLock.lock(); let snap = current; snapLock.unlock()
+        var excluded = Set<Int>()
+        if let snap {
+            let ownIds = BtrxPodMuteSync.djiOwnIds(snap.sources, telemetry: steeringDesignator != nil)
+            for s in snap.sources where s.srcId != 0 && (s.ignored || s.superseded || (s.ownSuspect && s.muted)
+                || (answers.answered(s) && !s.ownCleared) || ownIds.contains(s.srcId)) {
+                excluded.insert(s.srcId)
+            }
+        }
+        let records = d.records.map { r in
+            BtrxDetect2Rays.Record(srcId: BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType),
+                                   rssiPort: r.rssiPort, rssiStbd: r.rssiStbd, hitsPort: r.hitsPort, hitsStbd: r.hitsStbd,
+                                   ageMs: r.ageMs, spanDs: r.spanDs, windowEndMs: d.windowEndMs)
+        }
+        let poses = fixes.map { BtrxDetect2Rays.Pose(tMs: $0.tUs / 1_000, lat: $0.lat, lon: $0.lon, yawDeg: $0.yaw) }
+        let hits = BtrxDetect2Rays.collect(scan: true, gated: flags & 0x01 != 0, imuOk: flags & 0x02 != 0,
+                                           imuMissing: flags & 0x04 != 0, rollX2: d.rollX2, records: records,
+                                           arrivalMs: arrivalUs / 1_000, poses: poses, excludedSrc: excluded)
+        guard !hits.isEmpty else { return }
+        stateLock.lock()
+        for hit in hits {
+            let key = "\(hit.srcId):\(hit.windowEndMs)"
+            guard d2Seen.insert(key).inserted else { continue }
+            var list = d2Obs[hit.srcId] ?? []
+            list.append(hit.obs)
+            if list.count > 64 { list.removeFirst(list.count - 64) }
+            d2Obs[hit.srcId] = list
+        }
+        if d2Seen.count > 8_192 { d2Seen.removeAll() }
+        stateLock.unlock()
+    }
+
+    /// ``stateLock`` is held. One pushPose sample. Only the fields that call carried are stored.
+    private func recordPoseLocked(tUs: Int64, lat: Double?, lon: Double?, yaw: Double?) {
+        poseRing.append(PoseFix(tUs: tUs, lat: lat, lon: lon, yaw: yaw))
+        let keep = tUs - 30_000_000
+        if poseRing.count > 64 { poseRing.removeAll { $0.tUs < keep } }
+        if poseRing.count > 256 { poseRing.removeFirst(poseRing.count - 256) }
     }
 
     // Company short names from the C table (ABI 4); process-wide cache (table is fixed).
@@ -812,7 +861,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         var p = btrx_bearing_pose_t()
         p.t_us = t; p.push_us = now; p.mask = UInt32(BTRX_BEARING_POSE_YAW); p.yaw_true_deg = Float(yawTrueDeg)
         withHandle(()) { h in _ = btrx_bearing_push_pose(h, &p) }
-        stateLock.lock(); lastYawUs = now; stateLock.unlock()
+        stateLock.lock()
+        poseYaw = yawTrueDeg
+        recordPoseLocked(tUs: t, lat: nil, lon: nil, yaw: yawTrueDeg)
+        lastYawUs = now
+        stateLock.unlock()
         if lagTrace { traceLog("BBv1 P \(t) \(p.mask) 0 0 0 \(String(format: "%.3f", yawTrueDeg)) 0 0") }
     }
 
@@ -903,6 +956,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if let agl { p.mask |= UInt32(BTRX_BEARING_POSE_AGL); p.agl_m = agl }
         withHandle(()) { h in _ = btrx_bearing_push_pose(h, &p) }
         stateLock.lock()
+        poseLat = lat
+        poseLon = lon
+        recordPoseLocked(tUs: t, lat: lat, lon: lon, yaw: nil)
         posWallMs = fixWallMs > 0 ? fixWallMs : wallMs()
         refreshAirborneLocked(nowMs: wallMs())
         lastPositionUs = now
@@ -1403,6 +1459,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public func podMuteSources(_ snap: BtrxBearingSnapshot) -> [BtrxPodMuteSync.Source] {
         stateLock.lock()
         let answers = _ownAnswers
+        let blocked = _ownBlocked.srcIds
         let keys = userMutedKeys, srcs = userMutedSrc, logical = userMutedLogical
         let djiTelemetry = _steeringDesignator != nil
         let watch = signalWatch
@@ -1412,13 +1469,13 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         var rows = BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
                                             rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
                                             ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical,
-                                            djiTelemetry: djiTelemetry)
+                                            djiTelemetry: djiTelemetry, blockedSrc: blocked)
         let known = Set(rows.map(\.srcId))
         let snapBest = snap.sources.map { BtrxPodMuteSync.launchRssi($0) }.max() ?? -128
         let watchBest = watch.values.map(\.rssi).max() ?? -128
         let best = max(snapBest, watchBest)
         if djiTelemetry, best >= BtrxPodMuteSync.djiOwnRssi {
-            for (src, row) in watch where !known.contains(src) && row.name.hasPrefix("DJI ") && row.rssi == best {
+            for (src, row) in watch where !known.contains(src) && !blocked.contains(src) && row.name.hasPrefix("DJI ") && row.rssi == best {
                 rows.append(BtrxPodMuteSync.Source(srcId: src, logicalId: 0, label: row.name, ageMs: 0, firstHeardUs: 0,
                                                    prio: BtrxPodMuteSync.prioOwn, rssiDbm: row.rssi))
             }
@@ -1433,6 +1490,13 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var signalWatch: [Int: (name: String, rssi: Int)] = [:]
     private var rayObs: [UInt64: [BtrxRayFit.Obs]] = [:]
     private var rayStamp: [UInt64: Int64] = [:]
+    private var d2Obs: [Int: [BtrxRayFit.Obs]] = [:]
+    private var d2Seen = Set<String>()
+    private struct PoseFix { var tUs: Int64; var lat: Double?; var lon: Double?; var yaw: Double? }
+    private var poseRing: [PoseFix] = []
+    private var poseLat: Double?
+    private var poseLon: Double?
+    private var poseYaw: Double?
     private var ellLogAt: [Int: Int64] = [:]
     private var ellLogLine: [Int: String] = [:]
 
@@ -1464,6 +1528,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         reset()
         rayObs.removeAll()
         rayStamp.removeAll()
+        stateLock.lock(); d2Obs.removeAll(); d2Seen.removeAll(); stateLock.unlock()
         ellLogAt.removeAll()
         ellLogLine.removeAll()
         BtrxEllipseCache.shared.clear()
@@ -1475,6 +1540,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         guard BtrxListenSession.shared.mode == .scan else { return snap }
         var fits: [UInt64: BtrxEllipseCache.Fit] = [:]
         let nowMs = wallMs()
+        stateLock.lock()
+        let answers = _ownAnswers
+        let detect2 = d2Obs
+        stateLock.unlock()
         for s in snap.sources where !s.superseded {
             var list = rayObs[s.key] ?? []
             if let ray = s.latestRay, rayStamp[s.key] != ray.tUs {
@@ -1483,23 +1552,27 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 if list.count > 64 { list.removeFirst(list.count - 64) }
                 rayObs[s.key] = list
             }
-            let fitted = BtrxRayFit.fit(list)
+            let own = s.ignored || (answers.answered(s) && !s.ownCleared)
+            let extra = own ? [] : (detect2[s.srcId] ?? [])
+            let combined = list + extra
+            let fitted = BtrxRayFit.fit(combined)
             if let e = s.estimate {
-                logEllipse(src: s.srcId, rays: max(list.count, 1), spread: fitted?.spreadDeg ?? 0,
-                           major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est", nowMs: nowMs)
+                logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,
+                           major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est",
+                           d2: extra.count, nowMs: nowMs)
             } else if let fitted {
                 fits[s.key] = BtrxEllipseCache.Fit(lat: fitted.lat, lon: fitted.lon, majorM: fitted.majorM,
                                                    minorM: fitted.minorM, axisDeg: fitted.axisDeg)
                 logEllipse(src: s.srcId, rays: fitted.rays, spread: fitted.spreadDeg, major: fitted.majorM,
-                           minor: fitted.minorM, kind: "prov", nowMs: nowMs)
+                           minor: fitted.minorM, kind: "prov", d2: fitted.d2, nowMs: nowMs)
             }
         }
         BtrxEllipseCache.shared.replace(fits)
         return snap
     }
 
-    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, nowMs: Int64) {
-        let line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind)
+    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int, nowMs: Int64) {
+        let line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind, d2: d2)
         if ellLogLine[src] == line { return }
         if let at = ellLogAt[src], nowMs - at < 5_000 { return }
         ellLogLine[src] = line
@@ -1558,6 +1631,12 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// Banner × hides that source's suggestion for this session, without answering.
     public var ownDismissed: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownDismissed }
 
+    /// "Not mine" and undo of an automatic own-aircraft answer. Op 3 is never sent for these.
+    public var ownBlocked: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownBlocked }
+
+    /// Undo of an automatic own-aircraft save: op 4 with the src id op 3 used.
+    public var onUndoAutoOwn: ((Int) -> Void)?
+
     public func dismissOwnSuggestion(_ src: BtrxBearingSource) {
         stateLock.lock(); _ownDismissed = _ownDismissed.plus(key: src.key, srcId: src.srcId); stateLock.unlock()
         log(BtrxOwnResolve.dismissed(src.shortID))
@@ -1579,6 +1658,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         ownSuspectSinceUs.removeValue(forKey: note.key)
         stateLock.unlock()
         setIgnored(note.key, ignored: false)
+        if note.srcId != 0 { onUndoAutoOwn?(note.srcId) }
         log("BBOWN \(note.shortId) undo")
     }
 

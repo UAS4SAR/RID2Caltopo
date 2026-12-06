@@ -51,6 +51,8 @@ public protocol BtrxClientListener: AnyObject {
     /// The Desk Pod's own standard Meshtastic DeviceMetrics (battery_level, voltage), from its
     /// node_info in the handshake or a TELEMETRY_APP packet. `source`: "node_info" or "telemetry".
     func onDeskDeviceMetrics(_ metrics: MeshtasticPhoneAPI.DeviceMetrics, source: String)
+    /// The connect backlog has finished draining. The model may re-request POD_KEYS.
+    func onConnectBacklogEnded()
 }
 
 public extension BtrxClientListener {
@@ -60,6 +62,7 @@ public extension BtrxClientListener {
     func onVersionRefused(fromNode: UInt32, version: Int) {}
     func onPacketDropped(encrypted: Bool) {}
     func onDeskDeviceMetrics(_ metrics: MeshtasticPhoneAPI.DeviceMetrics, source: String) {}
+    func onConnectBacklogEnded() {}
 }
 
 /// Desk Pod client: the Meshtastic phone-API handshake, send/receive on app port 256,
@@ -286,6 +289,7 @@ public final class BtrxClient: BtrxFrameSender {
         firstDrainPending = false
         log.info("connect backlog drained \(how): \(firstDrainFrames) frame(s) queued while R2C was away")
         sendRoleGet()
+        listener?.onConnectBacklogEnded()
     }
 
     /// Bluetooth: one FromRadio protobuf per characteristic read. Pass every read,

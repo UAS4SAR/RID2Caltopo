@@ -62,6 +62,11 @@ object BtrxRc35 {
     const val CHIP_IGNORE_RGB = 0x424242
     const val CHIP_AMBER_RGB = 0xFFB300
     const val ELLIPSE_MIN_RAYS = 3
+    /** STEER rays share this sigma, so 1/sigma² leaves their relative weights as they are today. */
+    const val STEER_RAY_SIGMA_DEG = 10.0
+    const val DETECT2_SIGMA_MIN_DEG = 25.0
+    /** A DETECT2 observation counts as half a ray toward [ELLIPSE_MIN_RAYS]. */
+    const val DETECT2_RAY_FRACTION = 0.5
     const val ELLIPSE_MIN_BASE_M = 50.0
     const val ELLIPSE_MIN_SPREAD_DEG = 20.0
     const val ELLIPSE_DIM_MS = 60_000L
@@ -132,8 +137,19 @@ object BtrxRc35 {
         val trends: Map<Int, Trend> = emptyMap(),
     )
 
-    /** One aircraft position and the true bearing heard there. */
-    data class RayObs(val lat: Double, val lon: Double, val bearingDeg: Double, val tMs: Long)
+    /**
+     * One aircraft position and the true bearing heard there.
+     * [sigmaDeg] is the bearing uncertainty. STEER rays use [STEER_RAY_SIGMA_DEG].
+     * DETECT2 rays use max(2 × the engine half-width, [DETECT2_SIGMA_MIN_DEG]) and [detect2] is set.
+     */
+    data class RayObs(
+        val lat: Double,
+        val lon: Double,
+        val bearingDeg: Double,
+        val tMs: Long,
+        val sigmaDeg: Double = STEER_RAY_SIGMA_DEG,
+        val detect2: Boolean = false,
+    )
 
     data class SearchEllipse(
         val lat: Double,
@@ -489,7 +505,7 @@ object BtrxRc35 {
         rgb: Int,
         lines: List<String>,
     ): SearchEllipse? {
-        if (rays.size < ELLIPSE_MIN_RAYS) return null
+        if (rayCount(rays) + 1e-9 < ELLIPSE_MIN_RAYS) return null
         val last = rays.maxOf { it.tMs }
         val age = (nowMs - last).coerceAtLeast(0L)
         if (!focused && age > ELLIPSE_DROP_MS) return null
@@ -499,7 +515,8 @@ object BtrxRc35 {
         if (spread < ELLIPSE_MIN_SPREAD_DEG) return null
         val fix = intersectRays(rays) ?: return null
         val tightness = (spread / ELLIPSE_MIN_SPREAD_DEG) * (baseline / ELLIPSE_MIN_BASE_M)
-        val major = (480.0 / tightness).coerceIn(30.0, 700.0)
+        val inflate = sigmaInflate(rays)
+        val major = ((480.0 / tightness) * inflate).coerceIn(30.0, 700.0)
         val minor = major * (ELLIPSE_MIN_SPREAD_DEG / spread).coerceIn(0.2, 1.0)
         val faint = !focused && age > ELLIPSE_DIM_MS
         return SearchEllipse(
@@ -546,17 +563,20 @@ object BtrxRc35 {
         var a11 = 0.0
         var b0 = 0.0
         var b1 = 0.0
+        // Mean weight is 1, so equal sigmas match the unweighted fit (the det scale stays put).
+        val meanW = rays.sumOf { 1.0 / (it.sigmaDeg * it.sigmaDeg).coerceAtLeast(1e-6) } / rays.size
         for (r in rays) {
+            val w = (1.0 / (r.sigmaDeg * r.sigmaDeg).coerceAtLeast(1e-6)) / meanW
             val th = Math.toRadians(r.bearingDeg)
             val eastN = -sin(th)
             val northN = cos(th)
             val (east, north) = localEn(lat0, lon0, r.lat, r.lon)
-            a00 += eastN * eastN
-            a01 += eastN * northN
-            a11 += northN * northN
+            a00 += w * eastN * eastN
+            a01 += w * eastN * northN
+            a11 += w * northN * northN
             val along = eastN * east + northN * north
-            b0 += eastN * along
-            b1 += northN * along
+            b0 += w * eastN * along
+            b1 += w * northN * along
         }
         val det = a00 * a11 - a01 * a01
         if (kotlin.math.abs(det) < 1e-4) return null
@@ -565,6 +585,18 @@ object BtrxRc35 {
         val lat = lat0 + north / 111_320.0
         val lon = lon0 + east / (111_320.0 * cos(Math.toRadians(lat0)).coerceAtLeast(0.2))
         return lat to lon
+    }
+
+    /** STEER counts 1. DETECT2 counts [DETECT2_RAY_FRACTION]. */
+    fun rayCount(rays: List<RayObs>): Double =
+        rays.sumOf { if (it.detect2) DETECT2_RAY_FRACTION else 1.0 }
+
+    /** Larger sigma than a STEER ray inflates the axes. Equal STEER sigmas leave the size unchanged. */
+    private fun sigmaInflate(rays: List<RayObs>): Double {
+        if (rays.isEmpty()) return 1.0
+        val ref = 1.0 / (STEER_RAY_SIGMA_DEG * STEER_RAY_SIGMA_DEG)
+        val mean = rays.sumOf { 1.0 / (it.sigmaDeg * it.sigmaDeg).coerceAtLeast(1e-6) } / rays.size
+        return sqrt(ref / mean).coerceAtLeast(1.0)
     }
 
     private fun angleDeltaDeg(a: Double, b: Double): Double {
@@ -600,13 +632,22 @@ object BtrxRc35 {
             lastSig.clear()
         }
 
-        fun add(srcId: Int, lat: Double, lon: Double, bearingDeg: Double, tMs: Long) {
+        fun add(
+            srcId: Int,
+            lat: Double,
+            lon: Double,
+            bearingDeg: Double,
+            tMs: Long,
+            sigmaDeg: Double = STEER_RAY_SIGMA_DEG,
+            detect2: Boolean = false,
+        ) {
             if (srcId == 0) return
             synchronized(lock) {
                 val q = rays.getOrPut(srcId) { ArrayDeque() }
+                if (detect2 && q.any { it.detect2 && it.tMs == tMs }) return
                 val last = q.lastOrNull()
-                if (last != null && last.tMs == tMs && last.lat == lat && last.lon == lon) return
-                q.addLast(RayObs(lat, lon, bearingDeg, tMs))
+                if (last != null && last.tMs == tMs && last.lat == lat && last.lon == lon && last.bearingDeg == bearingDeg) return
+                q.addLast(RayObs(lat, lon, bearingDeg, tMs, sigmaDeg, detect2))
                 while (q.size > 64) q.removeFirst()
             }
         }
@@ -623,7 +664,8 @@ object BtrxRc35 {
                 lastLogMs[srcId] = nowMs
                 lastSig[srcId] = sig
             }
-            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind"
+            val d2 = synchronized(lock) { rays[srcId]?.count { it.detect2 } ?: 0 }
+            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2"
         }
     }
 

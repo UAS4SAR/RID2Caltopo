@@ -983,8 +983,15 @@ public enum BtrxRayFit {
         public var lat: Double
         public var lon: Double
         public var bearingDeg: Double
-        public init(lat: Double, lon: Double, bearingDeg: Double) {
+        /// Bearing uncertainty in degrees. STEER rays use 1 so today's equal weight is unchanged.
+        /// DETECT2 uses max(2 × the engine half-width, 25).
+        public var sigmaDeg: Double
+        /// How this observation counts toward the >= 3 ray gate. STEER is 1, DETECT2 is 0.5.
+        public var rayCount: Double
+        public var detect2: Bool
+        public init(lat: Double, lon: Double, bearingDeg: Double, sigmaDeg: Double = 1, rayCount: Double = 1, detect2: Bool = false) {
             self.lat = lat; self.lon = lon; self.bearingDeg = bearingDeg
+            self.sigmaDeg = sigmaDeg; self.rayCount = rayCount; self.detect2 = detect2
         }
     }
 
@@ -996,9 +1003,10 @@ public enum BtrxRayFit {
         public var axisDeg: Double
         public var spreadDeg: Double
         public var rays: Int
-        public init(lat: Double, lon: Double, majorM: Double, minorM: Double, axisDeg: Double, spreadDeg: Double, rays: Int) {
+        public var d2: Int
+        public init(lat: Double, lon: Double, majorM: Double, minorM: Double, axisDeg: Double, spreadDeg: Double, rays: Int, d2: Int = 0) {
             self.lat = lat; self.lon = lon; self.majorM = majorM; self.minorM = minorM
-            self.axisDeg = axisDeg; self.spreadDeg = spreadDeg; self.rays = rays
+            self.axisDeg = axisDeg; self.spreadDeg = spreadDeg; self.rays = rays; self.d2 = d2
         }
     }
 
@@ -1007,7 +1015,8 @@ public enum BtrxRayFit {
     public static let minSpreadDeg = 20.0
 
     public static func fit(_ obs: [Obs]) -> Ellipse? {
-        guard obs.count >= minRays else { return nil }
+        let credit = obs.reduce(0.0) { $0 + $1.rayCount }
+        guard credit >= Double(minRays) - 1e-9 else { return nil }
         let lat0 = obs.reduce(0.0) { $0 + $1.lat } / Double(obs.count)
         let lon0 = obs.reduce(0.0) { $0 + $1.lon } / Double(obs.count)
         let mPerDegLat = 111_320.0
@@ -1027,15 +1036,17 @@ public enum BtrxRayFit {
         let spread = bearingSpread(obs.map(\.bearingDeg))
         guard spread >= minSpreadDeg else { return nil }
         var a00 = 0.0, a01 = 0.0, a11 = 0.0, b0 = 0.0, b1 = 0.0
-        for p in pts {
+        for (i, p) in pts.enumerated() {
+            let sig = obs[i].sigmaDeg > 0 ? obs[i].sigmaDeg : 1
+            let w = 1.0 / (sig * sig)
             let nE = cos(p.theta)
             let nN = -sin(p.theta)
             let np = nE * p.e + nN * p.n
-            a00 += nE * nE
-            a01 += nE * nN
-            a11 += nN * nN
-            b0 += nE * np
-            b1 += nN * np
+            a00 += w * nE * nE
+            a01 += w * nE * nN
+            a11 += w * nN * nN
+            b0 += w * nE * np
+            b1 += w * nN * np
         }
         let det = a00 * a11 - a01 * a01
         guard abs(det) > 1e-8 else { return nil }
@@ -1052,7 +1063,8 @@ public enum BtrxRayFit {
         let minor = min(major, max(15, 2 * sqrt(max(1, tr / 2 - disc))))
         let axis = 0.5 * atan2(2 * m01, m00 - m11) * 180 / .pi
         return Ellipse(lat: lat0 + n / mPerDegLat, lon: lon0 + e / mPerDegLon,
-                       majorM: major, minorM: minor, axisDeg: axis, spreadDeg: spread, rays: obs.count)
+                       majorM: major, minorM: minor, axisDeg: axis, spreadDeg: spread, rays: obs.count,
+                       d2: obs.filter(\.detect2).count)
     }
 
     public static func bearingSpread(_ deg: [Double]) -> Double {
@@ -1067,9 +1079,9 @@ public enum BtrxRayFit {
         return 360 - maxGap
     }
 
-    public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String) -> String {
-        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@",
-               src, rays, spread, major, minor, kind)
+    public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int = 0) -> String {
+        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@ d2=%d",
+               src, rays, spread, major, minor, kind, d2)
     }
 }
 

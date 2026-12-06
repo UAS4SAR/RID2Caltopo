@@ -560,8 +560,8 @@ public enum BtrxProtocol {
     }
 
     // HEALTH exclude_flags (build 0x0106; starboard board only, 0 on the Desk Pod).
-    public static let EXCL_OWN = 0x01, EXCL_OTHER_BOARD = 0x02, EXCL_DESK_POD = 0x04, EXCL_DJI = 0x08
-    private static let excludeFlags: [(Int, String)] = [(EXCL_OWN, "own-board"), (EXCL_OTHER_BOARD, "other-board"), (EXCL_DESK_POD, "desk-pod"), (EXCL_DJI, "dji")]
+    public static let EXCL_OWN = 0x01, EXCL_OTHER_BOARD = 0x02, EXCL_DESK_POD = 0x04, EXCL_DJI = 0x08, EXCL_DJI_OWN = 0x10
+    private static let excludeFlags: [(Int, String)] = [(EXCL_OWN, "own-board"), (EXCL_OTHER_BOARD, "other-board"), (EXCL_DESK_POD, "desk-pod"), (EXCL_DJI, "dji"), (EXCL_DJI_OWN, "dji-own")]
     public static func excludeFlagNames(_ v: Int) -> String { flagNames(v, excludeFlags) }
 
     // HEALTH reset_reason: nRF52 RESETREAS bits; 0 = power-on or brown-out.

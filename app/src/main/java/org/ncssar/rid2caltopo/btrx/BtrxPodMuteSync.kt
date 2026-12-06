@@ -2,14 +2,22 @@ package org.ncssar.rid2caltopo.btrx
 
 /**
  * Which app mutes the Drone Pod should hold (RC-30). Pure: the Desk Pod model sends the
- * frames this plans, on the same queue as SCAN_CFG. The pod keeps at most [POD_MUTE_LIMIT]
- * src ids, in memory, with no ack for op 1 / 2.
+ * frames this plans, on the same queue as SCAN_CFG. The pod keeps at most
+ * [POD_MUTE_LIMIT_LEGACY] src ids before build [MUTE32_FIRST_BUILD], and [POD_MUTE_LIMIT_MAX]
+ * after it, in memory, with no ack for op 1 / 2. A refused add can teach a lower cap.
  *
  * Priority, then first-heard order: own aircraft, then the user's mutes, then launch-site
  * auto mutes. A rotation link follows the device's current src id (op 2 on the old id).
  */
 object BtrxPodMuteSync {
-    const val POD_MUTE_LIMIT = 8
+    const val POD_MUTE_LIMIT_MAX = 32
+    const val POD_MUTE_LIMIT_LEGACY = 8
+    /** First build the firmware documents as allowing 32 mutes (the build after 0x010F). */
+    const val MUTE32_FIRST_BUILD = 0x0110
+
+    /** 32 at [MUTE32_FIRST_BUILD] and later. 8 when the build is older or not known yet. */
+    fun limitForBuild(buildHash: Int?): Int =
+        if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
     const val MAX_FRAMES_PER_SEC = 4
     const val GONE_MS = 120_000L
     const val TAKE_GRACE_MS = 3_000L
@@ -34,7 +42,8 @@ object BtrxPodMuteSync {
 
     fun notTakenWarning(label: String) = "Drone Pod did not take the mute for $label."
     fun noMutesWarning(n: Int) = "Drone Pod reports no mutes; the app is still muting $n source(s)."
-    fun overflowWarning(n: Int) = "Drone Pod mute list full (8): $n lower-priority source(s) muted in the app only."
+    fun overflowWarning(n: Int, limit: Int = POD_MUTE_LIMIT_LEGACY) =
+        "Drone Pod mute list full ($limit): $n lower-priority source(s) muted in the app only."
 
     fun sendLog(op: String, srcId: Int, label: String, prio: String, reason: String) =
         "BBMUTE send op=$op src=$srcId label=$label prio=$prio reason=$reason"
@@ -49,6 +58,10 @@ object BtrxPodMuteSync {
         val prio: String?,
         /** Latest RSSI. Row and rule slots keep the loudest sources. */
         val rssiDbm: Int? = null,
+        /** The RC-36 DJI own-aircraft rule matched this source. */
+        val namedOwn: Boolean = false,
+        /** The user marked this source "Not mine". Op 3 is never sent for it. */
+        val ownBlocked: Boolean = false,
     )
 
     data class Send(val op: Int, val srcId: Int, val label: String, val prio: String, val reason: String) {
@@ -63,10 +76,10 @@ object BtrxPodMuteSync {
 
     data class Step(val frames: List<Send>, val logs: List<String>, val warnings: List<String>)
 
-    /** Desired mutes in priority order, deduped by src id, capped at [POD_MUTE_LIMIT]. */
+    /** Desired mutes in priority order, deduped by src id, capped at [limit]. */
     data class Desired(val kept: List<Source>, val overflow: Int)
 
-    fun desired(sources: List<Source>): Desired {
+    fun desired(sources: List<Source>, limit: Int = POD_MUTE_LIMIT_LEGACY): Desired {
         val ranked = sources.filter { it.srcId != 0 && it.prio != null }
             .sortedWith(
                 compareBy<Source> { prioRank(it.prio) }
@@ -77,7 +90,7 @@ object BtrxPodMuteSync {
         val seen = HashSet<Int>()
         val unique = ArrayList<Source>()
         for (s in ranked) if (seen.add(s.srcId)) unique += s
-        val kept = unique.take(POD_MUTE_LIMIT)
+        val kept = unique.take(limit.coerceAtLeast(0))
         return Desired(kept, (unique.size - kept.size).coerceAtLeast(0))
     }
 
@@ -119,6 +132,7 @@ object BtrxPodMuteSync {
         ruleSrc: Set<Int> = emptySet(),
         ruleLogical: Set<Int> = emptySet(),
         djiTelemetry: Boolean = false,
+        blocked: BtrxOwnAnswers = BtrxOwnAnswers(),
     ): List<Source> {
         val strongest = if (djiTelemetry) {
             sources.filter { !it.superseded }.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
@@ -128,7 +142,8 @@ object BtrxPodMuteSync {
             (s.logicalId != 0 && s.logicalId in userLogical)
         val row = (s.srcId != 0 && s.srcId in rowSrc) || (s.logicalId != 0 && s.logicalId in rowLogical)
         val rule = (s.srcId != 0 && s.srcId in ruleSrc) || (s.logicalId != 0 && s.logicalId in ruleLogical)
-        val namedOwn = djiOwnAircraft(s.uiName, s.maxRssiDbm ?: s.lastRssiDbm, strongest, djiTelemetry)
+        val ownBlocked = blocked.answered(s)
+        val namedOwn = !ownBlocked && djiOwnAircraft(s.uiName, s.maxRssiDbm ?: s.lastRssiDbm, strongest, djiTelemetry)
         val own = namedOwn || (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
         val prio = when {
             own -> PRIO_OWN
@@ -142,6 +157,7 @@ object BtrxPodMuteSync {
             srcId = s.srcId, logicalId = s.logicalId, label = s.uiName,
             ageMs = ((nowUs - s.lastHeardUs) / 1_000L).coerceAtLeast(0L),
             firstHeardUs = s.firstHeardUs, prio = prio, rssiDbm = s.lastRssiDbm,
+            namedOwn = namedOwn, ownBlocked = ownBlocked,
         )
         }
     }
@@ -164,6 +180,25 @@ class BtrxPodMutePlanner {
     private var noMutesWarned = false
     private var graceFromMs = 0L
     private val notTakenLabels = LinkedHashMap<Int, String>()
+    private var capPodId = Long.MIN_VALUE
+    private var capBuild: Int? = null
+    private var nominalLimit = BtrxPodMuteSync.POD_MUTE_LIMIT_LEGACY
+    private var learnedLimit: Int? = null
+
+    /**
+     * Per-pod cap from HEALTH build_hash. A learned cap (a refused add) is kept until the
+     * pod id or the build changes, and is never raised during that session.
+     */
+    fun setPodCap(podId: Long, buildHash: Int?) {
+        if (podId != capPodId || buildHash != capBuild) {
+            learnedLimit = null
+            capPodId = podId
+            capBuild = buildHash
+        }
+        nominalLimit = BtrxPodMuteSync.limitForBuild(buildHash)
+    }
+
+    private fun slotLimit(): Int = learnedLimit ?: nominalLimit
 
     private class Applied(
         val srcId: Int,
@@ -180,7 +215,7 @@ class BtrxPodMutePlanner {
     /** Remember the set without queueing frames (the link is down; a reconnect sends it). */
     fun remember(sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
         present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(sources)
+        val pick = BtrxPodMuteSync.desired(sources, slotLimit())
         desired = pick.kept
         val logs = ArrayList<String>()
         noteOverflow(pick.overflow, logs)
@@ -190,7 +225,7 @@ class BtrxPodMutePlanner {
     /** Latest desired set, and any frames due at [nowMs] (at most 4 in the last second). */
     fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
         present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(sources)
+        val pick = BtrxPodMuteSync.desired(sources, slotLimit())
         desired = pick.kept
         val logs = ArrayList<String>()
         noteOverflow(pick.overflow, logs)
@@ -214,7 +249,7 @@ class BtrxPodMutePlanner {
         val logs = ArrayList<String>()
         pending += BtrxPodMuteSync.Send(BtrxProtocol.MUTE_CLEAR, 0, "-", "-", reason)
         for (s in desired) pending += sendAdd(s, reason)
-        noteOverflow(BtrxPodMuteSync.desired(present).overflow, logs)
+        noteOverflow(BtrxPodMuteSync.desired(present, slotLimit()).overflow, logs)
         return finish(nowMs, logs)
     }
 
@@ -266,12 +301,12 @@ class BtrxPodMutePlanner {
     fun appAskedSrc(srcId: Int): Boolean = present.any { it.srcId == srcId && it.prio != null }
 
     /** True when at least one requested mute did not fit in the 8 pod slots. */
-    fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(present).overflow > 0
+    fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(present, slotLimit()).overflow > 0
 
     fun warnings(): List<String> {
         val out = ArrayList<String>()
-        val overflow = BtrxPodMuteSync.desired(present).overflow
-        if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow)
+        val overflow = BtrxPodMuteSync.desired(present, slotLimit()).overflow
+        if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow, slotLimit())
         if (noMutesWarned && applied.isNotEmpty()) out += BtrxPodMuteSync.noMutesWarning(applied.size)
         notTakenLabels.values.forEach { out += BtrxPodMuteSync.notTakenWarning(it) }
         return out
@@ -292,6 +327,7 @@ class BtrxPodMutePlanner {
                 a.notTaken = true
                 notTakenLabels[a.srcId] = a.label.ifEmpty { a.srcId.toString() }
                 logs += "BBMUTE not_taken src=${a.srcId}"
+                learnCap(logs)
             }
         } else if (a.hits == 0) {
             a.taken = true
@@ -326,7 +362,7 @@ class BtrxPodMutePlanner {
         }
         val adds = ArrayList<BtrxPodMuteSync.Send>()
         for (s in desired) if (applied[s.srcId] == null) adds += sendAdd(s, BtrxPodMuteSync.REASON_NEW)
-        val spare = BtrxPodMuteSync.POD_MUTE_LIMIT - (applied.size - removals.size)
+        val spare = slotLimit() - (applied.size - removals.size)
         val mustEvict = (adds.size - spare).coerceAtLeast(0)
         if (mustEvict > 0) {
             val victims = silentTaken.sortedByDescending { BtrxPodMuteSync.prioRank(it.prio) }
@@ -359,7 +395,7 @@ class BtrxPodMutePlanner {
         val prev = lastOverflow
         lastOverflow = n
         if (n > 0 || prev > 0) {
-            val slots = if (n > 0) BtrxPodMuteSync.POD_MUTE_LIMIT else 0
+            val slots = if (n > 0) slotLimit() else 0
             logs += "BBMUTE full n=$slots app_only=$n"
         }
     }
@@ -408,6 +444,21 @@ class BtrxPodMutePlanner {
             sentAt.addLast(nowMs)
         }
         return out
+    }
+
+    /**
+     * A refused add while fewer than the current cap are taken means the pod's real cap is
+     * the number taken (at least 1). Kept for this pod until the pod id or build changes.
+     */
+    private fun learnCap(logs: MutableList<String>) {
+        val taken = applied.values.count { it.taken }
+        val limit = slotLimit()
+        if (taken >= limit) return
+        val learned = taken.coerceAtLeast(1)
+        val prev = learnedLimit
+        if (prev != null && learned >= prev) return
+        learnedLimit = learned
+        logs += "BBMUTE limit n=$learned learned=1"
     }
 
     private fun Applied.toSource() = BtrxPodMuteSync.Source(srcId, logicalId, label, 0L, 0L, prio)
