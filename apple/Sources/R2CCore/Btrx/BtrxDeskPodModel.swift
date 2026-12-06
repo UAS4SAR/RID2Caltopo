@@ -1451,7 +1451,9 @@ public final class BtrxDeskPodModel {
         s.deskDeviceMetrics = power.metrics
         s.deskDeviceMetricsAtMs = power.metricsAtMs
         s.podMuteWarnings = podMuteWarnings
-        let report = BtrxReadiness.evaluate(readinessInput(now: now), previous: lastReadiness)
+        let readyInput = readinessInput(now: now)
+        let report = BtrxReadiness.evaluate(readyInput, previous: lastReadiness)
+        BtrxImuTrustFeed.publish(BtrxRc35.imuTrust(readyInput, report: report))
         for line in report.logTransitions { log.debug(line) }
         lastReadiness = report
         s.readiness = report

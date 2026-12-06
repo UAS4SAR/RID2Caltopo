@@ -7773,9 +7773,11 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             let b = rect(for: r)
             return BtrxLabelLayout.Box(left: Float(b.minX), top: Float(b.minY), right: Float(b.maxX), bottom: Float(b.maxY))
         }
-        if let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
+        let listen = BtrxListenSession.shared.mode
+        if listen != .ignore, let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
         var items: [BtrxLabelLayout.Item] = []
         var texts: [Int64: String] = [:]
+        var centers: [(CGPoint, [String], Bool)] = []
         func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint) {
             let size = Self.labelSize(text, px: px)
             let id = Int64(bitPattern: s.key)
@@ -7784,7 +7786,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             texts[id] = text
         }
         for s in snap.sources {
-            let mode = BtrxBearingView.drawMode(s, snap)
+            let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden { continue }
             if mode == .lastHeard {
                 drawLastHeard(s, snap: snap, px: px, in: ctx, addLabel: addLabel)
@@ -7801,7 +7803,21 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             ctx.setAlpha(CGFloat(presence))
             let color = UIColor(red: CGFloat((s.rgb >> 16) & 0xFF) / 255, green: CGFloat((s.rgb >> 8) & 0xFF) / 255,
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
-            if let ray = s.latestRay {
+            let search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
+                                                 focused: focused, show: mode == .full || mode == .dim)
+            if let search, mode != .lastHeard {
+                let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
+                ctx.addPath(path)
+                ctx.setFillColor(color.withAlphaComponent(search.fillAlpha * (dim ? 0.45 : 1)).cgColor)
+                ctx.fillPath()
+                ctx.addPath(path)
+                ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : 0.9) * (dim ? 0.45 : 1)).cgColor)
+                ctx.setLineWidth(2.5 * px)
+                ctx.strokePath()
+                let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
+                centers.append((c, search.lines, search.faint))
+            }
+            if BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
                 if BtrxRc34.rayVisible(ageUs: age) {
                     let a = BtrxRc34.rayAlpha(ageUs: age) * (dim ? 0.35 : 1)
@@ -7845,7 +7861,9 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                     ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: dot)
                     ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(2 * px); ctx.strokeEllipse(in: dot)
                 }
-                if wantLabel { addLabel(s, labelText, c) }
+                if wantLabel && search == nil { addLabel(s, labelText, c) }
+            } else if search != nil {
+                // Name and stats sit in the search ellipse.
             } else if !wantLabel {
                 // no label
             } else if let lat = s.labelLat, let lon = s.labelLon {
@@ -7861,6 +7879,33 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let placed = BtrxLabelLayout.place(items, obstacles: obstacleBoxes, gap: Float(8 * px), margin: Float(2 * px))
         for (id, p) in placed {
             if let text = texts[id] { drawLabelBox(text, at: CGPoint(x: CGFloat(p.box.left), y: CGFloat(p.box.top)), px: px) }
+        }
+        for (at, lines, faint) in centers {
+            drawCenteredLines(lines, at: at, px: px, faint: faint)
+        }
+    }
+
+    /// Name and stats at the ellipse centre.
+    private func drawCenteredLines(_ lines: [String], at c: CGPoint, px: CGFloat, faint: Bool) {
+        let font = UIFont.systemFont(ofSize: 12 * px, weight: .semibold)
+        let small = UIFont.systemFont(ofSize: 10 * px)
+        let attrs: (UIFont) -> [NSAttributedString.Key: Any] = { face in
+            [.font: face, .foregroundColor: UIColor.black]
+        }
+        let sizes = lines.enumerated().map { i, text -> CGSize in
+            (text as NSString).size(withAttributes: attrs(i == 0 ? font : small))
+        }
+        let width = (sizes.map(\.width).max() ?? 0) + 8 * px
+        let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(lines.count + 1) * 2 * px
+        let origin = CGPoint(x: c.x - width / 2, y: c.y - height / 2)
+        UIColor.white.withAlphaComponent(faint ? 0.55 : 0.88).setFill()
+        UIBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)), cornerRadius: 3 * px).fill()
+        var y = origin.y + 2 * px
+        for (i, text) in lines.enumerated() {
+            let face = i == 0 ? font : small
+            let size = sizes[i]
+            (text as NSString).draw(at: CGPoint(x: c.x - size.width / 2, y: y), withAttributes: attrs(face))
+            y += size.height + 2 * px
         }
     }
 

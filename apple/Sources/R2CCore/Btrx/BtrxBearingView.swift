@@ -106,11 +106,12 @@ public enum BtrxBearingView {
     /// Hidden: muted, ignored, not heard for ``BtrxStaleness/hideS`` (Nov 23), or outside a "hide
     /// the others" focus; dimmed: outside any other focus. A watched (focused) source that is
     /// stale and not muted or ignored is ``BtrxBearingDrawMode/lastHeard`` instead of hidden.
-    public static func drawMode(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> BtrxBearingDrawMode {
+    public static func drawMode(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot, listen: BtrxListenMode = .scan) -> BtrxBearingDrawMode {
+        if listen == .ignore { return .hidden }
         if BtrxStaleness.stale(s, nowUs: snap.tUs) {
             return keyFocused(s, focusKey: snap.focusKey) && !s.muted && !s.ignored ? .lastHeard : .hidden
         }
-        return drawMode(s, focusKey: snap.focusKey, focusActive: snap.focusActive, hideOthers: snap.focusFilter.hideOthers)
+        return drawMode(s, focusKey: snap.focusKey, focusActive: snap.focusActive, hideOthers: snap.focusFilter.hideOthers, listen: listen)
     }
 
     /// One line for a ``BtrxBearingDrawMode/lastHeard`` marker. dBm is ``BtrxBearingSource/maxRssiDbm``,
@@ -129,7 +130,8 @@ public enum BtrxBearingView {
         return nil
     }
 
-    public static func drawMode(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool, hideOthers: Bool) -> BtrxBearingDrawMode {
+    public static func drawMode(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool, hideOthers: Bool, listen: BtrxListenMode = .scan) -> BtrxBearingDrawMode {
+        if listen == .ignore { return .hidden }
         if s.muted || s.ignored { return .hidden }
         if !focusActive || s.focusMatch || keyFocused(s, focusKey: focusKey) { return .full }
         return hideOthers ? .hidden : .dim

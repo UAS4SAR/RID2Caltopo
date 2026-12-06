@@ -15,6 +15,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
+import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDisplay
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDrawMode
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
@@ -78,6 +79,12 @@ class BtrxBearingMapOverlay(
         pathEffect = DashPathEffect(floatArrayOf(6f * density, 5f * density), 0f)
     }
     private val ellipsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * density }
+    private val searchFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val searchStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * density }
+    private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 12f * density; color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER
+    }
+    private val centerBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xB3000000.toInt() }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * density; color = 0xCCFFFFFF.toInt() }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * density; color = 0xFF000000.toInt() }
@@ -129,10 +136,11 @@ class BtrxBearingMapOverlay(
         drawTrail(c, proj, snap)
         val d = display
         val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
+        val ignoring = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE
         labelItems.clear(); labelTexts.clear()
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
-            if (mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
+            if (ignoring || mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
             if (mode == BtrxBearingDrawMode.LAST_HEARD) {
                 drawLastHeard(c, proj, s, snap)
                 continue
@@ -177,8 +185,11 @@ class BtrxBearingMapOverlay(
                     }
                 }
             }
-            val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
+            val trend = BtrxRc35.mapTrends[s.srcId] ?: BtrxRc35.Trend.UNKNOWN
+            val search = BtrxRc35.searchEllipse(s, snap.tUs, trend, focused, show = true)
+            if (search != null) drawSearchEllipse(c, proj, search)
+            val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
             // Own aircraft and own-suspect sources never get a map label (RC-30).
             val wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
             val labelText = BtrxBearingView.mapLabel(s, snap.tUs)
@@ -196,9 +207,9 @@ class BtrxBearingMapOverlay(
                     c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 4f * density, haloPaint)
                     c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 4f * density, dotPaint)
                 }
-                if (wantLabel) addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
-            } else if (!wantLabel) {
-                // no label
+                if (wantLabel && search == null) addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
+            } else if (search != null || !wantLabel) {
+                // The search ellipse carries the centered name. No separate offset label.
             } else if (s.labelLat != null && s.labelLon != null) {
                 // Inside the shading (Nov 16: labels sat 240 m out along a fixed 400 m ray).
                 proj.toPixels(GeoPoint(s.labelLat, s.labelLon), pt)
@@ -212,7 +223,7 @@ class BtrxBearingMapOverlay(
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
         // "Strongest here": loudest source heard in the last 5 s, not a stale focus.
-        BtrxRc34.strongestSource(snap.sources, snap.tUs)?.let { f ->
+        if (!ignoring) BtrxRc34.strongestSource(snap.sources, snap.tUs)?.let { f ->
             if (f.key in follow) return@let
             if (BtrxBearingView.drawMode(f, snap) == BtrxBearingDrawMode.LAST_HEARD) return@let
             val lat = f.strongestLat ?: return@let
@@ -287,6 +298,28 @@ class BtrxBearingMapOverlay(
         val pad = 3f * density
         c.drawRoundRect(x - pad, y - labelPaint.textSize - pad / 2, x + w + pad, y + pad, pad, pad, labelBg)
         c.drawText(text, x, y, labelPaint)
+    }
+
+    /** Filled search ellipse and the name/stats at its centre. Modest alpha so the map still reads. */
+    private fun drawSearchEllipse(c: Canvas, proj: org.osmdroid.views.Projection, ell: BtrxRc35.SearchEllipse) {
+        ellipsePath(proj, ell.lat, ell.lon, ell.majorM.toFloat(), ell.minorM.toFloat(), ell.axisDeg.toFloat())
+        val rgb = ell.rgb
+        val fillA = if (ell.faint) 28 else 64
+        val strokeA = if (ell.faint) 80 else 210
+        searchFill.color = android.graphics.Color.argb(fillA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        searchStroke.color = android.graphics.Color.argb(strokeA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        c.drawPath(path, searchFill)
+        c.drawPath(path, searchStroke)
+        proj.toPixels(GeoPoint(ell.lat, ell.lon), pt)
+        val cx = pt.x.toFloat()
+        var y = pt.y.toFloat() - (ell.lines.size - 1) * centerPaint.textSize / 2f
+        for (line in ell.lines) {
+            val w = centerPaint.measureText(line)
+            val pad = 3f * density
+            c.drawRoundRect(cx - w / 2f - pad, y - centerPaint.textSize, cx + w / 2f + pad, y + pad, pad, pad, centerBg)
+            c.drawText(line, cx, y, centerPaint)
+            y += centerPaint.textSize
+        }
     }
 
     private fun ellipsePath(proj: org.osmdroid.views.Projection, lat: Double, lon: Double, a: Float, b: Float, majorDeg: Float) {

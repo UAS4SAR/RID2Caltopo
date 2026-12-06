@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-35 Scan/Ignore, new-signal panel, trend, DJI heading, search ellipses (December 6, 2026)
+
+- **A.** Android (`versionCode` 452, `versionName` 2.6.1): session Scan/Ignore. Ignore suppresses cues and keeps logging. It does not pod-mute and does not remember a source that arrived during Ignore. Scan shows that source on the next report. Row Ignore, rules, and launch/own mutes are unchanged. Banner: `BTRX IGNORING · N broadcasts from M sources`.
+- **B.** Android: the 4 s new-signal toast is a panel that stays until Focus, Ignore, or Dismiss. Dismiss hides the card only. Trend arrows (±3 dB over 3–8 s) are on the list, the panel, and the focus chip. Untrusted IMU uses DJI SEI camera yaw and a trend-first where-next line (`heading_src=dji_sei_cam`, `BBHEAD` about 1 Hz).
+- **C.** Android: filled search ellipses in `BtrxBearingMapOverlay`, including estimates wider than the ±50 m slider and a large provisional ellipse before a fix. iOS twin still to land.
+
 ### Unreleased — RC-34 live cues, mute-table overflow, Samsung quiet line (December 5, 2026)
 
 - **A.** Both (Android wired; iOS twin still to land): a source is hidden as muted only when the app asked (own, user, row ignore, category rule, or launch). STEER bit 5 and a full 8-slot mute table do not hide a new detection. Overflow of a requested mute stays "muted in the app only" with the existing full-list warning. Debug: `BBMUTE keep src=<id> bit5=1 asked=0`.

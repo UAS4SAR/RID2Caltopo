@@ -15,6 +15,12 @@ data class BtrxDeviceInfo(
     val appearance: Int?,
     val serviceData: List<ServiceData>,
     val updatedMs: Long,
+    /** Optional GATT device-info text. Empty until a later pod query fills it. No opcode is invented here. */
+    val manufacturerName: String? = null,
+    val modelNumber: String? = null,
+    val serialNumber: String? = null,
+    val firmwareRevision: String? = null,
+    val hardwareRevision: String? = null,
 ) {
     data class ServiceData(val uuid16: Int, val data: ByteArray) {
         override fun equals(other: Any?): Boolean =
@@ -215,6 +221,11 @@ class BtrxDeviceInfoStore {
             appearance = info.appearance ?: prev?.info?.appearance,
             serviceData = services,
             updatedMs = nowMs,
+            manufacturerName = info.manufacturerName ?: prev?.info?.manufacturerName,
+            modelNumber = info.modelNumber ?: prev?.info?.modelNumber,
+            serialNumber = info.serialNumber ?: prev?.info?.serialNumber,
+            firmwareRevision = info.firmwareRevision ?: prev?.info?.firmwareRevision,
+            hardwareRevision = info.hardwareRevision ?: prev?.info?.hardwareRevision,
         )
         entries[srcId] = slot
         evict()
@@ -258,6 +269,11 @@ class BtrxDeviceInfoStore {
         val txRow = newest { it.txPower != null }
         val appRow = newest { it.appearance != null }
         val svcRow = newest { it.serviceData.isNotEmpty() }
+        val makerRow = newest { !it.manufacturerName.isNullOrEmpty() }
+        val modelRow = newest { !it.modelNumber.isNullOrEmpty() }
+        val serialRow = newest { !it.serialNumber.isNullOrEmpty() }
+        val fwRow = newest { !it.firmwareRevision.isNullOrEmpty() }
+        val hwRow = newest { !it.hardwareRevision.isNullOrEmpty() }
         BtrxDeviceInfo(
             name = nameRow?.name,
             nameShortened = nameRow?.nameShortened == true,
@@ -265,6 +281,11 @@ class BtrxDeviceInfoStore {
             appearance = appRow?.appearance,
             serviceData = svcRow?.serviceData ?: emptyList(),
             updatedMs = rows.maxOf { it.updatedMs },
+            manufacturerName = makerRow?.manufacturerName,
+            modelNumber = modelRow?.modelNumber,
+            serialNumber = serialRow?.serialNumber,
+            firmwareRevision = fwRow?.firmwareRevision,
+            hardwareRevision = hwRow?.hardwareRevision,
         )
     }
 

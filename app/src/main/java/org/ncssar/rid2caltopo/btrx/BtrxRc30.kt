@@ -268,17 +268,26 @@ object BtrxBearingDrawLog {
      */
     fun included(source: BtrxBearingSource, focusKey: Long): Boolean = included(source, focusKey, nowUs = null)
 
-    fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long): Boolean = included(source, focusKey, nowUs as Long?)
+    fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long): Boolean =
+        included(source, focusKey, nowUs as Long?, listenSuppressed = false)
 
-    private fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long?): Boolean {
+    /**
+     * [listenSuppressed] is RC-35 Ignore. It does not drop the line: Ignore hides cues and
+     * keeps STEER / DETECT2 / BBIDENT / BBDRAW / sei_yaw.
+     */
+    fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long, listenSuppressed: Boolean): Boolean =
+        included(source, focusKey, nowUs as Long?, listenSuppressed)
+
+    private fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long?, listenSuppressed: Boolean = false): Boolean {
         if (source.superseded) return false
-        if (source.key == focusKey && focusKey != 0L) return true
+        if (source.key == focusKey && focusKey != 0L) return BtrxRc35.keepDrawLog(listenSuppressed)
         if (source.ignored) return false
         if (BtrxRc34.appRequestedMute(source.muted, steerBit5 = false, muteTableFull = false, source.srcId).hidden) return false
         val ray = source.latestRay
         val rayLive = ray != null && (nowUs == null || BtrxRc34.ageMs(nowUs, ray.tUs) <= BtrxRc34.DROP_MS)
-        if (rayLive || source.estimate != null) return true
-        return nowUs != null && BtrxRc34.ageMs(nowUs, source.lastHeardUs) <= BtrxRc34.DROP_MS
+        val draw = rayLive || source.estimate != null ||
+            (nowUs != null && BtrxRc34.ageMs(nowUs, source.lastHeardUs) <= BtrxRc34.DROP_MS)
+        return draw && BtrxRc35.keepDrawLog(listenSuppressed)
     }
 
     private fun fmt1(v: Double) = String.format(Locale.US, "%.1f", v)

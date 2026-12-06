@@ -821,7 +821,8 @@ class BtrxBearingLayer(
         val now = wallMs()
         val yaw = latestYawTrueDeg
         for (s in snap.sources) {
-            if (!BtrxBearingDrawLog.included(s, snap.focusKey, snap.tUs)) continue
+            val listenSuppressed = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE
+            if (!BtrxBearingDrawLog.included(s, snap.focusKey, snap.tUs, listenSuppressed)) continue
             val line = BtrxBearingDrawLog.line(s, s.uiName, s.key == snap.focusKey && snap.focusKey != 0L, yaw, snap.stats.rollDistrusted, snap.tUs)
             if (drawLog.allow(s.key, line, now)) log(line)
         }

@@ -25,13 +25,23 @@ public struct BtrxDeviceInfo: Sendable, Equatable {
     public var hits: Int?
     /// Store clock when a digest or full record for this src id last arrived.
     public var seenMs: Int64
+    /// Optional Device Information strings. Empty until a future pod query fills them. Omitted in the UI when empty.
+    public var manufacturerName: String?
+    public var modelNumber: String?
+    public var serialNumber: String?
+    public var firmwareRevision: String?
+    public var hardwareRevision: String?
 
     public init(name: String?, nameShortened: Bool, txPower: Int?, appearance: Int?, serviceData: [ServiceData], updatedMs: Int64,
-                rssiPortDbm: Int? = nil, rssiStbdDbm: Int? = nil, peakRssiDbm: Int? = nil, hits: Int? = nil, seenMs: Int64 = 0) {
+                rssiPortDbm: Int? = nil, rssiStbdDbm: Int? = nil, peakRssiDbm: Int? = nil, hits: Int? = nil, seenMs: Int64 = 0,
+                manufacturerName: String? = nil, modelNumber: String? = nil, serialNumber: String? = nil,
+                firmwareRevision: String? = nil, hardwareRevision: String? = nil) {
         self.name = name; self.nameShortened = nameShortened; self.txPower = txPower
         self.appearance = appearance; self.serviceData = serviceData; self.updatedMs = updatedMs
         self.rssiPortDbm = rssiPortDbm; self.rssiStbdDbm = rssiStbdDbm; self.peakRssiDbm = peakRssiDbm
         self.hits = hits; self.seenMs = seenMs
+        self.manufacturerName = manufacturerName; self.modelNumber = modelNumber; self.serialNumber = serialNumber
+        self.firmwareRevision = firmwareRevision; self.hardwareRevision = hardwareRevision
     }
 }
 
@@ -183,6 +193,11 @@ public final class BtrxDeviceInfoStore {
         if let tx = info.txPower { next.txPower = tx }
         if let appearance = info.appearance { next.appearance = appearance }
         if !info.serviceData.isEmpty { next.serviceData = info.serviceData }
+        if let v = Self.kept(info.manufacturerName) { next.manufacturerName = v }
+        if let v = Self.kept(info.modelNumber) { next.modelNumber = v }
+        if let v = Self.kept(info.serialNumber) { next.serialNumber = v }
+        if let v = Self.kept(info.firmwareRevision) { next.firmwareRevision = v }
+        if let v = Self.kept(info.hardwareRevision) { next.hardwareRevision = v }
         Self.mergeSignal(&next, rssiPortDbm: info.rssiPortDbm, rssiStbdDbm: info.rssiStbdDbm,
                          peakRssiDbm: info.peakRssiDbm, hits: info.hits)
         next.updatedMs = nowMs
@@ -222,18 +237,31 @@ public final class BtrxDeviceInfoStore {
         let stbdEntry = newest { $0.rssiStbdDbm != nil }
         let peakEntry = newest { $0.peakRssiDbm != nil }
         let hitsEntry = newest { $0.hits != nil }
+        let manufacturer = newest { Self.kept($0.manufacturerName) != nil }
+        let model = newest { Self.kept($0.modelNumber) != nil }
+        let serial = newest { Self.kept($0.serialNumber) != nil }
+        let firmware = newest { Self.kept($0.firmwareRevision) != nil }
+        let hardware = newest { Self.kept($0.hardwareRevision) != nil }
         return BtrxDeviceInfo(name: nameEntry?.name, nameShortened: nameEntry?.nameShortened ?? false,
                               txPower: txEntry?.txPower, appearance: appearanceEntry?.appearance,
                               serviceData: serviceEntry?.serviceData ?? [],
                               updatedMs: found.map(\.updatedMs).max() ?? 0,
                               rssiPortDbm: portEntry?.rssiPortDbm, rssiStbdDbm: stbdEntry?.rssiStbdDbm,
                               peakRssiDbm: peakEntry?.peakRssiDbm, hits: hitsEntry?.hits,
-                              seenMs: found.map(\.seenMs).max() ?? 0)
+                              seenMs: found.map(\.seenMs).max() ?? 0,
+                              manufacturerName: manufacturer?.manufacturerName, modelNumber: model?.modelNumber,
+                              serialNumber: serial?.serialNumber, firmwareRevision: firmware?.firmwareRevision,
+                              hardwareRevision: hardware?.hardwareRevision)
     }
 
     public func clear() {
         lock.lock(); defer { lock.unlock() }
         entries.removeAll()
+    }
+
+    private static func kept(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     private static func empty(_ nowMs: Int64) -> BtrxDeviceInfo {

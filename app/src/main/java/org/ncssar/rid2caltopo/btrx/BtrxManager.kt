@@ -148,9 +148,15 @@ object BtrxManager {
 
     init {
         bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
-        bearing.onPublished = { snap ->
+            bearing.onPublished = { snap ->
             val decision = hideSession.decide(rc33Subjects(snap), _ignores.value, snap.focusKey)
             decision.logs.forEach { logger.debug(it) }
+            val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
+            listen.observe(
+                snap.sources, System.currentTimeMillis(), snap.tUs,
+                decision.hideKeys, follow, snap.focusKey, seedIfFirst = true,
+            ).forEach { logger.debug(it) }
+            BtrxRc35.publishMapCue(listen.ui.value)
             bearing.applyRc33Hides(decision.hideKeys)
             model.notePodMuteSources(bearing.podMuteSources(
                 snap, decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
@@ -613,6 +619,36 @@ object BtrxManager {
     val failStripState: StateFlow<BtrxRc33.Strip?> = _failStrip.asStateFlow()
     private val _statusSheet = MutableStateFlow(false)
     val statusSheetOpen: StateFlow<Boolean> = _statusSheet.asStateFlow()
+    /** Scan / Ignore for this process only. A restart starts in Scan. Not a pod mute. */
+    val listen = BtrxRc35.CueSession()
+    val listenUi: StateFlow<BtrxRc35.ListenUi> = listen.ui
+
+    fun setListenMode(mode: BtrxRc35.ListenMode) {
+        val logs = listen.setMode(mode, System.currentTimeMillis())
+        BtrxRc35.publishMapCue(listen.ui.value)
+        logs.forEach { logDebug(it) }
+    }
+
+    fun dismissNewSignal() {
+        logDebug(listen.dismiss(System.currentTimeMillis()))
+    }
+
+    fun nextNewSignal() {
+        listen.next(System.currentTimeMillis())
+    }
+
+    fun focusNewSignal(key: Long) {
+        logDebug("BBUI tap id=new_source_focus")
+        listen.closeCard(key, System.currentTimeMillis())
+        bearing.setFocus(key)
+    }
+
+    fun ignoreNewSignal(source: BtrxBearingSource, sources: List<BtrxBearingSource>) {
+        logDebug("BBUI tap id=new_source_ignore")
+        listen.closeCard(source.key, System.currentTimeMillis())
+        ignoreSignalRow(source, sources)
+    }
+
     private val _signalsHidden = MutableStateFlow(false)
     /** In-memory for this process. The signals list starts visible. */
     val signalsHidden: StateFlow<Boolean> = _signalsHidden.asStateFlow()
@@ -759,6 +795,8 @@ object BtrxManager {
         stripLogs.forEach { logger.debug(it) }
         _failStrip.value = strip
         BtrxFieldLog.debugAll(logger, report.logTransitions(loggedReadiness))
+        listen.noteImu(BtrxRc35.imuTrust(adjusted, report), input.nowMs)?.let { logger.debug(it) }
+        BtrxRc35.publishMapCue(listen.ui.value)
         loggedReadiness = report
         _readiness.value = report
         val shown = synchronized(readinessLock) {

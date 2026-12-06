@@ -833,6 +833,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         attNotedDesignator = nil
         lastAttLogMs = nil
         lastHdgLogMs = nil
+        lastBbheadLogMs = nil
         drawThrottle = BtrxDrawLogThrottle()
     }
 
@@ -920,6 +921,18 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     private static func ageS(_ t: Int64, _ now: Int64) -> Float? { t == 0 ? nil : Float(max(0, now - t)) / 1e6 }
 
+    /// About 1 Hz, debug. Cue yaw stays DJI SEI (`onYaw`). Logs `imu=trusted` or `imu=untrusted`.
+    /// `podHeadingUsed` stays false: no app path steers from the pod compass.
+    private func logHeadingSource() {
+        let now = wallMs()
+        let age = BtrxTime.ageMs(now: now, at: lastBbheadLogMs)
+        guard age == nil || age! >= BtrxRc35.headLogMs || (lastBbheadLogMs ?? 0) > now else { return }
+        let trust = BtrxImuTrustFeed.read()
+        let src = trust.decision(podHeadingUsed: false).source
+        lastBbheadLogMs = now
+        debugLog(BtrxRc35.bbhead(src: src, trust: trust))
+    }
+
     /// BTRX queue, about once a second: the map status line from the stats and the pose feeds.
     private func updateStatus(_ now: Int64) {
         let fresh: BtrxBearingStats? = withHandle(nil) { h in
@@ -945,6 +958,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             rollDistrusted: stats?.rollDistrusted == true,
             airborne: input.airborne))
         let next = BtrxBearingStatus(line: BtrxBearingText.statusLine(input), stats: stats)
+        logHeadingSource()
         if lastStatus?.line != next.line { log("bearing: status \(next.line?.replacingOccurrences(of: "\n", with: " ") ?? "drawing")") }
         lastStatus = next
         onStatus?(next)
@@ -1238,7 +1252,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let now = wallMs()
         let yaw = latestYawTrueDeg
         for s in snap.sources {
-            guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: snap.tUs) else { continue }
+            guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: snap.tUs, forLog: true) else { continue }
             let line = BtrxBearingDrawLog.line(s, label: s.uiName, focused: s.key == snap.focusKey && snap.focusKey != 0,
                                                yawDeg: yaw, rollDistrusted: snap.stats.rollDistrusted, nowUs: snap.tUs)
             if drawThrottle.allow(source: s.srcId, line: line, nowMs: now) { log(line) }
@@ -1480,6 +1494,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var _newChipDismissed = Set<UInt64>()
     private var statusNotices: [String] = []
     private var lastHdgLogMs: Int64?
+    private var lastBbheadLogMs: Int64?
     private var drawThrottle = BtrxDrawLogThrottle()
     private var airborneTracker = BtrxAirborne()
     private var posWallMs: Int64?

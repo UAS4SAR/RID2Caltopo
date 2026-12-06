@@ -579,7 +579,9 @@ public enum BtrxBearingDrawLog {
         return "BBDRAW src=\(source.srcId) label=\(label) focus=\(focused ? 1 : 0) hdg=\(hdg) ray=\(rayField) est=\(est != nil ? 1 : 0) maj2s=\(maj) min2s=\(minor) axis=\(axis) eff=\(fmt1(Double(source.effectiveReports))) rssi=\(rssi) roll=\(roll) \(cue)"
     }
 
-    public static func included(_ source: BtrxBearingSource, focusKey: UInt64, nowUs: Int64? = nil) -> Bool {
+    /// `listen` `.ignore` drops the source from the map. `forLog` keeps the scan path so BBDRAW still records while cues are hidden.
+    public static func included(_ source: BtrxBearingSource, focusKey: UInt64, nowUs: Int64? = nil, listen: BtrxListenMode = .scan, forLog: Bool = false) -> Bool {
+        if !forLog && listen == .ignore { return false }
         if source.superseded { return false }
         if source.key == focusKey && focusKey != 0 { return true }
         if BtrxRc34.treatSteerMutedBit(appAsked: source.muted, steerBit5: false, muteTableFull: false) || source.ignored { return false }
