@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-34 live cues, mute-table overflow, Samsung quiet line (December 5, 2026)
+
+- **A.** Both (Android wired; iOS twin still to land): a source is hidden as muted only when the app asked (own, user, row ignore, category rule, or launch). STEER bit 5 and a full 8-slot mute table do not hide a new detection. Overflow of a requested mute stays "muted in the app only" with the existing full-list warning. Debug: `BBMUTE keep src=<id> bit5=1 asked=0`.
+- **B.** Both: live rays, the "strongest here" marker, and the signals-list "strongest" tag use the last 5 s. A ray is grey from 5 s to 8 s and dropped after 8 s. A focused source that is quieter than 8 s keeps its name and Clear focus, and the where-next line is the short went-quiet sentence. The 8-report ellipse gate is unchanged and is not required for a rough direction.
+- **C.** Both: app-side Samsung 0x42 linking refuses two public addresses and overlapping hears. A confirmed link logs `BBLINK app L=<id> Samsung/0x42 old=<short> new=<short> conf=<n> reason=short_burst`. Device labels stay inside what the radio fields support (`Samsung device` for an unnamed public 0x42).
+
 ### Unreleased — RC-33 flight screen, recording start, IMU dropout hold (December 5, 2026)
 
 - **A.** Android: recorder preparation runs on `mediamtx-recorder-prep`, not behind leftover recovery on `mediamtx-recording-sync`. Quit waits for both. `recordingStagingDirOrTemporary` does not take the remux monitor.

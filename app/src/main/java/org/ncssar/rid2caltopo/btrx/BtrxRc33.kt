@@ -264,27 +264,32 @@ object BtrxRc33 {
 
     fun heardSeconds(nowUs: Long, lastUs: Long): Long = ((nowUs - lastUs) / 1_000_000L).coerceAtLeast(0L)
 
-    /** Fresh (≤ 30 s) by RSSI, then older (≤ 120 s) by last heard. Ignored, superseded, and rule-hidden keys stay out. */
+    /**
+     * Current (last [BtrxRc34.LIVE_MS]) by RSSI, then older sources (up to 120 s) by last heard.
+     * Ignored, superseded, and rule-hidden keys stay out.
+     */
     fun rankSignals(sources: List<BtrxBearingSource>, nowUs: Long, hiddenKeys: Set<Long> = emptySet()): List<BtrxBearingSource> {
         val eligible = sources.filter { s ->
             !s.ignored && !s.superseded && s.key !in hiddenKeys && heardSeconds(nowUs, s.lastHeardUs) * 1_000_000L <= OLD_US
         }
-        val fresh = eligible.filter { nowUs - it.lastHeardUs <= FRESH_US }
+        val fresh = eligible.filter { BtrxRc34.ageMs(nowUs, it.lastHeardUs) <= BtrxRc34.LIVE_MS }
             .sortedWith(compareByDescending<BtrxBearingSource> { it.lastRssiDbm ?: Int.MIN_VALUE }.thenBy { it.key })
-        val older = eligible.filter { nowUs - it.lastHeardUs > FRESH_US }
+        val older = eligible.filter { BtrxRc34.ageMs(nowUs, it.lastHeardUs) > BtrxRc34.LIVE_MS }
             .sortedWith(compareByDescending<BtrxBearingSource> { it.lastHeardUs }.thenBy { it.key })
         return fresh + older
     }
 
+    /** Same source as the map "strongest here" marker: loudest hear in the last [BtrxRc34.LIVE_MS]. */
     fun strongestKey(sources: List<BtrxBearingSource>, nowUs: Long): Long? =
-        sources.filter { !it.ignored && !it.superseded && nowUs - it.lastHeardUs <= STRONG_US && it.lastRssiDbm != null }
-            .maxWithOrNull(compareBy<BtrxBearingSource> { it.lastRssiDbm!! }.thenBy { it.key })?.key
+        BtrxRc34.strongestSource(sources, nowUs)?.key
 
     /**
-     * Bearing and distance from the drone when an estimate exists: the latest ray's
-     * [BtrxBearingRay.centreTrueDeg] and [BtrxBearingRay.rangeM]. Otherwise the direction cue.
+     * Bearing and distance from the drone when an estimate exists and the source was heard
+     * within [BtrxRc34.DROP_MS]. Otherwise the direction cue. Older than that, the focus
+     * line is [BtrxRc34.focusLine].
      */
     fun whereNext(source: BtrxBearingSource, yawDeg: Double?, nowUs: Long): String? {
+        if (BtrxRc34.ageMs(nowUs, source.lastHeardUs) > BtrxRc34.DROP_MS) return null
         if (source.estimate != null) {
             val ray = source.latestRay
             val meters = ray?.rangeM?.roundToInt()
@@ -419,7 +424,7 @@ class BtrxSignalsOrder {
             val keptSet = kept.toHashSet()
             keys = kept + ranked.filter { it.key !in keptSet }.map { it.key }
         }
-        return keys.mapNotNull { byKey[it] }
+        return BtrxRc34.groupLinked(keys.mapNotNull { byKey[it] }, nowUs)
     }
 }
 

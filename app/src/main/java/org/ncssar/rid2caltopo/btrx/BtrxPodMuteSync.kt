@@ -243,6 +243,12 @@ class BtrxPodMutePlanner {
         return finish(nowMs, logs)
     }
 
+    /** True when this src id is a mute the app asked for (own, row, rule, user, or launch). */
+    fun appAskedSrc(srcId: Int): Boolean = present.any { it.srcId == srcId && it.prio != null }
+
+    /** True when at least one requested mute did not fit in the 8 pod slots. */
+    fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(present).overflow > 0
+
     fun warnings(): List<String> {
         val out = ArrayList<String>()
         val overflow = BtrxPodMuteSync.desired(present).overflow

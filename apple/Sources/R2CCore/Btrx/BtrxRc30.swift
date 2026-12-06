@@ -494,7 +494,8 @@ public enum BtrxNewSourceChip {
     public static func pick(_ sources: [BtrxBearingSource], nowUs: Int64, dismissed: Set<UInt64>, focusKey: UInt64,
                             labelOf: (BtrxBearingSource) -> String) -> Chip? {
         let eligible = sources.filter { s in
-            !s.muted && !s.ignored && !s.ownSuspect && !s.launch && !s.superseded
+            !BtrxRc34.treatSteerMutedBit(appAsked: s.muted, steerBit5: false, muteTableFull: false)
+                && !s.ignored && !s.ownSuspect && !s.launch && !s.superseded
                 && !dismissed.contains(s.key) && s.key != focusKey
                 && nowUs - s.lastHeardUs <= holdUs
         }
@@ -507,9 +508,12 @@ public enum BtrxNewSourceChip {
     }
 }
 
-/// Second line of the focus chip when the focused source has no valid estimate (RC-30).
+/// Direction line for a focused source that has no valid estimate.
+/// RC-34: a fresh ray (age at most DROP_MS) is a direction even with fewer than 8 reports.
+/// The 8-report gate stays on the estimate only. After DROP_MS this returns nil.
 public enum BtrxDirectionCue {
-    public static let rayMaxAgeS: Int64 = 30
+    /// Max age of a current direction, in seconds. RC-34 uses DROP_MS (8 s), not the old 30 s ray age.
+    public static let rayMaxAgeS: Int64 = BtrxRc34.dropMs / 1_000
     public static let minEffective = 8.0
     /// Same sentence as the readiness `imu_roll` row for this mount and airborne state.
     public static func rollWarning(mountCalibrated: Bool?, airborne: Bool) -> String {
@@ -538,24 +542,9 @@ public enum BtrxDirectionCue {
         return max(1, Int(ceil(minEffective - e)))
     }
 
-    /// Nil when `source` has a valid estimate (the existing estimate / quiet line stays).
+    /// Nil when `source` has a valid estimate (the estimate sentence stays) or the ray is past DROP_MS.
     public static func line(_ source: BtrxBearingSource, yawDeg: Double?, nowUs: Int64) -> String? {
-        if source.estimate != nil { return nil }
-        let k = needK(source.effectiveReports)
-        let ray = source.latestRay
-        let ageS = ray.map { max(Int64(0), (nowUs - $0.tUs) / 1_000_000) }
-        let fresh = ray != nil && ageS != nil && ageS! <= rayMaxAgeS && yawDeg != nil && yawDeg!.isFinite
-        if !fresh { return "No direction yet: need ~\(k) more reports. Fly a slow turn near where it was heard." }
-        let rel = wrap180(Double(ray!.centreTrueDeg) - yawDeg!)
-        let head = ray!.ambiguous ? ambiguous(rel, Int(ageS!)) : "Direction: \(sector(rel)) (\(ageS!) s ago)"
-        return head + " · need ~\(k) more reports: fly a slow turn"
-    }
-
-    private static func ambiguous(_ rel: Double, _ ageS: Int) -> String {
-        let a = abs(rel)
-        if a <= 22.5 || a >= 157.5 { return "Direction: ahead or behind (\(ageS) s ago)" }
-        let side = rel < 0 ? "LEFT" : "RIGHT"
-        return "Direction: \(side) side, front or back unsure (\(ageS) s ago)"
+        BtrxRc34.directionLine(source, yawDeg: yawDeg, nowUs: nowUs)
     }
 
     public static func cueField(_ source: BtrxBearingSource, yawDeg: Double?, nowUs: Int64, focused: Bool) -> String {
@@ -590,11 +579,14 @@ public enum BtrxBearingDrawLog {
         return "BBDRAW src=\(source.srcId) label=\(label) focus=\(focused ? 1 : 0) hdg=\(hdg) ray=\(rayField) est=\(est != nil ? 1 : 0) maj2s=\(maj) min2s=\(minor) axis=\(axis) eff=\(fmt1(Double(source.effectiveReports))) rssi=\(rssi) roll=\(roll) \(cue)"
     }
 
-    public static func included(_ source: BtrxBearingSource, focusKey: UInt64) -> Bool {
+    public static func included(_ source: BtrxBearingSource, focusKey: UInt64, nowUs: Int64? = nil) -> Bool {
         if source.superseded { return false }
         if source.key == focusKey && focusKey != 0 { return true }
-        if source.muted || source.ignored { return false }
-        return source.latestRay != nil || source.estimate != nil
+        if BtrxRc34.treatSteerMutedBit(appAsked: source.muted, steerBit5: false, muteTableFull: false) || source.ignored { return false }
+        if source.estimate != nil { return true }
+        guard let ray = source.latestRay else { return false }
+        guard let nowUs else { return true }
+        return BtrxRc34.rayVisible(ageUs: nowUs - ray.tUs)
     }
 }
 

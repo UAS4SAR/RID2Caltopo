@@ -1057,6 +1057,8 @@ struct BtrxPinnedInspectCard: View {
             }
             BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 3) {
                 ForEach(BtrxBearingText.inspectLines(src, nowUs: snap.tUs), id: \.self) { Text($0).font(.footnote) }
+                Text(BtrxRc34.deviceKind(src, info: center.bearing.deviceInfoFor(source: src, sources: snap.sources)))
+                    .font(.footnote)
                 if let line = btrxDeviceInfoLine(center, src, snap) { BtrxOneLineScroll(text: line) }
                 BtrxRestoreIgnoredButton(center: center)
                 HStack(spacing: 8) {
@@ -1239,18 +1241,26 @@ struct BtrxFocusChip: View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
         if let snap {
             let src = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
-            let rows = ui.order.arrange(snap.sources, nowUs: snap.tUs, holding: holding) { hidden($0, snap) }
+            let linkedAway = appLinkedAway(snap)
+            let rows = ui.order.arrange(snap.sources, nowUs: snap.tUs, holding: holding) { hidden($0, snap) || linkedAway.contains($0.key) }
             let strongest = BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs)
             let candidate = toastCandidate(snap)
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             GeometryReader { geo in
                 VStack(alignment: .leading, spacing: 6) {
-                    if src != nil || toastText(nowMs) != nil {
+                    if src != nil || toastText(nowMs, snap) != nil {
                         VStack(spacing: 4) {
-                            if let text = toastText(nowMs), let key = ui.toast.key, let found = snap.sources.first(where: { $0.key == key }) {
+                            if let text = toastText(nowMs, snap), let key = ui.toast.key, let found = snap.sources.first(where: { $0.key == key }) {
                                 toast(text, source: found)
                             }
-                            if let src { focusLine(src) }
+                            if let src {
+                                focusLine(src, kind: kindLine(src, snap))
+                                Text(focusCue(src, snap)).font(.caption2).multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Color(white: 0.125).opacity(0.9), in: RoundedRectangle(cornerRadius: 10))
+                            }
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -1287,9 +1297,12 @@ struct BtrxFocusChip: View {
         }
     }
 
-    private func toastText(_ nowMs: Int64) -> String? {
-        guard !ui.toast.silenced, let _ = ui.toast.key, nowMs < ui.toast.untilMs else { return nil }
-        return BtrxRc33.newSignal(ui.toast.label)
+    private func toastText(_ nowMs: Int64, _ snap: BtrxBearingSnapshot) -> String? {
+        guard !ui.toast.silenced, let key = ui.toast.key, nowMs < ui.toast.untilMs else { return nil }
+        let base = BtrxRc33.newSignal(ui.toast.label)
+        guard let src = snap.sources.first(where: { $0.key == key }) else { return base }
+        let kind = kindLine(src, snap)
+        return kind == BtrxRc34.kindUnknown ? base : base + " · " + kind
     }
 
     private func toastCandidate(_ snap: BtrxBearingSnapshot) -> (key: UInt64, label: String)? {
@@ -1323,10 +1336,15 @@ struct BtrxFocusChip: View {
         .background(Color(white: 0.125).opacity(0.92), in: Capsule())
     }
 
-    private func focusLine(_ src: BtrxBearingSource) -> some View {
+    private func focusLine(_ src: BtrxBearingSource, kind: String) -> some View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-            Text(src.uiName).font(.footnote).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(src.uiName).font(.footnote).lineLimit(1)
+                if kind != BtrxRc34.kindUnknown {
+                    Text(kind).font(.caption2).lineLimit(1)
+                }
+            }
             Text("·").font(.footnote)
             Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
         }
@@ -1384,8 +1402,7 @@ struct BtrxFocusChip: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     if let focused {
-                        Text(BtrxWhereNext.line(focused, droneLat: focused.latestRay?.apexLat, droneLon: focused.latestRay?.apexLon,
-                                                yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs))
+                        Text(focusCue(focused, snap))
                             .font(.caption2).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(rows) { src in
@@ -1403,14 +1420,18 @@ struct BtrxFocusChip: View {
 
     private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool) -> some View {
         let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
-        let dim = snap.tUs - src.lastHeardUs > BtrxRc33.recentUs
+        let dim = BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs) > BtrxRc34.liveMs
         let arrow = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
+        let kind = kindLine(src, snap)
         return HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(src.uiName).font(.caption.weight(.semibold)).lineLimit(1)
                     if strongest { Text(BtrxRc33.strongest).font(.caption2).foregroundStyle(.secondary) }
+                }
+                if kind != BtrxRc34.kindUnknown {
+                    Text(kind).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Text("\(BtrxRc33.rssi(src.lastRssiDbm)) \(arrow) · \(BtrxRc33.heard(age))")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -1420,6 +1441,28 @@ struct BtrxFocusChip: View {
             Button(BtrxRc33.ignore) { ignore(src, snap) }.font(.caption2)
         }
         .opacity(dim ? 0.45 : 1)
+    }
+
+    private func kindLine(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String {
+        BtrxRc34.deviceKind(src, info: center.bearing.deviceInfoFor(source: src, sources: snap.sources))
+    }
+
+    private func focusCue(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String {
+        let pod = center.snapshot
+        let health = pod.dronePodHealth
+        let nowMs = pod.nowMs
+        return BtrxWhereNext.line(src, droneLat: src.latestRay?.apexLat, droneLon: src.latestRay?.apexLon,
+                                  yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs, sources: snap.sources,
+                                  nowMs: nowMs, lastPodFrameMs: pod.lastPairedHeardMs > 0 ? pod.lastPairedHeardMs : nil,
+                                  othersIgnored: !center.bearing.ignoredByAll.isEmpty,
+                                  healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
+                                  healthAgeMs: health.map { max(Int64(0), nowMs - $0.arrivalMs) }, podKnown: true)
+    }
+
+    private func appLinkedAway(_ snap: BtrxBearingSnapshot) -> Set<UInt64> {
+        Set(BtrxRc34.rotationLinks(snap.sources, nowUs: snap.tUs) {
+            center.bearing.deviceInfoFor(source: $0, sources: snap.sources)
+        }.filter(\.confirmed).map(\.oldKey))
     }
 
     private func ignore(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) {

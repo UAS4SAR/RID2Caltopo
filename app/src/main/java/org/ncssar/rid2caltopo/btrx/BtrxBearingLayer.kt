@@ -714,6 +714,7 @@ class BtrxBearingLayer(
             snap = autoResolveOwn(snap)
             snap = guardFocus(snap)
             logDrawn(snap)
+            logAppLinks(snap)
             _snapshot.value = snap
             if (lastPodSession >= 0 && snap.stats.podSession != lastPodSession) {
                 log("bearing: Drone Pod session ${snap.stats.podSession} (pod restart); TIME_PING burst")
@@ -807,12 +808,20 @@ class BtrxBearingLayer(
     }
 
     private val drawLog = BtrxDrawLogThrottle()
+    private val loggedAppLinks = HashSet<String>()
+
+    /** Debug, once per distinct confirmed app-side Samsung link line. */
+    private fun logAppLinks(snap: BtrxBearingSnapshot) {
+        for (link in BtrxRc34.confirmedLinks(snap.sources, snap.tUs)) {
+            if (loggedAppLinks.add(link.log)) log(link.log)
+        }
+    }
 
     private fun logDrawn(snap: BtrxBearingSnapshot) {
         val now = wallMs()
         val yaw = latestYawTrueDeg
         for (s in snap.sources) {
-            if (!BtrxBearingDrawLog.included(s, snap.focusKey)) continue
+            if (!BtrxBearingDrawLog.included(s, snap.focusKey, snap.tUs)) continue
             val line = BtrxBearingDrawLog.line(s, s.uiName, s.key == snap.focusKey && snap.focusKey != 0L, yaw, snap.stats.rollDistrusted, snap.tUs)
             if (drawLog.allow(s.key, line, now)) log(line)
         }

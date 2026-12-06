@@ -114,7 +114,8 @@ object BtrxBearingView {
     }
 
     fun drawMode(s: BtrxBearingSource, focusKey: Long, focusActive: Boolean, hideOthers: Boolean): BtrxBearingDrawMode = when {
-        s.muted || s.ignored -> BtrxBearingDrawMode.HIDDEN
+        s.ignored || BtrxRc34.appRequestedMute(s.muted, steerBit5 = false, muteTableFull = false, s.srcId).hidden ->
+            BtrxBearingDrawMode.HIDDEN
         !focusActive || s.focusMatch || keyFocused(s, focusKey) -> BtrxBearingDrawMode.FULL
         hideOthers -> BtrxBearingDrawMode.HIDDEN
         else -> BtrxBearingDrawMode.DIM

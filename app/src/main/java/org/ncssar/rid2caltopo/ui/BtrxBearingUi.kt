@@ -79,6 +79,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
 import org.ncssar.rid2caltopo.btrx.BtrxShowLaunch
 import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.btrx.BtrxRc33
+import org.ncssar.rid2caltopo.btrx.BtrxRc34
+import org.ncssar.rid2caltopo.btrx.BtrxQuietReason
 import org.ncssar.rid2caltopo.btrx.BtrxReadiness
 import org.ncssar.rid2caltopo.btrx.BtrxRssiTrend
 import org.ncssar.rid2caltopo.btrx.BtrxScan
@@ -564,6 +566,7 @@ fun BtrxPinnedInspectCard(
         }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BtrxBearingText.inspectLines(src, s.tUs).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Text(btrxDeviceKind(src, s.sources), style = MaterialTheme.typography.bodySmall)
             BtrxDeviceInfoLine(src, s.sources)
             BtrxRestoreIgnoredButton()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -596,7 +599,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         val cap = if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight * 0.5f else 360.dp
         Column(Modifier.fillMaxWidth()) {
             if (s != null) {
-                BtrxRc33TopCenter(s, onClear)
+                BtrxRc33TopCenter(s, hidden, onClear)
             }
             if (s != null && !hidden) {
                 BtrxSignalsPanel(
@@ -621,15 +624,26 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BtrxRc33TopCenter(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, onClear: () -> Unit) {
+private fun BtrxRc33TopCenter(
+    s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
+    listHidden: Boolean,
+    onClear: () -> Unit,
+) {
     val ignores by BtrxManager.ignores.collectAsState()
+    val pod by BtrxManager.snapshot.collectAsState()
     val toasts = remember { BtrxRc33.NewSourceToasts() }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var display by remember { mutableStateOf<BtrxRc33.NewSourceToasts.Display?>(null) }
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores)
-    val candidate = BtrxNewSourceChip.pick(
-        s.sources.filter { it.key !in hiddenKeys }, s.tUs, emptySet(), s.focusKey,
+    val follow = BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey)
+    val rawCandidate = BtrxNewSourceChip.pick(
+        s.sources.filter { it.key !in hiddenKeys && it.key !in follow }, s.tUs, emptySet(), s.focusKey,
     ) { it.uiName }
+    val candidate = rawCandidate?.let { chip ->
+        val src = s.sources.firstOrNull { it.key == chip.key }
+        val kind = if (src == null) BtrxRc34.UNKNOWN_DEVICE else btrxDeviceKind(src, s.sources)
+        chip.copy(label = BtrxRc34.toastName(chip.label, kind))
+    }
     LaunchedEffect(s.seq, candidate?.key, toasts.silenced) {
         nowMs = System.currentTimeMillis()
         val next = toasts.tick(nowMs, candidate?.key, candidate?.label)
@@ -663,14 +677,29 @@ private fun BtrxRc33TopCenter(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
         }
         if (src != null) {
             Surface(Modifier.widthIn(max = 360.dp), shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
-                Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
+                Column {
+                    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
+                        Text(
+                            " ${src.uiName} · ",
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        TextButton(onClick = onClear) { Text(BtrxRc33.CLEAR_FOCUS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text(
-                        " ${src.uiName} · ",
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        btrxDeviceKind(src, s.sources),
+                        Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                     )
-                    TextButton(onClick = onClear) { Text(BtrxRc33.CLEAR_FOCUS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                    if (listHidden) {
+                        btrxFocusLine(s, pod)?.let { line ->
+                            Text(
+                                line, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -798,6 +827,30 @@ fun BtrxRestoreIgnoredButton(color: Color = Color.Unspecified) {
     }
 }
 
+private fun btrxDeviceKind(src: BtrxBearingSource, sources: List<BtrxBearingSource>): String {
+    val info = BtrxManager.bearing.deviceInfoFor(src, sources)
+    return BtrxRc34.deviceKind(BtrxRc34.profile(src, info))
+}
+
+private fun btrxFocusLine(
+    s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
+    pod: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot,
+): String? {
+    val src = BtrxBearingView.focusedSource(s.sources, s.focusKey) ?: return null
+    val health = pod.dronePodHealth
+    val reason = BtrxQuietReason.fromSnapshots(
+        s.sources, s.focusKey,
+        android.os.SystemClock.elapsedRealtimeNanos() / 1000L, System.currentTimeMillis(),
+        pod.lastPairedHeardMs,
+        health?.let { it.health.advPerSPort + it.health.advPerSStbd },
+        health?.arrivalMs,
+        BtrxManager.bearing.ignoredByAll.value.isNotEmpty(),
+    )
+    return BtrxRc34.focusLine(
+        src, s.sources, BtrxManager.bearing.latestYawTrueDeg, s.tUs, BtrxRc34.priorityQuiet(reason),
+    )
+}
+
 private fun btrxRc33HiddenKeys(
     s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
     ignores: BtrxRc33.IgnoreState,
@@ -829,7 +882,7 @@ private fun BtrxSignalsPanel(
     var holding by remember { mutableStateOf(false) }
     var hideMenu by remember { mutableStateOf(false) }
     var restoreAsk by remember { mutableStateOf(false) }
-    val hiddenKeys = btrxRc33HiddenKeys(s, ignores)
+    val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey)
     val listed = order.arrange(s.sources, s.tUs, holding, hiddenKeys)
     val strongest = BtrxRc33.strongestKey(listed, s.tUs)
     val launchCounts = BtrxShowLaunch.counts(s.sources, answers)
@@ -882,14 +935,14 @@ private fun BtrxSignalsPanel(
                     .verticalScroll(rememberScrollState()),
             ) {
                 focused?.let { src ->
-                    BtrxRc33.whereNext(src, BtrxManager.bearing.latestYawTrueDeg, s.tUs)?.let { line ->
-                        Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    btrxFocusLine(s, pod)?.let { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 listed.forEach { src ->
                     androidx.compose.runtime.key(src.key) {
                         var rowMenu by remember { mutableStateOf(false) }
-                        val dim = s.tUs - src.lastHeardUs > BtrxRc33.FRESH_US
+                        val dim = BtrxRc34.ageMs(s.tUs, src.lastHeardUs) > BtrxRc34.LIVE_MS
                         val arrow = trend.arrow(src.key, s.tUs, src.lastRssiDbm)
                         Row(Modifier.alpha(if (dim) 0.55f else 1f), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
@@ -904,6 +957,10 @@ private fun BtrxSignalsPanel(
                                         )
                                     }
                                 }
+                                Text(
+                                    btrxDeviceKind(src, s.sources),
+                                    style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                )
                                 Text(
                                     BtrxRc33.rssiText(src.lastRssiDbm) + " " + arrow + " · " + BtrxRc33.heardAgo(BtrxRc33.heardSeconds(s.tUs, src.lastHeardUs)),
                                     style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,

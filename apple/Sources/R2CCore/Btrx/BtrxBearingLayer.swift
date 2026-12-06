@@ -535,6 +535,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     attSteerMs = meta.arrivalMs
                 }
                 stateLock.unlock()
+                if let parsed { noteSteerKeep(parsed) }
             }
             withHandle(()) { h in
                 var r = btrx_bearing_report_t()
@@ -972,10 +973,94 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         snap = autoResolveOwn(snap)
         snap = guardFocus(snap)
         snap = applyRc33(snap)
+        snap = releaseUnaskedMutes(snap)
+        snap = noteAppLinks(snap)
         logDrawn(snap)
         snapLock.lock(); current = snap; haveSnap = true; snapLock.unlock()
         onSnapshot?(snap)
         onPublished?(snap)
+    }
+
+    /// STEER bit 5 is pod-wide. Do not copy it onto this target. Log when the target stays visible.
+    private func noteSteerKeep(_ st: BtrxProtocol.Steer) {
+        guard st.muted, st.target, st.srcId != 0 else { return }
+        if steerTargetAsked(st.srcId) { return }
+        if steerKeepLogged.insert(st.srcId).inserted {
+            debugLog(BtrxRc34.keepLog(srcId: st.srcId))
+        }
+    }
+
+    private func steerTargetAsked(_ srcId: Int) -> Bool {
+        stateLock.lock()
+        let user = userMutedSrc.contains(srcId)
+        let own = _ownAnswers.srcIds.contains(srcId)
+        stateLock.unlock()
+        if user || own { return true }
+        snapLock.lock()
+        let snap = current
+        snapLock.unlock()
+        guard let snap, let s = snap.sources.first(where: { $0.srcId == srcId }) else { return false }
+        return askedKeys(snap).contains(s.key)
+    }
+
+    /// A muted flag the app did not ask for (own, row, user, rule, launch) is cleared, including on the engine,
+    /// so a full pod mute table cannot hide a new detection.
+    private func releaseUnaskedMutes(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let asked = askedKeys(snap)
+        let mask = UInt32(BTRX_BEARING_SRC_MUTED)
+        var clear: [UInt64] = []
+        for i in snap.sources.indices where snap.sources[i].muted && !asked.contains(snap.sources[i].key) {
+            snap.sources[i].flags &= ~mask
+            clear.append(snap.sources[i].key)
+        }
+        if !clear.isEmpty { setMuted(clear, muted: false) }
+        return snap
+    }
+
+    private func askedKeys(_ snap: BtrxBearingSnapshot) -> Set<UInt64> {
+        stateLock.lock()
+        let userKeys = userMutedKeys
+        let userSrc = userMutedSrc
+        let userLogical = userMutedLogical
+        let answers = _ownAnswers
+        stateLock.unlock()
+        let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
+        let groups = BtrxIgnoreStore.shared.groups(subjects, focusKey: snap.focusKey)
+        var out = Set<UInt64>()
+        for s in snap.sources {
+            let user = userKeys.contains(s.key) || (s.srcId != 0 && userSrc.contains(s.srcId))
+                || (s.logicalId != 0 && userLogical.contains(s.logicalId))
+            let row = groups.rowKeys.contains(s.key) || (s.srcId != 0 && groups.rowSrc.contains(s.srcId))
+                || (s.logicalId != 0 && groups.rowLogical.contains(s.logicalId))
+            let rule = groups.ruleKeys.contains(s.key) || (s.srcId != 0 && groups.ruleSrc.contains(s.srcId))
+                || (s.logicalId != 0 && groups.ruleLogical.contains(s.logicalId))
+            let own = (answers.answered(s) && (s.ignored || s.muted)) || (s.ownSuspect && s.muted)
+            let launch = s.launch && s.muted
+            if BtrxRc34.appAsked(own: own, row: row, user: user, rule: rule, launch: launch) { out.insert(s.key) }
+        }
+        return out
+    }
+
+    /// Confirmed app-side Samsung/0x42 links: one debug line, and mute/ignore follow the old source.
+    private func noteAppLinks(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let links = BtrxRc34.rotationLinks(snap.sources, nowUs: snap.tUs) { deviceInfoFor(source: $0, sources: snap.sources) }
+        let muted = UInt32(BTRX_BEARING_SRC_MUTED)
+        let ignored = UInt32(BTRX_BEARING_SRC_IGNORED)
+        for link in links where link.confirmed {
+            if appLinkLogged.insert(link.log).inserted { debugLog(link.log) }
+            guard let i = snap.sources.firstIndex(where: { $0.key == link.newKey }) else { continue }
+            if link.followMute && !snap.sources[i].muted {
+                snap.sources[i].flags |= muted
+                setMuted([link.newKey], muted: true)
+            }
+            if link.followIgnore && !snap.sources[i].ignored {
+                snap.sources[i].flags |= ignored
+                setIgnored(link.newKey, ignored: true)
+            }
+        }
+        return snap
     }
 
     static func decodeStats(_ t: btrx_bearing_stats_t) -> BtrxBearingStats {
@@ -1153,7 +1238,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let now = wallMs()
         let yaw = latestYawTrueDeg
         for s in snap.sources {
-            guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey) else { continue }
+            guard BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: snap.tUs) else { continue }
             let line = BtrxBearingDrawLog.line(s, label: s.uiName, focused: s.key == snap.focusKey && snap.focusKey != 0,
                                                yawDeg: yaw, rollDistrusted: snap.stats.rollDistrusted, nowUs: snap.tUs)
             if drawThrottle.allow(source: s.srcId, line: line, nowMs: now) { log(line) }
@@ -1409,6 +1494,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var attNotedStreams: Set<String> = []
     private var attNotedDesignator: String?
     private var lastAttLogMs: Int64?
+    /// STEER targets already logged as kept visible despite bit 5. One line per src id.
+    private var steerKeepLogged = Set<Int>()
+    private var appLinkLogged = Set<String>()
 
     /// Main thread: the own-aircraft suggestion answered. `own` = "Own aircraft": ignored on this
     /// device at once (the caller also saves it on the pod when the firmware keeps a list);

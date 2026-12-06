@@ -143,7 +143,8 @@ object BtrxNewSourceChip {
         labelOf: (BtrxBearingSource) -> String,
     ): Chip? {
         val eligible = sources.filter { s ->
-            !s.muted && !s.ignored && !s.ownSuspect && !s.launch && !s.superseded &&
+            !BtrxRc34.appRequestedMute(s.muted, steerBit5 = false, muteTableFull = false, s.srcId).hidden &&
+                !s.ignored && !s.ownSuspect && !s.launch && !s.superseded &&
                 s.key !in dismissed && s.key != focusKey &&
                 nowUs - s.lastHeardUs <= HOLD_US
         }
@@ -158,7 +159,8 @@ object BtrxNewSourceChip {
  * Heading is the same yaw the layer feeds the engine. [rel] = wrap180(ray centre − heading).
  */
 object BtrxDirectionCue {
-    const val RAY_MAX_AGE_S = 30L
+    /** Current direction only. RC-34: 8 s ([BtrxRc34.DROP_MS]), not the old 30 s ray age. */
+    const val RAY_MAX_AGE_S = BtrxRc34.DROP_MS / 1000L
     const val MIN_EFFECTIVE = 8.0
     const val ROLL_WARNING = BtrxReadiness.IMU_ROLL_TEXT
 
@@ -188,26 +190,37 @@ object BtrxDirectionCue {
     fun needK(effective: Float): Int = ceil(MIN_EFFECTIVE - effective.toDouble()).toInt().coerceAtLeast(1)
 
     /**
-     * The chip's second line, or null when [source] has a valid estimate (the existing
-     * estimate / quiet line stays). [yawDeg] null means the heading is not in yet.
+     * Direction from a fresh ray, or null when [source] has a valid estimate (the estimate
+     * sentence stays) or the last report is older than [BtrxRc34.DROP_MS]. A ray younger
+     * than that always produces a direction, including when effective reports are under 8.
+     * [yawDeg] null, or no ray yet, is [BtrxRc34.HEARD_NO_DIRECTION] while the source is
+     * still inside that window.
      */
     fun line(source: BtrxBearingSource, yawDeg: Double?, nowUs: Long): String? {
         if (source.estimate != null) return null
-        val k = needK(source.effectiveReports)
+        val heardMs = BtrxRc34.ageMs(nowUs, source.lastHeardUs)
         val ray = source.latestRay
-        val ageS = ray?.let { ((nowUs - it.tUs) / 1_000_000L).coerceAtLeast(0L) }
-        val fresh = ray != null && ageS != null && ageS <= RAY_MAX_AGE_S && yawDeg != null && yawDeg.isFinite()
-        if (!fresh) return "No direction yet: need ~$k more reports. Fly a slow turn near where it was heard."
+        val rayMs = ray?.let { BtrxRc34.ageMs(nowUs, it.tUs) }
+        val headingOk = yawDeg != null && yawDeg.isFinite()
+        val fresh = ray != null && rayMs != null && rayMs <= BtrxRc34.DROP_MS && headingOk
+        if (!fresh) {
+            return if (heardMs <= BtrxRc34.DROP_MS) BtrxRc34.HEARD_NO_DIRECTION else null
+        }
+        val ageS = (rayMs!! / 1000L).toInt()
         val rel = wrap180(ray!!.centreTrueDeg.toDouble() - yawDeg!!)
-        val head = if (ray.ambiguous) ambiguous(rel, ageS!!.toInt()) else "Direction: ${sector(rel)} ($ageS s ago)"
-        return head + " · need ~$k more reports: fly a slow turn"
+        val rough = source.effectiveReports < MIN_EFFECTIVE
+        return if (ray.ambiguous) ambiguous(rel, ageS, rough) else direction(sector(rel), ageS, rough)
     }
 
-    private fun ambiguous(rel: Double, ageS: Int): String {
+    private fun direction(sector: String, ageS: Int, rough: Boolean): String =
+        if (rough) "Direction: $sector (rough, $ageS s ago)" else "Direction: $sector ($ageS s ago)"
+
+    private fun ambiguous(rel: Double, ageS: Int, rough: Boolean): String {
         val a = abs(rel)
-        if (a <= 22.5 || a >= 157.5) return "Direction: ahead or behind ($ageS s ago)"
+        val roughBit = if (rough) "rough, " else ""
+        if (a <= 22.5 || a >= 157.5) return "Direction: ahead or behind ($roughBit$ageS s ago)"
         val side = if (rel < 0) "LEFT" else "RIGHT"
-        return "Direction: $side side, front or back unsure ($ageS s ago)"
+        return "Direction: $side side, front or back unsure ($roughBit$ageS s ago)"
     }
 
     /** `cue="..."` or `cue="-"` for a BBDRAW line. */
@@ -247,12 +260,25 @@ object BtrxBearingDrawLog {
             "eff=${fmt1(source.effectiveReports.toDouble())} rssi=$rssi roll=$roll $cue"
     }
 
-    /** Sources that get a line this snapshot: drawn ones, and always the focused one. */
-    fun included(source: BtrxBearingSource, focusKey: Long): Boolean {
+    /**
+     * Sources that get a line this snapshot: a live ray, an estimate, or any source still
+     * inside [BtrxRc34.DROP_MS] (so a new detection is logged before it has a ray), and
+     * always the focused one. A mute the app did not ask for does not drop the line.
+     * The two-argument form keeps the previous ray-or-estimate rule.
+     */
+    fun included(source: BtrxBearingSource, focusKey: Long): Boolean = included(source, focusKey, nowUs = null)
+
+    fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long): Boolean = included(source, focusKey, nowUs as Long?)
+
+    private fun included(source: BtrxBearingSource, focusKey: Long, nowUs: Long?): Boolean {
         if (source.superseded) return false
         if (source.key == focusKey && focusKey != 0L) return true
-        if (source.muted || source.ignored) return false
-        return source.latestRay != null || source.estimate != null
+        if (source.ignored) return false
+        if (BtrxRc34.appRequestedMute(source.muted, steerBit5 = false, muteTableFull = false, source.srcId).hidden) return false
+        val ray = source.latestRay
+        val rayLive = ray != null && (nowUs == null || BtrxRc34.ageMs(nowUs, ray.tUs) <= BtrxRc34.DROP_MS)
+        if (rayLive || source.estimate != null) return true
+        return nowUs != null && BtrxRc34.ageMs(nowUs, source.lastHeardUs) <= BtrxRc34.DROP_MS
     }
 
     private fun fmt1(v: Double) = String.format(Locale.US, "%.1f", v)

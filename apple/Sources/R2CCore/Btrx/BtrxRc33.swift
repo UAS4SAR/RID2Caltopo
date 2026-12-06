@@ -528,8 +528,8 @@ public enum BtrxRssiTrend {
     }
 }
 
-/// Nearby-signals order: loudest of the last 30 s, then 30–120 s by last heard. Re-sort at most
-/// every 3 s and never while a finger is down.
+/// Nearby-signals order: loudest of the last LIVE_MS, then older sources by last heard, up to 120 s.
+/// Re-sort at most every 3 s and never while a finger is down.
 public final class BtrxSignalsOrder {
     private var keys: [UInt64] = []
     private var sortedAt: Int64?
@@ -555,8 +555,9 @@ public final class BtrxSignalsOrder {
 
     public static func rank(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {
         sources.sorted { a, b in
-            let ar = nowUs - a.lastHeardUs <= BtrxRc33.recentUs
-            let br = nowUs - b.lastHeardUs <= BtrxRc33.recentUs
+            // RC-34: the loudest-first "current" bucket is LIVE_MS, not the old 30 s window.
+            let ar = BtrxRc34.current(ageMs: BtrxRc34.ageMs(nowUs: nowUs, thenUs: a.lastHeardUs))
+            let br = BtrxRc34.current(ageMs: BtrxRc34.ageMs(nowUs: nowUs, thenUs: b.lastHeardUs))
             if ar != br { return ar }
             if ar {
                 let ra = a.lastRssiDbm ?? Int.min
@@ -568,27 +569,21 @@ public final class BtrxSignalsOrder {
         }
     }
 
+    /// Strongest tag. RC-34 uses the LIVE_MS window so the list and the map marker agree.
     public static func strongestKey(_ sources: [BtrxBearingSource], nowUs: Int64) -> UInt64? {
-        sources.filter { nowUs - $0.lastHeardUs <= BtrxRc33.strongUs && nowUs >= $0.lastHeardUs && $0.lastRssiDbm != nil }
-            .max { a, b in
-                if a.lastRssiDbm != b.lastRssiDbm { return (a.lastRssiDbm ?? Int.min) < (b.lastRssiDbm ?? Int.min) }
-                return a.key > b.key
-            }?.key
+        BtrxRc34.strongestKey(sources, nowUs: nowUs)
     }
 }
 
 public enum BtrxWhereNext {
-    public static func line(_ source: BtrxBearingSource, droneLat: Double?, droneLon: Double?, yawDeg: Double?, nowUs: Int64) -> String {
-        if let estimate = source.estimate {
-            let lat = droneLat ?? source.latestRay?.apexLat
-            let lon = droneLon ?? source.latestRay?.apexLon
-            if let lat, let lon {
-                let fix = geodesic(fromLat: lat, fromLon: lon, toLat: estimate.lat, toLon: estimate.lon)
-                return BtrxRc33.whereNext(BtrxRc33.fromDrone(bearing: fix.bearing, meters: fix.meters))
-            }
-        }
-        let cue = BtrxDirectionCue.line(source, yawDeg: yawDeg, nowUs: nowUs) ?? "No direction yet"
-        return BtrxRc33.whereNext(cue)
+    public static func line(_ source: BtrxBearingSource, droneLat: Double?, droneLon: Double?, yawDeg: Double?, nowUs: Int64,
+                            sources: [BtrxBearingSource] = [], nowMs: Int64 = 0, lastPodFrameMs: Int64? = nil,
+                            othersIgnored: Bool = false, healthAdvSum: Int? = nil, healthAgeMs: Int64? = nil,
+                            podKnown: Bool = false) -> String {
+        BtrxRc34.focusLine(source, sources: sources.isEmpty ? [source] : sources, yawDeg: yawDeg, nowUs: nowUs,
+                           droneLat: droneLat, droneLon: droneLon, nowMs: nowMs, lastPodFrameMs: lastPodFrameMs,
+                           othersIgnored: othersIgnored, healthAdvSum: healthAdvSum, healthAgeMs: healthAgeMs,
+                           podKnown: podKnown)
     }
 
     public static func geodesic(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) -> (bearing: Int, meters: Int) {

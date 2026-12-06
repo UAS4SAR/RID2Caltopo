@@ -7753,7 +7753,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return snapshot?.sources.contains { s in
             guard !s.muted, let ray = s.latestRay else { return false }
-            return (0..<Self.rayFadeUs).contains(nowUs - ray.tUs)
+            return BtrxRc34.rayVisible(ageUs: nowUs - ray.tUs)
         } ?? false
     }
 
@@ -7803,8 +7803,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
             if let ray = s.latestRay {
                 let age = now - ray.tUs
-                if (0..<Self.rayFadeUs).contains(age) {
-                    let a = CGFloat(1 - Double(age) / Double(Self.rayFadeUs)) * (dim ? 0.35 : 1)
+                if BtrxRc34.rayVisible(ageUs: age) {
+                    let a = BtrxRc34.rayAlpha(ageUs: age) * (dim ? 0.35 : 1)
                     let apex = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: ray.apexLat, longitude: ray.apexLon)))
                     ctx.setStrokeColor(color.withAlphaComponent(a).cgColor)
                     ctx.setLineWidth(2.5 * px)
@@ -7927,8 +7927,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
             }
         }
-        guard let f = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey),
-              !f.ownSuspect, !f.ignored,
+        guard let key = BtrxRc34.strongestKey(snap.sources, nowUs: snap.tUs),
+              let f = snap.sources.first(where: { $0.key == key }),
               BtrxBearingView.drawMode(f, snap) != .lastHeard,
               let lat = f.strongestLat, let lon = f.strongestLon else { return nil }
         let p = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))

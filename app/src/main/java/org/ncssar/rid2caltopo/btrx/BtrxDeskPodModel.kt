@@ -432,6 +432,8 @@ class BtrxDeskPodModel(
     private var quietWatchSinceMs = 0L
     private val steering = BtrxSteering()
     private val podMutes = BtrxPodMutePlanner()
+    /** Src ids already logged as kept visible despite STEER bit 5. */
+    private val bit5Kept = HashSet<Int>()
     private var podMuteWarnings: List<String> = emptyList()
     private var muteResetAtMs: Long? = null
     private var muteResetPending: String? = null
@@ -1932,6 +1934,15 @@ class BtrxDeskPodModel(
 
     private fun notePodMuteSteerLocked(st: P.Steer) {
         if (!scanLinkReadyLocked()) return
+        if (st.srcId != 0) {
+            val decision = BtrxRc34.appRequestedMute(
+                podMutes.appAskedSrc(st.srcId), st.muted, podMutes.muteTableFull(), st.srcId,
+            )
+            val keep = decision.keepLog
+            if (keep != null) {
+                if (bit5Kept.add(st.srcId)) log.debug(keep)
+            } else bit5Kept.remove(st.srcId)
+        }
         val fresh = HashSet<Int>()
         if (st.srcId != 0 && st.hitsPort + st.hitsStbd > 0) fresh.add(st.srcId)
         for (e in st.extras) if (e.srcId != 0 && e.hitsPort + e.hitsStbd > 0) fresh.add(e.srcId)
@@ -1956,6 +1967,7 @@ class BtrxDeskPodModel(
         if (BtrxTime.muteResetBlocked(now, muteResetAtMs)) return
         muteResetAtMs = now
         muteResetPending = null
+        bit5Kept.clear()
         emitMuteStepLocked(podMutes.onSessionReset(now, reason))
     }
 

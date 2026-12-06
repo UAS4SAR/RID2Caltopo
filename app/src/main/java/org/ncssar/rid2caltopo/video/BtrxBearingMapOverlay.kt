@@ -14,6 +14,7 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import org.ncssar.rid2caltopo.btrx.BtrxRc34
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDisplay
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDrawMode
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
@@ -108,8 +109,13 @@ class BtrxBearingMapOverlay(
     }
 
     /** True while a latest-ray outline is still fading (the map redraws it a few times a second). */
-    fun hasFadingRay(nowUs: Long): Boolean = snapshot?.sources?.any { s ->
-        !s.muted && s.latestRay?.let { nowUs - it.tUs in 0 until RAY_FADE_US } == true
+    fun hasFadingRay(nowUs: Long): Boolean = snapshot?.let { snap ->
+        val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
+        snap.sources.any { s ->
+            s.key !in follow &&
+                !BtrxRc34.appRequestedMute(s.muted, steerBit5 = false, muteTableFull = false, s.srcId).hidden &&
+                s.latestRay?.let { BtrxRc34.rayStyle(BtrxRc34.ageMs(nowUs, it.tUs)) != BtrxRc34.RayStyle.DROPPED } == true
+        }
     } == true
 
     override fun draw(c: Canvas, mapView: MapView, shadow: Boolean) {
@@ -122,10 +128,11 @@ class BtrxBearingMapOverlay(
         val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
         drawTrail(c, proj, snap)
         val d = display
+        val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
         labelItems.clear(); labelTexts.clear()
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
-            if (mode == BtrxBearingDrawMode.HIDDEN) continue
+            if (mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
             if (mode == BtrxBearingDrawMode.LAST_HEARD) {
                 drawLastHeard(c, proj, s, snap)
                 continue
@@ -137,8 +144,10 @@ class BtrxBearingMapOverlay(
             val color = 0xFF000000.toInt() or s.rgb
             s.latestRay?.let { ray ->
                 val age = nowUs - ray.tUs
-                if (age in 0 until RAY_FADE_US) {
-                    val a = ((if (dim) 90 else 255) * (1f - age.toFloat() / RAY_FADE_US) * presence).toInt().coerceIn(0, 255)
+                val style = BtrxRc34.rayStyle(BtrxRc34.ageMs(snap.tUs, ray.tUs))
+                if (style != BtrxRc34.RayStyle.DROPPED && age >= 0) {
+                    val grey = style == BtrxRc34.RayStyle.GREY
+                    val a = ((if (dim || grey) 90 else 255) * presence).toInt().coerceIn(0, 255)
                     rayPaint.color = color; rayPaint.alpha = a
                     proj.toPixels(GeoPoint(ray.apexLat, ray.apexLon), pt)
                     val ax = pt.x.toFloat(); val ay = pt.y.toFloat()
@@ -202,9 +211,9 @@ class BtrxBearingMapOverlay(
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
-        // "Strongest here" for the focused source, on top.
-        BtrxBearingView.focusedSource(snap.sources, snap.focusKey)?.let { f ->
-            if (f.ownSuspect || f.ignored) return@let
+        // "Strongest here": loudest source heard in the last 5 s, not a stale focus.
+        BtrxRc34.strongestSource(snap.sources, snap.tUs)?.let { f ->
+            if (f.key in follow) return@let
             if (BtrxBearingView.drawMode(f, snap) == BtrxBearingDrawMode.LAST_HEARD) return@let
             val lat = f.strongestLat ?: return@let
             val lon = f.strongestLon ?: return@let

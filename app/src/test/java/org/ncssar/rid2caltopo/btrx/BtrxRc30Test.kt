@@ -273,26 +273,25 @@ class BtrxRc30Test {
         assertEquals("BEHIND", BtrxDirectionCue.sector(157.5))
         assertEquals("BEHIND", BtrxDirectionCue.sector(-180.0))
         val left = src(ray = ray(-90f, 0L), effective = 5.2f)
-        assertEquals(
-            "Direction: LEFT (0 s ago) · need ~3 more reports: fly a slow turn",
-            BtrxDirectionCue.line(left, 0.0, 0L),
-        )
+        assertEquals("Direction: LEFT (rough, 0 s ago)", BtrxDirectionCue.line(left, 0.0, 0L))
+        val mature = src(ray = ray(-90f, 0L), effective = 8f)
+        assertEquals("Direction: LEFT (0 s ago)", BtrxDirectionCue.line(mature, 0.0, 0L))
         val unsure = src(ray = ray(-90f, 0L, ambiguous = true), effective = 7.2f)
         assertEquals(
-            "Direction: LEFT side, front or back unsure (0 s ago) · need ~1 more reports: fly a slow turn",
+            "Direction: LEFT side, front or back unsure (rough, 0 s ago)",
             BtrxDirectionCue.line(unsure, 0.0, 0L),
         )
+        val unsureMature = src(ray = ray(-90f, 0L, ambiguous = true), effective = 8f)
+        assertEquals(
+            "Direction: LEFT side, front or back unsure (0 s ago)",
+            BtrxDirectionCue.line(unsureMature, 0.0, 0L),
+        )
         val ahead = src(ray = ray(0f, 0L, ambiguous = true), effective = 0f)
-        assertEquals(
-            "Direction: ahead or behind (0 s ago) · need ~8 more reports: fly a slow turn",
-            BtrxDirectionCue.line(ahead, 10.0, 0L),
-        )
-        assertEquals(
-            "No direction yet: need ~8 more reports. Fly a slow turn near where it was heard.",
-            BtrxDirectionCue.line(src(), 0.0, 0L),
-        )
+        assertEquals("Direction: ahead or behind (rough, 0 s ago)", BtrxDirectionCue.line(ahead, 10.0, 0L))
+        assertEquals(BtrxRc34.HEARD_NO_DIRECTION, BtrxDirectionCue.line(src(), 0.0, 0L))
         val stale = src(ray = ray(0f, 0L), effective = 1f)
-        assertTrue(BtrxDirectionCue.line(stale, 0.0, 31_000_000L)!!.startsWith("No direction yet:"))
+        assertNull(BtrxDirectionCue.line(stale, 0.0, 31_000_000L))
+        assertEquals(8L, BtrxDirectionCue.RAY_MAX_AGE_S)
         val est = BtrxBearingEstimate(1.0, 2.0, 10f, 4f, 20f, false, 0.0, 0.0, 0f)
         assertNull(BtrxDirectionCue.line(src(est = est, ray = ray(0f, 0L)), 0.0, 0L))
         assertEquals(1, BtrxDirectionCue.needK(8f))
