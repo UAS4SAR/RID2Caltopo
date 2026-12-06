@@ -29,7 +29,7 @@ final class BtrxRc35Tests: XCTestCase {
         var noted = BtrxListenGate.note(state, sightings: [sight])
         XCTAssertEqual(noted.state.broadcasts, 1)
         XCTAssertEqual(noted.state.sourceIds, [60811])
-        XCTAssertEqual(noted.logs, ["BBUI listen suppress src=60811 broadcasts=1"])
+        XCTAssertTrue(noted.logs.isEmpty)
         noted = BtrxListenGate.note(noted.state, sightings: [sight])
         XCTAssertEqual(noted.state.broadcasts, 1, "same report is not counted twice")
         var burst = noted.state
@@ -37,7 +37,7 @@ final class BtrxRc35Tests: XCTestCase {
             let next = BtrxNewSignalPanel.Sighting(key: samsung, srcId: 60811, label: "Samsung/0x42-4", tUs: Int64(n), cues: true)
             let step = BtrxListenGate.note(burst, sightings: [next])
             burst = step.state
-            if n == 16 { XCTAssertEqual(step.logs, ["BBUI listen suppress src=60811 broadcasts=16"]) }
+            if n == 16 { XCTAssertEqual(step.logs, ["BBUI listen drop src=60811 n=16"]) }
             else { XCTAssertTrue(step.logs.isEmpty) }
         }
         XCTAssertEqual(burst.sourceIds.count, 1)
@@ -108,8 +108,12 @@ final class BtrxRc35Tests: XCTestCase {
                                            estimateMajorM: 40, estimateMinorM: 20, estimateAxisDeg: 10)
         XCTAssertEqual(BtrxRc35.searchEllipse(wide)?.majorM ?? 0, 80, accuracy: 0.01)
         tight.ageUs = 6_000_000
-        XCTAssertEqual(BtrxRc35.searchEllipse(tight)?.faint, true)
+        XCTAssertEqual(BtrxRc35.searchEllipse(tight)?.faint, false)
         tight.ageUs = 9_000_000
+        XCTAssertNotNil(BtrxRc35.searchEllipse(tight))
+        tight.ageUs = 61_000_000
+        XCTAssertEqual(BtrxRc35.searchEllipse(tight)?.faint, true)
+        tight.ageUs = 601_000_000
         XCTAssertNil(BtrxRc35.searchEllipse(tight))
         tight.focused = true
         XCTAssertNotNil(BtrxRc35.searchEllipse(tight))
@@ -124,8 +128,8 @@ final class BtrxRc35Tests: XCTestCase {
         let first = BtrxNewSignalPanel.step(state: state, nowMs: 0, mode: .scan, sightings: [a])
         state = first.state
         XCTAssertEqual(first.visible?.key, 1)
-        XCTAssertEqual(first.actions, [BtrxRc35.focus, BtrxRc35.ignore, BtrxRc35.dismiss])
-        XCTAssertTrue(first.logs.contains("BBUI toast new_source key=1 label=A"))
+        XCTAssertEqual(first.actions, [BtrxRc35.focus, BtrxRc35.ignore, BtrxRc35.closeMark])
+        XCTAssertFalse(first.logs.contains("BBUI toast new_source key=1 label=A"))
         XCTAssertTrue(first.logs.contains("BBUI panel new_source key=1 label=A"))
         let held = BtrxNewSignalPanel.step(state: state, nowMs: 1_000, mode: .scan, sightings: [a, sight(2, tUs: 1_000)])
         XCTAssertEqual(held.visible?.key, 1, "the current card has not had its look")
@@ -194,7 +198,7 @@ final class BtrxRc35Tests: XCTestCase {
         XCTAssertTrue(a[0].panelVisible)
         XCTAssertTrue(a[0].panelActions.contains(BtrxRc35.focus))
         XCTAssertTrue(a[0].panelActions.contains(BtrxRc35.ignore))
-        XCTAssertTrue(a[0].panelActions.contains(BtrxRc35.dismiss))
+        XCTAssertTrue(a[0].panelActions.contains(BtrxRc35.closeMark))
         XCTAssertEqual(a[0].trend, "unknown")
         XCTAssertEqual(a[0].headingSrc, "dji_sei_cam")
         XCTAssertFalse(a[0].primaryCue.contains("Direction:"))
@@ -271,6 +275,78 @@ final class BtrxRc35Tests: XCTestCase {
         BtrxRc35.EllipseRequest(show: true, ageUs: 0, reports: reports, rayLat: 39.15, rayLon: -121.13,
                                 rayBearingDeg: 168.5, rayLengthM: length, rayHalfWidthDeg: half,
                                 fallbackLat: 39.15, fallbackLon: -121.13)
+    }
+
+    func testRc36LaunchIgnoreDropsAndScanGrows() {
+        let session = BtrxListenSession.shared
+        session.resetForTest()
+        defer { session.resetForTest() }
+        XCTAssertEqual(session.beginLaunch(), "BBUI listen mode=ignore reason=launch")
+        XCTAssertNil(session.beginLaunch())
+        XCTAssertEqual(session.mode, .ignore)
+        for _ in 1..<16 { XCTAssertNil(session.noteDrop(src: 11)) }
+        XCTAssertEqual(session.noteDrop(src: 11), "BBUI listen drop src=11 n=16")
+        XCTAssertNil(session.noteDrop(src: 22))
+        XCTAssertEqual(session.droppedSources, 2)
+        XCTAssertEqual(BtrxRc35.listenChip(mode: .ignore, droppedSources: 2, focused: false, queued: 0), "IGNORE · 2")
+        XCTAssertEqual(BtrxRc35.listenChip(mode: .ignore, droppedSources: 0, focused: false, queued: 0), "IGNORE")
+        session.setUserMode(.scan)
+        XCTAssertTrue(session.takeScanReset())
+        XCTAssertFalse(session.takeScanReset())
+        var panel = BtrxNewSignalPanel.clearForScan(BtrxNewSignalPanel.State())
+        XCTAssertEqual(panel.items.count, 0)
+        for i in 1...3 {
+            let step = BtrxNewSignalPanel.step(state: panel, nowMs: Int64(i) * 10_000, mode: .scan,
+                                              sightings: (1...i).map { sight(UInt64($0), tUs: Int64($0)) })
+            panel = step.state
+            XCTAssertEqual(step.count, i)
+        }
+        XCTAssertEqual(BtrxRc35.listenChip(mode: .scan, droppedSources: 0, focused: true, queued: 3), "SCAN · +3 new")
+        XCTAssertEqual(BtrxRc35.listenChip(mode: .scan, droppedSources: 0, focused: false, queued: 3), "SCAN")
+    }
+
+    func testRc36NoPanelWhileFocusedThenShowsTheQueue() {
+        let first = BtrxNewSignalPanel.step(state: BtrxNewSignalPanel.State(), nowMs: 0, mode: .scan, sightings: [sight(1, tUs: 1)])
+        let held = BtrxNewSignalPanel.step(state: first.state, nowMs: 1_000, mode: .scan, sightings: [sight(1, tUs: 1), sight(2, tUs: 2)], focused: true)
+        XCTAssertNil(held.visible)
+        XCTAssertEqual(held.count, 2)
+        XCTAssertTrue(held.logs.isEmpty)
+        let shown = BtrxNewSignalPanel.step(state: held.state, nowMs: 1_100, mode: .scan, sightings: [sight(1, tUs: 1), sight(2, tUs: 2)], focused: false)
+        XCTAssertEqual(shown.visible?.key, 2)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(BtrxRc35.panelPosition(shown.index, shown.count), "1 of 2")
+    }
+
+    func testRc36UnfocusedEllipseShrinksAndStaysPastEightSeconds() {
+        func at(_ east: Double, _ north: Double, _ bearing: Double) -> BtrxRayFit.Obs {
+            let lat0 = 37.0
+            let lon0 = -122.0
+            return BtrxRayFit.Obs(lat: lat0 + north / 111_320,
+                                 lon: lon0 + east / (111_320 * cos(lat0 * .pi / 180)),
+                                 bearingDeg: bearing)
+        }
+        func arc(_ count: Int, radius: Double, stepDeg: Double) -> [BtrxRayFit.Obs] {
+            (0..<count).map { i in
+                let phi = Double(i) * stepDeg * .pi / 180
+                let east = radius * sin(phi)
+                let north = radius * cos(phi)
+                return at(east, north, Double(i) * stepDeg + 180)
+            }
+        }
+        XCTAssertNil(BtrxRayFit.fit(Array(arc(3, radius: 200, stepDeg: 15).prefix(2))))
+        XCTAssertNil(BtrxRayFit.fit(arc(3, radius: 10, stepDeg: 40)))
+        let wide = BtrxRayFit.fit(arc(3, radius: 200, stepDeg: 15))
+        let tight = BtrxRayFit.fit(arc(8, radius: 120, stepDeg: 45))
+        XCTAssertNotNil(wide)
+        XCTAssertNotNil(tight)
+        XCTAssertGreaterThan(wide?.majorM ?? 0, tight?.majorM ?? 0)
+        var aged = BtrxRc35.EllipseRequest(show: true, ageUs: 9_000_000, reports: 4, rayLat: 37, rayLon: -122,
+                                           rayBearingDeg: 10, rayLengthM: 400, rayHalfWidthDeg: 20)
+        XCTAssertNotNil(BtrxRc35.searchEllipse(aged))
+        aged.ageUs = 61_000_000
+        XCTAssertEqual(BtrxRc35.searchEllipse(aged)?.faint, true)
+        aged.ageUs = 601_000_000
+        XCTAssertNil(BtrxRc35.searchEllipse(aged))
     }
 
     /// 09:34 burst, Scan on, roll distrusted, bit 5 set, mute table full, app did not ask. Ray 168.5° is a bad direction.

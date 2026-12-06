@@ -1031,6 +1031,7 @@ class BtrxProtocolTest {
         )
         assertEquals("ORIENT", P.typeName(P.ORIENT))
         assertFalse(BtrxClient.ALWAYS_LOGGED.contains(P.ORIENT))
+        assertTrue(BtrxClient.ALWAYS_LOGGED.contains(P.POD_KEYS))
 
         val h63 = P.parseHealth(h("640000000f01020201000001000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003f73d03"))
         assertEquals(100L, h63.uptimeS); assertEquals(0x010F, h63.buildHash); assertEquals(2, h63.role); assertEquals(2, h63.source)

@@ -58,7 +58,7 @@ class BtrxRc30Test {
         assertEquals(2, pick.kept[1].srcId)
         assertEquals(listOf(3, 4, 5, 6, 7, 8), pick.kept.drop(2).map { it.srcId })
         val step = BtrxPodMutePlanner().push(0L, listOf(user) + launch + own)
-        assertTrue(step.logs.contains("BBMUTE overflow n=2"))
+        assertTrue(step.logs.contains("BBMUTE full n=8 app_only=2"))
         assertTrue(step.warnings.contains(BtrxPodMuteSync.overflowWarning(2)))
         assertEquals(
             "Drone Pod mute list full (8): 2 lower-priority source(s) muted in the app only.",
@@ -92,6 +92,18 @@ class BtrxRc30Test {
         val left = aged.push(1_000L, listOf(mute(3, null, label = "old", ageMs = 120_001L)))
         assertEquals(BtrxPodMuteSync.REASON_GONE, left.frames.single().reason)
         assertTrue(gone.frames.any { it.op == BtrxProtocol.MUTE_ADD })
+        val kept = BtrxPodMutePlanner()
+        kept.push(0L, listOf(mute(50203, BtrxPodMuteSync.PRIO_LAUNCH, label = "DJI UAV-16148C")))
+        assertTrue(kept.onSteer(3_000L, mutedFlag = true, freshSrcIds = emptySet()).logs.contains("BBMUTE taken src=50203"))
+        val agedTaken = kept.push(3_500L, listOf(mute(50203, null, label = "DJI UAV-16148C", ageMs = 120_001L)))
+        assertTrue(agedTaken.frames.none { it.reason == BtrxPodMuteSync.REASON_GONE })
+        assertTrue(agedTaken.frames.none { it.srcId == 50203 && it.op == BtrxProtocol.MUTE_REMOVE })
+        val silent = kept.push(4_000L, emptyList())
+        assertTrue(silent.frames.none { it.op == BtrxProtocol.MUTE_REMOVE && it.reason == BtrxPodMuteSync.REASON_GONE })
+        assertTrue(silent.frames.none { it.srcId == 50203 && it.op == BtrxProtocol.MUTE_REMOVE })
+        val louder = kept.push(5_000L, (1..8).map { mute(it, BtrxPodMuteSync.PRIO_USER, label = "user") })
+        assertTrue(louder.frames.any { it.srcId == 50203 && it.reason == BtrxPodMuteSync.REASON_UNMUTE })
+        assertTrue(louder.frames.none { it.reason == BtrxPodMuteSync.REASON_GONE })
     }
 
     @Test fun plannerRateLimitsRemovalsBeforeAdds() {

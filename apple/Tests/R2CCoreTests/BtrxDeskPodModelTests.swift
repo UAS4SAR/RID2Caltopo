@@ -1761,6 +1761,70 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: podId, payload: p)), meta: meta(from, backlog: backlog))
     }
 
+    func testRc36SavedHintAdoptsOnTheFirstLiveSteer() throws {
+        ready()
+        model.restorePairedPod(Model.PairedPod(node: newPod, podId: newPodId, devA: 0x1111, devB: 0x2222))
+        XCTAssertNil(model.snapshot().pairedPod)
+        log.debugs.removeAll()
+        sender.sent.removeAll()
+        model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+        XCTAssertEqual(model.snapshot().pairedPod?.podId, newPodId)
+        XCTAssertEqual(model.snapshot().pairedPod?.devA, 0x1111)
+        XCTAssertEqual(model.snapshot().pairedPod?.devB, 0x2222)
+        XCTAssertTrue(log.debugs.contains(String(format: "pairing: adopted Drone Pod %@ pod_id=%08x from saved hint",
+                                                BtrxClient.nodeName(newPod), newPodId)))
+        XCTAssertTrue(sender.sent.contains { (try? P.decodeFrame($0.1))?.type == P.SCAN_CFG })
+    }
+
+    func testRc36ConfirmedHealthBeforeTheDeskNodeIsKnownAdoptsOnConfigure() {
+        let localLog = BtrxTestLogger()
+        var t: Int64 = 50_000
+        var got: [Model.PairedPod] = []
+        let fresh = Model(log: localLog, clock: { t }, onPaired: { got.append($0) })
+        let link = FakeSender()
+        fresh.attach(link)
+        fresh.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready))
+        var payload = [UInt8](repeating: 0, count: 44)
+        P.putU32(&payload, 0, 31)
+        payload[4] = 0x0E
+        payload[5] = 0x01
+        payload[6] = UInt8(P.roleStarboard)
+        payload[8] = 1
+        payload[39] = 1
+        fresh.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: 1, podId: newPodId, payload: payload)),
+                      meta: BtrxRadioMeta(fromNode: newPod, toNode: 0xFFFF_FFFF, rxRssi: -40, rxSnr: 8, arrivalMs: t, backlog: false))
+        XCTAssertNil(fresh.snapshot().pairedPod)
+        fresh.onConfigured(localNode: desk)
+        XCTAssertEqual(fresh.snapshot().pairedPod?.node, newPod)
+        XCTAssertEqual(fresh.snapshot().pairedPod?.podId, newPodId)
+        XCTAssertTrue(localLog.debugs.contains { $0.contains("pairing: adopted") })
+        XCTAssertEqual(got.count, 1)
+    }
+
+    func testEmptyPodKeysTableIsNotAuthority() {
+        ready()
+        deliverPodKeys([])
+        liveHealth(newPod, newPodId, confirmed: 1)
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+        XCTAssertEqual(model.snapshot().pairedPod?.podId, newPodId)
+        deliverPodKeys([])
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod, "empty table does not clear a HEALTH adoption")
+
+        model.forgetPairedPod()
+        model.detach(sender, reason: "reset")
+        let next = FakeSender()
+        model.attach(next)
+        model.onConfigured(localNode: desk)
+        model.noteLookForDeskPods()
+        model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready))
+        model.restorePairedPod(Model.PairedPod(node: newPod, podId: newPodId, devA: 0x1111, devB: 0x2222))
+        model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+        deliverPodKeys([])
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod, "empty table does not clear a hint adoption")
+    }
+
     func testRepairAlwaysBroadcastsPairOpenAndAcceptsAnyPod() throws {
         installCommitted()
         podHealth(0x010E)
@@ -1771,7 +1835,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         let open = try P.decodeFrame(sender.sent[0].1)
         XCTAssertEqual(open.type, P.PAIR_OPEN); XCTAssertEqual(open.podId, 0); XCTAssertTrue(open.payload.isEmpty)
         XCTAssertEqual(sender.sent[1].0, desk)
-        XCTAssertTrue(log.infos.contains { $0.contains("PAIR_OPEN broadcast on channel 0") })
+        XCTAssertTrue(log.debugs.contains { $0.contains("PAIR_OPEN broadcast on channel 0") })
         XCTAssertTrue(BtrxDeskPodText.repairPodMessage(model.snapshot()).contains("Nod the Drone Pod"))
         XCTAssertFalse(BtrxDeskPodText.repairPodMessage(model.snapshot()).contains(BtrxClient.nodeName(pod0106.node)))
         deskPair(1)
@@ -1814,8 +1878,9 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testNodPromptStaysForEveryPairingIncludingRepair() {
-        // A table is on this link, so one confirmed HEALTH is not the no-POD_KEYS fallback.
-        deliverPodKeys([])
+        // A non-empty table is on this link, so one confirmed HEALTH is not the fallback.
+        // An empty table is not authority and would adopt this HEALTH.
+        deliverPodKeys([(thirdPod, 1, 0, 0, 0)])
         liveHealth(pod, 0x45D3_5AF0, confirmed: 1)
         model.startPairing()
         deskPair(1)
@@ -2042,7 +2107,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testDroneHealthPairingHeldIsShownAndDoesNotStartPairing() {
-        deliverPodKeys([])
+        deliverPodKeys([(thirdPod, 1, 0, 0, 0)])
         liveHealth(pod, 0x45D3_5AF0, confirmed: 1)
         var payload = [UInt8](repeating: 0, count: 44)
         P.putU32(&payload, 0, 500); payload[4] = 0x0E; payload[5] = 0x01; payload[6] = UInt8(P.roleStarboard); payload[8] = 1
@@ -2452,7 +2517,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         deliverPodKeys([], flags: P.POD_KEYS_LEGACY, legacy: 0xA9D2_CBC5)
         XCTAssertEqual(model.snapshot().pairedPod?.node, pod)
         XCTAssertEqual(forgotten, 0)
-        XCTAssertFalse(log.infos.contains { $0.contains("left the Desk Pod table") })
+        XCTAssertFalse(log.infos.contains { $0.contains("left the Desk Pod key table") })
 
         // Never listed (legacy shared key): a table that lacks it does not clear it.
         deliverPodKeys([(otherPod, 3, 1, 0, 0)])
@@ -2477,8 +2542,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(after.filterMessage, before.filterMessage)
         XCTAssertEqual(after.buttonNotice, before.buttonNotice)
         XCTAssertEqual(after.deskRestartNotice, before.deskRestartNotice)
-        XCTAssertEqual(log.infos.filter { $0.contains("left the Desk Pod table") },
-                       [String(format: "pairing: Drone Pod %@ pod_id=%08x left the Desk Pod table; unpaired in this app", BtrxClient.nodeName(pod), pairedPodId)])
+        XCTAssertEqual(log.debugs.filter { $0.contains("left the Desk Pod key table") },
+                       ["pairing: Drone Pod \(BtrxClient.nodeName(pod)) left the Desk Pod key table; unpaired in this app"])
         XCTAssertFalse(log.warns.contains { $0.localizedCaseInsensitiveContains("full") })
         XCTAssertFalse(log.infos.contains { $0.localizedCaseInsensitiveContains("full") })
         model.startPairing()

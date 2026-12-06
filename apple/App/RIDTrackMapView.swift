@@ -7778,6 +7778,25 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         var items: [BtrxLabelLayout.Item] = []
         var texts: [Int64: String] = [:]
         var centers: [(CGPoint, [String], Bool)] = []
+        var ellipseAreas: [(UInt64, Double, Bool)] = []
+        for s in snap.sources {
+            let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
+            if mode == .hidden || mode == .lastHeard { continue }
+            let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
+            let area: Double
+            if let e = s.estimate {
+                area = Double(e.axisMajor1sM) * Double(e.axisMinor1sM)
+            } else if let fit = BtrxEllipseCache.shared.get(s.key) {
+                area = fit.majorM * fit.minorM
+            } else if s.latestRay != nil {
+                area = 400 * 400
+            } else {
+                continue
+            }
+            ellipseAreas.append((s.key, area, focused))
+        }
+        let ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
+            .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
         func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint) {
             let size = Self.labelSize(text, px: px)
             let id = Int64(bitPattern: s.key)
@@ -7796,23 +7815,32 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
+            let wantLabel = !s.ownSuspect && !dim && ellipseLabels.contains(s.key) && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
             let labelText = BtrxBearingView.mapLabel(s, nowUs: snap.tUs)
             ctx.saveGState()
             defer { ctx.restoreGState() }
             ctx.setAlpha(CGFloat(presence))
             let color = UIColor(red: CGFloat((s.rgb >> 16) & 0xFF) / 255, green: CGFloat((s.rgb >> 8) & 0xFF) / 255,
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
-            let search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
+            let ageMs = max(Int64(0), (snap.tUs - s.lastHeardUs) / 1_000)
+            var search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
                                                  focused: focused, show: mode == .full || mode == .dim)
+            if s.estimate == nil, let fit = BtrxEllipseCache.shared.get(s.key), focused || ageMs < BtrxRc35.ellipseGoneMs {
+                let faint = ageMs > BtrxRc35.ellipseDimMs
+                search = BtrxRc35.SearchEllipse(lat: fit.lat, lon: fit.lon, majorM: fit.majorM, minorM: fit.minorM,
+                                               axisDeg: fit.axisDeg, rgb: s.rgb, lines: search?.lines ?? [],
+                                               provisional: true, kind: "provisional", faint: faint,
+                                               fillAlpha: faint ? BtrxRc35.ellipseFaintFillAlpha : BtrxRc35.ellipseFillAlpha)
+            }
             if let search, mode != .lastHeard {
                 let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
+                let thin = !focused
                 ctx.addPath(path)
-                ctx.setFillColor(color.withAlphaComponent(search.fillAlpha * (dim ? 0.45 : 1)).cgColor)
+                ctx.setFillColor(color.withAlphaComponent(search.fillAlpha * (thin ? 0.55 : 1) * (dim ? 0.45 : 1)).cgColor)
                 ctx.fillPath()
                 ctx.addPath(path)
-                ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : 0.9) * (dim ? 0.45 : 1)).cgColor)
-                ctx.setLineWidth(2.5 * px)
+                ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : (thin ? 0.55 : 0.9)) * (dim ? 0.45 : 1)).cgColor)
+                ctx.setLineWidth((thin ? 1.5 : 2.5) * px)
                 ctx.strokePath()
                 let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
                 centers.append((c, search.lines, search.faint))
@@ -7848,10 +7876,11 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 }
             }
             if let est = s.estimate, BtrxBearingView.estimateShown(s, display, focusKey: snap.focusKey) {
+                let ring = (focused ? 2 : 1.5) * px
                 for k: Float in [1, 2] {
                     let path = ellipsePath(est.lat, est.lon, k * est.axisMajor1sM, k * est.axisMinor1sM, est.axisMajorDeg)
-                    ctx.addPath(path); ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(4 * px); ctx.strokePath()
-                    ctx.addPath(path); ctx.setStrokeColor(color.withAlphaComponent((k == 1 ? 1 : 0.67) * (dim ? 0.33 : 1)).cgColor); ctx.setLineWidth(2 * px); ctx.strokePath()
+                    ctx.addPath(path); ctx.setStrokeColor(UIColor.white.withAlphaComponent(focused ? 0.8 : 0.4).cgColor); ctx.setLineWidth((focused ? 4 : 1.5) * px); ctx.strokePath()
+                    ctx.addPath(path); ctx.setStrokeColor(color.withAlphaComponent((k == 1 ? 1 : 0.67) * (dim ? 0.33 : 1) * (focused ? 1 : 0.55)).cgColor); ctx.setLineWidth(ring); ctx.strokePath()
                 }
                 let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: est.lat, longitude: est.lon)))
                 if s.pinned {

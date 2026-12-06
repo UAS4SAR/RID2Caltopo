@@ -151,6 +151,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         self.events = events
         super.init()
         let log = self.log
+        if let line = BtrxListenSession.shared.beginLaunch() { log.debug(line) }
         let layer = BtrxBearingLayer(log: { log.debug($0) }, traceLog: { log.info($0) }, debugLog: { log.debug($0) })
         bearing = layer
         queue.sync {

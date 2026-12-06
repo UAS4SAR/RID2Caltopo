@@ -83,8 +83,11 @@ final class BtrxRc31Tests: XCTestCase {
         only({ $0.scanWarning = BtrxScan.warnMismatchPassive }, id: "scan", short: BtrxReadiness.scanOffShort, text: BtrxReadiness.scanOffText)
         only({ $0.activeScanRequested = false; $0.scanWarning = BtrxScan.warnMismatchActive }, id: "scan",
              short: BtrxReadiness.scanMismatchShort, text: BtrxReadiness.scanMismatchText)
-        let mute = BtrxPodMuteSync.notTaken("Phone")
-        only({ $0.muteWarnings = [mute] }, id: "mutes", short: BtrxReadiness.mutesShort, text: mute)
+        var muteInput = readyInput()
+        muteInput.muteWarnings = [BtrxPodMuteSync.notTaken("Phone")]
+        let muteReport = BtrxReadiness.evaluate(muteInput)
+        XCTAssertEqual(muteReport.checks.first { $0.id == "mutes" }?.result, "pass")
+        XCTAssertTrue(muteReport.ready)
         only({ $0.steerAgeS = 12 }, id: "link", short: BtrxReadiness.linkShort,
              text: "No reports from the Drone Pod for 12 s. Check that the Drone Pod is on, in range of the Desk Pod, and paired.")
         only({ $0.deskLoraRssi = -110 }, id: "link_weak", short: BtrxReadiness.linkWeakShort,

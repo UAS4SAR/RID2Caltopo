@@ -520,8 +520,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// DETECT 0x70 is unchanged.
     public func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta, fromPairedPod: Bool, fromDeskPod: Bool) {
         guard isRunning else { return }
+        applyListenReset()
         let now = monoUs()
         let arrival = hostUs(ofWall: meta.arrivalMs, now: now, maxBackMs: Self.maxArrivalBackMs)
+        let dropReports = BtrxListenSession.shared.mode == .ignore
         switch frame.type {
         case BtrxProtocol.STEER where fromPairedPod:
             if !meta.backlog {
@@ -536,7 +538,16 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 }
                 stateLock.unlock()
                 if let parsed { noteSteerKeep(parsed) }
+                if dropReports, let parsed {
+                    noteWatch(parsed.srcId, name: nil, rssi: Self.heardRssi([parsed.rssiPort, parsed.rssiStbd, parsed.peakRssi]))
+                    noteListenDrop(parsed.srcId)
+                    for extra in parsed.extras {
+                        noteWatch(extra.srcId, name: nil, rssi: Self.heardRssi([extra.rssiPort, extra.rssiStbd]))
+                        noteListenDrop(extra.srcId)
+                    }
+                }
             }
+            if dropReports { break }
             withHandle(()) { h in
                 var r = btrx_bearing_report_t()
                 let st = frame.payload.withUnsafeBufferPointer {
@@ -550,6 +561,14 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             }
         case BtrxProtocol.DETECT where fromPairedPod:
             guard let d = try? BtrxProtocol.parseDetect(frame.payload) else { return }
+            if dropReports {
+                for rec in d.records {
+                    let src = BtrxDetect2Fields.podSrcId(macLsbFirst: rec.macLsbFirst, addrType: rec.addressType)
+                    noteWatch(src, name: nil, rssi: Self.heardRssi([rec.rssiPort, rec.rssiStbd]))
+                    noteListenDrop(src)
+                }
+                break
+            }
             withHandle(()) { h in
                 for rec in d.records {
                     var a = btrx_bearing_advert_t()
@@ -576,7 +595,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 }
             }
         case BtrxProtocol.DETECT2 where fromPairedPod:
-            onDetect2(frame, arrivalUs: arrival)
+            onDetect2(frame, arrivalUs: arrival, dropReports: dropReports)
         case BtrxProtocol.TIME_PONG where fromPairedPod:
             onPong(frame.payload, t4Us: arrival)
         case BtrxProtocol.HEALTH where fromPairedPod || fromDeskPod:
@@ -607,6 +626,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 if deviceInfo.update(srcId: src, info: info, nowMs: nowMs) {
                     debugLog(BtrxDeviceInfoText.logLine(srcId: src, info: info))
                 }
+                noteWatch(src, name: info.name, rssi: nil)
                 noteSignal(src, r, nowMs)
             } else if detect2.digestUpdatesSignal(addrType: r.addrType, macLsbFirst: r.macLsbFirst, infoHash: r.infoHash) {
                 noteSignal(src, r, nowMs)
@@ -622,6 +642,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                                 peakRssiDbm: BtrxDeviceInfoStore.rssiDbm(r.peakRssi),
                                 hits: r.hitsPort + r.hitsStbd,
                                 nowMs: nowMs)
+        noteWatch(src, name: nil, rssi: Self.heardRssi([r.rssiPort, r.rssiStbd, r.peakRssi]))
     }
 
     /// UTF-8 of the sanitized name, already within the engine's 29-byte cap. Longer than that is
@@ -642,10 +663,16 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         _ = btrx_bearing_push_advert(h, &a)
     }
 
-    private func onDetect2(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
+    private func onDetect2(_ frame: BtrxProtocol.Frame, arrivalUs: Int64, dropReports: Bool) {
         guard let d = try? BtrxProtocol.parseDetect2(frame.payload) else { return }
         let nowMs = wallMs()
         noteDeviceInfo(d.records, nowMs)
+        if dropReports {
+            for r in d.records {
+                noteListenDrop(BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType))
+            }
+            return
+        }
         let plan = detect2.plan(d.records, nowMs)
         if plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000 {
             mismatchLogMs = nowMs
@@ -889,6 +916,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// drain, and any due TIME_PING through `sendPing(pingSeq, t1Ms)` (false = no link).
     public func tick(sendPing: (Int, UInt32) -> Bool) {
         guard isRunning else { return }
+        applyListenReset()
         let now = monoUs()
         let published = withHandle(false) { h -> Bool in
             var pub = false
@@ -984,6 +1012,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
         lastPodSession = Int64(snap.stats.podSession)
         snap = stampLabels(snap)
+        snap = noteEllipses(snap)
         snap = autoResolveOwn(snap)
         snap = guardFocus(snap)
         snap = applyRc33(snap)
@@ -1375,18 +1404,108 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         stateLock.lock()
         let answers = _ownAnswers
         let keys = userMutedKeys, srcs = userMutedSrc, logical = userMutedLogical
+        let djiTelemetry = _steeringDesignator != nil
+        let watch = signalWatch
         stateLock.unlock()
         let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
         let groups = BtrxIgnoreStore.shared.groups(subjects, focusKey: snap.focusKey)
-        return BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
-                                        rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
-                                        ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical)
+        var rows = BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
+                                            rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
+                                            ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical,
+                                            djiTelemetry: djiTelemetry)
+        let known = Set(rows.map(\.srcId))
+        let snapBest = snap.sources.map { BtrxPodMuteSync.launchRssi($0) }.max() ?? -128
+        let watchBest = watch.values.map(\.rssi).max() ?? -128
+        let best = max(snapBest, watchBest)
+        if djiTelemetry, best >= BtrxPodMuteSync.djiOwnRssi {
+            for (src, row) in watch where !known.contains(src) && row.name.hasPrefix("DJI ") && row.rssi == best {
+                rows.append(BtrxPodMuteSync.Source(srcId: src, logicalId: 0, label: row.name, ageMs: 0, firstHeardUs: 0,
+                                                   prio: BtrxPodMuteSync.prioOwn, rssiDbm: row.rssi))
+            }
+        }
+        return rows
     }
 
     /// Debug line for RC-33 UI (the bearing logger is already debug).
     public func logDebug(_ line: String) { debugLog(line) }
 
     private var rc33Hidden = Set<UInt64>()
+    private var signalWatch: [Int: (name: String, rssi: Int)] = [:]
+    private var rayObs: [UInt64: [BtrxRayFit.Obs]] = [:]
+    private var rayStamp: [UInt64: Int64] = [:]
+    private var ellLogAt: [Int: Int64] = [:]
+    private var ellLogLine: [Int: String] = [:]
+
+    private static func heardRssi(_ values: [Int]) -> Int? {
+        values.filter { $0 != 127 && $0 > -128 }.max()
+    }
+
+    private func noteWatch(_ src: Int, name: String?, rssi: Int?) {
+        guard src != 0 else { return }
+        stateLock.lock()
+        var row = signalWatch[src] ?? ("", -128)
+        if let name, !name.isEmpty { row.0 = name }
+        if let rssi, rssi > row.1 { row.1 = rssi }
+        signalWatch[src] = row
+        stateLock.unlock()
+    }
+
+    private func noteListenDrop(_ src: Int) {
+        let before = BtrxListenSession.shared.droppedSources
+        if let line = BtrxListenSession.shared.noteDrop(src: src) { debugLog(line) }
+        guard BtrxListenSession.shared.droppedSources != before else { return }
+        snapLock.lock(); let snap = current; snapLock.unlock()
+        if let snap { onPublished?(snap) }
+    }
+
+    /// Ignore→Scan: drop everything the engine learned while Scan was on. Ignores, own answers and pod mutes live outside it.
+    private func applyListenReset() {
+        guard BtrxListenSession.shared.takeScanReset() else { return }
+        reset()
+        rayObs.removeAll()
+        rayStamp.removeAll()
+        ellLogAt.removeAll()
+        ellLogLine.removeAll()
+        BtrxEllipseCache.shared.clear()
+    }
+
+    /// Accumulate rays while Scan is on and publish a provisional ellipse when the gates pass.
+    /// An engine estimate wins (`kind=est`). Ignore adds nothing.
+    private func noteEllipses(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        guard BtrxListenSession.shared.mode == .scan else { return snap }
+        var fits: [UInt64: BtrxEllipseCache.Fit] = [:]
+        let nowMs = wallMs()
+        for s in snap.sources where !s.superseded {
+            var list = rayObs[s.key] ?? []
+            if let ray = s.latestRay, rayStamp[s.key] != ray.tUs {
+                rayStamp[s.key] = ray.tUs
+                list.append(BtrxRayFit.Obs(lat: ray.apexLat, lon: ray.apexLon, bearingDeg: Double(ray.centreTrueDeg)))
+                if list.count > 64 { list.removeFirst(list.count - 64) }
+                rayObs[s.key] = list
+            }
+            let fitted = BtrxRayFit.fit(list)
+            if let e = s.estimate {
+                logEllipse(src: s.srcId, rays: max(list.count, 1), spread: fitted?.spreadDeg ?? 0,
+                           major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est", nowMs: nowMs)
+            } else if let fitted {
+                fits[s.key] = BtrxEllipseCache.Fit(lat: fitted.lat, lon: fitted.lon, majorM: fitted.majorM,
+                                                   minorM: fitted.minorM, axisDeg: fitted.axisDeg)
+                logEllipse(src: s.srcId, rays: fitted.rays, spread: fitted.spreadDeg, major: fitted.majorM,
+                           minor: fitted.minorM, kind: "prov", nowMs: nowMs)
+            }
+        }
+        BtrxEllipseCache.shared.replace(fits)
+        return snap
+    }
+
+    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, nowMs: Int64) {
+        let line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind)
+        if ellLogLine[src] == line { return }
+        if let at = ellLogAt[src], nowMs - at < 5_000 { return }
+        ellLogLine[src] = line
+        ellLogAt[src] = nowMs
+        debugLog(line)
+    }
 
     /// App-enforced row ignores and hide-rules: off the shading, including future rotation partners.
     private func applyRc33(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {

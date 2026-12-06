@@ -93,6 +93,21 @@ public final class BtrxDeskPodModel {
     public enum PairStep: Sendable { case idle, openWindow, waitNod, podFound, confirming, waitKey, paired, failed, cancelled }
     public static let activeSteps: Set<PairStep> = [.openWindow, .waitNod, .podFound, .confirming, .waitKey]
 
+    /// Android `PairStep` names, used only in `pairing:` debug lines.
+    private static func pairingLogStep(_ step: PairStep) -> String {
+        switch step {
+        case .idle: return "IDLE"
+        case .openWindow: return "OPEN_WINDOW"
+        case .waitNod: return "WAIT_NOD"
+        case .podFound: return "POD_FOUND"
+        case .confirming: return "CONFIRMING"
+        case .waitKey: return "WAIT_KEY"
+        case .paired: return "PAIRED"
+        case .failed: return "FAILED"
+        case .cancelled: return "CANCELLED"
+        }
+    }
+
     public struct Candidate: Sendable, Equatable {
         public let node: UInt32, assignedPodId: UInt32, devA: UInt32, devB: UInt32, buildA: Int, buildB: Int
         public let imuOk: Int, roleA: Int, roleB: Int
@@ -349,6 +364,8 @@ public final class BtrxDeskPodModel {
     private var seenInTable: Set<UInt32> = []
     /// Adopted from confirmed HEALTH because this link had no POD_KEYS yet. The next table may replace it.
     private var pairedFromFallback = false
+    /// That fallback was the saved hint. Chooses the POD_KEYS clear sentence.
+    private var pairedFromHint = false
     /// Forget / Replace: do not adopt again until the link session ends, a pairing commits, or Look for Desk Pods.
     private var adoptionSuppressed = false
     /// A live POD_KEYS table has been parsed on this link. Until then the confirmed-HEALTH fallback may adopt.
@@ -520,7 +537,10 @@ public final class BtrxDeskPodModel {
         link = status
         pausedForUSB = bluetoothPausedForUSB
         if previous.phase == .ready && status.phase != .ready { scanLinkLost() }
-        if previous.phase != .ready && status.phase == .ready { scanLinkReady() }
+        if previous.phase != .ready && status.phase == .ready {
+            scanLinkReady()
+            considerAdoption()
+        }
         let accepted = deskPodAccepted(previous)
         guard let event = deskLinkDrops.onLink(
             previous: previous.phase, next: status.phase, accepted: accepted, nowMs: clock(),
@@ -647,8 +667,7 @@ public final class BtrxDeskPodModel {
         // Stays suppressed until this link session ends, a pairing commits, or Look for Desk Pods.
         // Otherwise the Desk Pod's table would adopt the same pod again at once.
         if let pod = pairedPod {
-            clearPairedPod(why: String(format: "pairing: Drone Pod %@ pod_id=%08x unpaired in this app",
-                                       BtrxClient.nodeName(pod.node), pod.podId), suppressAdoption: true)
+            clearPairedPod(why: "pairing: Drone Pod \(BtrxClient.nodeName(pod.node)) unpaired in this app", suppressAdoption: true)
         } else {
             adoptionSuppressed = true
             pairedHint = nil
@@ -668,10 +687,11 @@ public final class BtrxDeskPodModel {
         lastPairedHeardMs = 0
         pairedVia = nil
         pairedFromFallback = false
+        pairedFromHint = false
         pairedHint = nil
         if suppressAdoption { adoptionSuppressed = true }
         guard had else { return }
-        log.info(why)
+        log.debug(why)
         onForgotten()
     }
 
@@ -702,14 +722,14 @@ public final class BtrxDeskPodModel {
     public func onConfigured(localNode node: UInt32) {
         let previous = localNode
         if let pod = pairedPod, let via = pairedVia, via != node {
-            clearPairedPod(why: String(format: "pairing: Drone Pod %@ pod_id=%08x was paired through Desk Pod %@; Desk Pod %@ is connected; unpaired in this app",
-                                       BtrxClient.nodeName(pod.node), pod.podId, BtrxClient.nodeName(via), BtrxClient.nodeName(node)),
+            clearPairedPod(why: "pairing: Drone Pod \(BtrxClient.nodeName(pod.node)) was paired through Desk Pod \(BtrxClient.nodeName(via)); this Desk Pod is \(BtrxClient.nodeName(node)); unpaired in this app",
                            suppressAdoption: false)
         } else if let previous, previous != node {
             // A different Desk Pod ends Forget/Replace suppression even when nothing is paired.
             adoptionSuppressed = false
         }
         localNode = node
+        considerAdoption()
         // The Desk Pod also sends the table on attach. Ask once; nothing waits for the answer.
         guard let s = sender, s.isReady else { return }
         s.sendFrame(to: node, frame: BtrxProtocol.podKeysRequestFrame(seq: s.nextSeq()), channel: 0)
@@ -721,24 +741,53 @@ public final class BtrxDeskPodModel {
         return podChannels[node] ?? 0
     }
 
-    /// Replace the channel map from a live POD_KEYS table. State 0 and 1 are paired. A pod that was
-    /// seen in such a row and is absent now is cleared (including the first table after a reconnect,
-    /// which is how a drop while the link was down shows up). A pod never seen in a table, and one
-    /// listed only as state 2, stays. A fallback adoption is replaced by whatever this table adopts.
-    /// Neither clear nor adoption runs while the operator's pairing is in an active step.
+    /// Replace the channel map from a live POD_KEYS table. State 0 and 1 are paired. An empty
+    /// table is not authority: it does not turn off the confirmed-HEALTH / saved-hint fallback
+    /// and it does not drop a pod adopted only that way. A pod seen in an earlier state 0 or 1
+    /// row and absent now is cleared, including the first table after a reconnect. A pod never
+    /// seen in a table, and one listed only as state 2, stays. Neither clear nor adoption runs
+    /// while the operator's pairing is in an active step.
     private func onPodKeys(_ table: BtrxProtocol.PodKeys) {
-        podKeysReceived = true
         var next: [UInt32: Int] = [:]
         for entry in table.pods where entry.state == 0 || entry.state == 1 {
             next[entry.node] = entry.ch
         }
-        podChannels = next
+        let authoritative = !next.isEmpty
+        if authoritative { podKeysReceived = true }
+        if authoritative || podKeysReceived {
+            podChannels = next
+        }
         if Self.activeSteps.contains(pairing.step) {
-            pendingTableRecheck = true
+            if authoritative || podKeysReceived { pendingTableRecheck = true }
             return
         }
-        reconcilePairedWithTable()
+        applyKeyTable(next: next, authoritative: authoritative)
         considerAdoption()
+    }
+
+    /// `next` is this table's state 0 and 1 nodes. A HEALTH- or hint-only pod is cleared only by
+    /// a non-empty table that omits it. A pod already seen in a table is cleared when it is absent,
+    /// including from an empty table.
+    private func applyKeyTable(next: [UInt32: Int], authoritative: Bool) {
+        guard let pod = pairedPod else { return }
+        if next[pod.node] != nil {
+            seenInTable.insert(pod.node)
+            pairedFromFallback = false
+            pairedFromHint = false
+            return
+        }
+        if seenInTable.contains(pod.node) {
+            clearPairedPod(why: "pairing: Drone Pod \(BtrxClient.nodeName(pod.node)) left the Desk Pod key table; unpaired in this app",
+                           suppressAdoption: false)
+            return
+        }
+        if pairedFromFallback && authoritative {
+            let name = BtrxClient.nodeName(pod.node)
+            let why = pairedFromHint
+                ? "pairing: POD_KEYS does not list Drone Pod \(name); the saved hint is not this Desk Pod's pairing"
+                : "pairing: POD_KEYS does not list Drone Pod \(name); the confirmed-HEALTH match is not this Desk Pod's pairing"
+            clearPairedPod(why: why, suppressAdoption: false)
+        }
     }
 
     /// The table that arrived during a user pairing, applied once that step has ended.
@@ -749,30 +798,8 @@ public final class BtrxDeskPodModel {
         guard pendingTableRecheck, !Self.activeSteps.contains(pairing.step), sender != nil else { return }
         pendingTableRecheck = false
         guard podKeysReceived else { return }
-        reconcilePairedWithTable()
+        applyKeyTable(next: podChannels, authoritative: !podChannels.isEmpty)
         considerAdoption()
-    }
-
-    private func reconcilePairedWithTable() {
-        let listed = Set(podChannels.keys)
-        guard let pod = pairedPod else { return }
-        if listed.contains(pod.node) {
-            seenInTable.insert(pod.node)
-            pairedFromFallback = false
-            return
-        }
-        // Never listed (legacy key, or KEY_ACK not yet confirmed by a table): absence does not clear.
-        // A HEALTH-only adoption is provisional: the first table that omits it takes over.
-        guard pairedFromFallback || seenInTable.contains(pod.node) else { return }
-        let why: String
-        if pairedFromFallback {
-            why = String(format: "pairing: Drone Pod %@ pod_id=%08x is not listed in POD_KEYS; unpaired in this app",
-                         BtrxClient.nodeName(pod.node), pod.podId)
-        } else {
-            why = String(format: "pairing: Drone Pod %@ pod_id=%08x left the Desk Pod table; unpaired in this app",
-                         BtrxClient.nodeName(pod.node), pod.podId)
-        }
-        clearPairedPod(why: why, suppressAdoption: false)
     }
 
     /// Read-only adoption. Sends nothing. Never replaces a pod, never runs during a user pairing,
@@ -780,6 +807,7 @@ public final class BtrxDeskPodModel {
     private func considerAdoption() {
         guard !adoptionSuppressed, !Self.activeSteps.contains(pairing.step) else { return }
         guard sender != nil, localNode != nil else { return }
+        if adoptSavedHint() { return }
         if podKeysReceived {
             guard pairedPod == nil else { return }
             adoptFromTable()
@@ -790,7 +818,7 @@ public final class BtrxDeskPodModel {
         let now = clock()
         let fresh = confirmedHealth.filter { $0.value.podId != 0 && now - $0.value.lastHeardMs <= Self.otherPodHeardMs }
         if fresh.count >= 2, pairedFromFallback {
-            clearPairedPod(why: "pairing: more than one Drone Pod reported confirmed HEALTH; unpaired in this app",
+            clearPairedPod(why: "pairing: more than one confirmed Drone Pod is on the air; not using one as the paired pod",
                            suppressAdoption: false)
         }
         guard pairedPod == nil, fresh.count == 1, let (node, heard) = fresh.first else { return }
@@ -809,7 +837,18 @@ public final class BtrxDeskPodModel {
         adopt(node: best.node, podId: best.podId, heardMs: best.heard, fromFallback: false)
     }
 
-    private func adopt(node: UInt32, podId: UInt32, heardMs: Int64, fromFallback: Bool) {
+    /// A live frame whose node and pod id match the saved hint is this Drone Pod. Do not wait for HEALTH.
+    private func adoptSavedHint() -> Bool {
+        guard pairedPod == nil, let hint = pairedHint, hint.pod.podId != 0 else { return false }
+        guard let heard = podHeard[hint.pod.node], heard.podId == hint.pod.podId else { return false }
+        let now = clock()
+        guard now - heard.lastHeardMs <= Self.otherPodHeardMs else { return false }
+        if podKeysReceived && podChannels[hint.pod.node] == nil { return false }
+        adopt(node: hint.pod.node, podId: hint.pod.podId, heardMs: heard.lastHeardMs, fromFallback: true, via: "saved hint")
+        return true
+    }
+
+    private func adopt(node: UInt32, podId: UInt32, heardMs: Int64, fromFallback: Bool, via: String? = nil) {
         let hint = pairedHint
         let sameNode = hint?.pod.node == node
         let devA: UInt32 = (sameNode && hint?.pod.podId == podId) ? hint!.pod.devA : 0
@@ -831,13 +870,14 @@ public final class BtrxDeskPodModel {
         pairedAtMs = clock()
         pairedVia = localNode
         pairedFromFallback = fromFallback
+        pairedFromHint = via != nil
         if !fromFallback { seenInTable.insert(node) }
         pairedHint = PairedHint(pod: pod, savedIgnoreIds: ignores)
         quietWatchSinceMs = heardMs
         lastPairedHeardMs = heardMs
-        let source = fromFallback ? "confirmed HEALTH" : "the Desk Pod table"
-        log.info(String(format: "pairing: adopted Drone Pod %@ pod_id=%08x from %@ (dev_a and dev_b not in the table)",
-                        BtrxClient.nodeName(node), podId, source))
+        let source = via ?? (fromFallback ? "confirmed HEALTH" : "the Desk Pod key table")
+        log.debug(String(format: "pairing: adopted Drone Pod %@ pod_id=%08x from %@",
+                         BtrxClient.nodeName(node), podId, source))
         onPaired(pod)
         noteScanPodAdopted()
     }
@@ -859,7 +899,7 @@ public final class BtrxDeskPodModel {
 
     public func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta) {
         if meta.backlog { backlogCounts[frame.typeName, default: 0] += 1 } else { liveCounts[frame.typeName, default: 0] += 1 }
-        let fromDesk = localNode == nil || meta.fromNode == localNode
+        let fromDesk = localNode != nil && meta.fromNode == localNode
         if !meta.backlog && !fromDesk {
             notePodHeard(frame, meta)
             // Confirmed HEALTH is counted even after a pod is paired: a second confirmed node
@@ -1030,7 +1070,7 @@ public final class BtrxDeskPodModel {
                 enterWaitNod(now)
             } else if pairing.step == .podFound && pairing.podStale && !meta.backlog {
                 // A live tap while the found pod is stale starts over at the nod (any pod may answer).
-                log.debug("pairing: new Desk Pod tap while \(pairing.candidate.map { BtrxClient.nodeName($0.node) } ?? "nil") is stale; waiting for a nod")
+                log.debug("pairing: new Desk Pod tap while \(pairing.candidate.map { BtrxClient.nodeName($0.node) } ?? "null") is stale; waiting for a nod")
                 pairing.candidate = nil
                 pairing.podStale = false
                 enterWaitNod(now)
@@ -1146,7 +1186,7 @@ public final class BtrxDeskPodModel {
                     pairing.message = BtrxDeskPodText.keyRetry
                 }
             default:
-                log.debug("pairing: KEY_ACK status \(ack.status) (\(BtrxProtocol.keyAckStatusName(ack.status))) during \(pairing.step); ignored")
+                log.debug("pairing: KEY_ACK status \(ack.status) (\(BtrxProtocol.keyAckStatusName(ack.status))) during \(Self.pairingLogStep(pairing.step)); ignored")
             }
             return
         }
@@ -1185,6 +1225,7 @@ public final class BtrxDeskPodModel {
         seenInTable.remove(pod.node)
         pairedVia = localNode
         pairedFromFallback = false
+        pairedFromHint = false
         adoptionSuppressed = false
         pairedHint = PairedHint(pod: pod, savedIgnoreIds: savedIgnores)
         onPaired(pod)
@@ -1213,7 +1254,7 @@ public final class BtrxDeskPodModel {
             return
         }
         confirmAtMs = 0
-        log.info("pairing: DESK_PAIR to the Desk Pod to open its pairing window")
+        log.debug("pairing: DESK_PAIR to the Desk Pod")
         sendDeskPairOpen(s, local: local)
         pairing = Pairing()
         pairing.step = .openWindow
@@ -1231,7 +1272,7 @@ public final class BtrxDeskPodModel {
     public func repairDronePod(seconds: Int? = nil) {
         let now = clock()
         if Self.activeSteps.contains(pairing.step) {
-            log.debug("pairing: re-pair not started: pairing already in progress at \(pairing.step)")
+            log.debug("pairing: re-pair not started: pairing already in progress at \(Self.pairingLogStep(pairing.step))")
             return
         }
         guard pairedPod != nil else {
@@ -1245,7 +1286,7 @@ public final class BtrxDeskPodModel {
             return
         }
         confirmAtMs = 0
-        log.info("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=\(seconds.map { String($0) } ?? "default") (pod_id 0), DESK_PAIR to the Desk Pod")
+        log.debug("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=\(seconds.map { String($0) } ?? "default") (pod_id 0), DESK_PAIR to the Desk Pod")
         s.sendFrame(to: MeshtasticPhoneAPI.broadcast, frame: BtrxProtocol.pairOpenFrame(seq: s.nextSeq(), podId: 0, seconds: seconds), channel: 0)
         sendDeskPairOpen(s, local: local)
         pairing = Pairing()
@@ -1280,7 +1321,7 @@ public final class BtrxDeskPodModel {
     /// "Cancel pairing": ends the flow. Nothing is sent; the pod's own window runs out.
     public func cancelPairing() {
         guard Self.activeSteps.contains(pairing.step) else { return }
-        log.debug("pairing: cancelled by the operator at \(pairing.step)")
+        log.debug("pairing: cancelled by the operator at \(Self.pairingLogStep(pairing.step))")
         pairing.step = .cancelled
         pairing.message = "Pairing cancelled."
         pairing.failedAt = nil
@@ -2058,7 +2099,7 @@ public final class BtrxDeskPodModel {
     public func noteBearingMutes(_ sources: [BtrxPodMuteSync.Source]) -> [String] {
         let step = mutePlanner.push(nowMs: clock(), sources: sources)
         applyMuteStep(step)
-        return step.warnings
+        return []
     }
 
     private func noteMuteSession(_ reason: String) {
@@ -2066,7 +2107,7 @@ public final class BtrxDeskPodModel {
     }
 
     private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {
-        podMuteWarnings = step.warnings
+        podMuteWarnings = []
         for line in step.logs { log.debug(line) }
         guard let pod = pairedPod, let s = sender, s.isReady else { return }
         let channel = channel(for: pod.node)

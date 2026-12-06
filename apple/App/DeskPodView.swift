@@ -902,9 +902,6 @@ struct BtrxBearingPanel: View {
             // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
             BtrxPopupHeader(onDismiss: onDismiss) { Text(BtrxBearingText.panelTitle).font(.headline) }
             BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 4) {
-                ForEach(center.snapshot.podMuteWarnings, id: \.self) { line in
-                    Text(line).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-                }
                 let recent = BtrxRecentSources.list(snap.sources, nowUs: snap.tUs)
                 if !recent.isEmpty {
                     Text(BtrxRecentSources.title).font(.caption.weight(.semibold))
@@ -1089,8 +1086,12 @@ final class BtrxRc33Model: ObservableObject {
     @Published var strip = BtrxFailStrip.State()
     @Published var toast = BtrxNewToast.State()
     @Published var restoreAsk = false
-    @Published var listen = BtrxListenMode.scan
-    @Published var gate = BtrxListenGate.State()
+    @Published var listen = BtrxListenMode.ignore
+    @Published var gate: BtrxListenGate.State = {
+        var gate = BtrxListenGate.State()
+        gate.mode = .ignore
+        return gate
+    }()
     @Published var panel = BtrxNewSignalPanel.State()
     let order = BtrxSignalsOrder()
     var rssi: [UInt64: [(Int64, Int)]] = [:]
@@ -1131,7 +1132,8 @@ final class BtrxRc33Model: ObservableObject {
         let noted = BtrxListenGate.setMode(gate, to: mode)
         gate = noted.state
         listen = mode
-        BtrxListenSession.shared.mode = mode
+        BtrxListenSession.shared.setUserMode(mode)
+        if mode == .scan { panel = BtrxNewSignalPanel.clearForScan(panel) }
         return noted.logs.first
     }
 }
@@ -1273,56 +1275,81 @@ struct BtrxFocusChip: View {
             let sightings = sightings(snap)
             let heading = BtrxImuTrustFeed.read().decision(podHeadingUsed: false)
             GeometryReader { geo in
+                let wide = geo.size.width >= BtrxRc35.compactWidthPt
                 let column = min(BtrxRc33.panelWidthPt, max(160, geo.size.width - 16))
-                VStack(alignment: .leading, spacing: 6) {
-                    if ui.listen == .ignore {
-                        Text(BtrxRc35.ignoringLine(broadcasts: ui.gate.broadcasts, sources: ui.gate.sourceIds.count, compact: geo.size.width < BtrxRc35.compactWidthPt))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 12).padding(.vertical, 10)
-                            .frame(maxWidth: column, alignment: .leading)
-                            .background(Color.yellow, in: RoundedRectangle(cornerRadius: 8))
-                            .accessibilityIdentifier(BtrxRc35.ignoringTitle)
-                    }
-                    BtrxListenModeControl(mode: ui.listen) { mode in
-                        if let log = ui.setListen(mode) { center.bearing.logDebug(log) }
-                    }
-                    .frame(maxWidth: column)
-                    Text(BtrxRc35.headingCaption(heading.source))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color.black.opacity(0.78), in: Capsule())
-                    if ui.listen == .scan, let item = ui.panel.visible {
-                        newSignalPanel(item, snap: snap, heading: heading, column: column)
-                    }
-                    if let src {
-                        VStack(spacing: 4) {
-                            focusLine(src, kind: kindLine(src, snap), trend: ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm))
-                            focusCueBlock(src, snap, untrusted: !heading.imuTrusted)
+                let queued = ui.panel.items.count
+                let chip = BtrxRc35.listenChip(mode: ui.listen, droppedSources: BtrxListenSession.shared.droppedSources,
+                                               focused: src != nil, queued: queued)
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
+                            if let log = ui.setListen(next) { center.bearing.logDebug(log) }
+                        } label: {
+                            Text(chip)
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(ui.listen == .scan ? Color.white : Color(red: 1, green: 0xB3 / 255, blue: 0))
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .background(ui.listen == .scan
+                                            ? Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
+                                            : Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255),
+                                           in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .frame(maxWidth: column)
-                    }
-                    if ui.signalsHidden {
-                        Button(BtrxRc33.signalsPillTitle(rows.count)) {
-                            ui.signalsHidden = false
-                            center.bearing.logDebug(BtrxRc33.panelShown("pill"))
+                        .fixedSize()
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Scan or ignore new signals")
+                        .accessibilityIdentifier("btrx-listen-mode")
+                        if let src {
+                            VStack(spacing: 4) {
+                                focusLine(src, kind: kindLine(src, snap), trend: ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm))
+                                focusCueBlock(src, snap, untrusted: !heading.imuTrusted)
+                            }
+                            .frame(maxWidth: column)
                         }
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .foregroundStyle(.white)
-                        .background(Color(white: 0.125).opacity(0.92), in: Capsule())
-                    } else if ui.listen == .scan {
-                        panel(snap, rows: rows, strongest: strongest, maxHeight: geo.size.height * 0.45)
+                        if ui.signalsHidden {
+                            Button(BtrxRc33.signalsPillTitle(rows.count)) {
+                                ui.signalsHidden = false
+                                center.bearing.logDebug(BtrxRc33.panelShown("pill"))
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .foregroundStyle(.white)
+                            .background(Color(white: 0.125).opacity(0.92), in: Capsule())
+                        } else if ui.listen == .scan {
+                            panel(snap, rows: rows, strongest: strongest, maxHeight: geo.size.height * 0.45)
+                        }
+                        if let warning = center.snapshot.ignoreWarning {
+                            BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+                        }
+                        if let scanWarning = center.snapshot.scanWarning {
+                            BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
+                        }
                     }
-                    if let warning = center.snapshot.ignoreWarning {
-                        BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
-                    }
-                    if let scanWarning = center.snapshot.scanWarning {
-                        BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
+                    .padding(.leading, 8).padding(.top, 4)
+                    if wide, ui.listen == .scan, let item = ui.panel.visible {
+                        newSignalPanel(item, snap: snap, heading: heading, column: 280)
+                            .frame(width: 280, alignment: .leading)
+                            .padding(.top, 8)
+                            .padding(.trailing, 8)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     }
                 }
-                .padding(.leading, 8).padding(.top, 8)
+                .overlay(alignment: .bottom) {
+                    if !wide, ui.listen == .scan, let item = ui.panel.visible {
+                        newSignalPanel(item, snap: snap, heading: heading, column: geo.size.width - 24)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 56)
+                            .frame(maxHeight: 120, alignment: .bottom)
+                    }
+                }
+            }
+            .onAppear {
+                if let line = BtrxListenSession.shared.beginLaunch() {
+                    ui.listen = .ignore
+                    ui.gate.mode = .ignore
+                    center.bearing.logDebug(line)
+                }
             }
             .onChange(of: snap.tUs, initial: true) { _, _ in
                 noteSignals(snap, sightings: sightings, nowMs: nowMs)
@@ -1360,7 +1387,8 @@ struct BtrxFocusChip: View {
         let noted = BtrxListenGate.note(ui.gate, sightings: sightings)
         ui.gate = noted.state
         noted.logs.forEach { center.bearing.logDebug($0) }
-        let step = BtrxNewSignalPanel.step(state: ui.panel, nowMs: nowMs, mode: ui.listen, sightings: sightings)
+        let focused = snap.focusKey != 0 && ui.listen == .scan
+        let step = BtrxNewSignalPanel.step(state: ui.panel, nowMs: nowMs, mode: ui.listen, sightings: sightings, focused: focused)
         ui.panel = step.state
         step.logs.forEach { center.bearing.logDebug($0) }
         for s in snap.sources {
@@ -1398,7 +1426,12 @@ struct BtrxFocusChip: View {
             reports: src.map { max($0.reportsIn, $0.reportsUsed) },
             serviceIds: info?.serviceData.map(\.uuid16) ?? [],
             info: info)
-        return BtrxNewSignalCard(content: content, index: ui.panel.items.isEmpty ? 1 : min(ui.panel.cursor, ui.panel.items.count - 1) + 1,
+        let strength = content.rows.first {
+            $0.contains("dBm") || $0.contains(BtrxRc35.watchingStrength) || $0.contains(BtrxRc35.gettingStronger)
+                || $0.contains(BtrxRc35.gettingWeaker) || $0.contains(BtrxRc35.aboutTheSame)
+        }
+        let card = BtrxNewSignalContent(title: content.title, rows: strength.map { [$0] } ?? Array(content.rows.prefix(1)), trend: content.trend)
+        return BtrxNewSignalCard(content: card, index: ui.panel.items.isEmpty ? 1 : min(ui.panel.cursor, ui.panel.items.count - 1) + 1,
                                  count: ui.panel.items.count, column: column,
                                  onFocus: { actPanel(.focus, item: item, snap: snap) },
                                  onIgnore: { actPanel(.ignore, item: item, snap: snap) },
@@ -1822,42 +1855,14 @@ struct BtrxButtonConfirmCard: View {
     }
 }
 
-/// Scan / Ignore. Ignore is filled amber so it stays obvious. Scan is the filled state otherwise.
-struct BtrxListenModeControl: View {
-    let mode: BtrxListenMode
-    let onSelect: (BtrxListenMode) -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            segment(.ignore, title: BtrxRc35.ignore, on: mode == .ignore)
-            segment(.scan, title: BtrxRc35.scan, on: mode == .scan)
-        }
-        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("btrx-listen-mode")
-    }
-
-    private func segment(_ value: BtrxListenMode, title: String, on: Bool) -> some View {
-        Button(title) { onSelect(value) }
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(on ? Color.black : Color.white)
-            .background(on ? (value == .ignore ? Color.yellow : Color.white) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
 struct BtrxTrendMark: View {
     let trend: BtrxTrend
     var body: some View {
         switch trend {
         case .stronger:
-            Image(systemName: "arrow.up").font(.caption.weight(.bold)).foregroundStyle(.green)
-                .accessibilityLabel("Stronger")
+            Text("↑").font(.caption.weight(.bold)).foregroundStyle(.green).accessibilityLabel("Stronger")
         case .weaker:
-            Image(systemName: "arrow.down").font(.caption.weight(.bold)).foregroundStyle(.red)
-                .accessibilityLabel("Weaker")
+            Text("↓").font(.caption.weight(.bold)).foregroundStyle(.red).accessibilityLabel("Weaker")
         case .steady, .unknown:
             EmptyView()
         }
@@ -1883,15 +1888,17 @@ struct BtrxNewSignalCard: View {
                 Spacer(minLength: 4)
                 if count > 1 {
                     Text(BtrxRc35.panelPosition(index, count)).font(.caption2)
-                    Button(BtrxRc35.next, action: onNext).font(.caption.weight(.semibold))
                 }
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(BtrxRc35.dismiss)
+                Button(BtrxRc35.closeMark, action: onDismiss)
+                    .font(.body.weight(.bold))
+                    .frame(width: 32, height: 32)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(BtrxRc35.dismiss)
             }
-            ForEach(content.rows, id: \.self) { row in
+            if let row = content.rows.first(where: {
+                $0.contains("dBm") || $0.contains(BtrxRc35.watchingStrength) || $0.contains(BtrxRc35.gettingStronger)
+                    || $0.contains(BtrxRc35.gettingWeaker) || $0.contains(BtrxRc35.aboutTheSame)
+            }) ?? content.rows.first {
                 Text(row).font(.caption2).lineLimit(1)
             }
             HStack(spacing: 8) {
@@ -1905,20 +1912,18 @@ struct BtrxNewSignalCard: View {
     }
 }
 
-/// Layout check for the Ignore banner, the Scan/Ignore control, and the new-signal panel.
+/// Layout check for the Scan/Ignore chip and the new-signal panel.
 struct BtrxRc35ChromePreview: View {
     var wide: Bool
     var body: some View {
-        let column: CGFloat = wide ? 420 : 360
+        let column: CGFloat = wide ? 280 : 360
         VStack(alignment: .leading, spacing: 8) {
-            Text(BtrxRc35.ignoringLine(broadcasts: 128, sources: 14, compact: !wide))
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(maxWidth: column, alignment: .leading)
-                .background(Color.yellow, in: RoundedRectangle(cornerRadius: 8))
-            BtrxListenModeControl(mode: .ignore) { _ in }
-                .frame(maxWidth: column)
+            Text(BtrxRc35.listenChip(mode: .ignore, droppedSources: 14, focused: false, queued: 0))
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: RoundedRectangle(cornerRadius: 8))
             BtrxNewSignalCard(content: BtrxRc35.signalContent(
                 label: "Samsung/0x42-4", company: "Samsung", kind: "Samsung device", addrType: 0,
                 rssi: -75, trend: .stronger, firstSeenAgeS: 4, distanceM: 17.4, reports: 4,

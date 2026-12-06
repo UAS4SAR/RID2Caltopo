@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -423,13 +425,6 @@ fun BtrxBearingPanel(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            pod.podMuteWarnings.forEach { line ->
-                Text(
-                    line, Modifier.horizontalScroll(rememberScrollState()),
-                    color = Color(0xFFFFA726), maxLines = 1, softWrap = false,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             BtrxRecentList(s.sources, s.tUs, onFocus)
             if (listed.isEmpty()) Text(BtrxBearingText.PANEL_ALL_STALE, style = MaterialTheme.typography.bodySmall)
             listed.forEach { src ->
@@ -596,59 +591,50 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val s = snap
     val warning = pod.ignoreWarning
     val scanWarning = pod.scanWarning
-    if (s == null && warning == null && scanWarning == null) return
     val listen by BtrxManager.listenUi.collectAsState()
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val cap = if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight * 0.5f else 360.dp
-        val compact = maxWidth < 600.dp
-        Column(Modifier.fillMaxWidth()) {
-            if (listen.mode == BtrxRc35.ListenMode.IGNORE) {
-                Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), color = Color(0xFFB71C1C), contentColor = Color.White) {
-                    Text(
-                        if (compact) BtrxRc35.ignoringCompact(listen.broadcasts, listen.distinctSources)
-                        else BtrxRc35.ignoringBanner(listen.broadcasts, listen.distinctSources),
-                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                    )
-                }
+        val phone = maxWidth < BtrxRc35.BREAKPOINT_DP.dp
+        val nextMode = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
+        BtrxListenChip(
+            listen,
+            onToggle = { BtrxManager.setListenMode(nextMode) },
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
+        )
+        if (s != null) BtrxRc33TopCenter(s, hidden, onClear, listen, Modifier.align(Alignment.TopCenter).padding(top = 40.dp))
+        val cardSrc = s?.let { snap ->
+            listen.cardKey?.let { key -> snap.sources.firstOrNull { it.key == key && !it.superseded } }
+        }
+        if (s != null && cardSrc != null) {
+            val panelMod = if (phone) {
+                Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth().heightIn(max = 120.dp)
+            } else {
+                Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 8.dp).width(280.dp)
             }
-            BtrxListenControl(
-                mode = listen.mode,
-                onMode = { BtrxManager.setListenMode(it) },
-                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            Box(panelMod) { BtrxNewSignalCard(cardSrc, s, listen) }
+        }
+        if (s != null && !hidden) {
+            BtrxSignalsPanel(
+                s, ignores,
+                Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp).width(320.dp).heightIn(max = cap),
             )
-            if (s != null) {
-                Text(
-                    BtrxRc35.headingCaption(listen.headingSrc),
-                    Modifier.padding(start = 12.dp, bottom = 2.dp),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                BtrxRc33TopCenter(s, hidden, onClear, listen)
+        } else if (s != null && hidden) {
+            val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
+            val n = BtrxRc33.rankSignals(s.sources, s.tUs, btrxRc33HiddenKeys(s, ignores) + listenHidden).size
+            Surface(
+                Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp).clickable {
+                    BtrxManager.setSignalsHidden(false, "pill")
+                },
+                shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
+            ) {
+                Text(BtrxRc33.signalsPill(n), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
             }
-            if (s != null && !hidden) {
-                BtrxSignalsPanel(
-                    s, ignores,
-                    Modifier.padding(start = 8.dp).width(320.dp).heightIn(max = cap),
-                )
-            } else if (s != null && hidden) {
-                val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-                val n = BtrxRc33.rankSignals(s.sources, s.tUs, btrxRc33HiddenKeys(s, ignores) + listenHidden).size
-                Surface(
-                    Modifier.padding(start = 8.dp).clickable {
-                        BtrxManager.setSignalsHidden(false, "pill")
-                    },
-                    shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
-                ) {
-                    Text(BtrxRc33.signalsPill(n), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            warning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }) }
-            scanWarning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }) }
+        }
+        warning?.let {
+            BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }, modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp))
+        }
+        scanWarning?.let {
+            BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }, modifier = Modifier.align(Alignment.TopCenter).padding(top = 120.dp))
         }
     }
 }
@@ -659,14 +645,11 @@ private fun BtrxRc33TopCenter(
     listHidden: Boolean,
     onClear: () -> Unit,
     listen: BtrxRc35.ListenUi,
+    modifier: Modifier = Modifier,
 ) {
     val pod by BtrxManager.snapshot.collectAsState()
     val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
-    val cardSrc = listen.cardKey?.let { key -> s.sources.firstOrNull { it.key == key && !it.superseded } }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (listen.mode == BtrxRc35.ListenMode.SCAN && cardSrc != null) {
-            BtrxNewSignalCard(cardSrc, s, listen)
-        }
+    Column(modifier.widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (src != null) {
             Surface(Modifier.widthIn(max = 360.dp), shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
                 Column {
@@ -730,8 +713,8 @@ private fun BtrxDeviceInfoLine(
  * background so it reads over the map. The text scrolls sideways (one line); "Dismiss" stays put.
  */
 @Composable
-fun BtrxIgnoreWarningRow(text: String, onDismiss: () -> Unit) {
-    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
+fun BtrxIgnoreWarningRow(text: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text, Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()), color = Color(0xFFFFA726),
@@ -1110,12 +1093,6 @@ fun BtrxReadinessBanner(
         },
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val listen by BtrxManager.listenUi.collectAsState()
-            Text(
-                BtrxRc35.headingCaption(listen.headingSrc),
-                color = titleColor,
-                style = MaterialTheme.typography.bodySmall,
-            )
             Text(BtrxReadiness.BEFORE_FLIGHT, fontWeight = FontWeight.SemiBold, color = titleColor, style = MaterialTheme.typography.titleSmall)
             report.steps.forEach { step ->
                 Row(verticalAlignment = Alignment.Top) {
@@ -1191,9 +1168,6 @@ private fun BtrxStatusSheet() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(BtrxRc33.SHEET_TITLE, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        val listen by BtrxManager.listenUi.collectAsState()
-        Text(BtrxRc35.headingCaption(listen.headingSrc), style = MaterialTheme.typography.bodySmall)
-        BtrxListenControl(listen.mode, onMode = { BtrxManager.setListenMode(it) })
         report.fails.forEach { Text(it.text, color = MaterialTheme.colorScheme.error) }
         report.advisories.forEach { Text(it.text) }
         launchText?.let { text ->
@@ -1239,32 +1213,31 @@ private fun BtrxStatusSheet() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BtrxListenControl(
-    mode: BtrxRc35.ListenMode,
-    onMode: (BtrxRc35.ListenMode) -> Unit,
+private fun BtrxListenChip(
+    listen: BtrxRc35.ListenUi,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val ignoreOn = mode == BtrxRc35.ListenMode.IGNORE
-        if (ignoreOn) {
-            Button(onClick = { onMode(BtrxRc35.ListenMode.IGNORE) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(BtrxRc35.IGNORE, maxLines = 1, softWrap = false)
-            }
-        } else {
-            OutlinedButton(onClick = { onMode(BtrxRc35.ListenMode.IGNORE) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(BtrxRc35.IGNORE, maxLines = 1, softWrap = false)
-            }
-        }
-        if (!ignoreOn) {
-            Button(onClick = { onMode(BtrxRc35.ListenMode.SCAN) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(BtrxRc35.SCAN, maxLines = 1, softWrap = false)
-            }
-        } else {
-            OutlinedButton(onClick = { onMode(BtrxRc35.ListenMode.SCAN) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(BtrxRc35.SCAN, maxLines = 1, softWrap = false)
-            }
-        }
+    val ignore = listen.mode == BtrxRc35.ListenMode.IGNORE
+    val fill = if (ignore) Color(BtrxRc35.CHIP_IGNORE_RGB) else Color(BtrxRc35.CHIP_SCAN_RGB)
+    val ink = if (ignore) Color(BtrxRc35.CHIP_AMBER_RGB) else Color.White
+    Surface(
+        onClick = onToggle,
+        modifier = modifier.height(BtrxRc35.CHIP_HEIGHT_DP.dp).wrapContentWidth()
+            .semantics { contentDescription = BtrxRc35.CHIP_A11Y },
+        shape = RoundedCornerShape(16.dp),
+        color = fill,
+        contentColor = ink,
+    ) {
+        Text(
+            BtrxRc35.chipLabel(listen),
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            maxLines = 1,
+            softWrap = false,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -1282,67 +1255,49 @@ private fun BtrxNewSignalCard(
     s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
     listen: BtrxRc35.ListenUi,
 ) {
-    val info = BtrxManager.bearing.deviceInfoFor(src, s.sources)
     val trend = listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN
-    val ageS = BtrxRc33.heardSeconds(s.tUs, src.firstHeardUs)
-    val detail = BtrxRc35.PanelDetail(
-        label = src.uiName,
-        company = BtrxRc35.companyText(src.maker, src.companyId),
-        kind = btrxDeviceKind(src, s.sources),
-        address = BtrxRc35.addressWord(src.addrType),
-        rssi = src.lastRssiDbm,
-        trend = trend,
-        firstSeen = BtrxRc35.firstSeen(ageS),
-        reports = maxOf(src.reportsIn, src.reportsUsed),
-        services = BtrxRc35.serviceLine(info?.serviceData?.map { it.uuid16 } ?: emptyList()),
-        flags = src.model.takeIf { it != 0 }?.let { BtrxIdentText.modelDesc(src.modelKind, it) },
-        extra = BtrxRc35.deviceInfoRows(info),
-    )
-    Surface(Modifier.widthIn(max = 360.dp).padding(horizontal = 8.dp), shape = RoundedCornerShape(12.dp), color = Color(0xF0242424), contentColor = Color.White) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xF0242424), contentColor = Color.White) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BtrxTrendMark(trend)
                 Text(src.uiName, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 if (listen.cardTotal > 1) Text(BtrxRc35.ofN(listen.cardIndex, listen.cardTotal), style = MaterialTheme.typography.labelSmall)
-                TextButton(onClick = { BtrxManager.dismissNewSignal() }) {
-                    Text(BtrxRc35.DISMISS, style = MaterialTheme.typography.labelSmall)
+                TextButton(
+                    onClick = { BtrxManager.dismissNewSignal() },
+                    modifier = Modifier.semantics { contentDescription = BtrxRc35.DISMISS },
+                ) {
+                    Text(BtrxRc35.CLOSE_MARK, style = MaterialTheme.typography.titleMedium)
                 }
             }
-            BtrxRc35.panelDetailLines(detail).drop(1).forEach { line ->
-                Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            Text(
+                BtrxRc35.panelStrength(trend, src.lastRssiDbm),
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { BtrxManager.focusNewSignal(src.key) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                 ) { Text(BtrxRc35.FOCUS) }
                 Button(
                     onClick = { BtrxManager.ignoreNewSignal(src, s.sources) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                 ) { Text(BtrxRc35.IGNORE) }
-            }
-            if (listen.cardTotal > 1) {
-                TextButton(onClick = { BtrxManager.nextNewSignal() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(BtrxRc35.NEXT)
-                }
             }
         }
     }
 }
 
-/** Layout check for the Ignore banner, the Scan/Ignore control, and the new-signal panel. */
+/** Layout check for the Scan/Ignore chip and the compact new-signal panel. */
 @Composable
 private fun BtrxRc35PreviewBody(compact: Boolean) {
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(Modifier.fillMaxWidth(), color = Color(0xFFB71C1C), contentColor = Color.White) {
-            Text(
-                if (compact) BtrxRc35.ignoringCompact(128, 14) else BtrxRc35.ignoringBanner(128, 14),
-                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        BtrxListenControl(BtrxRc35.ListenMode.IGNORE, onMode = {})
+        BtrxListenChip(
+            BtrxRc35.ListenUi(
+                mode = BtrxRc35.ListenMode.IGNORE,
+                distinctSources = if (compact) 0 else 14,
+            ),
+            onToggle = {},
+        )
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xF0242424), contentColor = Color.White) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

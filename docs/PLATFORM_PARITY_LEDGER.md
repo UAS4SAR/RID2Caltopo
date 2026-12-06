@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-36 listen chip, ellipses, own-aircraft mute, pod adoption (December 6, 2026)
+
+- **A.** Android (`versionCode` 453, `versionName` 2.6.1): every launch starts in Ignore. One Scan/Ignore chip replaces the banner and the segmented control. Reports during Ignore never reach the bearing engine. Scan resets engine sources, the panel queue, and provisional ellipses. User ignores, own aircraft, and pod mutes stay.
+- **B.** Android: the new-signal panel is hidden while a signal is focused (`SCAN · +K new` on the chip). Phone width is under 600 dp (bottom card); tablet is the right-hand card. The close control is ×. Unfocused search ellipses are app-side least squares, stay past 8 s, dim at 60 s, and drop at 10 min.
+- **C.** Android: a pod-accepted mute is not removed for silence. A loud `DJI …` source with DJI telemetry is `prio=own`. A full mute table is debug only (`BBMUTE full`). An empty POD_KEYS table does not block adoption from confirmed HEALTH, and a matching saved hint adopts on the first live frame. Pairing lines are debug. The map heading caption is gone. iOS twin still to land.
+
 ### Unreleased — RC-35 Scan/Ignore, new-signal panel, trend, DJI heading, search ellipses (December 6, 2026)
 
 - **A.** Android (`versionCode` 452, `versionName` 2.6.1): session Scan/Ignore. Ignore suppresses cues and keeps logging. It does not pod-mute and does not remember a source that arrived during Ignore. Scan shows that source on the next report. Row Ignore, rules, and launch/own mutes are unchanged. Banner: `BTRX IGNORING · N broadcasts from M sources`.

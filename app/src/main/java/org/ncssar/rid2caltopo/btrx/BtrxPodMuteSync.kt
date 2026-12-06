@@ -81,7 +81,7 @@ object BtrxPodMuteSync {
         return Desired(kept, (unique.size - kept.size).coerceAtLeast(0))
     }
 
-    private fun prioRank(prio: String?) = when (prio) {
+    internal fun prioRank(prio: String?) = when (prio) {
         PRIO_OWN -> 0
         PRIO_ROW -> 1
         PRIO_RULE -> 2
@@ -95,6 +95,18 @@ object BtrxPodMuteSync {
      * A "Not mine" answer is own-cleared and not ignored, so it is never [PRIO_OWN]. Undo of an auto-resolve
      * un-ignores the source, which drops it from own the same way.
      */
+    /**
+     * Own aircraft from the name, without an engine position estimate. The name starts with
+     * "DJI ", the launch RSSI is the strongest and at least −50 dBm, and a DJI aircraft is the
+     * active telemetry source.
+     */
+    fun djiOwnAircraft(name: String?, rssiDbm: Int?, strongestDbm: Int?, djiTelemetry: Boolean): Boolean {
+        if (!djiTelemetry || name == null || rssiDbm == null || strongestDbm == null) return false
+        if (!name.startsWith("DJI ")) return false
+        if (rssiDbm < -50) return false
+        return rssiDbm >= strongestDbm
+    }
+
     fun classify(
         sources: List<BtrxBearingSource>,
         nowUs: Long,
@@ -106,12 +118,18 @@ object BtrxPodMuteSync {
         rowLogical: Set<Int> = emptySet(),
         ruleSrc: Set<Int> = emptySet(),
         ruleLogical: Set<Int> = emptySet(),
-    ): List<Source> = sources.filter { it.srcId != 0 && !it.superseded }.map { s ->
+        djiTelemetry: Boolean = false,
+    ): List<Source> {
+        val strongest = if (djiTelemetry) {
+            sources.filter { !it.superseded }.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
+        } else null
+        return sources.filter { it.srcId != 0 && !it.superseded }.map { s ->
         val user = s.key in userKeys || (s.srcId != 0 && s.srcId in userSrc) ||
             (s.logicalId != 0 && s.logicalId in userLogical)
         val row = (s.srcId != 0 && s.srcId in rowSrc) || (s.logicalId != 0 && s.logicalId in rowLogical)
         val rule = (s.srcId != 0 && s.srcId in ruleSrc) || (s.logicalId != 0 && s.logicalId in ruleLogical)
-        val own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
+        val namedOwn = djiOwnAircraft(s.uiName, s.maxRssiDbm ?: s.lastRssiDbm, strongest, djiTelemetry)
+        val own = namedOwn || (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
         val prio = when {
             own -> PRIO_OWN
             row -> PRIO_ROW
@@ -125,6 +143,7 @@ object BtrxPodMuteSync {
             ageMs = ((nowUs - s.lastHeardUs) / 1_000L).coerceAtLeast(0L),
             firstHeardUs = s.firstHeardUs, prio = prio, rssiDbm = s.lastRssiDbm,
         )
+        }
     }
 }
 
@@ -284,6 +303,7 @@ class BtrxPodMutePlanner {
     private fun queueDiff() {
         val want = desired.associateBy { it.srcId }
         val removals = ArrayList<BtrxPodMuteSync.Send>()
+        val silentTaken = ArrayList<Applied>()
         for (a in applied.values.toList()) {
             if (a.srcId in want) {
                 want[a.srcId]?.let {
@@ -293,12 +313,29 @@ class BtrxPodMutePlanner {
                 }
                 continue
             }
+            val reason = removalReason(a)
+            // A pod-accepted mute stays for the session. Silence (gone) is expected.
+            // A higher-priority add may evict one of these, and that removal is unmute.
+            if (a.taken && reason == BtrxPodMuteSync.REASON_GONE) {
+                silentTaken += a
+                continue
+            }
             removals += BtrxPodMuteSync.Send(
-                BtrxProtocol.MUTE_REMOVE, a.srcId, a.label, a.prio, removalReason(a),
+                BtrxProtocol.MUTE_REMOVE, a.srcId, a.label, a.prio, reason,
             )
         }
         val adds = ArrayList<BtrxPodMuteSync.Send>()
         for (s in desired) if (applied[s.srcId] == null) adds += sendAdd(s, BtrxPodMuteSync.REASON_NEW)
+        val spare = BtrxPodMuteSync.POD_MUTE_LIMIT - (applied.size - removals.size)
+        val mustEvict = (adds.size - spare).coerceAtLeast(0)
+        if (mustEvict > 0) {
+            val victims = silentTaken.sortedByDescending { BtrxPodMuteSync.prioRank(it.prio) }
+            for (a in victims.take(mustEvict)) {
+                removals += BtrxPodMuteSync.Send(
+                    BtrxProtocol.MUTE_REMOVE, a.srcId, a.label, a.prio, BtrxPodMuteSync.REASON_UNMUTE,
+                )
+            }
+        }
         val queued = pending.map { it.op to it.srcId }.toMutableSet()
         for (f in removals) if (queued.add(f.op to f.srcId)) pending += f
         for (f in adds) if (queued.add(f.op to f.srcId)) pending += f
@@ -319,8 +356,12 @@ class BtrxPodMutePlanner {
 
     private fun noteOverflow(n: Int, logs: MutableList<String>) {
         if (n == lastOverflow) return
+        val prev = lastOverflow
         lastOverflow = n
-        if (n > 0) logs += "BBMUTE overflow n=$n"
+        if (n > 0 || prev > 0) {
+            val slots = if (n > 0) BtrxPodMuteSync.POD_MUTE_LIMIT else 0
+            logs += "BBMUTE full n=$slots app_only=$n"
+        }
     }
 
     private fun finish(nowMs: Long, logs: MutableList<String>): BtrxPodMuteSync.Step {

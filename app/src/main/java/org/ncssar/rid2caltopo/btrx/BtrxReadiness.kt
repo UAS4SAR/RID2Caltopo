@@ -296,11 +296,8 @@ object BtrxReadiness {
         }
 
         outcomes[ID_SCAN] = scanOutcome(input, pod)
-        outcomes[ID_MUTES] = when {
-            !pod -> unknown(ID_MUTES)
-            input.muteWarnings.isEmpty() -> pass(ID_MUTES)
-            else -> fail(ID_MUTES, SHORT_MUTES, input.muteWarnings.joinToString(" "))
-        }
+        // A full mute table is a debug log (BBMUTE full). It does not fail the before-flight check.
+        outcomes[ID_MUTES] = if (!pod) unknown(ID_MUTES) else pass(ID_MUTES)
 
         outcomes[ID_LINK] = when {
             !pod || grace -> unknown(ID_LINK)
@@ -358,11 +355,8 @@ object BtrxReadiness {
         for (id in CHECK_ORDER) {
             val o = outcomes.getValue(id)
             val item = o.item ?: continue
-            if (o.result == RESULT_FAIL) {
-                if (id == ID_MUTES && input.muteWarnings.size > 1) {
-                    input.muteWarnings.forEach { fails += Item(ID_MUTES, RESULT_FAIL, SHORT_MUTES, it) }
-                } else fails += item
-            } else if (o.result == RESULT_ADVISORY) advisories += item
+            if (o.result == RESULT_FAIL) fails += item
+            else if (o.result == RESULT_ADVISORY) advisories += item
         }
         val ready = fails.isEmpty()
         val inFlight = if (input.airborne) {

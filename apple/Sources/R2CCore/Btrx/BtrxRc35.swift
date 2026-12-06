@@ -67,6 +67,8 @@ public enum BtrxRc35 {
     public static let ignore = "Ignore"
     public static let focus = "Focus"
     public static let dismiss = "Dismiss"
+    /// Visible new-signal control. Accessibility stays ``dismiss``.
+    public static let closeMark = "×"
     public static let next = "Next"
     public static let ignoringTitle = "BTRX IGNORING"
     public static let gettingStronger = "Getting stronger"
@@ -84,8 +86,8 @@ public enum BtrxRc35 {
 
     /// How long the visible new-signal card keeps the screen before a newer arrival may replace it.
     public static let panelLookMs: Int64 = 3_000
-    /// Compact banner below this map width (phone portrait).
-    public static let compactWidthPt: CGFloat = 520
+    /// Phone layout below this map width. Tablet at 600 pt and wider.
+    public static let compactWidthPt: CGFloat = 600
     /// Trend window, milliseconds: samples at least this old and at most ``trendWindowMs``.
     public static let trendMinMs: Int64 = 3_000
     public static let trendWindowMs: Int64 = 8_000
@@ -106,10 +108,24 @@ public enum BtrxRc35 {
 
     public static let listenIgnoreLog = "BBUI listen mode=ignore reason=user"
     public static let listenScanLog = "BBUI listen mode=scan reason=user"
+    public static let listenLaunchLog = "BBUI listen mode=ignore reason=launch"
     public static let newSourceIgnore = "BBUI tap id=new_source_ignore"
+    /// Unfocused ellipses dim after this, and leave after ``ellipseGoneMs``.
+    public static let ellipseDimMs: Int64 = 60_000
+    public static let ellipseGoneMs: Int64 = 600_000
 
-    public static func listenSuppress(src: Int, broadcasts: Int) -> String {
-        "BBUI listen suppress src=\(src) broadcasts=\(broadcasts)"
+    public static func listenDrop(src: Int, n: Int) -> String {
+        "BBUI listen drop src=\(src) n=\(n)"
+    }
+
+    /// Compact Scan / Ignore chip. `IGNORE · N` counts distinct sources dropped this Ignore period.
+    public static func listenChip(mode: BtrxListenMode, droppedSources: Int, focused: Bool, queued: Int) -> String {
+        switch mode {
+        case .ignore:
+            return droppedSources > 0 ? "IGNORE · \(droppedSources)" : "IGNORE"
+        case .scan:
+            return focused && queued > 0 ? "SCAN · +\(queued) new" : "SCAN"
+        }
     }
 
     public static func panelLog(key: UInt64, label: String) -> String { "BBUI panel new_source key=\(key) label=\(label)" }
@@ -384,8 +400,8 @@ public enum BtrxRc35 {
     public static func searchEllipse(_ request: EllipseRequest) -> SearchEllipse? {
         if !request.show && !request.focused { return nil }
         let ageMs = request.ageUs / 1_000
-        if ageMs > BtrxRc34.dropMs && !request.focused { return nil }
-        let faint = ageMs > BtrxRc34.liveMs
+        if !request.focused && ageMs >= ellipseGoneMs { return nil }
+        let faint = ageMs > ellipseDimMs
         let fill = faint ? ellipseFaintFillAlpha : ellipseFillAlpha
         let reports = max(request.reports, 1)
         let scale = shrink(reports: reports)
@@ -436,7 +452,7 @@ public enum BtrxRc35 {
             request.estimateMinorM = Double(e.axisMinor1sM)
             request.estimateAxisDeg = Double(e.axisMajorDeg)
         }
-        if let ray = source.latestRay, focused || BtrxRc34.ageMs(nowUs: nowUs, thenUs: ray.tUs) <= BtrxRc34.dropMs {
+        if let ray = source.latestRay {
             let length = Double(ray.lengthM)
             let range = ray.rangeM.map(Double.init).flatMap { $0 > 0 ? $0 : nil } ?? length
             request.rayLat = ray.apexLat
@@ -451,15 +467,87 @@ public enum BtrxRc35 {
     }
 }
 
-/// In-memory Scan / Ignore for this process. Defaults to Scan. Not written to disk, so a restart is Scan.
+/// In-memory Scan / Ignore for this process. Not written to disk.
+/// The app calls ``beginLaunch`` so every launch starts at Ignore. Tests leave the default at Scan
+/// until they opt in, so a bearing-layer test still feeds the engine.
 public final class BtrxListenSession: @unchecked Sendable {
     public static let shared = BtrxListenSession()
     private let lock = NSLock()
     private var value = BtrxListenMode.scan
+    private var launched = false
+    private var scanEpoch = 0
+    private var consumedEpoch = 0
+    private var broadcasts = 0
+    private var sources = Set<Int>()
+    private var per: [Int: Int] = [:]
     public init() {}
     public var mode: BtrxListenMode {
-        get { lock.lock(); defer { lock.unlock() }; return value }
-        set { lock.lock(); value = newValue; lock.unlock() }
+        lock.lock(); defer { lock.unlock() }; return value
+    }
+    public var droppedSources: Int {
+        lock.lock(); defer { lock.unlock() }; return sources.count
+    }
+    public var droppedBroadcasts: Int {
+        lock.lock(); defer { lock.unlock() }; return broadcasts
+    }
+
+    /// First call in a process: Ignore, and the launch log line. Later calls do nothing.
+    public func beginLaunch() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard !launched else { return nil }
+        launched = true
+        value = .ignore
+        broadcasts = 0
+        sources = []
+        per = [:]
+        return BtrxRc35.listenLaunchLog
+    }
+
+    /// User toggle. Ignore→Scan bumps the epoch the bearing layer consumes to reset the engine.
+    public func setUserMode(_ mode: BtrxListenMode) {
+        lock.lock()
+        if value != mode {
+            if value == .ignore && mode == .scan { scanEpoch += 1 }
+            if mode == .ignore {
+                broadcasts = 0
+                sources = []
+                per = [:]
+            }
+            value = mode
+        }
+        lock.unlock()
+    }
+
+    /// One dropped source report while Ignore is on. The line is every 16th drop of that source.
+    public func noteDrop(src: Int) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard value == .ignore, src != 0 else { return nil }
+        broadcasts += 1
+        sources.insert(src)
+        let n = (per[src] ?? 0) + 1
+        per[src] = n
+        if n % BtrxRc35.suppressLogEvery == 0 { return BtrxRc35.listenDrop(src: src, n: n) }
+        return nil
+    }
+
+    /// True once after each user switch to Scan. The bearing queue resets the engine on that edge.
+    public func takeScanReset() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard scanEpoch != consumedEpoch else { return false }
+        consumedEpoch = scanEpoch
+        return true
+    }
+
+    public func resetForTest() {
+        lock.lock()
+        value = .scan
+        launched = false
+        scanEpoch = 0
+        consumedEpoch = 0
+        broadcasts = 0
+        sources = []
+        per = [:]
+        lock.unlock()
     }
 }
 
@@ -535,8 +623,8 @@ public enum BtrxListenGate {
             state.sourceIds.insert(id)
             let n = (state.perSource[id] ?? 0) + 1
             state.perSource[id] = n
-            if n == 1 || n % BtrxRc35.suppressLogEvery == 0 {
-                logs.append(BtrxRc35.listenSuppress(src: s.srcId, broadcasts: n))
+            if n % BtrxRc35.suppressLogEvery == 0 {
+                logs.append(BtrxRc35.listenDrop(src: id, n: n))
             }
         }
         return Noted(state: state, logs: logs)
@@ -623,7 +711,7 @@ public enum BtrxNewSignalPanel {
         return state
     }
 
-    public static func step(state: State, nowMs: Int64, mode: BtrxListenMode, sightings: [Sighting]) -> Step {
+    public static func step(state: State, nowMs: Int64, mode: BtrxListenMode, sightings: [Sighting], focused: Bool = false) -> Step {
         var state = state
         for s in sightings {
             let fresh = state.lastUs[s.key] != s.tUs
@@ -641,7 +729,19 @@ public enum BtrxNewSignalPanel {
             }
             state.seen.insert(s.key)
         }
-        return finish(state, mode: mode)
+        if focused { state.cursor = 0 }
+        return finish(state, mode: mode, focused: focused)
+    }
+
+    /// Ignore→Scan: the queue starts empty. Sources the user already dismissed stay dismissed.
+    public static func clearForScan(_ state: State) -> State {
+        var state = state
+        state.items = []
+        state.cursor = 0
+        state.heardDuringIgnore = []
+        state.seen = state.closed
+        state.offered = state.closed
+        return state
     }
 
     public static func act(_ state: State, _ action: Action, nowMs: Int64, mode: BtrxListenMode) -> Step {
@@ -684,26 +784,25 @@ public enum BtrxNewSignalPanel {
             state.cursor = 0
             state.visibleSinceMs = nowMs
         } else {
-            state.items.append(item)
+            state.items.insert(item, at: 0)
+            state.cursor += 1
         }
         state.offered.insert(sighting.key)
     }
 
-    private static func finish(_ state: State, mode: BtrxListenMode) -> Step {
+    private static func finish(_ state: State, mode: BtrxListenMode, focused: Bool = false) -> Step {
         var state = state
         let count = state.items.count
-        let visible = mode == .scan ? state.visible : nil
+        let visible = mode == .scan && !focused ? state.visible : nil
         var logs: [String] = []
         if let visible, !state.logged.contains(visible.key) {
             state.logged.insert(visible.key)
-            logs.append(BtrxRc33.toastLog(key: visible.key, label: visible.label))
             logs.append(BtrxRc35.panelLog(key: visible.key, label: visible.label))
         }
         let index = visible == nil || count == 0 ? 0 : min(state.cursor, count - 1) + 1
         var actions: [String] = []
         if visible != nil {
-            actions = [BtrxRc35.focus, BtrxRc35.ignore, BtrxRc35.dismiss]
-            if count > 1 { actions.append(BtrxRc35.next) }
+            actions = [BtrxRc35.focus, BtrxRc35.ignore, BtrxRc35.closeMark]
         }
         return Step(state: state, visible: visible, index: index, count: count, actions: actions, logs: logs)
     }
@@ -874,5 +973,129 @@ public enum BtrxRc35Replay {
                           listShown: cues, podMuted: false, broadcasts: broadcasts, distinctSources: sources.count,
                           distance: panelUp ? BtrxRc35.distanceLine(meters: row.distanceM) : nil, provisionalLarge: large)
         }
+    }
+}
+
+/// App-side ellipse from rays the engine already published. The C engine is unchanged.
+/// A fit needs at least 3 rays, 50 m between aircraft positions, and 20° of bearing spread.
+public enum BtrxRayFit {
+    public struct Obs: Equatable, Sendable {
+        public var lat: Double
+        public var lon: Double
+        public var bearingDeg: Double
+        public init(lat: Double, lon: Double, bearingDeg: Double) {
+            self.lat = lat; self.lon = lon; self.bearingDeg = bearingDeg
+        }
+    }
+
+    public struct Ellipse: Equatable, Sendable {
+        public var lat: Double
+        public var lon: Double
+        public var majorM: Double
+        public var minorM: Double
+        public var axisDeg: Double
+        public var spreadDeg: Double
+        public var rays: Int
+        public init(lat: Double, lon: Double, majorM: Double, minorM: Double, axisDeg: Double, spreadDeg: Double, rays: Int) {
+            self.lat = lat; self.lon = lon; self.majorM = majorM; self.minorM = minorM
+            self.axisDeg = axisDeg; self.spreadDeg = spreadDeg; self.rays = rays
+        }
+    }
+
+    public static let minRays = 3
+    public static let minBaselineM = 50.0
+    public static let minSpreadDeg = 20.0
+
+    public static func fit(_ obs: [Obs]) -> Ellipse? {
+        guard obs.count >= minRays else { return nil }
+        let lat0 = obs.reduce(0.0) { $0 + $1.lat } / Double(obs.count)
+        let lon0 = obs.reduce(0.0) { $0 + $1.lon } / Double(obs.count)
+        let mPerDegLat = 111_320.0
+        let mPerDegLon = 111_320.0 * cos(lat0 * .pi / 180)
+        guard mPerDegLon.isFinite, abs(mPerDegLon) > 1 else { return nil }
+        struct P { var e, n, theta: Double }
+        let pts: [P] = obs.map { o in
+            P(e: (o.lon - lon0) * mPerDegLon, n: (o.lat - lat0) * mPerDegLat, theta: o.bearingDeg * .pi / 180)
+        }
+        var maxD = 0.0
+        for i in pts.indices {
+            for j in pts.indices where j > i {
+                maxD = max(maxD, hypot(pts[i].e - pts[j].e, pts[i].n - pts[j].n))
+            }
+        }
+        guard maxD >= minBaselineM else { return nil }
+        let spread = bearingSpread(obs.map(\.bearingDeg))
+        guard spread >= minSpreadDeg else { return nil }
+        var a00 = 0.0, a01 = 0.0, a11 = 0.0, b0 = 0.0, b1 = 0.0
+        for p in pts {
+            let nE = cos(p.theta)
+            let nN = -sin(p.theta)
+            let np = nE * p.e + nN * p.n
+            a00 += nE * nE
+            a01 += nE * nN
+            a11 += nN * nN
+            b0 += nE * np
+            b1 += nN * np
+        }
+        let det = a00 * a11 - a01 * a01
+        guard abs(det) > 1e-8 else { return nil }
+        let e = (b0 * a11 - b1 * a01) / det
+        let n = (b1 * a00 - b0 * a01) / det
+        let sigma = 250.0 * (minSpreadDeg / max(spread, minSpreadDeg))
+        let s2 = sigma * sigma
+        let m00 = s2 * a11 / det
+        let m01 = s2 * -a01 / det
+        let m11 = s2 * a00 / det
+        let tr = m00 + m11
+        let disc = sqrt(max(0, tr * tr / 4 - (m00 * m11 - m01 * m01)))
+        let major = min(2_000, max(15, 2 * sqrt(max(1, tr / 2 + disc))))
+        let minor = min(major, max(15, 2 * sqrt(max(1, tr / 2 - disc))))
+        let axis = 0.5 * atan2(2 * m01, m00 - m11) * 180 / .pi
+        return Ellipse(lat: lat0 + n / mPerDegLat, lon: lon0 + e / mPerDegLon,
+                       majorM: major, minorM: minor, axisDeg: axis, spreadDeg: spread, rays: obs.count)
+    }
+
+    public static func bearingSpread(_ deg: [Double]) -> Double {
+        let a = deg.map { d -> Double in
+            let m = d.truncatingRemainder(dividingBy: 360)
+            return m < 0 ? m + 360 : m
+        }.sorted()
+        guard a.count >= 2 else { return 0 }
+        var maxGap = 0.0
+        for i in 0..<a.count - 1 { maxGap = max(maxGap, a[i + 1] - a[i]) }
+        maxGap = max(maxGap, a[0] + 360 - a[a.count - 1])
+        return 360 - maxGap
+    }
+
+    public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String) -> String {
+        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@",
+               src, rays, spread, major, minor, kind)
+    }
+}
+
+/// Provisional ellipses the map reads. The bearing queue writes; the renderer reads.
+public final class BtrxEllipseCache: @unchecked Sendable {
+    public static let shared = BtrxEllipseCache()
+    public struct Fit: Equatable, Sendable {
+        public var lat: Double
+        public var lon: Double
+        public var majorM: Double
+        public var minorM: Double
+        public var axisDeg: Double
+        public init(lat: Double, lon: Double, majorM: Double, minorM: Double, axisDeg: Double) {
+            self.lat = lat; self.lon = lon; self.majorM = majorM; self.minorM = minorM; self.axisDeg = axisDeg
+        }
+    }
+    private let lock = NSLock()
+    private var fits: [UInt64: Fit] = [:]
+    public init() {}
+    public func replace(_ next: [UInt64: Fit]) {
+        lock.lock(); fits = next; lock.unlock()
+    }
+    public func get(_ key: UInt64) -> Fit? {
+        lock.lock(); defer { lock.unlock() }; return fits[key]
+    }
+    public func clear() {
+        lock.lock(); fits = [:]; lock.unlock()
     }
 }

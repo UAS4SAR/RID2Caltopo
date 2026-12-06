@@ -1,5 +1,6 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.util.Locale
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -14,24 +15,21 @@ import kotlinx.coroutines.flow.asStateFlow
  * RC-35 listen mode, new-signal panel, RSSI trend, DJI heading fallback, and search ellipses.
  * Pure aside from [CueSession]'s in-memory state. Android and iOS share the strings, ids, and logs.
  *
- * Scan / Ignore is not [BtrxScan]. Ignore does not write an app ignore or a pod mute. There is
- * no persistent hide of a source first heard while Ignore was on. The next report after Scan
- * is turned on is shown, including that subject.
+ * Scan / Ignore is not [BtrxScan]. Ignore does not write an app ignore or a pod mute.
+ * Every launch starts in Ignore. Reports while Ignore is on are counted and not shown.
+ * Switching to Scan clears the panel queue so only reports after the switch are shown.
  *
  * Trend: compare the latest RSSI with the mean of samples at least [TREND_MIN_MS] (3 s) and at
  * most [TREND_WINDOW_MS] (8 s) older. Delta of ±[TREND_DB] (3 dB) or more is Stronger / Weaker.
  * A smaller change, including a 1 dB flicker, is Steady. One sample, or no sample in that
  * window, is Unknown.
  *
- * Search ellipse: an engine estimate is drawn at 2σ even when it is wider than the ±50 m
- * display gate and before 8 effective reports. With no estimate, a provisional ellipse uses
- * the latest live ray: major axis max(120 m, ray length or range) times shrink, minor axis
- * max(80 m, the half-width chord) times the same shrink. shrink is 1/sqrt(reports), floored
- * at 0.25. One report on a 400 m ray is about 400 m by 80 m. A real estimate replaces it and
- * is smaller once the fix tightens. No ray and no estimate: a disk of 400 m times shrink
- * around the label or strongest point. Age at most [BtrxRc34.DROP_MS] (8 s), or the focused
- * source. Between [BtrxRc34.LIVE_MS] (5 s) and 8 s the ellipse is faint. After 8 s it is dropped
- * unless focused. Listen-suppressed and muted sources are not drawn.
+ * Search ellipse: an engine estimate (est present) is drawn at 2σ even when it is wider than
+ * the ±50 m display gate. With no estimate, a provisional ellipse is least squares on rays
+ * from different aircraft positions: at least 3 rays, baselines at least 50 m, and at least
+ * 20° of bearing spread. It is large on a short arc and smaller once the aircraft has gone
+ * around the source. Unfocused ellipses stay past 8 s, dim after 60 s without reports, and
+ * drop after 10 min or when that source is ignored. Listen-suppressed sources are not drawn.
  *
  * Heading: cues use DJI SEI camera yaw (camera azimuth minus 90), already fed by
  * [BtrxBearingLayer.onYaw] as pose yaw. Pod roll, pitch, and compass heading are not used for
@@ -52,9 +50,23 @@ object BtrxRc35 {
 
     const val SCAN = "Scan"
     const val IGNORE = "Ignore"
+    /** Accessibility name for the panel ×. The button itself is [CLOSE_MARK]. */
     const val DISMISS = "Dismiss"
+    const val CLOSE_MARK = "×"
     const val FOCUS = "Focus"
     const val NEXT = "Next"
+    const val CHIP_A11Y = "Scan or ignore new signals"
+    const val CHIP_HEIGHT_DP = 32
+    const val BREAKPOINT_DP = 600
+    const val CHIP_SCAN_RGB = 0x2E7D32
+    const val CHIP_IGNORE_RGB = 0x424242
+    const val CHIP_AMBER_RGB = 0xFFB300
+    const val ELLIPSE_MIN_RAYS = 3
+    const val ELLIPSE_MIN_BASE_M = 50.0
+    const val ELLIPSE_MIN_SPREAD_DEG = 20.0
+    const val ELLIPSE_DIM_MS = 60_000L
+    const val ELLIPSE_DROP_MS = 600_000L
+    const val BELL_EVERY_MS = 5_000L
 
     const val SRC_DJI = "dji_sei_cam"
     const val SRC_POD = "pod_imu"
@@ -70,7 +82,7 @@ object BtrxRc35 {
     const val HEADING_DJI = "Heading: drone camera"
     const val HEADING_POD = "Heading: pod IMU"
 
-    /** Map overlay reads this. Default Scan. A local [CueSession] does not write it. */
+    /** Map overlay reads this. Default Ignore at process start. A local [CueSession] does not write it. */
     @Volatile var mapCueMode: ListenMode = ListenMode.SCAN
     @Volatile var mapTrends: Map<Int, Trend> = emptyMap()
 
@@ -107,16 +119,21 @@ object BtrxRc35 {
     }
 
     data class ListenUi(
-        val mode: ListenMode = ListenMode.SCAN,
+        val mode: ListenMode = ListenMode.IGNORE,
         val broadcasts: Int = 0,
         val distinctSources: Int = 0,
         val cardKey: Long? = null,
         val cardIndex: Int = 0,
         val cardTotal: Int = 0,
+        /** New sources queued while a signal is focused. Zero when the panel may show. */
+        val queuedNew: Int = 0,
         val imuTrusted: Boolean = true,
         val headingSrc: String = SRC_DJI,
         val trends: Map<Int, Trend> = emptyMap(),
     )
+
+    /** One aircraft position and the true bearing heard there. */
+    data class RayObs(val lat: Double, val lon: Double, val bearingDeg: Double, val tMs: Long)
 
     data class SearchEllipse(
         val lat: Double,
@@ -128,6 +145,8 @@ object BtrxRc35 {
         val lines: List<String>,
         val provisional: Boolean,
         val faint: Boolean,
+        /** Unfocused ellipses use a 1.5 dp stroke. */
+        val thin: Boolean = false,
     )
 
     data class PanelDetail(
@@ -206,11 +225,19 @@ object BtrxRc35 {
     /** BBDRAW stays on while Ignore hides cues. */
     fun keepDrawLog(listenSuppressed: Boolean): Boolean = listenSuppressed || true
 
-    fun listenLog(mode: ListenMode): String =
-        "BBUI listen mode=${if (mode == ListenMode.IGNORE) "ignore" else "scan"} reason=user"
+    fun listenLog(mode: ListenMode, reason: String = "user"): String =
+        "BBUI listen mode=${if (mode == ListenMode.IGNORE) "ignore" else "scan"} reason=$reason"
 
-    fun suppressLog(srcId: Int, broadcasts: Int): String =
-        "BBUI listen suppress src=$srcId broadcasts=$broadcasts"
+    /** Every 16th dropped broadcast for one src id. Replaces `listen suppress`. */
+    fun dropLog(srcId: Int, n: Int): String = "BBUI listen drop src=$srcId n=$n"
+
+    fun chipLabel(ui: ListenUi): String = when (ui.mode) {
+        ListenMode.IGNORE -> if (ui.distinctSources <= 0) "IGNORE" else "IGNORE · ${ui.distinctSources}"
+        ListenMode.SCAN -> if (ui.queuedNew > 0) "SCAN · +${ui.queuedNew} new" else "SCAN"
+    }
+
+    /** One strength line for the compact new-signal card. */
+    fun panelStrength(trend: Trend, rssi: Int?): String = trendSentence(trend, rssi)
 
     fun panelLog(key: Long, label: String): String = "BBUI panel new_source key=$key label=$label"
 
@@ -369,7 +396,7 @@ object BtrxRc35 {
 
     fun panelActions(visible: Boolean, total: Int): List<String> {
         if (!visible) return emptyList()
-        val actions = mutableListOf(FOCUS, IGNORE, DISMISS)
+        val actions = mutableListOf(FOCUS, IGNORE, CLOSE_MARK)
         if (total > 1) actions += NEXT
         return actions
     }
@@ -409,8 +436,9 @@ object BtrxRc35 {
     }
 
     /**
-     * Drawable search ellipse, or null when cues are off, the source is older than the live
-     * window (unless focused), or there is no geometry. The display-width slider is not an input.
+     * Drawable search ellipse, or null when cues are off or there is no fix. An engine estimate
+     * wins. Otherwise [EllipseBook] rays are solved app-side. Unfocused ellipses are not dropped
+     * at 8 s. The display-width slider is not an input.
      */
     fun searchEllipse(
         source: BtrxBearingSource,
@@ -419,10 +447,10 @@ object BtrxRc35 {
         focused: Boolean,
         show: Boolean,
     ): SearchEllipse? {
-        if (!show || source.superseded) return null
+        if (!show || source.superseded || source.ignored) return null
         val age = BtrxRc34.ageMs(nowUs, source.lastHeardUs)
-        if (age > BtrxRc34.DROP_MS && !focused) return null
-        val faint = age > BtrxRc34.LIVE_MS
+        if (!focused && age > ELLIPSE_DROP_MS) return null
+        val faint = !focused && age > ELLIPSE_DIM_MS
         val reports = maxOf(source.reportsUsed, source.reportsIn, 1)
         val lines = ellipseLines(source.uiName, trend, source.lastRssiDbm, reports)
         val estimate = source.estimate
@@ -437,25 +465,166 @@ object BtrxRc35 {
                 lines = lines,
                 provisional = false,
                 faint = faint,
+                thin = !focused,
             )
         }
-        val ray = source.latestRay?.takeIf { focused || BtrxRc34.ageMs(nowUs, it.tUs) <= BtrxRc34.DROP_MS }
-        if (ray != null) {
-            val length = ray.lengthM.toDouble().coerceAtLeast(1.0)
-            val range = ray.rangeM?.toDouble()?.takeIf { it > 0.0 } ?: length
-            val along = minOf(range, length).coerceAtLeast(1.0)
-            val scale = shrink(reports)
-            val major = max(PROVISIONAL_MIN_MAJOR_M, along) * scale
-            val lateral = 2.0 * along * sin(Math.toRadians(ray.halfWidthDeg.toDouble()))
-            val minor = max(PROVISIONAL_MIN_MINOR_M, lateral) * scale
-            val (lat, lon) = destination(ray.apexLat, ray.apexLon, ray.centreTrueDeg.toDouble(), along * 0.5)
-            return SearchEllipse(lat, lon, major, minor, ray.centreTrueDeg.toDouble(), source.rgb, lines, true, faint)
+        return provisionalEllipse(
+            EllipseBook.rays(source.srcId),
+            nowMs = nowUs / 1000L,
+            focused = focused,
+            rgb = source.rgb,
+            lines = lines,
+        )?.copy(faint = faint, thin = !focused)
+    }
+
+    /**
+     * Least squares of bearing lines. Null until there are [ELLIPSE_MIN_RAYS] rays, a baseline of
+     * [ELLIPSE_MIN_BASE_M], and [ELLIPSE_MIN_SPREAD_DEG] of bearing spread. [nowMs] uses the same
+     * clock as [RayObs.tMs].
+     */
+    fun provisionalEllipse(
+        rays: List<RayObs>,
+        nowMs: Long,
+        focused: Boolean,
+        rgb: Int,
+        lines: List<String>,
+    ): SearchEllipse? {
+        if (rays.size < ELLIPSE_MIN_RAYS) return null
+        val last = rays.maxOf { it.tMs }
+        val age = (nowMs - last).coerceAtLeast(0L)
+        if (!focused && age > ELLIPSE_DROP_MS) return null
+        val baseline = maxBaselineM(rays)
+        if (baseline < ELLIPSE_MIN_BASE_M) return null
+        val spread = bearingSpreadDeg(rays)
+        if (spread < ELLIPSE_MIN_SPREAD_DEG) return null
+        val fix = intersectRays(rays) ?: return null
+        val tightness = (spread / ELLIPSE_MIN_SPREAD_DEG) * (baseline / ELLIPSE_MIN_BASE_M)
+        val major = (480.0 / tightness).coerceIn(30.0, 700.0)
+        val minor = major * (ELLIPSE_MIN_SPREAD_DEG / spread).coerceIn(0.2, 1.0)
+        val faint = !focused && age > ELLIPSE_DIM_MS
+        return SearchEllipse(
+            lat = fix.first,
+            lon = fix.second,
+            majorM = major,
+            minorM = minor,
+            axisDeg = rays.last().bearingDeg,
+            rgb = rgb,
+            lines = lines,
+            provisional = true,
+            faint = faint,
+            thin = !focused,
+        )
+    }
+
+    fun bearingSpreadDeg(rays: List<RayObs>): Double {
+        var spread = 0.0
+        for (i in rays.indices) {
+            for (j in i + 1 until rays.size) {
+                spread = max(spread, angleDeltaDeg(rays[i].bearingDeg, rays[j].bearingDeg))
+            }
         }
-        val lat = source.labelLat ?: source.strongestLat
-        val lon = source.labelLon ?: source.strongestLon
-        if (lat == null || lon == null) return null
-        val radius = NO_RAY_RADIUS_M * shrink(reports)
-        return SearchEllipse(lat, lon, radius, radius, 0.0, source.rgb, lines, true, faint)
+        return spread
+    }
+
+    fun maxBaselineM(rays: List<RayObs>): Double {
+        var best = 0.0
+        for (i in rays.indices) {
+            for (j in i + 1 until rays.size) {
+                best = max(best, metersBetween(rays[i].lat, rays[i].lon, rays[j].lat, rays[j].lon))
+            }
+        }
+        return best
+    }
+
+    /** Normal equations of the bearing lines in local east/north. Null when the rays are parallel. */
+    fun intersectRays(rays: List<RayObs>): Pair<Double, Double>? {
+        if (rays.isEmpty()) return null
+        val lat0 = rays.sumOf { it.lat } / rays.size
+        val lon0 = rays.sumOf { it.lon } / rays.size
+        var a00 = 0.0
+        var a01 = 0.0
+        var a11 = 0.0
+        var b0 = 0.0
+        var b1 = 0.0
+        for (r in rays) {
+            val th = Math.toRadians(r.bearingDeg)
+            val eastN = -sin(th)
+            val northN = cos(th)
+            val (east, north) = localEn(lat0, lon0, r.lat, r.lon)
+            a00 += eastN * eastN
+            a01 += eastN * northN
+            a11 += northN * northN
+            val along = eastN * east + northN * north
+            b0 += eastN * along
+            b1 += northN * along
+        }
+        val det = a00 * a11 - a01 * a01
+        if (kotlin.math.abs(det) < 1e-4) return null
+        val east = (b0 * a11 - a01 * b1) / det
+        val north = (a00 * b1 - a01 * b0) / det
+        val lat = lat0 + north / 111_320.0
+        val lon = lon0 + east / (111_320.0 * cos(Math.toRadians(lat0)).coerceAtLeast(0.2))
+        return lat to lon
+    }
+
+    private fun angleDeltaDeg(a: Double, b: Double): Double {
+        var d = kotlin.math.abs(a - b) % 360.0
+        if (d > 180.0) d = 360.0 - d
+        return d
+    }
+
+    private fun localEn(lat0: Double, lon0: Double, lat: Double, lon: Double): Pair<Double, Double> {
+        val north = (lat - lat0) * 111_320.0
+        val east = (lon - lon0) * 111_320.0 * cos(Math.toRadians(lat0))
+        return east to north
+    }
+
+    private fun metersBetween(lat: Double, lon: Double, lat2: Double, lon2: Double): Double {
+        val (east, north) = localEn(lat, lon, lat2, lon2)
+        return kotlin.math.hypot(east, north)
+    }
+
+    /**
+     * Rays accumulated while Scan is on. Cleared when Scan is entered. The overlay and
+     * [searchEllipse] read it. Ignore does not add rays.
+     */
+    object EllipseBook {
+        private val lock = Any()
+        private val rays = HashMap<Int, ArrayDeque<RayObs>>()
+        private val lastLogMs = HashMap<Int, Long>()
+        private val lastSig = HashMap<Int, String>()
+
+        fun clear() = synchronized(lock) {
+            rays.clear()
+            lastLogMs.clear()
+            lastSig.clear()
+        }
+
+        fun add(srcId: Int, lat: Double, lon: Double, bearingDeg: Double, tMs: Long) {
+            if (srcId == 0) return
+            synchronized(lock) {
+                val q = rays.getOrPut(srcId) { ArrayDeque() }
+                val last = q.lastOrNull()
+                if (last != null && last.tMs == tMs && last.lat == lat && last.lon == lon) return
+                q.addLast(RayObs(lat, lon, bearingDeg, tMs))
+                while (q.size > 64) q.removeFirst()
+            }
+        }
+
+        fun rays(srcId: Int): List<RayObs> = synchronized(lock) { rays[srcId]?.toList().orEmpty() }
+
+        /** On change, at most once per 5 s per source. */
+        fun bell(srcId: Int, n: Int, spreadDeg: Double, majorM: Double, minorM: Double, kind: String, nowMs: Long): String? {
+            val sig = "$n ${spreadDeg.toInt()} ${majorM.toInt()} ${minorM.toInt()} $kind"
+            synchronized(lock) {
+                val prev = lastLogMs[srcId]
+                if (lastSig[srcId] == sig) return null
+                if (prev != null && nowMs >= prev && nowMs - prev < BELL_EVERY_MS) return null
+                lastLogMs[srcId] = nowMs
+                lastSig[srcId] = sig
+            }
+            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind"
+        }
     }
 
     fun publishMapCue(ui: ListenUi) {
@@ -469,19 +638,21 @@ object BtrxRc35 {
     }
 
     /**
-     * In-memory Scan / Ignore session. Starts in Scan. Not written to prefs, so a restart
-     * is Scan again. Counts reset each time Ignore is entered.
+     * In-memory Scan / Ignore session. Starts in Ignore. Not written to prefs, so every
+     * process starts in Ignore. Drop counts reset each time Ignore is entered. Entering
+     * Scan clears the panel queue and [arrivedSinceScan].
      */
     class CueSession {
         private val _ui = MutableStateFlow(ListenUi())
         val ui: StateFlow<ListenUi> = _ui.asStateFlow()
 
-        private var mode = ListenMode.SCAN
+        private var mode = ListenMode.IGNORE
         private var broadcasts = 0
         private val distinct = LinkedHashSet<Int>()
         private val perSrc = HashMap<Int, Int>()
         private val reports = HashMap<Long, Int>()
         private val shownKeys = HashSet<Long>()
+        private val sinceScan = LinkedHashSet<Long>()
         private val queue = ArrayDeque<Long>()
         private val labels = HashMap<Long, String>()
         private val closed = HashSet<Long>()
@@ -493,8 +664,16 @@ object BtrxRc35 {
         private var podHeadingUsed = false
         private var lastHeadMs = Long.MIN_VALUE
         private var lastHead: String? = null
+        private var focusKey = 0L
+        private var scanReset = false
 
         val modeNow: ListenMode get() = mode
+
+        /** Distinct sources observed after the latest switch to Scan. */
+        val arrivedSinceScan: Int get() = sinceScan.size
+
+        /** True once after a switch to Scan, so the caller can reset the bearing engine. */
+        fun consumeScanReset(): Boolean = scanReset.also { scanReset = false }
 
         fun setMode(next: ListenMode, nowMs: Long): List<String> {
             if (next == mode) return emptyList()
@@ -503,9 +682,28 @@ object BtrxRc35 {
                 broadcasts = 0
                 distinct.clear()
                 perSrc.clear()
+            } else {
+                queue.clear()
+                shownKeys.clear()
+                sinceScan.clear()
+                scanReset = true
             }
             publish()
             return listOf(listenLog(next))
+        }
+
+        /**
+         * One broadcast dropped before it reached the bearing engine. Returns a log line on
+         * every 16th drop of that src id.
+         */
+        fun noteDrop(srcId: Int): String? {
+            if (mode != ListenMode.IGNORE || srcId == 0) return null
+            broadcasts++
+            distinct += srcId
+            val n = perSrc.getOrDefault(srcId, 0) + 1
+            perSrc[srcId] = n
+            publish()
+            return if (n % SUPPRESS_EVERY == 0) dropLog(srcId, n) else null
         }
 
         fun noteImu(next: ImuTrust, nowMs: Long, podHeading: Boolean = false): String? {
@@ -562,6 +760,9 @@ object BtrxRc35 {
                     }
                 }
             }
+            val wasFocused = this.focusKey != 0L
+            this.focusKey = focusKey
+            if (wasFocused && this.focusKey == 0L) lookedAt = nowMs
             val logs = ArrayList<String>()
             val ordered = sources.sortedBy { it.lastHeardUs }
             for (s in ordered) {
@@ -589,8 +790,9 @@ object BtrxRc35 {
                     val n = perSrc.getOrDefault(s.srcId, 0) + delta
                     val prevBucket = perSrc.getOrDefault(s.srcId, 0) / SUPPRESS_EVERY
                     perSrc[s.srcId] = n
-                    if (s.srcId != 0 && (n == delta || n / SUPPRESS_EVERY != prevBucket)) logs += suppressLog(s.srcId, n)
+                    if (s.srcId != 0 && n / SUPPRESS_EVERY != prevBucket && n / SUPPRESS_EVERY > 0) logs += dropLog(s.srcId, n)
                 }
+                if (mode == ListenMode.SCAN && delta > 0 && !explicit) sinceScan += s.key
                 if (gate.show && delta > 0 && s.key !in shownKeys && s.key != focusKey && s.key !in closed) {
                     shownKeys += s.key
                     if (enqueue(nowMs, s.key, s.uiName)) {
@@ -671,17 +873,24 @@ object BtrxRc35 {
         private fun enqueue(nowMs: Long, key: Long, label: String): Boolean {
             labels[key] = label
             if (key in queue) return false
+            if (focusKey != 0L) {
+                queue.addFirst(key)
+                return false
+            }
             if (queue.isEmpty() || lookedAt == Long.MIN_VALUE || nowMs - lookedAt >= LOOK_MS) {
                 queue.addFirst(key)
                 lookedAt = nowMs
                 return true
             }
-            queue.addLast(key)
+            val head = queue.removeFirst()
+            queue.addFirst(key)
+            queue.addFirst(head)
             return false
         }
 
         private fun publish() {
-            val visible = if (mode == ListenMode.IGNORE) null else queue.firstOrNull()
+            val showPanel = mode == ListenMode.SCAN && focusKey == 0L
+            val visible = if (showPanel) queue.firstOrNull() else null
             val index = if (visible == null) 0 else 1
             _ui.value = ListenUi(
                 mode = mode,
@@ -689,7 +898,8 @@ object BtrxRc35 {
                 distinctSources = distinct.size,
                 cardKey = visible,
                 cardIndex = index,
-                cardTotal = if (mode == ListenMode.IGNORE) 0 else queue.size,
+                cardTotal = if (showPanel) queue.size else 0,
+                queuedNew = if (mode == ListenMode.SCAN && focusKey != 0L) queue.size else 0,
                 imuTrusted = trust.trusted,
                 headingSrc = headingSrc(trust, podHeadingUsed),
                 trends = rssi.mapValues { trend(it.value.toList()) },

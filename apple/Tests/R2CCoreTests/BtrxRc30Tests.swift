@@ -42,7 +42,7 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertEqual(pick.overflow, 1)
         var planner = BtrxPodMutePlanner()
         let step = planner.push(nowMs: 0, sources: rows)
-        XCTAssertEqual(step.logs.first, "BBMUTE overflow n=1")
+        XCTAssertEqual(step.logs.first, "BBMUTE full n=8 app_only=1")
         XCTAssertEqual(step.warnings, ["Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only."])
         XCTAssertEqual(step.frames.count, 4)
         XCTAssertEqual(step.frames.map(\.srcId), [1, 2, 3, 4])
@@ -74,6 +74,44 @@ final class BtrxRc30Tests: XCTestCase {
         _ = planner.push(nowMs: 4_000, sources: [row(7, label: "G", prio: "user")])
         let absent = planner.push(nowMs: 5_000, sources: [])
         XCTAssertEqual(absent.frames.map(\.reason), ["gone"])
+    }
+
+    func testTakenMuteIsNotRemovedWhenTheSourceGoesQuiet() {
+        var planner = BtrxPodMutePlanner()
+        _ = planner.push(nowMs: 0, sources: [row(50203, label: "DJI UAV-16148C", prio: "launch")])
+        let taken = planner.onSteer(nowMs: 3_000, mutedBit: true, fresh: [])
+        XCTAssertEqual(taken.logs, ["BBMUTE taken src=50203"])
+        let old = planner.push(nowMs: 130_000, sources: [row(50203, label: "DJI UAV-16148C", ageMs: 120_001, prio: nil)])
+        XCTAssertFalse(old.frames.contains { $0.reason == "gone" })
+        let absent = planner.push(nowMs: 131_000, sources: [])
+        XCTAssertFalse(absent.frames.contains { $0.reason == "gone" })
+        let louder = planner.push(nowMs: 132_000, sources: (1...8).map { row($0, label: "user", first: Int64($0), prio: "user") })
+        XCTAssertTrue(louder.frames.contains { $0.srcId == 50203 && $0.reason == "unmute" })
+        XCTAssertFalse(louder.frames.contains { $0.reason == "gone" })
+    }
+
+    func testDjiNameAndStrongestLaunchRssiIsOwnAircraft() {
+        var dji = src(1, srcId: 50203, flags: launch | muted, name: "DJI UAV-16148C")
+        dji.maxRssiDbm = -35
+        dji.lastRssiDbm = -41
+        var phone = src(2, srcId: 7, flags: launch | muted, name: "Phone")
+        phone.maxRssiDbm = -60
+        let own = BtrxPodMuteSync.classify([dji, phone], nowUs: 10, answers: BtrxOwnAnswers(),
+                                           userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
+        XCTAssertEqual(own.first { $0.srcId == 50203 }?.prio, "own")
+        var louder = phone
+        louder.maxRssiDbm = -30
+        let notOwn = BtrxPodMuteSync.classify([dji, louder], nowUs: 10, answers: BtrxOwnAnswers(),
+                                              userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
+        XCTAssertEqual(notOwn.first { $0.srcId == 50203 }?.prio, "launch")
+        let quiet = BtrxPodMuteSync.classify([dji, phone], nowUs: 10, answers: BtrxOwnAnswers(),
+                                             userKeys: [], userSrc: [], userLogical: [])
+        XCTAssertEqual(quiet.first { $0.srcId == 50203 }?.prio, "launch")
+        var glued = dji
+        glued.shortLabel = "DJIUAV-16148C"
+        let spaced = BtrxPodMuteSync.classify([glued, phone], nowUs: 10, answers: BtrxOwnAnswers(),
+                                              userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
+        XCTAssertEqual(spaced.first { $0.srcId == 50203 }?.prio, "launch")
     }
 
     func testReconnectAndPodRestartSendClearFirst() {

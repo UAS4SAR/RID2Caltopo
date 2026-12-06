@@ -2955,6 +2955,79 @@ class BtrxDeskPodModelTest {
         assertEquals(listOf(9), model.snapshot().savedIgnores)
     }
 
+    @Test
+    fun emptyKeyTableStillAdoptsTheFirstConfirmedHealth() {
+        ready()
+        clearSent()
+        podKeys()
+        hear(0x4A5CBDB0L, 0x6C43C883L)
+        confirmedHealth(0x4A5CBDB0L, 0x6C43C883L)
+        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), model.snapshot().pairedPod)
+        assertTrue(logs.any { it.contains("from confirmed HEALTH") })
+        podKeys()
+        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), model.snapshot().pairedPod)
+    }
+
+    @Test
+    fun confirmedHealthBeforeTheDeskNodeIsKnownIsKeptUntilConfigureOrReady() {
+        val lines = mutableListOf<String>()
+        val got = mutableListOf<BtrxDeskPodModel.PairedPod>()
+        val fresh = BtrxDeskPodModel(
+            object : BtrxClient.Logger {
+                override fun info(message: String) { lines += message }
+                override fun warn(message: String) { lines += "W $message" }
+            },
+            clock = { now },
+            onPaired = { got += it },
+        )
+        val link = FakeSender()
+        fresh.attach(link)
+        fresh.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+        val payload = ByteArray(30)
+        payload[8] = 1
+        fresh.onFrame(
+            P.decodeFrame(P.encodeFrame(P.HEALTH, seq = 1, podId = 0x6C43C883L, payload = payload)),
+            BtrxClient.RadioMeta(0x4A5CBDB0L, 0xFFFFFFFFL, -40, 8f, now, false),
+        )
+        assertNull(fresh.snapshot().pairedPod)
+        fresh.onConfigured(desk)
+        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), fresh.snapshot().pairedPod)
+        assertEquals(1, got.size)
+        assertTrue(lines.any { it.contains("from confirmed HEALTH") })
+
+        val later = BtrxDeskPodModel(
+            object : BtrxClient.Logger {
+                override fun info(message: String) {}
+                override fun warn(message: String) {}
+            },
+            clock = { now },
+        )
+        val link2 = FakeSender()
+        later.attach(link2)
+        later.onConfigured(desk)
+        later.onFrame(
+            P.decodeFrame(P.encodeFrame(P.HEALTH, seq = 1, podId = 0x6C43C883L, payload = payload)),
+            BtrxClient.RadioMeta(0x4A5CBDB0L, 0xFFFFFFFFL, -40, 8f, now, false),
+        )
+        assertNull(later.snapshot().pairedPod)
+        later.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), later.snapshot().pairedPod)
+    }
+
+    @Test
+    fun savedHintAdoptsOnTheFirstLiveFrame() {
+        val hinted = BtrxDeskPodModel.PairedPod(pod, podIdA, 0x4C8C125BL, 0x351C2971L)
+        model.rememberPairedHint(hinted, listOf(7))
+        ready()
+        clearSent()
+        hear(pod, podIdA)
+        assertEquals(hinted, model.snapshot().pairedPod)
+        assertTrue(logs.any { it.contains("from saved hint") })
+        assertEquals(listOf(7), model.snapshot().savedIgnores)
+        podKeys()
+        assertEquals(hinted, model.snapshot().pairedPod)
+    }
+
     // ---- RC-26: acceptance lasts the process; dropouts of that Desk Pod ----
 
     private val deskMac = "AA:BB:CC:DD:EE:01"

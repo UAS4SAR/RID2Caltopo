@@ -138,6 +138,7 @@ class BtrxBearingMapOverlay(
         val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
         val ignoring = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE
         labelItems.clear(); labelTexts.clear()
+        val ellipses = ArrayList<Pair<BtrxBearingSource, BtrxRc35.SearchEllipse>>()
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
             if (ignoring || mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
@@ -188,7 +189,7 @@ class BtrxBearingMapOverlay(
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
             val trend = BtrxRc35.mapTrends[s.srcId] ?: BtrxRc35.Trend.UNKNOWN
             val search = BtrxRc35.searchEllipse(s, snap.tUs, trend, focused, show = true)
-            if (search != null) drawSearchEllipse(c, proj, search)
+            if (search != null) ellipses += s to search
             val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
             // Own aircraft and own-suspect sources never get a map label (RC-30).
             val wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
@@ -219,6 +220,16 @@ class BtrxBearingMapOverlay(
                 proj.toPixels(end, pt)
                 addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
             }
+        }
+        val labelKeys = ellipses
+            .filter { (s, _) -> !BtrxBearingView.keyFocused(s, snap.focusKey) }
+            .sortedBy { (_, ell) -> ell.majorM * ell.minorM }
+            .take(3)
+            .map { it.first.key }
+            .toSet()
+        for ((s, ell) in ellipses) {
+            val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
+            drawSearchEllipse(c, proj, ell, label = focused || s.key in labelKeys, thin = !focused)
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
@@ -300,16 +311,36 @@ class BtrxBearingMapOverlay(
         c.drawText(text, x, y, labelPaint)
     }
 
-    /** Filled search ellipse and the name/stats at its centre. Modest alpha so the map still reads. */
-    private fun drawSearchEllipse(c: Canvas, proj: org.osmdroid.views.Projection, ell: BtrxRc35.SearchEllipse) {
+    /** Filled search ellipse. Unfocused strokes are 1.5 dp and more transparent. Labels are optional. */
+    private fun drawSearchEllipse(
+        c: Canvas,
+        proj: org.osmdroid.views.Projection,
+        ell: BtrxRc35.SearchEllipse,
+        label: Boolean,
+        thin: Boolean,
+    ) {
         ellipsePath(proj, ell.lat, ell.lon, ell.majorM.toFloat(), ell.minorM.toFloat(), ell.axisDeg.toFloat())
         val rgb = ell.rgb
-        val fillA = if (ell.faint) 28 else 64
-        val strokeA = if (ell.faint) 80 else 210
+        val fillA = when {
+            thin && ell.faint -> 16
+            thin -> 40
+            ell.faint -> 28
+            else -> 64
+        }
+        val strokeA = when {
+            thin && ell.faint -> 48
+            thin -> 120
+            ell.faint -> 80
+            else -> 210
+        }
+        val previous = searchStroke.strokeWidth
+        searchStroke.strokeWidth = (if (thin) 1.5f else 2.5f) * density
         searchFill.color = android.graphics.Color.argb(fillA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         searchStroke.color = android.graphics.Color.argb(strokeA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         c.drawPath(path, searchFill)
         c.drawPath(path, searchStroke)
+        searchStroke.strokeWidth = previous
+        if (!label) return
         proj.toPixels(GeoPoint(ell.lat, ell.lon), pt)
         val cx = pt.x.toFloat()
         var y = pt.y.toFloat() - (ell.lines.size - 1) * centerPaint.textSize / 2f

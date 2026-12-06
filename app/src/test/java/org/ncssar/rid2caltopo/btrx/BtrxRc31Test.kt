@@ -123,11 +123,10 @@ class BtrxRc31Test {
         assertEquals(BtrxReadiness.TEXT_SCAN_MISMATCH, mismatch.text)
 
         val muteText = "Drone Pod did not take the mute for Phone."
-        val mute = fail(ready().copy(muteWarnings = listOf(muteText)), BtrxReadiness.ID_MUTES)
-        assertEquals(BtrxReadiness.SHORT_MUTES, mute.short)
-        assertEquals(muteText, mute.text)
+        val mute = BtrxReadiness.evaluate(ready().copy(muteWarnings = listOf(muteText)))
+        assertTrue(mute.fails.none { it.id == BtrxReadiness.ID_MUTES })
         val two = BtrxReadiness.evaluate(ready().copy(muteWarnings = listOf(muteText, "Drone Pod reports no mutes; the app is still muting 2 source(s).")))
-        assertEquals(listOf(muteText, "Drone Pod reports no mutes; the app is still muting 2 source(s)."), two.fails.map { it.text })
+        assertTrue(two.fails.none { it.id == BtrxReadiness.ID_MUTES })
 
         val yet = fail(ready().copy(steerAgeS = null, pairedAgeMs = 4_000L, steerImuOk = null, steerImuCal = null), BtrxReadiness.ID_LINK)
         assertEquals(BtrxReadiness.SHORT_LINK, yet.short)

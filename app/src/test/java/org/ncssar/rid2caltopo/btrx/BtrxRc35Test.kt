@@ -92,11 +92,20 @@ class BtrxRc35Test {
 
     @Test fun oneReportIsALargeProvisionalEllipseAndAWideEstimateIsNotGated() {
         val one = source(reports = 1, ray = ray(168.5f, half = 3f, length = 400f))
-        val large = BtrxRc35.searchEllipse(one, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)
-        assertNotNull(large)
-        assertTrue(large!!.provisional)
-        assertTrue(large.majorM >= 200.0)
-        assertFalse(large.faint)
+        assertNull(BtrxRc35.searchEllipse(one, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
+        val arc = (0..2).map { i -> rayAt(i * 20.0, 80.0, i * 1_000L) }
+        val partial = BtrxRc35.provisionalEllipse(arc, 2_000L, focused = false, rgb = 0xE65100, lines = listOf("arc"))
+        assertNotNull(partial)
+        assertTrue(partial!!.provisional)
+        assertFalse(partial.faint)
+        val around = (0 until 8).map { i -> rayAt(i * 45.0, 80.0, i * 1_000L) }
+        val tightArc = BtrxRc35.provisionalEllipse(around, 8_000L, focused = false, rgb = 0xE65100, lines = listOf("around"))
+        assertNotNull(tightArc)
+        assertTrue(tightArc!!.majorM < partial.majorM)
+        assertNotNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 9_000L, focused = false, rgb = 0, lines = emptyList()))
+        assertTrue(BtrxRc35.provisionalEllipse(arc, 2_000L + 61_000L, focused = false, rgb = 0, lines = emptyList())!!.faint)
+        assertNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 600_001L, focused = false, rgb = 0, lines = emptyList()))
+        assertNotNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 600_001L, focused = true, rgb = 0, lines = emptyList()))
         val many = source(
             reports = 16,
             estimate = BtrxBearingEstimate(39.15, -121.13, 10f, 6f, 20f, false, 39.15, -121.13, 0f),
@@ -105,17 +114,16 @@ class BtrxRc35Test {
         assertNotNull(tight)
         assertFalse(tight!!.provisional)
         assertEquals(20.0, tight.majorM, 0.01)
-        assertTrue(tight.majorM < large.majorM)
         val wide = source(
             reports = 2,
             estimate = BtrxBearingEstimate(39.15, -121.13, 40f, 20f, 10f, false, 39.15, -121.13, 0f),
         )
         val still = BtrxRc35.searchEllipse(wide, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)
         assertEquals(80.0, still!!.majorM, 0.01)
-        val faint = BtrxRc35.searchEllipse(one, 6_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)
-        assertTrue(faint!!.faint)
-        assertNull(BtrxRc35.searchEllipse(one, 9_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
-        assertNotNull(BtrxRc35.searchEllipse(one, 9_000_000L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true))
+        assertNotNull(BtrxRc35.searchEllipse(wide, 9_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
+        assertTrue(BtrxRc35.searchEllipse(wide, 61_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)!!.faint)
+        assertNull(BtrxRc35.searchEllipse(wide, 601_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
+        assertNotNull(BtrxRc35.searchEllipse(wide, 601_000_000L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true))
         assertNull(BtrxRc35.searchEllipse(one, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = false))
     }
 
@@ -174,7 +182,11 @@ class BtrxRc35Test {
         assertEquals("IGNORING 128 / 14", BtrxRc35.ignoringCompact(128, 14))
         assertEquals("BBUI listen mode=ignore reason=user", BtrxRc35.listenLog(BtrxRc35.ListenMode.IGNORE))
         assertEquals("BBUI listen mode=scan reason=user", BtrxRc35.listenLog(BtrxRc35.ListenMode.SCAN))
-        assertEquals("BBUI listen suppress src=60811 broadcasts=16", BtrxRc35.suppressLog(60811, 16))
+        assertEquals("BBUI listen drop src=60811 n=16", BtrxRc35.dropLog(60811, 16))
+        assertEquals("IGNORE", BtrxRc35.chipLabel(BtrxRc35.ListenUi()))
+        assertEquals("IGNORE · 4", BtrxRc35.chipLabel(BtrxRc35.ListenUi(distinctSources = 4)))
+        assertEquals("SCAN", BtrxRc35.chipLabel(BtrxRc35.ListenUi(mode = BtrxRc35.ListenMode.SCAN)))
+        assertEquals("SCAN · +3 new", BtrxRc35.chipLabel(BtrxRc35.ListenUi(mode = BtrxRc35.ListenMode.SCAN, queuedNew = 3)))
         assertTrue(BtrxRc35.keepDrawLog(listenSuppressed = true))
     }
 
@@ -191,12 +203,12 @@ class BtrxRc35Test {
         assertTrue(first.panelVisible)
         assertTrue(first.panelActions.contains(BtrxRc35.FOCUS))
         assertTrue(first.panelActions.contains(BtrxRc35.IGNORE))
-        assertTrue(first.panelActions.contains(BtrxRc35.DISMISS))
+        assertTrue(first.panelActions.contains(BtrxRc35.CLOSE_MARK))
         assertTrue(first.trend == BtrxRc35.Trend.UNKNOWN || first.trend == BtrxRc35.Trend.STEADY)
         assertFalse(first.primaryCue.contains("Direction:"))
         assertEquals(BtrxRc35.SRC_DJI, first.headingSrc)
-        assertTrue(first.provisionalLarge)
-        assertNotNull(first.ellipseMajorM)
+        assertFalse(first.provisionalLarge)
+        assertNull(first.ellipseMajorM)
         assertTrue(first.listShown)
         assertFalse(first.podMute)
         assertEquals("17.4 m from the drone", first.distance)
@@ -232,7 +244,7 @@ class BtrxRc35Test {
         assertFalse(shown.cueSuppressed)
         assertTrue(shown.panelVisible)
         assertTrue(shown.listShown)
-        assertTrue(shown.provisionalLarge)
+        assertFalse(shown.provisionalLarge)
         assertFalse(shown.podMute)
     }
 
@@ -267,6 +279,73 @@ class BtrxRc35Test {
         val queued = other.replayStep(burst(100L, -70, 20.0, reports = 1, srcId = 48121, label = "Samsung/0x42-9"))
         assertFalse(queued.panelVisible)
         assertEquals(2, queued.panelTotal)
+    }
+
+    @Test fun launchStartsInIgnoreAndScanCountsOnlyLaterReports() {
+        val session = BtrxRc35.CueSession()
+        assertEquals(BtrxRc35.ListenMode.IGNORE, session.modeNow)
+        assertEquals("BBUI listen mode=ignore reason=launch", BtrxRc35.listenLog(BtrxRc35.ListenMode.IGNORE, "launch"))
+        assertEquals("IGNORE", BtrxRc35.chipLabel(session.ui.value))
+        repeat(15) { assertNull(session.noteDrop(60811)) }
+        assertEquals("BBUI listen drop src=60811 n=16", session.noteDrop(60811))
+        assertEquals("IGNORE · 1", BtrxRc35.chipLabel(session.ui.value))
+        session.setMode(BtrxRc35.ListenMode.SCAN, 0L)
+        assertTrue(session.consumeScanReset())
+        assertEquals(0, session.arrivedSinceScan)
+        assertNull(session.ui.value.cardKey)
+        val keys = listOf(60811L, 48121L, 50203L)
+        keys.forEachIndexed { i, key ->
+            session.observe(
+                listOf(source(reports = 1).copy(key = key, srcId = key.toInt(), shortLabel = "s$key")),
+                nowMs = 1_000L + i, nowUs = 0L, hiddenKeys = emptySet(), followKeys = emptySet(),
+                focusKey = 0L, seedIfFirst = false,
+            )
+            assertEquals(i + 1, session.arrivedSinceScan)
+        }
+    }
+
+    @Test fun focusedSignalHidesThePanelUntilFocusClears() {
+        val session = BtrxRc35.CueSession()
+        session.setMode(BtrxRc35.ListenMode.SCAN, 0L)
+        val first = source(reports = 1)
+        session.observe(listOf(first), 0L, 0L, emptySet(), emptySet(), 0L, seedIfFirst = false)
+        assertEquals(first.key, session.ui.value.cardKey)
+        val other = first.copy(key = 9L, srcId = 9, shortLabel = "Other", reportsIn = 1, reportsUsed = 1)
+        session.observe(listOf(first, other), 100L, 0L, emptySet(), emptySet(), first.key, seedIfFirst = false)
+        assertNull(session.ui.value.cardKey)
+        assertTrue(session.ui.value.queuedNew >= 1)
+        assertEquals("SCAN · +${session.ui.value.queuedNew} new", BtrxRc35.chipLabel(session.ui.value))
+        session.observe(listOf(first, other), 200L, 0L, emptySet(), emptySet(), 0L, seedIfFirst = false)
+        assertNotNull(session.ui.value.cardKey)
+        assertEquals(0, session.ui.value.queuedNew)
+        assertEquals("SCAN", BtrxRc35.chipLabel(session.ui.value))
+    }
+
+    @Test fun djiNameAtLaunchIsOwnAircraftNotALaunchMute() {
+        val dji = source(reports = 1).copy(
+            key = 50203L, srcId = 50203, shortLabel = "DJI UAV-16148C",
+            flags = BtrxBearingNative.SRC_MUTED or BtrxBearingNative.SRC_LAUNCH,
+            lastRssiDbm = -35, maxRssiDbm = -35,
+        )
+        val phone = source(reports = 1).copy(
+            key = 1L, srcId = 1, shortLabel = "Phone",
+            flags = BtrxBearingNative.SRC_MUTED or BtrxBearingNative.SRC_LAUNCH,
+            lastRssiDbm = -70, maxRssiDbm = -70,
+        )
+        val own = BtrxPodMuteSync.classify(
+            listOf(dji, phone), 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(), djiTelemetry = true,
+        )
+        assertEquals(BtrxPodMuteSync.PRIO_OWN, own.first { it.srcId == 50203 }.prio)
+        val launch = BtrxPodMuteSync.classify(
+            listOf(dji, phone), 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(), djiTelemetry = false,
+        )
+        assertEquals(BtrxPodMuteSync.PRIO_LAUNCH, launch.first { it.srcId == 50203 }.prio)
+        assertFalse(BtrxPodMuteSync.djiOwnAircraft("DJIMINI", -35, -35, djiTelemetry = true))
+    }
+
+    private fun rayAt(bearingFromTargetDeg: Double, distM: Double, tMs: Long): BtrxRc35.RayObs {
+        val (lat, lon) = BtrxRc35.destination(39.15, -121.13, bearingFromTargetDeg, distM)
+        return BtrxRc35.RayObs(lat, lon, (bearingFromTargetDeg + 180.0) % 360.0, tMs)
     }
 
     private fun burst(

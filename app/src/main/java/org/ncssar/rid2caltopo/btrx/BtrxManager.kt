@@ -161,7 +161,7 @@ object BtrxManager {
             model.notePodMuteSources(bearing.podMuteSources(
                 snap, decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
             ))
-            bearing.setStatusNotices(model.snapshot().podMuteWarnings)
+            bearing.setStatusNotices(emptyList())
         }
     }
     private val _bearingOn = MutableStateFlow(false)
@@ -619,14 +619,22 @@ object BtrxManager {
     val failStripState: StateFlow<BtrxRc33.Strip?> = _failStrip.asStateFlow()
     private val _statusSheet = MutableStateFlow(false)
     val statusSheetOpen: StateFlow<Boolean> = _statusSheet.asStateFlow()
-    /** Scan / Ignore for this process only. A restart starts in Scan. Not a pod mute. */
+    /** Scan / Ignore for this process only. Every launch starts in Ignore. Not a pod mute. */
     val listen = BtrxRc35.CueSession()
     val listenUi: StateFlow<BtrxRc35.ListenUi> = listen.ui
 
+    init {
+        bearing.onListenDrop = { src -> listen.noteDrop(src)?.let { logger.debug(it) } }
+        BtrxRc35.publishMapCue(listen.ui.value)
+        logDebug(BtrxRc35.listenLog(BtrxRc35.ListenMode.IGNORE, "launch"))
+    }
+
     fun setListenMode(mode: BtrxRc35.ListenMode) {
         val logs = listen.setMode(mode, System.currentTimeMillis())
+        val reset = listen.consumeScanReset()
         BtrxRc35.publishMapCue(listen.ui.value)
         logs.forEach { logDebug(it) }
+        if (reset) worker.execute { bearing.resetForScan() }
     }
 
     fun dismissNewSignal() {

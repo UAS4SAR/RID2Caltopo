@@ -324,13 +324,8 @@ public enum BtrxReadiness {
 
         if !pod {
             note("mutes", "unknown", "-")
-        } else if input.muteWarnings.isEmpty {
-            note("mutes", "pass", "-")
         } else {
-            for warning in input.muteWarnings {
-                fails.append(item("mutes", .fail, mutesShort, warning))
-            }
-            note("mutes", "fail", input.muteWarnings.joined(separator: " "))
+            note("mutes", "pass", "-")
         }
 
         if !pod || input.graceNoSteer {

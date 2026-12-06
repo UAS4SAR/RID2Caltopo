@@ -611,6 +611,7 @@ final class BtrxProtocolTests: XCTestCase {
             try BtrxFrameLog.describe(P.ORIENT, P.fromHex("88130000435182ffff0000000000000000")))
         XCTAssertEqual("ORIENT", P.typeName(P.ORIENT))
         XCTAssertFalse(BtrxClient.alwaysLogged.contains(P.ORIENT))
+        XCTAssertTrue(BtrxClient.alwaysLogged.contains(P.POD_KEYS))
 
         let h63hex = "640000000f01020201000001000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003f73d03"
         let h63 = try P.parseHealth(P.fromHex(h63hex))

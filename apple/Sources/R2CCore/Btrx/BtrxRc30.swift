@@ -16,6 +16,8 @@ public enum BtrxPodMuteSync {
     public static let prioUser = "user"
     public static let prioRule = "rule"
     public static let prioLaunch = "launch"
+    /// Own aircraft: a "DJI " name whose launch RSSI is the strongest and at least this loud.
+    public static let djiOwnRssi = -50
 
     public static let reasonNew = "new"
     public static let reasonResend = "resend"
@@ -111,23 +113,41 @@ public enum BtrxPodMuteSync {
     /// Own is an ignored answer ("Own aircraft" or auto-resolved, and not own-cleared) or a muted own-suspect.
     /// A "Not mine" answer is own-cleared and not ignored, so it is never `prioOwn`. Undo of an auto-resolve
     /// un-ignores the source, which drops it from own the same way.
+    /// `djiTelemetry` is true while a DJI aircraft is the active telemetry source.
+    /// A source named "DJI " (the space is required) whose launch RSSI is the strongest and at least -50 dBm
+    /// is own aircraft, even when the engine has not raised own-suspect.
     public static func classify(_ sources: [BtrxBearingSource], nowUs: Int64, answers: BtrxOwnAnswers,
                                 userKeys: Set<UInt64>, userSrc: Set<Int>, userLogical: Set<Int>,
                                 rowKeys: Set<UInt64> = [], rowSrc: Set<Int> = [], rowLogical: Set<Int> = [],
-                                ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = []) -> [Source] {
-        sources.filter { $0.srcId != 0 && !$0.superseded }.map { s in
+                                ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = [],
+                                djiTelemetry: Bool = false) -> [Source] {
+        let djiIds = djiOwnIds(sources, telemetry: djiTelemetry)
+        return sources.filter { $0.srcId != 0 && !$0.superseded }.map { s in
             let user = userKeys.contains(s.key) || (s.srcId != 0 && userSrc.contains(s.srcId))
                 || (s.logicalId != 0 && userLogical.contains(s.logicalId))
             let row = rowKeys.contains(s.key) || (s.srcId != 0 && rowSrc.contains(s.srcId))
                 || (s.logicalId != 0 && rowLogical.contains(s.logicalId))
             let rule = ruleKeys.contains(s.key) || (s.srcId != 0 && ruleSrc.contains(s.srcId))
                 || (s.logicalId != 0 && ruleLogical.contains(s.logicalId))
-            let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
+            let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted) || djiIds.contains(s.srcId)
             let prio: String? = own ? prioOwn : row ? prioRow : user ? prioUser : rule ? prioRule : (s.launch && s.muted && !user && !own && !row && !rule ? prioLaunch : nil)
             let age = max(Int64(0), (nowUs - s.lastHeardUs) / 1_000)
             return Source(srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, ageMs: age, firstHeardUs: s.firstHeardUs,
                           prio: prio, rssiDbm: s.lastRssiDbm ?? -128)
         }
+    }
+
+    /// Launch / peak RSSI. -128 when the source has no reading.
+    public static func launchRssi(_ s: BtrxBearingSource) -> Int {
+        s.maxRssiDbm ?? s.lastRssiDbm ?? -128
+    }
+
+    /// Src ids that are this aircraft: "DJI " prefix, strongest launch RSSI, and that RSSI >= -50.
+    public static func djiOwnIds(_ sources: [BtrxBearingSource], telemetry: Bool) -> Set<Int> {
+        guard telemetry else { return [] }
+        let ranked = sources.filter { $0.srcId != 0 && !$0.superseded }.map { (id: $0.srcId, name: $0.uiName, rssi: launchRssi($0)) }
+        guard let best = ranked.map(\.rssi).max(), best >= djiOwnRssi else { return [] }
+        return Set(ranked.filter { $0.name.hasPrefix("DJI ") && $0.rssi == best }.map(\.id))
     }
 }
 
@@ -268,6 +288,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     private mutating func queueDiff() {
         let want = Dictionary(uniqueKeysWithValues: desired.map { ($0.srcId, $0) })
         var removals: [BtrxPodMuteSync.Send] = []
+        var silentTaken: [Applied] = []
         for id in appliedOrder {
             guard var a = applied[id] else { continue }
             if let row = want[a.srcId] {
@@ -277,10 +298,23 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
                 applied[id] = a
                 continue
             }
-            removals.append(BtrxPodMuteSync.Send(op: 2, srcId: a.srcId, label: a.label, prio: a.prio, reason: removalReason(a)))
+            let reason = removalReason(a)
+            if a.taken && reason == BtrxPodMuteSync.reasonGone {
+                silentTaken.append(a)
+                continue
+            }
+            removals.append(BtrxPodMuteSync.Send(op: 2, srcId: a.srcId, label: a.label, prio: a.prio, reason: reason))
         }
         var adds: [BtrxPodMuteSync.Send] = []
         for s in desired where applied[s.srcId] == nil { adds.append(add(s, BtrxPodMuteSync.reasonNew)) }
+        let spare = BtrxPodMuteSync.limit - (applied.count - removals.count)
+        let mustEvict = max(0, adds.count - spare)
+        if mustEvict > 0 {
+            let victims = silentTaken.sorted { prioRank($0.prio) > prioRank($1.prio) }
+            for a in victims.prefix(mustEvict) {
+                removals.append(BtrxPodMuteSync.Send(op: 2, srcId: a.srcId, label: a.label, prio: a.prio, reason: BtrxPodMuteSync.reasonUnmute))
+            }
+        }
         var queued = Set(pending.map { "\($0.op):\($0.srcId)" })
         for f in removals where queued.insert("\(f.op):\(f.srcId)").inserted { pending.append(f) }
         for f in adds where queued.insert("\(f.op):\(f.srcId)").inserted { pending.append(f) }
@@ -295,6 +329,16 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         return BtrxPodMuteSync.reasonUnmute
     }
 
+    private func prioRank(_ prio: String) -> Int {
+        switch prio {
+        case BtrxPodMuteSync.prioOwn: return 0
+        case BtrxPodMuteSync.prioRow: return 1
+        case BtrxPodMuteSync.prioUser: return 2
+        case BtrxPodMuteSync.prioRule: return 3
+        default: return 4
+        }
+    }
+
     private func add(_ s: BtrxPodMuteSync.Source, _ reason: String) -> BtrxPodMuteSync.Send {
         BtrxPodMuteSync.Send(op: 1, srcId: s.srcId, label: s.label, prio: s.prio ?? BtrxPodMuteSync.prioUser, reason: reason)
     }
@@ -305,8 +349,12 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     private mutating func noteOverflow(_ n: Int, _ logs: inout [String]) {
         if n == lastOverflow { return }
+        let prev = lastOverflow
         lastOverflow = n
-        if n > 0 { logs.append("BBMUTE overflow n=\(n)") }
+        if n > 0 || prev > 0 {
+            let slots = n > 0 ? BtrxPodMuteSync.limit : 0
+            logs.append("BBMUTE full n=\(slots) app_only=\(n)")
+        }
     }
 
     private mutating func finish(_ nowMs: Int64, _ logs: inout [String]) -> BtrxPodMuteSync.Step {
