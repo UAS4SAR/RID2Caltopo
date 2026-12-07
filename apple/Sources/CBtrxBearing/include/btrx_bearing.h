@@ -15,8 +15,9 @@
 extern "C" {
 #endif
 
-/* ABI 6 (RC-30): stats gain roll_implausible and roll_distrusted; roll-trust config. */
-#define BTRX_BEARING_ABI_VERSION 6u
+/* ABI 7 (RC-37): SRC_REPORT push, signal map, no_bearing, pitch weighting.
+ * ABI 6 (RC-30): stats gain roll_implausible and roll_distrusted; roll-trust config. */
+#define BTRX_BEARING_ABI_VERSION 7u
 /* Nov 23 staleness shared by Android and the iPad (test-fixtures/btrx/staleness.tsv). */
 #define BTRX_BEARING_STALE_FADE_START_S 25
 #define BTRX_BEARING_STALE_HIDE_S 60
@@ -228,6 +229,11 @@ typedef struct {
     int32_t roll_trust_window;       /* 30 */
     float roll_distrust_frac;        /* 0.20 */
     float roll_untrusted_weight;     /* 0.8 */
+    /* ABI 7 (RC-37): pitch weighting. The pod no longer sends a gate bit. Full weight
+     * up to |pitch| pitch_full_weight_deg, linear down to 0.5 at pitch_max_deg, gated
+     * above that. Multiplies the roll attitude weight, and only while imu-ok. */
+    float pitch_full_weight_deg;     /* 35 */
+    float pitch_max_deg;             /* 55 */
 } btrx_bearing_config_t;
 
 /* Pose: fields valid per mask; position and yaw may arrive separately. */
@@ -292,6 +298,9 @@ typedef struct {
     int16_t bias_z_mdps, t_off_ms;   /* t_off: yaw sample = window_end_ms + t_off; UNKNOWN = not ready */
     int8_t turns;                    /* unwrapped = turns * 360 + yaw_x10 / 10 degrees */
     uint8_t yflags;                  /* running, bias, still, reg, lost; bits 5-7 epoch */
+    /* ABI 7: heard (presence, RSSI trail, Nearby) but never a ray. Counted as gated.
+     * SRC_REPORT sets this when the record age byte is 255. */
+    bool no_bearing;
 } btrx_bearing_report_t;
 
 /* Parse a STEER payload by the section 4.1 rules. Pure apart from reading the
@@ -302,6 +311,51 @@ btrx_bearing_status_t btrx_bearing_parse_steer(const btrx_bearing_t *h,
         btrx_bearing_report_t *out);
 /* window_end_ms + t_off_ms as int64. Returns false when t_off is UNKNOWN. */
 bool btrx_bearing_yaw_sample_ms(uint32_t window_end_ms, int16_t t_off_ms, int64_t *out);
+
+/* ABI 7. SRC_REPORT (0x7D), build 0x0111. Pure: any thread, no handle state.
+ * n = 0..40 records. A length that is not 14 + 5n, or n > 40, is E_INVALID. */
+#define BTRX_BEARING_SRC_MAX 40
+typedef struct {
+    uint16_t src_id;
+    int8_t rssi_port, rssi_stbd;     /* -128 = no reading */
+    uint8_t age;                     /* 20 ms units; 255 = >= 5.1 s */
+} btrx_bearing_src_record_t;
+typedef struct {
+    uint8_t rseq;
+    uint32_t t_ms;
+    uint8_t flags;                   /* bit0 att_ok, 1 imu_cal, 2 yaw_ok, 3 yaw_settled,
+                                        4 port_silent, 5 stbd_gap, bits 6-7 yaw epoch */
+    int8_t roll_x2, pitch_x2;
+    uint16_t yaw_x10;                /* 0xFFFF = none */
+    uint8_t att_age;                 /* 20 ms units; 255 = >= 5.1 s or none */
+    uint8_t mute_count, unsent, lost;
+    uint8_t n;
+    btrx_bearing_src_record_t rec[BTRX_BEARING_SRC_MAX];
+} btrx_bearing_src_report_t;
+btrx_bearing_status_t btrx_bearing_parse_src_report(const uint8_t *payload, size_t len,
+        btrx_bearing_src_report_t *out);
+
+/* Under in_mu. NEW_SIGNAL is authoritative: set or replace src_id -> address.
+ * mac is LSB first, as on the wire. A mapping not refreshed and not used by a
+ * record for 120 s may be dropped on the next push. */
+btrx_bearing_status_t btrx_bearing_signal_map(btrx_bearing_t *h, uint16_t src_id,
+        const uint8_t mac_lsb_first[6], uint8_t addr_type);
+/* Pod restart, pod change, or unpair. */
+btrx_bearing_status_t btrx_bearing_signal_unmap_all(btrx_bearing_t *h);
+
+/* Pod-clock time t_ms - age_units*20, computed in int64 and clamped at 0.
+ * A uint32 subtract wraps just after boot (t_ms 1000, age 100 -> 0, not 2^32-1000).
+ * window_end_ms for a record is this reading time plus 500. */
+int64_t btrx_bearing_src_time_ms(uint32_t t_ms, uint8_t age_units);
+
+/* Parse, then push one report per mapped record (source_count 1). window_end_ms
+ * is the record's reading time (t_ms - age*20, clamped at 0) plus 500, so t_rep
+ * is the mean reading time. Unmapped ids are not pushed; they are written to unmapped,
+ * deduplicated, in first-seen order. n == 0 pushes one report with source_count 0.
+ * Returns OK, E_INVALID (malformed, nothing pushed), or W_DROPPED. */
+btrx_bearing_status_t btrx_bearing_push_src_report(btrx_bearing_t *h,
+        const uint8_t *payload, size_t len, int64_t arrival_us, int64_t push_us, bool backlog,
+        uint16_t target_src_id, uint16_t *unmapped, int unmapped_cap, int *n_unmapped);
 
 /* HEALTH (0x80) fields the layer uses: 30 bytes (older firmware, lost unknown), 34, or 44
  * (build 0x0106: reset_reason etc. at 34..43, read by the app, not the layer). Longer is fine. */

@@ -20,6 +20,8 @@ class BtrxBearingLayerTest {
         val poses = mutableListOf<LongArray>()
         val poseMasks = mutableListOf<Int>()
         val steers = mutableListOf<Pair<Long, Boolean>>()
+        val srcReports = mutableListOf<Pair<Long, Boolean>>()
+        val targets = mutableListOf<Int>()
         val syncs = mutableListOf<List<Long>>()
         val flags = mutableListOf<Triple<List<Long>, Int, Int>>()
         override fun create(incidentKey: ByteArray, fadeTotalS: Float, fadeShapeP: Float, lagTrace: Boolean): Long {
@@ -31,6 +33,15 @@ class BtrxBearingLayerTest {
         }
         override fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int {
             steers += arrivalUs to backlog; return 0
+        }
+        override fun pushSrcReport(
+            handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean,
+            targetSrcId: Int, unmappedOut: IntArray, countOut: IntArray,
+        ): Int {
+            srcReports += arrivalUs to backlog
+            targets += targetSrcId
+            countOut[0] = 0
+            return 0
         }
         override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long): Int {
             syncs += listOf(t1HostUs, t2PodMs, t3PodMs, t4HostUs); return 0
@@ -253,10 +264,11 @@ class BtrxBearingLayerTest {
         val l = layer(e)
         l.start(BtrxBearingSettings(), false, true)
         wall += 0
-        l.onFrame(frame(P.STEER, ByteArray(27)), meta(backlog = true, arrivalMs = wall - 30), fromPairedPod = true, fromDeskPod = false)
-        assertEquals(now - 30_000L to true, e.steers.single())
-        l.onFrame(frame(P.STEER, ByteArray(27)), meta(), fromPairedPod = false, fromDeskPod = true)
-        assertEquals(1, e.steers.size)
+        val src = ByteArray(14)
+        l.onFrame(frame(P.SRC_REPORT, src), meta(backlog = true, arrivalMs = wall - 30), fromPairedPod = true, fromDeskPod = false)
+        assertEquals(now - 30_000L to true, e.srcReports.single())
+        l.onFrame(frame(P.SRC_REPORT, src), meta(), fromPairedPod = false, fromDeskPod = true)
+        assertEquals(1, e.srcReports.size)
         l.onFrame(frame(P.HEALTH, ByteArray(34)), meta(), fromPairedPod = false, fromDeskPod = true)
         assertTrue("health 34" in e.calls)
         assertFalse(e.calls.any { it.startsWith("stable") })
@@ -435,6 +447,53 @@ class BtrxBearingLayerTest {
         assertEquals(now + BtrxBearingLayer.PING_BURST_SPACING_US, l.nextPingAtUs)
     }
 
+    @Test fun engineTargetAndOverlaySampleAreTheSamePick() {
+        val e = FakeEngine()
+        val l = layer(e)
+        assertTrue(l.start(BtrxBearingSettings(), false, true))
+        var sampleId = -1
+        l.onSrcSample = { sample, _, _ -> sampleId = sample.srcId }
+        val prev = BtrxRc35.mapCueMode
+        BtrxRc35.mapCueMode = BtrxRc35.ListenMode.SCAN
+        try {
+            l.onFrame(frame(P.NEW_SIGNAL, shortSignal(0x0200, 2) + shortSignal(0x0100, 1)), meta(), true, false)
+            l.onFrame(frame(P.SRC_REPORT, srcReport(0x0200 to -50, 0x0100 to -50)), meta(), true, false)
+        } finally {
+            BtrxRc35.mapCueMode = prev
+        }
+        assertEquals(listOf(0x0100), e.targets)
+        assertEquals(0x0100, sampleId)
+    }
+
+    private fun shortSignal(id: Int, mac0: Int): ByteArray {
+        val p = ByteArray(12)
+        p[0] = 11
+        p[1] = (id and 0xFF).toByte()
+        p[2] = ((id ushr 8) and 0xFF).toByte()
+        p[3] = 1
+        p[4] = mac0.toByte()
+        return p
+    }
+
+    private fun srcReport(vararg rssi: Pair<Int, Int>): ByteArray {
+        val p = ByteArray(14 + rssi.size * 5)
+        p[0] = 1
+        P.putU32(p, 1, 10_000L)
+        p[5] = 0x01
+        p[8] = 0xFF.toByte()
+        p[9] = 0xFF.toByte()
+        p[10] = 1
+        rssi.forEachIndexed { i, (id, db) ->
+            val o = 14 + i * 5
+            p[o] = (id and 0xFF).toByte()
+            p[o + 1] = ((id ushr 8) and 0xFF).toByte()
+            p[o + 2] = db.toByte()
+            p[o + 3] = db.toByte()
+            p[o + 4] = 1
+        }
+        return p
+    }
+
     @Test fun fadeReadout() {
         assertEquals(300f, BtrxBearingSettings.halfStrengthFallbackS(600f, 1f), 1e-3f)
         assertEquals("7:04", BtrxBearingSettings.minSec(BtrxBearingSettings.halfStrengthFallbackS(600f, 2f)))
@@ -456,7 +515,7 @@ class BtrxBearingLayerTest {
         e.stats = statsArray(12, 0, 7, 5)
         l.steeringDesignator = null
         l.liveStreamCount = 1
-        l.onFrame(frame(P.STEER, ByteArray(28)), meta(), fromPairedPod = true, fromDeskPod = false)
+        l.onFrame(frame(P.SRC_REPORT, ByteArray(14)), meta(), fromPairedPod = true, fromDeskPod = false)
         tickAt(l, now + 200_000L)
         val st = l.status.value!!
         assertEquals(12, st.stats!!.reportsIn)

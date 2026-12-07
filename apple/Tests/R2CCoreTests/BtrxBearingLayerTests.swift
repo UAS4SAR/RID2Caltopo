@@ -144,18 +144,19 @@ final class BtrxBearingLayerTests: XCTestCase {
                     pinged = nil
                 }
             }
+            if step == 0 {
+                layer.onFrame(frame(P.NEW_SIGNAL, BtrxRc37Fixtures.newSignalShort(srcId: 0x0101)), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+            }
             if step % 5 == 4 { // 500 ms window
                 let rel = (90.0 - yaw) * .pi / 180
                 let delta = -6 * sin(rel)
-                let s = P.Steer(steerSeq: seq & 0xFF, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK,
-                                windowEndMs: UInt32(truncatingIfNeeded: clock.us / 1000 - Self.podOffsetMs), ageMs: 0, srcId: 0x0101,
-                                rssiPort: Int(-70 + delta / 2), rssiStbd: Int(-70 - delta / 2), peakRssi: -66, hitsPort: 5, hitsStbd: 5,
-                                companyId: 0, devClass: 2, addrType: 0, macLsbFirst: [1, 2, 3, 4, 5, 6], rollX2: 0, pitchX2: 0)
                 seq += 1
-                layer.onFrame(frame(P.STEER, P.steerPayload(s)), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
-                // Another pod's STEER never reaches the layer (the model filters it); here a
-                // fromPairedPod=false STEER must be ignored.
-                layer.onFrame(frame(P.STEER, P.steerPayload(s)), meta: meta(clock), fromPairedPod: false, fromDeskPod: true)
+                let payload = BtrxRc37Fixtures.srcReport(rseq: seq, tMs: clock.us / 1000 - Self.podOffsetMs, srcId: 0x0101,
+                                                         port: Int(-70 + delta / 2), stbd: Int(-70 - delta / 2))
+                layer.onFrame(frame(P.SRC_REPORT, payload), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+                // Another pod's report never reaches the layer (the model filters it); here a
+                // fromPairedPod=false report must be ignored.
+                layer.onFrame(frame(P.SRC_REPORT, payload), meta: meta(clock), fromPairedPod: false, fromDeskPod: true)
             }
             if step == 600 {
                 layer.onFrame(frame(P.HEALTH, health(role: 3, lost: 42)), meta: meta(clock), fromPairedPod: false, fromDeskPod: true)
@@ -213,13 +214,16 @@ final class BtrxBearingLayerTests: XCTestCase {
         layer.liveStreamCount = 1
         XCTAssertTrue(layer.start(settings: BtrxBearingSettings(), trace: false, linkUp: true))
         var seq = 0
+        var mapped = false
         func steer() {
-            let s = P.Steer(steerSeq: seq & 0xFF, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK,
-                            windowEndMs: UInt32(truncatingIfNeeded: clock.us / 1000 - Self.podOffsetMs), ageMs: 0, srcId: 0x0202,
-                            rssiPort: -60, rssiStbd: -68, peakRssi: -58, hitsPort: 5, hitsStbd: 5,
-                            companyId: 0, devClass: 1, addrType: 0, macLsbFirst: [6, 5, 4, 3, 2, 1], rollX2: 0, pitchX2: 0)
+            if !mapped {
+                layer.onFrame(frame(P.NEW_SIGNAL, BtrxRc37Fixtures.newSignalShort(srcId: 0x0202, mac: [6, 5, 4, 3, 2, 1])),
+                              meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+                mapped = true
+            }
             seq += 1
-            layer.onFrame(frame(P.STEER, P.steerPayload(s)), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+            let payload = BtrxRc37Fixtures.srcReport(rseq: seq, tMs: clock.us / 1000 - Self.podOffsetMs, srcId: 0x0202, port: -60, stbd: -68)
+            layer.onFrame(frame(P.SRC_REPORT, payload), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
         }
         // 10 s of reports, no pose at all: nothing published, the status says why.
         for step in 0..<50 {
@@ -301,33 +305,6 @@ final class BtrxBearingLayerTests: XCTestCase {
         XCTAssertEqual(h.phoneLost, 0xFFFF_FFFF)
         XCTAssertEqual(h.uptimeS, 500)
         XCTAssertEqual(h.role, 3)
-    }
-
-    func testSteerExtras() throws {
-        XCTAssertTrue(try P.parseSteer(steer40(0, len: 27)).extras.isEmpty)
-        XCTAssertTrue(try P.parseSteer(steer40(0, len: 28)).extras.isEmpty)
-        let one = try P.parseSteer(steer40(1, len: 34))
-        XCTAssertEqual(one.extras.count, 1)
-        let x = one.extras[0]
-        XCTAssertEqual(x.srcId, 5); XCTAssertEqual(x.rssiPort, -70); XCTAssertEqual(x.rssiStbd, -128)
-        XCTAssertEqual(x.hitsPort, 1); XCTAssertEqual(x.hitsStbd, 15)
-        XCTAssertTrue(x.newSource); XCTAssertTrue(x.linked); XCTAssertEqual(x.devClass, 2)
-        let two = try P.parseSteer(steer40(2))
-        XCTAssertEqual(two.extras.map(\.srcId), [5, 6])
-        XCTAssertEqual(two.extras[1].hitsPort, 15); XCTAssertEqual(two.extras[1].hitsStbd, 0)
-        XCTAssertFalse(two.extras[1].newSource); XCTAssertEqual(two.extras[1].devClass, 4)
-        XCTAssertEqual(two.extFormat, 1)
-        XCTAssertEqual(two.srcId, 0x1234)
-        let three = try P.parseSteer(steer40(3))
-        XCTAssertTrue(three.extTruncated && three.extras.isEmpty)
-        let short = try P.parseSteer(steer40(1, len: 30))
-        XCTAssertTrue(short.extTruncated && short.extras.isEmpty)
-        XCTAssertTrue(try P.parseSteer(steer40(1, format: 0, len: 34)).extras.isEmpty)
-        XCTAssertTrue(try P.parseSteer(steer40(1, len: 34, target: false)).extras.isEmpty)
-        var f2 = steer40(2, format: 2, len: 44)
-        f2[28] = 7; f2[36] = 8; f2[29] = 0; f2[37] = 0
-        XCTAssertEqual(try P.parseSteer(f2).extras.map(\.srcId), [7, 8])
-        XCTAssertNil(try P.parseSteer(f2).yaw)
     }
 
     func testTimePingPayloadMatchesPackTime() throws {

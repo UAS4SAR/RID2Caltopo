@@ -105,30 +105,6 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertEqual(0xA1B2_C3D4, hello.podId)
     }
 
-    func testDetectExampleMatchesTheBrief() throws {
-        let d = try P.parseDetect(try P.decodeFrame(Self.example("DETECT")).payload)
-        XCTAssertEqual(356_522, d.windowEndMs)
-        XCTAssertEqual(2.0, Double(d.rollX2) / 2)
-        XCTAssertEqual(-3.0, Double(d.pitchX2) / 2)
-        XCTAssertTrue(d.imuOk)
-        XCTAssertFalse(d.tilted)
-        let r = d.records[0]
-        XCTAssertEqual("11:22:33:44:55:66", r.address)
-        XCTAssertEqual("5566", r.addressTail)
-        XCTAssertEqual(1, r.addressType)
-        XCTAssertEqual(1, r.deviceClass)
-        XCTAssertTrue(r.hasManufacturerData)
-        XCTAssertEqual(-71, r.rssiPort)
-        XCTAssertEqual(-64, r.rssiStbd)
-        XCTAssertEqual(9, r.hits)
-        XCTAssertEqual(850, r.ageMs)
-        XCTAssertEqual(0x004C, r.companyId)
-        // mfg raw, as on the wire (the brief's example is being regenerated in btrx PR #15).
-        XCTAssertEqual(4, r.mfgLen)
-        XCTAssertEqual("4c001005", P.hex(r.mfg))
-        XCTAssertFalse(r.isRemoteID)
-    }
-
     func testHealthExampleAndFirmwarePayloads() throws {
         let h = try P.parseHealth(try P.decodeFrame(Self.example("HEALTH")).payload)
         XCTAssertEqual(332, h.uptimeS)
@@ -158,20 +134,7 @@ final class BtrxProtocolTests: XCTestCase {
 
     func testPayloadErrors() {
         XCTAssertThrowsError(try P.parseDeskPair([1, 1, 60]))
-        var p = [UInt8](repeating: 0, count: 11)
-        p[10] = 8
-        XCTAssertThrowsError(try P.parseDetect(p))
     }
-
-    func testFrameLogNeverPrintsTheFullAddress() throws {
-        let line = BtrxFrameLog.format(try P.decodeFrame(Self.example("DETECT")))
-        XCTAssertTrue(line.hasPrefix("DETECT seq=201 pod=00000000"), line)
-        XCTAssertTrue(line.contains("..5566"), line)
-        XCTAssertFalse(line.contains("11:22:33"))
-        XCTAssertFalse(line.contains("112233"))
-    }
-
-    // MARK: PAIR_CONFIRM and pod_id
 
     func testPairConfirmEncodesToTheBriefExample() {
         XCTAssertEqual(P.hex(Self.example("PAIR_CONFIRM")), P.hex(P.pairConfirmFrame(seq: 6, podId: 0, nonce: P.fromHex("570b73e9475dfe3f"))))
@@ -200,53 +163,10 @@ final class BtrxProtocolTests: XCTestCase {
     // MARK: steering (firmware 0x0101; vectors from test_protocol.py)
 
     static let steerPayload = "0703040302014101efbec3bac603044c000102aa0000000055fa04"
+    static let imuCalFrame = "b75201750300000000000202071644"
+    static let imuCalAckPayload = "0207000528ff2801010c00fbff0300"
     static let steerFrame = "b75201730134120000001b0703040302014101efbec3bac603044c000102aa0000000055fa04378f"
     static let steerMuteFrame = "b7520174020000000000030102017c69"
-
-    func testSteerFrameFromFirmwareDecodes() throws {
-        let f = try P.decodeFrame(P.fromHex(Self.steerFrame))
-        XCTAssertEqual(P.STEER, f.type)
-        XCTAssertEqual(1, f.seq)
-        XCTAssertEqual(0x1234, f.podId)
-        XCTAssertEqual(27, f.payload.count)
-        let s = try P.parseSteer(f.payload)
-        XCTAssertEqual(7, s.steerSeq)
-        XCTAssertEqual(P.STEER_F_TARGET | P.STEER_F_NEW, s.flags)
-        XCTAssertTrue(s.target && s.newSource && !s.gated && !s.muted && !s.imuOk && !s.linked)
-        XCTAssertEqual(0x0102_0304, s.windowEndMs)
-        XCTAssertEqual(321, s.ageMs)
-        XCTAssertEqual(0xBEEF, s.srcId)
-        XCTAssertEqual(-61, s.rssiPort)
-        XCTAssertEqual(-70, s.rssiStbd)
-        XCTAssertEqual(-58, s.peakRssi)
-        XCTAssertEqual(3, s.hitsPort)
-        XCTAssertEqual(4, s.hitsStbd)
-        XCTAssertEqual(0x004C, s.companyId)
-        XCTAssertEqual(P.DEV_PHONE, s.devClass)
-        XCTAssertEqual(2, s.addrType)
-        XCTAssertEqual("aa0000000055", P.hex(s.macLsbFirst))
-        XCTAssertEqual("00AA", s.addressTail)
-        XCTAssertEqual(-6, s.rollX2)
-        XCTAssertEqual(4, s.pitchX2)
-    }
-
-    func testSteerEncodesToTheFirmwareVector() throws {
-        let s = try P.parseSteer(P.fromHex(Self.steerPayload))
-        XCTAssertEqual(Self.steerPayload, P.hex(P.steerPayload(s)))
-        XCTAssertEqual(Self.steerFrame, P.hex(P.encodeFrame(P.STEER, seq: 1, podId: 0x1234, payload: P.steerPayload(s))))
-    }
-
-    func testSteerWithNoTargetIsAllNotHeard() throws {
-        // pack_steer(1, 0, 5000, 0, 0, -128, -128, -128, 0, 0, 0, 0, 0, bytes(6)), roll/pitch 0
-        let payload = P.fromHex("010088130000000000008080800000000000000000000000000000")
-        let s = try P.parseSteer(payload)
-        XCTAssertFalse(s.target)
-        XCTAssertEqual(5000, s.windowEndMs)
-        XCTAssertEqual(0, s.srcId)
-        XCTAssertFalse(s.portHeard || s.stbdHeard)
-        XCTAssertEqual(-128, s.peakRssi)
-        XCTAssertEqual(P.hex(payload), P.hex(P.steerPayload(s)))
-    }
 
     func testSteerMuteFrameMatchesTheFirmwareVector() throws {
         XCTAssertEqual(Self.steerMuteFrame, P.hex(P.steerMuteFrame(seq: 2, podId: 0, op: P.MUTE_ADD, srcId: 0x0102)))
@@ -264,24 +184,6 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertEqual(0, f.flags)
         XCTAssertEqual("000000", P.hex(f.payload))
     }
-
-    func testSteerTooShortIsAPayloadError() {
-        XCTAssertThrowsError(try P.parseSteer([UInt8](repeating: 0, count: 26))) { XCTAssertTrue($0 is P.PayloadError) }
-    }
-
-    func testSteerFrameLogLine() throws {
-        let line = BtrxFrameLog.format(try P.decodeFrame(P.fromHex(Self.steerFrame)))
-        XCTAssertTrue(line.hasPrefix("STEER seq=1"), line)
-        XCTAssertTrue(line.contains("steer_seq=7 steer_flags=target,new src=48879 kind=phone cid=0x004c rssi_port=-61 rssi_stbd=-70 peak=-58 hits_port=3 hits_stbd=4 age_ms=321 [..00AA] addr_type=2"), line)
-        XCTAssertTrue(line.hasSuffix("window_end_ms=16909060 roll_x2=-6 pitch_x2=4"), line)
-        let mute = BtrxFrameLog.format(try P.decodeFrame(P.fromHex(Self.steerMuteFrame)))
-        XCTAssertTrue(mute.hasSuffix("op=add src=258"), mute)
-    }
-
-    // MARK: IMU_CAL / IMU_CAL_ACK (firmware 0x0102; protocol.py test vectors)
-
-    static let imuCalFrame = "b75201750300000000000202071644"
-    static let imuCalAckPayload = "0207000528ff2801010c00fbff0300"
 
     func testImuCalFrameMatchesTheFirmwareVector() throws {
         XCTAssertEqual(Self.imuCalFrame, P.hex(P.imuCalFrame(seq: 3, podId: 0, op: P.IMUCAL_OP_STBD, tag: 7)))
@@ -320,15 +222,6 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertTrue(req.hasSuffix("op=starboard tag=7"), req)
         let ack = BtrxFrameLog.format(try P.decodeFrame(P.encodeFrame(P.IMU_CAL_ACK, seq: 4, flags: P.F_IS_ACK, payload: P.fromHex(Self.imuCalAckPayload))))
         XCTAssertTrue(ack.hasSuffix("op=starboard tag=7 status=ok cal_flags=calibrated,imu roll_x2=40 pitch_x2=-1 tilt_x2=40 face=down y=aft gyro_bias_x10=12,-5,3"), ack)
-    }
-
-    func testSteerBit6IsTheSavedCalibration() throws {
-        let s = try P.parseSteer(P.fromHex(Self.steerPayload))
-        XCTAssertFalse(s.imuCal)
-        var p = P.steerPayload(s); p[1] |= UInt8(P.STEER_F_IMU_CAL)
-        let c = try P.parseSteer(p)
-        XCTAssertTrue(c.imuCal)
-        XCTAssertTrue(P.steerFlagNames(c.flags).contains("cal"))
     }
 
     func testBuildsAtOrAboveTheMinimumAreSupported() {

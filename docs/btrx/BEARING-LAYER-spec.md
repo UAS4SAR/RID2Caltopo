@@ -2047,3 +2047,17 @@ STEER extras have src_id and no MAC. The ellipse book and DETECT2 rays are keyed
 `BBv1 S` stays behind lag trace. An ignored pong (unknown seq, stale t1, or RTT over the max) logs:
 
 `BBCLOCK src=pong ignored reason=unknown_seq|stale|rtt src_id=- ping_seq=<n>`
+
+## RC-37
+
+Android `versionCode` 456. `versionName` stays 2.6.1. The shared C engine is ABI 7. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass. iOS does not yet speak these frames.
+
+Build 0x0111 replaces live STEER, DETECT, and DETECT2 with SRC_REPORT and NEW_SIGNAL. The pod does not pick a target. The app does, from the latest SRC_REPORT: mapped, at least one RSSI, age not 255, and not muted, ignored, own, or dropped by Ignore. A focused source wins. Otherwise the current target holds for 3 s unless another candidate is at least 3 dB stronger on two reports in a row. Ties take the lower src id.
+
+`btrx_bearing_push_src_report` parses the frame and pushes one engine report per mapped record. `window_end_ms` is the reading time plus 500 ms, so the engine's report time is the mean reading time. An unmapped id is not pushed. Age 255 sets `no_bearing`: the source is heard and never gets a ray. Pitch multiplies the roll attitude weight only while the attitude is fresh: full through 35°, half at 55°, gated above 55°. The inbox and the pending ring hold 512 reports so a 40-record frame every second survives about two seconds of pose delay.
+
+src_id is not stable at 0x0111. A NEW_SIGNAL that moves an id onto a different address clears per-id state. Device information stays with the address. Manufacturer, model, and serial are a fingerprint that can carry Ignore, mute, and own onto a new id. Those strings are not logged and not shown. The allowed phrases are "Device info: read", "Device info: needs pairing", and "Device info: none".
+
+STEER_MUTE ops 0, 1, and 2 wait for MUTE_ACK on the same op and src id. No answer in 2 s resends, three times, then the mute is not held. A pod build below 0x0111 is sent no STEER_MUTE, no SIGNAL_ACK, and no GATTQ_CFG. Pairing, HEALTH, IMU calibration, and keys still run. A retired frame from the paired pod is dropped and logged once per type. A retired STEER or DETECT2 while the build is still unknown marks the pod too old. A SRC_REPORT while the build is unknown is accepted.
+
+The Desk Pod screen says "Drone Pod firmware too old (build 0xHHHH). This app needs build 0x0111 or later." The map chip says "Pod firmware too old". After a SRC_REPORT it also says "Drone Pod reports: N waiting, N lost, N missed on the air". A 70-byte HEALTH adds the pod cable line and "Pod B scan lost". "Read device info" and "Include private addresses" are persisted. GATTQ_CFG is sent off at boot of the setting, and on when the setting is on, at most every 10 s, never with ALLOW_TARGET.

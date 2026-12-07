@@ -257,6 +257,13 @@ public final class BtrxDeskPodModel {
         public var podRollDeg: Double?
         public var podPitchDeg: Double?
         public var podAttitudeAgeS: Int?
+        /// SRC_REPORT counters for this link. Shown once a report has arrived.
+        public var sawSrcReport = false
+        public var srcUnsent = 0
+        public var srcLost = 0
+        public var srcMissed = 0
+        public var readDeviceInfo = true
+        public var includePrivateAddresses = false
         /// The last session ended with the Desk Pod silent (Nov 17), and no session has started since.
         public var deskSilent = false
         /// Why that session ended.
@@ -443,6 +450,26 @@ public final class BtrxDeskPodModel {
     /// Start of the current wait for the paired pod's HEALTH (session start, pairing, restore).
     private var quietWatchSinceMs: Int64 = 0
     private let steering = BtrxSteering()
+    /// Used only when the bearing layer is not the owner of the steering target.
+    private let steerTarget = BtrxSrcTarget()
+    /// The bearing layer picks the target and feeds it through ``onSrcSample``.
+    public var enginePicksTarget = false
+    /// STEER_MUTE op 3 went out for own aircraft. The bearing layer records the src id.
+    public var onOwnOp3: ((Int) -> Void)?
+    private let muteAcks = BtrxMuteAckTrack()
+    private var retiredLogged = Set<Int>()
+    private var sawSrcReport = false
+    private var srcUnsent = 0
+    private var srcLost = 0
+    private var srcMissed = 0
+    private var prevLost: Int?
+    private var lastSrcTMs: Int64?
+    private var lastSrcRseq: Int?
+    private var readDeviceInfo = true
+    private var includePrivateAddresses = false
+    private var gattqSentAt: Int64 = 0
+    private var gattqUptime: UInt32?
+    private var firmwareMarkedOld = false
     private var mutePlanner = BtrxPodMutePlanner()
     private var ownIgnore = BtrxOwnIgnore()
     /// FILTER_ACK ok=1 for an automatic op 3. The layer answers that source as own aircraft.
@@ -1018,31 +1045,22 @@ public final class BtrxDeskPodModel {
                     compassTrust.noteHealthHdgQ(imu.hdgQ)
                 }
                 onScanHealth(h)
+                maybeSendGattq(h, now: meta.arrivalMs)
             }
         case BtrxProtocol.SCAN_CFG_ACK:
             if pairedPod != nil { onScanCfgAck(frame) }
-        case BtrxProtocol.DETECT:
-            detectTimes.append(meta.arrivalMs)
-            lastDetectMs = meta.arrivalMs
-            trimDetects(meta.arrivalMs)
-        // The pod sends STEER only once confirmed; before pairing it is not ours to steer by.
-        case BtrxProtocol.STEER:
-            if pairedPod != nil {
-                let st = try BtrxProtocol.parseSteer(frame.payload)
-                if steering.onSteer(st, nowMs: meta.arrivalMs) {
-                    log.info("steering: window_end_ms went back to \(st.windowEndMs): the Drone Pod restarted; src ids, colors and mutes reset")
-                    noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
-                }
-                let step = mutePlanner.onSteer(nowMs: meta.arrivalMs, mutedBit: st.muted, fresh: Self.freshMuteSrcs(st))
-                applyMuteStep(step)
-                imuCal.onSteer(imuOk: st.imuOk, imuCal: st.imuCal)
-                lastSteerAtMs = meta.arrivalMs
-                lastSteerImuOk = st.imuOk
-                lastSteerImuCal = st.imuCal
-                lastSteerRollX2 = st.rollX2
-                lastSteerPitchX2 = st.pitchX2
-                mountSteer = BtrxTimedFlag(value: st.imuCal, atMs: meta.arrivalMs)
+        case BtrxProtocol.SRC_REPORT:
+            onSrcReport(frame, meta)
+        case BtrxProtocol.NEW_SIGNAL:
+            break
+        case BtrxProtocol.MUTE_ACK:
+            if pairedPod != nil && srcReportPod() { onMuteAck(frame) }
+        case BtrxProtocol.GATTQ_CFG:
+            if pairedPod != nil, frame.payload.count >= 5, let ack = try? BtrxProtocol.parseGattqCfgAck(frame.payload) {
+                log.debug(String(format: "GATTQ_CFG ack on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d", ack.on, ack.minRssi, ack.perMin, ack.flags, ack.ok ?? -1))
             }
+        case BtrxProtocol.DETECT, BtrxProtocol.STEER, BtrxProtocol.DETECT2, BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES:
+            noteRetired(frame)
         case BtrxProtocol.FILTER_ACK:
             if pairedPod != nil { onFilterAck(try BtrxProtocol.parseFilterAck(frame.payload), frameFlags: frame.flags) }
         // Only from the paired pod: an answer before pairing is not ours.
@@ -1502,6 +1520,12 @@ public final class BtrxDeskPodModel {
             s.podPitchDeg = Double(pitch) / 2
             s.podAttitudeAgeS = Int((BtrxTime.ageMs(now: now, at: at) ?? 0) / 1000)
         }
+        s.sawSrcReport = sawSrcReport
+        s.srcUnsent = srcUnsent
+        s.srcLost = srcLost
+        s.srcMissed = srcMissed
+        s.readDeviceInfo = readDeviceInfo
+        s.includePrivateAddresses = includePrivateAddresses
         s.deskSilent = power.silentSinceMs != nil
         s.deskSilentReason = power.silentReason
         s.deskSilentPowerOk = power.silentPowerOk
@@ -1541,7 +1565,8 @@ public final class BtrxDeskPodModel {
     private func logUiGates(_ view: BtrxImuCal.View?, paired: Bool, linkReady: Bool) {
         guard let view else { return }
         let build = (pairedPod != nil) ? lastHealth?.health.buildHash : nil
-        let gates = BtrxUiGates.evaluate(paired: paired, linkReady: linkReady, droneBuild: build, view: view)
+        let tooOld = firmwareMarkedOld || (build != nil && build! < BtrxProtocol.buildSrcReport)
+        let gates = BtrxUiGates.evaluate(paired: paired, linkReady: linkReady, droneBuild: build, view: view, firmwareTooOld: tooOld)
         for id in BtrxUiGates.ids {
             guard let gate = gates[id] else { continue }
             let previous = uiGates[id]
@@ -1641,7 +1666,7 @@ public final class BtrxDeskPodModel {
     // MARK: own aircraft (saved): STEER_MUTE op 3 / 4, FILTER_ACK (firmware 0x0106)
 
     /// "Own aircraft (saved)": the pod puts the address behind `srcId` on its saved ignore list.
-    public func ignoreSourceSaved(_ srcId: Int) { filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: srcId) }
+    public func ignoreSourceSaved(_ srcId: Int) { filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: srcId, trackOwn: true) }
 
     /// "Remove": the pod takes the address behind `srcId` off its saved ignore list.
     public func unignoreSourceSaved(_ srcId: Int) { filterAction(op: BtrxProtocol.MUTE_UNIGNORE, srcId: srcId) }
@@ -1653,11 +1678,12 @@ public final class BtrxDeskPodModel {
     }
 
     @discardableResult
-    private func filterAction(op: Int, srcId: Int) -> Bool {
+    private func filterAction(op: Int, srcId: Int, trackOwn: Bool = false) -> Bool {
         let now = clock()
         let busy = pendingFilters.contains { $0.srcId == srcId && now - $0.sentMs <= Self.filterAckTimeoutMs }
         var blocked: String?
         if pairedPod == nil { blocked = "No Drone Pod is paired." }
+        else if !srcReportPod() { blocked = "This app sends STEER_MUTE only to build 0x0111 or later." }
         else if !savedIgnoreSupportedNow { blocked = "The Drone Pod's firmware does not save ignored sources (needs build 0x0106). Use Own aircraft on this device." }
         else if !(sender?.isReady ?? false) { blocked = "The Desk Pod is not connected." }
         else if !(1...0xFFFF).contains(srcId) { blocked = "That source has no Drone Pod id yet." }
@@ -1674,6 +1700,7 @@ public final class BtrxDeskPodModel {
         pendingFilters.removeAll { $0.srcId == srcId } // an expired one not yet ticked out
         pendingFilters.append(PendingFilter(op: op, srcId: srcId, sentMs: now))
         filterMessage = op == BtrxProtocol.MUTE_IGNORE ? "Saving on the Drone Pod…" : "Removing from the Drone Pod…"
+        if trackOwn && op == BtrxProtocol.MUTE_IGNORE { onOwnOp3?(srcId) }
         return true
     }
 
@@ -1967,16 +1994,16 @@ public final class BtrxDeskPodModel {
         podScanMode = .UNKNOWN
     }
 
-    /// DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
-    /// link is READY. True when the frame was queued.
+    /// SIGNAL_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
+    /// link is READY and the pod speaks build 0x0111. True when the frame was queued.
     @discardableResult
-    public func sendDetectAck(op: Int, entries: [BtrxDetect2Cache.AckEntry]) -> Bool {
-        if entries.isEmpty { return false }
-        guard let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return false }
-        let wire = entries.map { BtrxProtocol.DetectAckEntry(addrType: $0.addrType, macLsbFirst: $0.macLsbFirst, infoHash: $0.infoHash) }
-        s.sendFrame(to: pod.node, frame: BtrxProtocol.detectAckFrame(seq: s.nextSeq(), podId: pod.podId, op: op, entries: wire), channel: channel(for: pod.node))
-        let name = op == BtrxProtocol.DACK_HAVE ? "have" : "need-full"
-        log.debug("tx DETECT_ACK op=\(name) n=\(wire.count)")
+    public func sendSignalAck(op: Int, pairs: [BtrxRc37Wire.SignalPair]) -> Bool {
+        if pairs.isEmpty { return false }
+        guard let pod = pairedPod, srcReportPod(), link.phase == .ready, let s = sender, s.isReady else { return false }
+        let chunk = Array(pairs.prefix(BtrxProtocol.maxSignalAckPairs(channel: 1)))
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.signalAckFrame(seq: s.nextSeq(), podId: pod.podId, op: op, pairs: chunk), channel: channel(for: pod.node))
+        let name = op == BtrxProtocol.sackHave ? "have" : "need-full"
+        log.debug("tx SIGNAL_ACK op=\(name) n=\(chunk.count)")
         return true
     }
 
@@ -2007,8 +2034,10 @@ public final class BtrxDeskPodModel {
         guard let pod = pairedPod else { log.warn("steering: Mute not sent: no paired Drone Pod"); return }
         guard let v = steering.view(nowMs: clock()), v.canMute else { log.warn("steering: Mute not sent: no current steering source"); return }
         guard let s = sender, s.isReady else { log.warn("steering: Mute not sent: the Desk Pod is not connected"); return }
+        guard srcReportPod() else { log.warn("steering: Mute not sent: Drone Pod firmware is older than 0x0111"); return }
         log.info("steering: STEER_MUTE mute src=\(v.srcId) to \(BtrxClient.nodeName(pod.node))")
         s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: BtrxProtocol.MUTE_ADD, srcId: v.srcId), channel: channel(for: pod.node))
+        muteAcks.noteSend(op: BtrxProtocol.MUTE_ADD, srcId: v.srcId, nowMs: clock())
     }
 
     // MARK: bearing map layer (docs/btrx/BEARING-LAYER-spec.md section 7)
@@ -2131,8 +2160,10 @@ public final class BtrxDeskPodModel {
     public func clearSteeringMutes() {
         guard let pod = pairedPod else { log.warn("steering: Clear mutes not sent: no paired Drone Pod"); return }
         guard let s = sender, s.isReady else { log.warn("steering: Clear mutes not sent: the Desk Pod is not connected"); return }
+        guard srcReportPod() else { log.warn("steering: Clear mutes not sent: Drone Pod firmware is older than 0x0111"); return }
         log.info("steering: STEER_MUTE clear to \(BtrxClient.nodeName(pod.node))")
         s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: BtrxProtocol.MUTE_CLEAR), channel: channel(for: pod.node))
+        muteAcks.noteSend(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, nowMs: clock())
         applyMuteStep(mutePlanner.onManualClear(nowMs: clock()))
     }
 
@@ -2152,7 +2183,7 @@ public final class BtrxDeskPodModel {
         }
         let step = mutePlanner.push(nowMs: clock(), sources: rows)
         for req in own.send {
-            if filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: req.srcId) {
+            if filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: req.srcId, trackOwn: true) {
                 log.debug(BtrxOwnIgnore.line(src: req.srcId, label: req.label, result: req.result))
             } else {
                 ownIgnore.revert(req.srcId)
@@ -2162,6 +2193,153 @@ public final class BtrxDeskPodModel {
         return []
     }
 
+    public func setReadDeviceInfo(_ on: Bool) {
+        readDeviceInfo = on
+        if !on && srcReportPod() { sendGattq(on: false) }
+        if on { gattqSentAt = 0 }
+    }
+
+    public func setIncludePrivateAddresses(_ on: Bool) {
+        includePrivateAddresses = on
+        gattqSentAt = 0
+    }
+
+    private func maybeSendGattq(_ h: BtrxProtocol.Health, now: Int64) {
+        guard srcReportPod() else { return }
+        let restarted = gattqUptime != nil && h.uptimeS < gattqUptime!
+        gattqUptime = h.uptimeS
+        let onBit = h.gattqState.map { $0 & BtrxProtocol.gattqOn != 0 }
+        if !readDeviceInfo {
+            if onBit == true && now - gattqSentAt >= 10_000 { sendGattq(on: false) }
+            return
+        }
+        let need = gattqSentAt == 0 || restarted || onBit == false
+        if need && now - gattqSentAt >= 10_000 { sendGattq(on: true) }
+    }
+
+    private func sendGattq(on: Bool) {
+        guard let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return }
+        let flags = on && includePrivateAddresses ? BtrxProtocol.gattqFIncludeRpa : 0
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.gattqCfgFrame(seq: s.nextSeq(), podId: pod.podId, on: on, minRssi: 0, perMin: 0, flags: flags), channel: channel(for: pod.node))
+        gattqSentAt = clock()
+        log.debug(String(format: "tx GATTQ_CFG on=%d min_rssi=0 per_min=0 flags=0x%02x", on ? 1 : 0, flags))
+    }
+
+    private func srcReportPod() -> Bool {
+        guard let b = lastHealth?.health.buildHash else { return false }
+        return b >= BtrxProtocol.buildSrcReport
+    }
+
+    private func noteRetired(_ frame: BtrxProtocol.Frame) {
+        if retiredLogged.insert(frame.type).inserted {
+            log.debug(String(format: "rx retired %@ (0x%02x) from !%08x dropped: this app speaks build 0x0111", BtrxProtocol.typeName(frame.type), frame.type, frame.podId))
+        }
+        if lastHealth == nil && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT2) {
+            firmwareMarkedOld = true
+        }
+    }
+
+    /// Bearing layer's app-picked target for this SRC_REPORT.
+    public func onSrcSample(_ sample: BtrxSteerSample, _ report: BtrxRc37Wire.SrcReport, arrivalMs: Int64) {
+        applySteer(sample, report, arrivalMs)
+    }
+
+    /// The old src id was muted by the user (op 1) or was own aircraft (op 3).
+    public func carryDeviceLink(op: Int, srcId: Int) {
+        switch op {
+        case BtrxProtocol.MUTE_ADD:
+            applyMuteStep(mutePlanner.carryUserMute(srcId: srcId, nowMs: clock()))
+        case BtrxProtocol.MUTE_IGNORE:
+            if ownIgnore.adopt(srcId) {
+                if !filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: srcId, trackOwn: true) { ownIgnore.revert(srcId) }
+            }
+        default: break
+        }
+    }
+
+    private func applySteer(_ sample: BtrxSteerSample, _ report: BtrxRc37Wire.SrcReport, _ arrivalMs: Int64) {
+        if pairedPod != nil && steering.onSteer(sample, nowMs: arrivalMs) {
+            log.info("steering: reading time went back to \(sample.windowEndMs): the Drone Pod restarted; src ids, colors and mutes reset")
+            muteAcks.resetHeld()
+            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+        }
+        if pairedPod != nil {
+            notePodMuteSrc(sample, report)
+            imuCal.onSteer(imuOk: sample.imuOk, imuCal: sample.imuCal)
+            lastSteerAtMs = arrivalMs
+            lastSteerImuOk = sample.imuOk
+            lastSteerImuCal = sample.imuCal
+            lastSteerRollX2 = sample.rollX2
+            lastSteerPitchX2 = sample.pitchX2
+            mountSteer = BtrxTimedFlag(value: sample.imuCal, atMs: arrivalMs)
+        }
+    }
+
+    private func localTargetId(_ st: BtrxRc37Wire.SrcReport) -> Int {
+        var cands: [BtrxSrcTarget.Cand] = []
+        for r in st.records {
+            if r.age == 255 { continue }
+            guard let best = BtrxSrcTarget.bestRssi(port: r.rssiPort, stbd: r.rssiStbd) else { continue }
+            cands.append(BtrxSrcTarget.Cand(srcId: r.srcId, bestRssi: best, readingMs: r.readingMs(st.tMs)))
+        }
+        return steerTarget.pick(cands, focusedSrcId: 0, reportMs: st.tMs)
+    }
+
+    private func onSrcReport(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
+        if !srcReportPod() && lastHealth != nil { return }
+        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else { return }
+        detectTimes.append(meta.arrivalMs)
+        lastDetectMs = meta.arrivalMs
+        trimDetects(meta.arrivalMs)
+        sawSrcReport = true
+        srcUnsent = st.unsent
+        if let prev = prevLost { srcLost += (st.lost - prev) & 0xFF }
+        prevLost = st.lost
+        if let last = lastSrcTMs, st.tMs < last {
+            lastSrcRseq = nil
+            steerTarget.reset()
+            muteAcks.resetHeld()
+            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+        }
+        lastSrcTMs = st.tMs
+        if st.n > 0 {
+            if let prev = lastSrcRseq {
+                let gap = (st.rseq - prev - 1) & 0xFF
+                if (1...50).contains(gap) { srcMissed += gap }
+            }
+            lastSrcRseq = st.rseq
+        }
+        if !enginePicksTarget { applySteer(BtrxSteerSample.fromReport(st, targetId: localTargetId(st)), st, meta.arrivalMs) }
+        if srcReportPod() && muteAcks.noteMuteCount(st.muteCount, nowMs: meta.arrivalMs) {
+            log.debug(BtrxMuteAckTrack.clearedLine(podCount: st.muteCount, held: muteAcks.heldIds().count))
+            muteAcks.resetHeld()
+            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+        }
+        let due = muteAcks.due(nowMs: meta.arrivalMs)
+        for g in due.gaveUp { log.debug(BtrxMuteAckTrack.giveUpLine(op: g.op, srcId: g.srcId)) }
+        for r in due.resend { enqueueMute(op: r.op, srcId: r.srcId) }
+    }
+
+    private func onMuteAck(_ frame: BtrxProtocol.Frame) {
+        guard let ack = try? BtrxProtocol.parseMuteAck(frame.payload) else { return }
+        if let line = try? BtrxFrameLog.describe(BtrxProtocol.MUTE_ACK, frame.payload) { log.debug(line) }
+        if let line = muteAcks.onAck(ack) { log.debug(line) }
+    }
+
+    private func enqueueMute(op: Int, srcId: Int) {
+        guard let pod = pairedPod, srcReportPod(), link.phase == .ready, let s = sender, s.isReady else { return }
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: op, srcId: srcId), channel: channel(for: pod.node))
+        muteAcks.noteSend(op: op, srcId: srcId, nowMs: clock())
+    }
+
+    private func notePodMuteSrc(_ sample: BtrxSteerSample, _ report: BtrxRc37Wire.SrcReport) {
+        guard link.phase == .ready, sender?.isReady == true else { return }
+        _ = sample
+        var fresh = Set<Int>()
+        for r in report.records where r.srcId != 0 && (r.rssiPort != nil || r.rssiStbd != nil) { fresh.insert(r.srcId) }
+        applyMuteStep(mutePlanner.onSteer(nowMs: clock(), mutedBit: report.muteCount > 0, fresh: fresh))
+    }
+
     private func noteMuteSession(_ reason: String) {
         mutePlanner.noteSession(reason)
     }
@@ -2169,19 +2347,13 @@ public final class BtrxDeskPodModel {
     private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {
         podMuteWarnings = []
         for line in step.logs { log.debug(line) }
-        guard let pod = pairedPod, let s = sender, s.isReady else { return }
+        guard let pod = pairedPod, let s = sender, s.isReady, srcReportPod() else { return }
         let channel = channel(for: pod.node)
         for f in step.frames {
             s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: f.op, srcId: f.srcId),
                         channel: channel)
+            if f.op <= BtrxProtocol.MUTE_REMOVE { muteAcks.noteSend(op: f.op, srcId: f.srcId, nowMs: clock()) }
         }
-    }
-
-    private static func freshMuteSrcs(_ st: BtrxProtocol.Steer) -> Set<Int> {
-        var ids = Set<Int>()
-        if st.target && st.srcId != 0 && st.hitsPort + st.hitsStbd > 0 { ids.insert(st.srcId) }
-        for x in st.extras where x.srcId != 0 && x.hitsPort + x.hitsStbd > 0 { ids.insert(x.srcId) }
-        return ids
     }
 
     private func pairedQuiet(_ now: Int64) -> Bool {

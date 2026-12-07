@@ -76,7 +76,10 @@ public final class BtrxClient: BtrxFrameSender {
     /// The Desk Pod's ATT MTU is 247 and it rejects long writes: 247 - 3.
     public static let maxToRadioBLE = 244
     /// Largest btrx frame R2C sends; leaves room for the ToRadio/MeshPacket wrapper.
-    public static let maxSendFrame = 200
+    /// Largest btrx frame whose ToRadio still fits ``maxToRadioBLE`` when the packet
+    /// carries a one-byte channel (the paired pod's key channel). SIGNAL_ACK of 51
+    /// pairs is 218 bytes; 52 pairs is 222 and wraps to 246 with that channel.
+    public static let maxSendFrame = 218
     /// Below this ATT MTU even PAIR_CONFIRM's ToRadio does not fit comfortably.
     public static let minUsableMTU = 100
     /// Serial: the connect backlog ends at the first gap this long with no bytes.
@@ -149,17 +152,16 @@ public final class BtrxClient: BtrxFrameSender {
     private var rateLogged: [Int: Int] = [:]
     private var rateLastMs: [Int: Int64] = [:]
     private var rateSkipped: [Int: Int] = [:]
-    private var steerFlags: [UInt32: Int] = [:]
-
     /// Frame types logged at debug (shown at every app log level): STEER, TIME_PING, TIME_PONG,
     /// and the rare frames that pairing, the role check and IMU calibration turn on. Same as Android.
     /// Frame types logged at debug rate-limited: the first ``rateLogFirst``, then one per ``rateLogIntervalMs``. Same as Android.
-    public static let rateLogged: Set<Int> = [BtrxProtocol.HEALTH, BtrxProtocol.DETECT, BtrxProtocol.DETECT2]
+    public static let rateLogged: Set<Int> = [BtrxProtocol.HEALTH]
     public static let rateLogFirst = 3
     public static let rateLogIntervalMs: Int64 = 10_000
     /// Dropped (non-btrx) packets logged per session; all are counted.
     public static let droppedLogLimit = 5
-    public static let alwaysLogged: Set<Int> = [BtrxProtocol.STEER, BtrxProtocol.TIME_PING, BtrxProtocol.TIME_PONG,
+    public static let alwaysLogged: Set<Int> = [BtrxProtocol.SRC_REPORT, BtrxProtocol.NEW_SIGNAL, BtrxProtocol.MUTE_ACK, BtrxProtocol.GATTQ_CFG,
+                                                BtrxProtocol.TIME_PING, BtrxProtocol.TIME_PONG,
                                                 BtrxProtocol.PAIR_REQ, BtrxProtocol.PAIR_ACK,
                                                 BtrxProtocol.KEY_ACK, BtrxProtocol.DESK_PAIR, BtrxProtocol.ROLE_REPORT,
                                                 BtrxProtocol.IMU_CAL_ACK, BtrxProtocol.CONFIRM_REQ, BtrxProtocol.POD_KEYS]
@@ -202,16 +204,6 @@ public final class BtrxClient: BtrxFrameSender {
         } else {
             rateSkipped[type, default: 0] += 1
             log.info(line)
-        }
-    }
-
-    /// One line whenever a Drone Pod's STEER flags change (bit 6: IMU calibration in use).
-    private func logSteerFlagChange(_ from: UInt32, _ frame: BtrxProtocol.Frame) {
-        guard let flags = try? BtrxProtocol.parseSteer(frame.payload).flags else { return }
-        let old = steerFlags.updateValue(flags, forKey: from)
-        if old != flags {
-            log.debug("steer flags from \(Self.nodeName(from)): \(old.map(BtrxProtocol.steerFlagNames) ?? "(first)") -> \(BtrxProtocol.steerFlagNames(flags))"
-                + " (imu_cal=\(flags & BtrxProtocol.STEER_F_IMU_CAL != 0 ? "yes" : "no"))")
         }
     }
 
@@ -500,10 +492,9 @@ public final class BtrxClient: BtrxFrameSender {
         else if frame.type == BtrxProtocol.ORIENT { logOrientQuiet(now, "rx \(radio) \(BtrxFrameLog.format(frame))") }
         else if Self.rateLogged.contains(frame.type) { logRateLimited(frame.type, now, "rx \(radio) \(BtrxFrameLog.format(frame))") }
         else { log.info("rx \(radio) \(BtrxFrameLog.format(frame))") }
-        if frame.type == BtrxProtocol.STEER {
-            logSteerFlagChange(packet.from, frame)
-            if let st = try? BtrxProtocol.parseSteer(frame.payload),
-               let line = BtrxYawLog.steerLine(arrivalMs: meta.arrivalMs, st, backlog: meta.backlog) {
+        if frame.type == BtrxProtocol.SRC_REPORT {
+            if let st = try? BtrxProtocol.parseSrcReport(frame.payload),
+               let line = BtrxYawLog.srcLine(arrivalMs: meta.arrivalMs, st, backlog: meta.backlog) {
                 log.debug(line)
             }
         }

@@ -23,14 +23,13 @@ class BtrxSteeringTest {
         imu: Boolean = false, rollX2: Int = 0, target: Boolean = true, devClass: Int = P.DEV_PHONE, muted: Boolean = false,
         hitsPort: Int = 3, hitsStbd: Int = 3,
     ): Hint? {
-        var f = 0
-        if (target) f = f or P.STEER_F_TARGET
-        if (gated) f = f or P.STEER_F_GATED
-        if (imu) f = f or P.STEER_F_IMU_OK
-        if (muted) f = f or P.STEER_F_MUTED
-        val s = P.Steer(++seq and 0xFF, f, podMs, 100, if (target) src else 0, if (target) port else -128, if (target) stbd else -128,
-            if (target) peak else -128, if (target) hitsPort else 0, if (target) hitsStbd else 0, 0x4C, devClass, 1,
-            byteArrayOf(1, 2, 3, 4, 5, 6), rollX2, 0)
+        val s = BtrxSteerSample(
+            ++seq and 0xFF, podMs, if (target) src else 0,
+            if (target) port else -128, if (target) stbd else -128, if (target) peak else -128,
+            if (target) hitsPort else 0, if (target) hitsStbd else 0, rollX2, 0,
+            target, gated, imu, imuCal = false, muted, portBoardSilent = !imu && port == -128,
+            devClass, companyId = 0x4C,
+        )
         st.onSteer(s, now)
         return st.view(now)?.hint
     }
@@ -42,7 +41,7 @@ class BtrxSteeringTest {
     @Test
     fun steerHintMatchesTheSimulatorOnTheFirmwareVector() {
         // test_protocol.py STEER_PAYLOAD: port -61, stbd -70 -> r2c_sim steer_hint "left".
-        val s = P.parseSteer(P.fromHex("0703040302014101efbec3bac603044c000102aa0000000055fa04"))
+        val s = BtrxSteerSample(7, 0x01020304L, 0xBEEF, -61, -70, -58, 3, 4, -6, 4, true, false, false, false, false, false, 1, 0x4C)
         st.onSteer(s, now)
         assertEquals(Hint.LEFT, hint())
         assertEquals(Vector.HARD_LEFT, vector()) // 9 dB >= 8: hard left
@@ -127,7 +126,7 @@ class BtrxSteeringTest {
         assertEquals(Hint.STRAIGHT, steer(-60, -62, rollX2 = 20))
         tick(); steer(-60, -62, imu = true, rollX2 = 20); tick()
         assertEquals(Hint.LEFT, steer(-60, -62, imu = true, rollX2 = 20))
-        val s = { roll: Int -> P.Steer(0, P.STEER_F_TARGET or P.STEER_F_IMU_OK, 0, 0, 1, -60, -62, -60, 1, 1, 0, 0, 0, ByteArray(6), roll, 0) }
+        val s = { roll: Int -> BtrxSteerSample(0, 0L, 1, -60, -62, -60, 1, 1, roll, 0, true, false, true, false, false, false) }
         assertEquals(4.0, BtrxSteering.deltaDb(s(20), rollCorrection = true), 1e-9)
         assertEquals(0.0, BtrxSteering.deltaDb(s(-20), rollCorrection = true), 1e-9)
         assertEquals(2.0, BtrxSteering.deltaDb(s(20), rollCorrection = false), 1e-9)
@@ -283,14 +282,14 @@ class BtrxSteeringTest {
         assertTrue(st.view(now)!!.muted)
         tick()
         podMs = 3_000 // pod rebooted: its clock went back
-        val s = P.Steer(1, P.STEER_F_TARGET, podMs, 0, 2, -62, -61, -61, 3, 3, 0, P.DEV_PHONE, 1, ByteArray(6), 0, 0)
+        val s = BtrxSteerSample(1, podMs, 2, -62, -61, -61, 3, 3, 0, 0, true, false, false, false, false, false, P.DEV_PHONE)
         assertTrue(st.onSteer(s, now))
         val v = st.view(now)!!
         assertEquals(0, v.colorIndex) // src 2 is a new source: first color again
         assertEquals(Hint.STRAIGHT, v.hint)
         assertFalse(v.muted)
         assertEquals(1, st.restarts)
-        tick(); assertFalse(st.onSteer(P.Steer(2, P.STEER_F_TARGET, podMs, 0, 2, -62, -61, -61, 3, 3, 0, 1, 1, ByteArray(6), 0, 0), now))
+        tick(); assertFalse(st.onSteer(BtrxSteerSample(2, podMs, 2, -62, -61, -61, 3, 3, 0, 0, true, false, false, false, false, false, 1), now))
     }
 
     @Test
@@ -427,9 +426,9 @@ class BtrxSteeringTest {
     fun sumSignalIsTheStrongerPatchMean() {
         steer(-70, -80, peak = -60)
         assertEquals(BtrxSteering.lengthFor(-70.0), len(), 1e-9) // first report: no smoothing
-        val s = P.Steer(1, P.STEER_F_TARGET, 1L, 0, 9, -128, -90, -85, 0, 2, 0, 0, 1, ByteArray(6), 0, 0)
+        val s = BtrxSteerSample(1, 1L, 9, -128, -90, -85, 0, 2, 0, 0, true, false, false, false, false, false)
         assertEquals(-90.0, BtrxSteering.sumDbm(s)!!, 1e-9) // one patch: that mean
-        val peakOnly = P.Steer(1, P.STEER_F_TARGET, 1L, 0, 9, -128, -128, -85, 0, 0, 0, 0, 1, ByteArray(6), 0, 0)
+        val peakOnly = BtrxSteerSample(1, 1L, 9, -128, -128, -85, 0, 0, 0, 0, true, false, false, false, false, false)
         assertEquals(-85.0, BtrxSteering.sumDbm(peakOnly)!!, 1e-9)
     }
 

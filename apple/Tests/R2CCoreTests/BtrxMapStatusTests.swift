@@ -52,10 +52,11 @@ final class BtrxMapStatusTests: XCTestCase {
     }
 
     func testOnlyLivePairedPodFramesOtherThanPairReqCount() {
-        XCTAssertTrue(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.STEER, backlog: false, fromPairedPod: true))
+        XCTAssertTrue(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.SRC_REPORT, backlog: false, fromPairedPod: true))
         XCTAssertTrue(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.HEALTH, backlog: false, fromPairedPod: true))
-        XCTAssertTrue(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.DETECT, backlog: false, fromPairedPod: true))
-        XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.STEER, backlog: true, fromPairedPod: true))
+        XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.DETECT, backlog: false, fromPairedPod: true))
+        XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.STEER, backlog: false, fromPairedPod: true))
+        XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.SRC_REPORT, backlog: true, fromPairedPod: true))
         XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.HEALTH, backlog: false, fromPairedPod: false)) // Desk Pod's own HEALTH
         XCTAssertFalse(BtrxMapStatus.isDronePodReport(frameType: BtrxProtocol.PAIR_REQ, backlog: false, fromPairedPod: true))
     }

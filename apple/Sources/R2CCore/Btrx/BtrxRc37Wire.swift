@@ -1,0 +1,315 @@
+import Foundation
+
+/// Build 0x0111 wire types. Parsers throw ``BtrxProtocol/PayloadError`` and the caller drops
+/// the whole frame. Little-endian. Same layouts as Android `BtrxRc37Wire`.
+public enum BtrxRc37Wire {
+    public static let srcHdr = 14
+    public static let srcRec = 5
+    public static let srcMax = 40
+    public static let ageNone = 255
+    public static let yawNone = 0xFFFF
+    public static let rssiNone = -128
+    public static let nsHead = 12
+    public static let nsMin = 12
+    public static let nsMax = 214
+    public static let elenShort = 11
+    public static let sigMax = 54
+    public static let muteAckLen = 7
+    public static let gattqLen = 4
+    public static let gattqAckLen = 5
+
+    public static let fAttOk = 0x01
+    public static let fImuCal = 0x02
+    public static let fYawOk = 0x04
+    public static let fYawSettled = 0x08
+    public static let fPortSilent = 0x10
+    public static let fStbdGap = 0x20
+
+    public static let metaAddr = 0x03
+    public static let metaPdu = 0x0C
+    public static let metaCoded = 0x10
+    public static let metaFull = 0x20
+
+    public static let tagAdv = 0x01
+    public static let tagRsp = 0x02
+    public static let tagDev = 0x10
+    public static let opHave = 0
+    public static let opNeed = 1
+    public static let gattqAllowTarget = 0x01
+    public static let gattqIncludeRpa = 0x02
+
+    public struct SrcRecord: Equatable, Sendable {
+        public let srcId: Int
+        public let rssiPort: Int?
+        public let rssiStbd: Int?
+        public let age: Int
+        public init(srcId: Int, rssiPort: Int?, rssiStbd: Int?, age: Int) {
+            self.srcId = srcId; self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.age = age
+        }
+        public func readingMs(_ tMs: Int64) -> Int64 { tMs - Int64(age) * 20 }
+        public var ageMs: Int { age * 20 }
+    }
+
+    public struct SrcReport: Equatable, Sendable {
+        public let rseq: Int
+        public let tMs: Int64
+        public let flags: Int
+        public let rollX2: Int
+        public let pitchX2: Int
+        public let yawX10: Int?
+        public let attAge: Int
+        public let muteCount: Int
+        public let unsent: Int
+        public let lost: Int
+        public let records: [SrcRecord]
+        public init(rseq: Int, tMs: Int64, flags: Int, rollX2: Int, pitchX2: Int, yawX10: Int?, attAge: Int,
+                    muteCount: Int, unsent: Int, lost: Int, records: [SrcRecord]) {
+            self.rseq = rseq; self.tMs = tMs; self.flags = flags; self.rollX2 = rollX2; self.pitchX2 = pitchX2
+            self.yawX10 = yawX10; self.attAge = attAge; self.muteCount = muteCount; self.unsent = unsent
+            self.lost = lost; self.records = records
+        }
+        public var attOk: Bool { flags & fAttOk != 0 }
+        public var imuCal: Bool { flags & fImuCal != 0 }
+        public var yawOk: Bool { flags & fYawOk != 0 }
+        public var yawSettled: Bool { flags & fYawSettled != 0 }
+        public var portSilent: Bool { flags & fPortSilent != 0 }
+        public var stbdGap: Bool { flags & fStbdGap != 0 }
+        public var yawEpoch: Int { (flags >> 6) & 0x03 }
+        public var attitudeMs: Int64 { tMs - Int64(attAge) * 20 }
+        public var n: Int { records.count }
+    }
+
+    public struct DevInfoStatus: Equatable, Sendable {
+        public let status: Int, rflags: Int, denied: Int, attempts: Int
+        public init(status: Int, rflags: Int, denied: Int, attempts: Int) {
+            self.status = status; self.rflags = rflags; self.denied = denied; self.attempts = attempts
+        }
+    }
+
+    public struct NewSignalEntry: Equatable, Sendable {
+        public let srcId: Int, addrType: Int, pdu: Int, coded: Bool, full: Bool
+        public let mac: [UInt8], infoHash: Int
+        public let adv: [UInt8]?, rsp: [UInt8]?
+        public let devInfoStatus: DevInfoStatus?
+        public let manufacturer: String?, model: String?, serial: String?, firmware: String?, hardware: String?
+        public let hasDevInfoTags: Bool
+        public init(srcId: Int, addrType: Int, pdu: Int, coded: Bool, full: Bool, mac: [UInt8], infoHash: Int,
+                    adv: [UInt8]?, rsp: [UInt8]?, devInfoStatus: DevInfoStatus?,
+                    manufacturer: String?, model: String?, serial: String?, firmware: String?, hardware: String?,
+                    hasDevInfoTags: Bool) {
+            self.srcId = srcId; self.addrType = addrType; self.pdu = pdu; self.coded = coded; self.full = full
+            self.mac = mac; self.infoHash = infoHash; self.adv = adv; self.rsp = rsp; self.devInfoStatus = devInfoStatus
+            self.manufacturer = manufacturer; self.model = model; self.serial = serial; self.firmware = firmware
+            self.hardware = hardware; self.hasDevInfoTags = hasDevInfoTags
+        }
+    }
+
+    public struct NewSignal: Equatable, Sendable {
+        public let entries: [NewSignalEntry]
+        public let badTags: Int
+        public init(entries: [NewSignalEntry], badTags: Int) {
+            self.entries = entries; self.badTags = badTags
+        }
+    }
+
+    public struct MuteAck: Equatable, Sendable {
+        public let op: Int, srcId: Int, result: Int, evicted: Int, muteCount: Int
+        public init(op: Int, srcId: Int, result: Int, evicted: Int, muteCount: Int) {
+            self.op = op; self.srcId = srcId; self.result = result; self.evicted = evicted; self.muteCount = muteCount
+        }
+    }
+
+    public struct SignalPair: Equatable, Sendable {
+        public let srcId: Int, infoHash: Int
+        public init(srcId: Int, infoHash: Int) { self.srcId = srcId; self.infoHash = infoHash }
+    }
+
+    public struct GattqCfg: Equatable, Sendable {
+        public let on: Int, minRssi: Int, perMin: Int, flags: Int, ok: Int?
+        public init(on: Int, minRssi: Int, perMin: Int, flags: Int, ok: Int?) {
+            self.on = on; self.minRssi = minRssi; self.perMin = perMin; self.flags = flags; self.ok = ok
+        }
+    }
+
+    private static func rssi(_ v: Int) -> Int? { v == rssiNone ? nil : v }
+
+    public static func parseSrcReport(_ p: [UInt8]) throws -> SrcReport {
+        if p.count < srcHdr || (p.count - srcHdr) % srcRec != 0 { throw BtrxProtocol.PayloadError(message: "SRC_REPORT length") }
+        let n = (p.count - srcHdr) / srcRec
+        if n > srcMax { throw BtrxProtocol.PayloadError(message: "SRC_REPORT n=\(n)") }
+        let yaw = BtrxProtocol.u16(p, 8)
+        let recs = (0..<n).map { i -> SrcRecord in
+            let o = srcHdr + i * srcRec
+            return SrcRecord(srcId: BtrxProtocol.u16(p, o), rssiPort: rssi(BtrxProtocol.i8(p, o + 2)),
+                             rssiStbd: rssi(BtrxProtocol.i8(p, o + 3)), age: Int(p[o + 4]))
+        }
+        return SrcReport(rseq: Int(p[0]), tMs: Int64(BtrxProtocol.u32(p, 1)), flags: Int(p[5]),
+                         rollX2: BtrxProtocol.i8(p, 6), pitchX2: BtrxProtocol.i8(p, 7),
+                         yawX10: yaw == yawNone ? nil : yaw, attAge: Int(p[10]), muteCount: Int(p[11]),
+                         unsent: Int(p[12]), lost: Int(p[13]), records: recs)
+    }
+
+    /// UTF-8 with replacement, matching Java's `CodingErrorAction.REPLACE`.
+    public static func utf8Strict(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
+
+    public static func parseNewSignal(_ p: [UInt8]) throws -> NewSignal {
+        if p.count < nsMin || p.count > nsMax { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL length \(p.count)") }
+        var out: [NewSignalEntry] = []
+        var bad = 0
+        var o = 0
+        while o < p.count {
+            if o + nsHead > p.count { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL entry past payload") }
+            let elen = Int(p[o])
+            if elen < elenShort { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL elen \(elen)") }
+            let entryEnd = o + 1 + elen
+            if entryEnd > p.count { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL entry past payload") }
+            let meta = Int(p[o + 3])
+            let full = meta & metaFull != 0
+            if !full && elen != elenShort { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL short length") }
+            let mac = Array(p[(o + 4)..<(o + 10)])
+            var adv: [UInt8]?
+            var rsp: [UInt8]?
+            var dev: DevInfoStatus?
+            var manufacturer: String?
+            var model: String?
+            var serial: String?
+            var firmware: String?
+            var hardware: String?
+            var hasDev = false
+            if full {
+                var t = o + nsHead
+                let limit = entryEnd
+                while t < limit {
+                    if t + 2 > limit { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL TLV past elen") }
+                    let tag = Int(p[t])
+                    let ln = Int(p[t + 1])
+                    if t + 2 + ln > limit { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL TLV past elen") }
+                    let body = Array(p[(t + 2)..<(t + 2 + ln)])
+                    let knownBad: Bool = {
+                        switch tag {
+                        case tagAdv, tagRsp: return ln > 31
+                        case tagDev: return ln != 4
+                        case 0x11...0x15: return ln == 0 || ln > 22
+                        default: return false
+                        }
+                    }()
+                    if knownBad { bad += 1 }
+                    else {
+                        switch tag {
+                        case tagAdv: adv = body
+                        case tagRsp: rsp = body
+                        case tagDev:
+                            let st = Int(body[0])
+                            if st > 5 { bad += 1 }
+                            else {
+                                hasDev = true
+                                dev = DevInfoStatus(status: st, rflags: Int(body[1]), denied: Int(body[2]), attempts: Int(body[3]))
+                            }
+                        case 0x11: hasDev = true; manufacturer = utf8Strict(body)
+                        case 0x12: hasDev = true; model = utf8Strict(body)
+                        case 0x13: hasDev = true; serial = utf8Strict(body)
+                        case 0x14: hasDev = true; firmware = utf8Strict(body)
+                        case 0x15: hasDev = true; hardware = utf8Strict(body)
+                        default: break
+                        }
+                    }
+                    t += 2 + ln
+                }
+            }
+            out.append(NewSignalEntry(
+                srcId: BtrxProtocol.u16(p, o + 1), addrType: meta & metaAddr, pdu: (meta & metaPdu) >> 2,
+                coded: meta & metaCoded != 0, full: full, mac: mac, infoHash: BtrxProtocol.u16(p, o + 10),
+                adv: adv, rsp: rsp, devInfoStatus: dev, manufacturer: manufacturer, model: model,
+                serial: serial, firmware: firmware, hardware: hardware, hasDevInfoTags: hasDev))
+            o = entryEnd
+        }
+        if out.isEmpty { throw BtrxProtocol.PayloadError(message: "NEW_SIGNAL empty") }
+        return NewSignal(entries: out, badTags: bad)
+    }
+
+    /// PROTOCOL.md: payload is 7 bytes. A different length is malformed.
+    public static func parseMuteAck(_ p: [UInt8]) throws -> MuteAck {
+        if p.count != muteAckLen { throw BtrxProtocol.PayloadError(message: "MUTE_ACK length \(p.count)") }
+        return MuteAck(op: Int(p[0]), srcId: BtrxProtocol.u16(p, 1), result: Int(p[3]), evicted: BtrxProtocol.u16(p, 4), muteCount: Int(p[6]))
+    }
+
+    public static func encodeSignalAck(op: Int, pairs: [SignalPair]) throws -> [UInt8] {
+        if pairs.isEmpty || pairs.count > sigMax {
+            throw BtrxProtocol.PayloadError(message: "SIGNAL_ACK pairs \(pairs.count)")
+        }
+        var out = [UInt8](repeating: 0, count: 1 + 4 * pairs.count)
+        out[0] = UInt8(op & 0xFF)
+        for (i, e) in pairs.enumerated() {
+            let q = 1 + 4 * i
+            out[q] = UInt8(e.srcId & 0xFF)
+            out[q + 1] = UInt8((e.srcId >> 8) & 0xFF)
+            out[q + 2] = UInt8(e.infoHash & 0xFF)
+            out[q + 3] = UInt8((e.infoHash >> 8) & 0xFF)
+        }
+        return out
+    }
+
+    public static func signalAckFrame(seq: Int, podId: UInt32, op: Int, pairs: [SignalPair]) -> [UInt8] {
+        let payload = (try? encodeSignalAck(op: op, pairs: pairs)) ?? []
+        return BtrxProtocol.encodeFrame(BtrxProtocol.SIGNAL_ACK, seq: seq, podId: podId, payload: payload)
+    }
+
+    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] {
+        [on ? 1 : 0, UInt8(bitPattern: Int8(truncatingIfNeeded: minRssi)), UInt8(truncatingIfNeeded: perMin), UInt8(flags & 0xFF)]
+    }
+
+    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] {
+        BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq: seq, podId: podId,
+                                 payload: encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags))
+    }
+
+    public static func parseGattqCfgAck(_ p: [UInt8]) throws -> GattqCfg {
+        if p.count != gattqAckLen { throw BtrxProtocol.PayloadError(message: "GATTQ_CFG ack length \(p.count)") }
+        return GattqCfg(on: Int(p[0]), minRssi: BtrxProtocol.i8(p, 1), perMin: Int(p[2]), flags: Int(p[3]), ok: Int(p[4]))
+    }
+
+    /// FNV-1a of addr type and the 6 address bytes, folded, never 0. The pod's hash id.
+    public static func podSrcId(macLsbFirst: [UInt8], addrType: Int) -> Int {
+        BtrxDetect2Fields.podSrcId(macLsbFirst: macLsbFirst, addrType: addrType)
+    }
+
+    public static func devInfoStatusName(_ status: Int) -> String {
+        switch status {
+        case 0: return "ok"
+        case 1: return "partial"
+        case 2: return "none"
+        case 3: return "connect-failed"
+        case 4: return "needs-pairing"
+        case 5: return "link-lost"
+        default: return String(status)
+        }
+    }
+
+    public static func flagNames(_ flags: Int) -> String {
+        var names: [String] = []
+        if flags & fAttOk != 0 { names.append("ok") }
+        if flags & fImuCal != 0 { names.append("cal") }
+        if flags & fYawOk != 0 { names.append("yaw") }
+        if flags & fYawSettled != 0 { names.append("settled") }
+        if flags & fPortSilent != 0 { names.append("port_silent") }
+        if flags & fStbdGap != 0 { names.append("stbd_gap") }
+        return names.isEmpty ? "none" : names.joined(separator: ",")
+    }
+
+    /// Largest SIGNAL_ACK pair count whose btrx frame, wrapped in a ToRadio with `channel`
+    /// (0 omits the channel field; 1 is a one-byte channel), fits the BLE cap. The encoder still accepts 54.
+    public static func maxSignalAckPairs(channel: Int = 1) -> Int {
+        var best = 0
+        for n in 1...sigMax {
+            let pairs = (0..<n).map { SignalPair(srcId: $0 + 1, infoHash: 0) }
+            let frame = signalAckFrame(seq: 1, podId: 1, op: opHave, pairs: pairs)
+            if frame.count > BtrxClient.maxSendFrame { break }
+            let radio = MeshtasticPhoneAPI.toRadioPacket(to: 0x0102_0304, packetId: 0x0A0B_0C0D,
+                                                         portnum: BtrxProtocol.privateAppPort, payload: frame, channel: channel)
+            if radio.count > BtrxClient.maxToRadioBLE { break }
+            if radio.count > MeshtasticPhoneAPI.maxPacket { break }
+            best = n
+        }
+        return best
+    }
+}

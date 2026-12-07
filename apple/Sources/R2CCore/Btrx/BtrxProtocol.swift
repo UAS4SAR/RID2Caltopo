@@ -59,6 +59,9 @@ public enum BtrxProtocol {
     /// PAIR_ACK only stages the new pairing; it is committed by KEY_ACK status 0, which the pod sends
     /// only after the key is saved. KEY_RESET is retired: decode old logs, never send it.
     public static let buildPairOpenNod = 0x010F
+    /// Build 0x0111: SRC_REPORT, NEW_SIGNAL, SIGNAL_ACK, MUTE_ACK. Older pods are too old to use.
+    public static let buildSrcReport = 0x0111
+    public static func speaksSrcReport(_ buildHash: Int?) -> Bool { (buildHash ?? -1) >= buildSrcReport }
 
     public static let HELLO = 0x01, HELLO_ACK = 0x02, PAIR_REQ = 0x10, PAIR_CONFIRM = 0x11, PAIR_ACK = 0x12
     /// Retired in build 0x010F: reserved, do not reuse, and do not send. Kept so frame logs of
@@ -82,16 +85,35 @@ public enum BtrxProtocol {
     public static let ROLE_SET = 0x22
     public static let TIME_PING = 0x30, TIME_PONG = 0x31, START = 0x40, STOP = 0x41
     public static let CTRL_ACK = 0x42, SCAN_CFG = 0x50, SCAN_CFG_ACK = 0x51, FILTER_LIST = 0x60
-    public static let FILTER_ACK = 0x61, DETECT = 0x70, IMU_SAMPLE = 0x71, ADV_SAMPLE = 0x72, HEALTH = 0x80
+    public static let FILTER_ACK = 0x61
+    /// Retired in 0x0111. Named so a log can say what was dropped. Do not send.
+    public static let DETECT = 0x70
+    public static let IMU_SAMPLE = 0x71, ADV_SAMPLE = 0x72, HEALTH = 0x80
     public static let DFU_REQ = 0x90, DFU_ACK = 0x91
-    public static let STEER = 0x73, STEER_MUTE = 0x74
+    /// Retired in 0x0111. Named so a log can say what was dropped. Do not send.
+    public static let STEER = 0x73
+    public static let STEER_MUTE = 0x74
     public static let IMU_CAL = 0x75, IMU_CAL_ACK = 0x76
-    /// Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session).
+    /// Starboard board to R2C: orientation block (build 0x010D; from 0x0111 only while heading is trusted).
     public static let ORIENT = 0x77
-    /// Pod A to R2C: raw advertising, full or digest records (build 0x010E).
+    /// Retired in 0x0111. Named so a log can say what was dropped. Do not send.
     public static let DETECT2 = 0x78
-    /// R2C to pod A: full records received, or a request to send them again (build 0x010E).
-    public static let DETECT_ACK = 0x79
+    /// R2C to pod A: SIGNAL_ACK (0x79). Was DETECT_ACK; the layout changed in 0x0111.
+    public static let SIGNAL_ACK = 0x79
+    /// The old name of ``SIGNAL_ACK``, kept so a log of a pre-0x0111 frame can still say DETECT_ACK.
+    public static let DETECT_ACK = SIGNAL_ACK
+    /// R2C to pod A: Device Information query switch (build 0x0111). The ack is the same type.
+    public static let GATTQ_CFG = 0x7A
+    /// Retired, never released. Named so a log can say what was dropped.
+    public static let GATTQ_GET = 0x7B
+    /// Retired, never released. Named so a log can say what was dropped.
+    public static let GATTQ_RES = 0x7C
+    /// Pod A to R2C: every unmuted source's RSSI and one attitude (build 0x0111).
+    public static let SRC_REPORT = 0x7D
+    /// Pod A to R2C: which address and identity a source id stands for (build 0x0111).
+    public static let NEW_SIGNAL = 0x7E
+    /// Pod A to R2C: answer to STEER_MUTE ops 0-2 (build 0x0111).
+    public static let MUTE_ACK = 0x7F
 
     private static let msgNames: [Int: String] = [
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
@@ -104,7 +126,9 @@ public enum BtrxProtocol {
         FILTER_LIST: "FILTER_LIST", FILTER_ACK: "FILTER_ACK", DETECT: "DETECT", IMU_SAMPLE: "IMU_SAMPLE",
         ADV_SAMPLE: "ADV_SAMPLE", HEALTH: "HEALTH", DFU_REQ: "DFU_REQ", DFU_ACK: "DFU_ACK",
         STEER: "STEER", STEER_MUTE: "STEER_MUTE", IMU_CAL: "IMU_CAL", IMU_CAL_ACK: "IMU_CAL_ACK",
-        ORIENT: "ORIENT", DETECT2: "DETECT2", DETECT_ACK: "DETECT_ACK",
+        ORIENT: "ORIENT", DETECT2: "DETECT2", SIGNAL_ACK: "SIGNAL_ACK", GATTQ_CFG: "GATTQ_CFG",
+        GATTQ_GET: "GATTQ_GET", GATTQ_RES: "GATTQ_RES",
+        SRC_REPORT: "SRC_REPORT", NEW_SIGNAL: "NEW_SIGNAL", MUTE_ACK: "MUTE_ACK",
     ]
 
     public static func typeName(_ type: Int) -> String { msgNames[type] ?? String(format: "0x%02x", type) }
@@ -475,6 +499,14 @@ public enum BtrxProtocol {
         /// Offsets 60-62 (build 0x010F, 63-byte HEALTH from a BNO055 starboard board): chip calibration,
         /// IMU_CAL_ACK flags, heading quality. Nil on a 60-byte HEALTH: unknown, never 0.
         public var imuCal: HealthImuCal? = nil
+        /// Bytes 63-64 (build 0x0111, 65-byte and 70-byte HEALTH). Nil on a 63-byte HEALTH.
+        public var gattqState: Int? = nil
+        public var gattqAttempts: Int? = nil
+        /// Bytes 65-69 (build 0x0111, 70-byte HEALTH). `portScanLostPerS` nil means the pod sent
+        /// 0xFFFF (no PORT_STAT for 3 s). `uartState` is the raw byte.
+        public var portScanLostPerS: Int? = nil
+        public var portUartLostPerS: Int? = nil
+        public var uartState: Int? = nil
     }
 
     /// HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH.
@@ -520,6 +552,16 @@ public enum BtrxProtocol {
     public static let healthKeyLen = 60
     /// 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail.
     public static let healthCalLen = 63
+    /// 65-byte HEALTH (build 0x0111): bytes 63-64 are the Device Information query.
+    public static let healthGattqLen = 65
+    /// 70-byte HEALTH (build 0x0111): bytes 65-69 are the cable.
+    public static let healthCableLen = 70
+    public static let gattqOn = 0x01
+    public static let gattqRunning = 0x02
+    public static let uartPodAFast = 0x01
+    public static let uartFallbackMask = 0x0E
+    public static let uartPodBFast = 0x10
+    public static let uartPortStatFresh = 0x20
 
     // HEALTH key_state (build 0x010E). Bit 3 is reserved as of 0x010F (it was the KEY_RESET wait).
     public static let KEY_STATE_BTRX_KEY = 0x01
@@ -592,8 +634,16 @@ public enum BtrxProtocol {
                         ? HealthPower(vddMv: u16(p, 46), vddMinMv: u16(p, 48), vddhMv: u16(p, 50), vddhMinMv: u16(p, 52), vbatMv: u16(p, 54),
                                       powerFlags: Int(p[56]), bootCause: Int(p[57]), vbusDrops: Int(p[58])) : nil,
                       keyState: p.count >= healthKeyLen ? Int(p[59]) : nil,
-                      imuCal: p.count >= healthCalLen ? HealthImuCal(cal: Int(p[60]), flags: Int(p[61]), hdgQ: Int(p[62])) : nil)
+                      imuCal: p.count >= healthCalLen ? HealthImuCal(cal: Int(p[60]), flags: Int(p[61]), hdgQ: Int(p[62])) : nil,
+                      gattqState: p.count >= healthGattqLen ? Int(p[63]) : nil,
+                      gattqAttempts: p.count >= healthGattqLen ? Int(p[64]) : nil,
+                      portScanLostPerS: p.count >= healthCableLen ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
+                      portUartLostPerS: p.count >= healthCableLen ? u16(p, 67) : nil,
+                      uartState: p.count >= healthCableLen ? Int(p[69]) : nil)
     }
+
+    /// True when a 70-byte HEALTH carried port_scan_lost 0xFFFF.
+    public static func healthPortScanStale(_ p: [UInt8]) -> Bool { p.count >= healthCableLen && u16(p, 65) == 0xFFFF }
 
     // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).
     // Status 2 is refused or the save failed. 1, 3 and 4 are reserved (retired); log only.
@@ -703,337 +753,27 @@ public enum BtrxProtocol {
         encodeFrame(TIME_PING, seq: seq, podId: podId, payload: timePingPayload(pingSeq: pingSeq, t1Ms: t1Ms))
     }
 
-    public static let detectHeaderLen = 11
-    public static let detectRecordLen = 29
-    public static let detectMaxRecords = 7
-    public static let uuid16RemoteID = 0xFFFA
-
-    public struct DetectRecord: Sendable, Equatable {
-        public let ageMs: Int, windowDs: Int
-        /// Bluetooth address, least significant byte first as on the wire.
-        public let macLsbFirst: [UInt8]
-        public let meta: Int, rssiPort: Int, rssiStbd: Int, hits: Int, companyId: Int
-        public let fpHash: Int, rxMask: Int, pduType: Int, mfgLen: Int, mfg: [UInt8], uuid16: Int
-        public var addressType: Int { meta & 0x03 }
-        public var deviceClass: Int { (meta >> 2) & 0x0F }
-        public var longRange: Bool { meta & 0x40 != 0 }
-        public var hasManufacturerData: Bool { meta & 0x80 != 0 }
-        public var isRemoteID: Bool { uuid16 == BtrxProtocol.uuid16RemoteID }
-        public var address: String { macLsbFirst.reversed().map { String(format: "%02X", $0) }.joined(separator: ":") }
-        /// Last 4 characters of the address (decision 3): never log or show the full address.
-        public var addressTail: String { String(address.replacingOccurrences(of: ":", with: "").suffix(4)) }
-    }
-
-    public struct Detect: Sendable, Equatable {
-        public let windowEndMs: UInt32, rollX2: Int, pitchX2: Int, rollRateDps: Int
-        public let attitudeFlags: Int, tiltCode: Int, records: [DetectRecord]
-        public var tilted: Bool { attitudeFlags & 0x01 != 0 }
-        public var imuOk: Bool { attitudeFlags & 0x02 != 0 }
-        public var imuMissing: Bool { attitudeFlags & 0x04 != 0 }
-    }
-
-    public static func parseDetect(_ p: [UInt8]) throws -> Detect {
-        try need(p, detectHeaderLen, "DETECT")
-        let n = Int(p[10])
-        if n > detectMaxRecords || p.count < detectHeaderLen + n * detectRecordLen { throw PayloadError(message: "DETECT payload truncated") }
-        let records = (0..<n).map { i -> DetectRecord in
-            let o = detectHeaderLen + i * detectRecordLen
-            let mfgLen = Int(p[o + 18])
-            return DetectRecord(ageMs: u16(p, o), windowDs: Int(p[o + 2]), macLsbFirst: Array(p[(o + 3)..<(o + 9)]),
-                                meta: Int(p[o + 9]), rssiPort: i8(p, o + 10), rssiStbd: i8(p, o + 11), hits: Int(p[o + 12]),
-                                companyId: u16(p, o + 13), fpHash: Int(p[o + 15]), rxMask: Int(p[o + 16]), pduType: Int(p[o + 17]),
-                                mfgLen: mfgLen, mfg: Array(p[(o + 19)..<(o + 19 + min(mfgLen, 8))]), uuid16: u16(p, o + 27))
-        }
-        return Detect(windowEndMs: u32(p, 0), rollX2: i8(p, 4), pitchX2: i8(p, 5), rollRateDps: i16(p, 6),
-                      attitudeFlags: Int(p[8]), tiltCode: Int(p[9]), records: records)
-    }
-
-    public static let DETECT2_HDR_LEN = 12
-    public static let DETECT2_DIGEST_LEN = 18
-    public static let DETECT2_FULL_MIN = 20
-    public static let DETECT2_MAX_REC = 11
-    public static let DETECT_ACK_MAX = 24
-    public static let DETECT_ACK_ENT = 9
-    public static let ADV_CAP = 31
-    public static let DACK_HAVE = 0
-    public static let DACK_NEED_FULL = 1
-    public static let D2_ADDR_MASK = 0x03
-    public static let D2_PDU_MASK = 0x0C
-    public static let D2_CODED = 0x10
-    public static let D2_VARIED = 0x20
-    public static let D2_FULL = 0x80
-
-    public struct Detect2Record: Sendable {
-        public let addrType: Int, pdu: Int, coded: Bool, varied: Bool, full: Bool
-        /// Bluetooth address, least significant byte first as on the wire. Not for logs or the screen.
-        public let macLsbFirst: [UInt8]
-        public let infoHash: Int, ageMs: Int, spanDs: Int
-        public let rssiPort: Int, rssiStbd: Int, peakRssi: Int, hitsPort: Int, hitsStbd: Int
-        public let adv: [UInt8], rsp: [UInt8]
-
-        public init(addrType: Int, pdu: Int, coded: Bool, varied: Bool, full: Bool, macLsbFirst: [UInt8],
-                    infoHash: Int, ageMs: Int, spanDs: Int, rssiPort: Int, rssiStbd: Int, peakRssi: Int,
-                    hitsPort: Int, hitsStbd: Int, adv: [UInt8], rsp: [UInt8]) {
-            self.addrType = addrType; self.pdu = pdu; self.coded = coded; self.varied = varied; self.full = full
-            self.macLsbFirst = macLsbFirst; self.infoHash = infoHash; self.ageMs = ageMs; self.spanDs = spanDs
-            self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.peakRssi = peakRssi
-            self.hitsPort = hitsPort; self.hitsStbd = hitsStbd; self.adv = adv; self.rsp = rsp
-        }
-    }
-
-    public struct Detect2: Sendable {
-        public let windowEndMs: UInt32, rollX2: Int, pitchX2: Int, rollRateDps: Int
-        public let attitudeFlags: Int, tiltCode: Int, n: Int, nSeen: Int
-        public let records: [Detect2Record]
-    }
-
-    /// DETECT2 (0x78). A record is skipped when it is shorter than a digest, a full record is
-    /// shorter than 20 bytes, or adv_len/rsp_len exceed 31 or their own record. Bytes after the
-    /// known fields are skipped by the record's own length. Stops at `n` records or the payload end.
-    public static func parseDetect2(_ p: [UInt8]) throws -> Detect2 {
-        try need(p, DETECT2_HDR_LEN, "DETECT2")
-        let n = Int(p[10])
-        var records: [Detect2Record] = []
-        var o = DETECT2_HDR_LEN
-        var got = 0
-        while got < n && o < p.count {
-            let size = Int(p[o]) + 1
-            if o + size > p.count { break }
-            if let rec = parseDetect2Record(p, o, size) { records.append(rec) }
-            o += size
-            got += 1
-        }
-        return Detect2(windowEndMs: u32(p, 0), rollX2: i8(p, 4), pitchX2: i8(p, 5), rollRateDps: i16(p, 6),
-                       attitudeFlags: Int(p[8]), tiltCode: Int(p[9]), n: n, nSeen: Int(p[11]), records: records)
-    }
-
-    private static func parseDetect2Record(_ p: [UInt8], _ o: Int, _ size: Int) -> Detect2Record? {
-        if size < DETECT2_DIGEST_LEN { return nil }
-        let meta = Int(p[o + 1])
-        let full = meta & D2_FULL != 0
-        if full && size < DETECT2_FULL_MIN { return nil }
-        var adv: [UInt8] = []
-        var rsp: [UInt8] = []
-        if full {
-            let advLen = Int(p[o + 18])
-            if advLen > ADV_CAP || 19 + advLen + 1 > size { return nil }
-            let rspLen = Int(p[o + 19 + advLen])
-            if rspLen > ADV_CAP || 20 + advLen + rspLen > size { return nil }
-            adv = Array(p[(o + 19)..<(o + 19 + advLen)])
-            rsp = Array(p[(o + 20 + advLen)..<(o + 20 + advLen + rspLen)])
-        }
-        return Detect2Record(addrType: meta & D2_ADDR_MASK, pdu: (meta & D2_PDU_MASK) >> 2,
-                             coded: meta & D2_CODED != 0, varied: meta & D2_VARIED != 0, full: full,
-                             macLsbFirst: Array(p[(o + 2)..<(o + 8)]), infoHash: u16(p, o + 8), ageMs: u16(p, o + 10),
-                             spanDs: Int(p[o + 12]), rssiPort: i8(p, o + 13), rssiStbd: i8(p, o + 14), peakRssi: i8(p, o + 15),
-                             hitsPort: Int(p[o + 16]), hitsStbd: Int(p[o + 17]), adv: adv, rsp: rsp)
-    }
-
-    public struct DetectAck: Sendable {
-        public let op: Int
-        public let entries: [DetectAckEntry]
-        public var n: Int { entries.count }
-    }
-
-    /// One DETECT_ACK entry. The address is for the frame only.
-    public struct DetectAckEntry: Sendable {
-        public let addrType: Int
-        public let macLsbFirst: [UInt8]
-        public let infoHash: Int
-        public init(addrType: Int, macLsbFirst: [UInt8], infoHash: Int) {
-            self.addrType = addrType; self.macLsbFirst = macLsbFirst; self.infoHash = infoHash
-        }
-    }
-
-    public static func parseDetectAck(_ p: [UInt8]) throws -> DetectAck {
-        try need(p, 2, "DETECT_ACK")
-        let n = Int(p[1])
-        if n > DETECT_ACK_MAX || p.count < 2 + n * DETECT_ACK_ENT { throw PayloadError(message: "DETECT_ACK payload truncated") }
-        let entries = (0..<n).map { i -> DetectAckEntry in
-            let q = 2 + i * DETECT_ACK_ENT
-            return DetectAckEntry(addrType: Int(p[q]), macLsbFirst: Array(p[(q + 1)..<(q + 7)]), infoHash: u16(p, q + 7))
-        }
-        return DetectAck(op: Int(p[0]), entries: entries)
-    }
-
-    public static func detectAckPayload(op: Int, entries: [DetectAckEntry]) -> [UInt8] {
-        let n = min(entries.count, DETECT_ACK_MAX)
-        var out = [UInt8](repeating: 0, count: 2 + n * DETECT_ACK_ENT)
-        out[0] = UInt8(truncatingIfNeeded: op)
-        out[1] = UInt8(n)
-        for i in 0..<n {
-            let e = entries[i]
-            let q = 2 + i * DETECT_ACK_ENT
-            out[q] = UInt8(truncatingIfNeeded: e.addrType)
-            for b in 0..<min(6, e.macLsbFirst.count) { out[q + 1 + b] = e.macLsbFirst[b] }
-            out[q + 7] = UInt8(e.infoHash & 0xFF)
-            out[q + 8] = UInt8((e.infoHash >> 8) & 0xFF)
-        }
-        return out
-    }
-
-    public static func detectAckFrame(seq: Int, podId: UInt32, op: Int, entries: [DetectAckEntry]) -> [UInt8] {
-        encodeFrame(DETECT_ACK, seq: seq, podId: podId, payload: detectAckPayload(op: op, entries: entries))
-    }
-
-    public static let steerLen = 27
-    /// STEER RSSI value for "not heard on this patch".
-    public static let rssiNotHeard = -128
-
-    /// STEER (0x73), 27 bytes, firmware/PROTOCOL.md "STEER": the single strongest source
-    /// in the pod's last 1 s window. Port is pod B (the IMU board), starboard pod A; port
-    /// stronger means the source is to the left.
-    public struct Steer: Sendable, Equatable {
-        public let steerSeq: Int, flags: Int, windowEndMs: UInt32, ageMs: Int, srcId: Int
-        public let rssiPort: Int, rssiStbd: Int, peakRssi: Int, hitsPort: Int, hitsStbd: Int
-        public let companyId: Int, devClass: Int, addrType: Int
-        /// Address as received, least significant byte first (as in DETECT).
-        public let macLsbFirst: [UInt8]
-        public let rollX2: Int, pitchX2: Int
-        /// Build 0x0103 multi-source records (byte 27 count 1-2); empty for 27-byte frames.
-        public let extras: [SteerExtra]
-        /// Byte 27 bits 4-7 (record format); 0 for 27-byte frames.
-        public let extFormat: Int
-        /// The extension was present but unreadable: only bytes 0-26 were used.
-        public let extTruncated: Bool
-        /// Format 2 gyro yaw (firmware 0x010C); nil when the format is not 2 or the length does not fit.
-        public let yaw: GyroYaw?
-
-        public init(steerSeq: Int, flags: Int, windowEndMs: UInt32, ageMs: Int, srcId: Int, rssiPort: Int, rssiStbd: Int,
-                    peakRssi: Int, hitsPort: Int, hitsStbd: Int, companyId: Int, devClass: Int, addrType: Int,
-                    macLsbFirst: [UInt8], rollX2: Int, pitchX2: Int,
-                    extras: [SteerExtra] = [], extFormat: Int = 0, extTruncated: Bool = false, yaw: GyroYaw? = nil) {
-            self.extras = extras; self.extFormat = extFormat; self.extTruncated = extTruncated; self.yaw = yaw
-            self.steerSeq = steerSeq; self.flags = flags; self.windowEndMs = windowEndMs; self.ageMs = ageMs; self.srcId = srcId
-            self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.peakRssi = peakRssi; self.hitsPort = hitsPort; self.hitsStbd = hitsStbd
-            self.companyId = companyId; self.devClass = devClass; self.addrType = addrType; self.macLsbFirst = macLsbFirst
-            self.rollX2 = rollX2; self.pitchX2 = pitchX2
-        }
-
-        public var target: Bool { flags & BtrxProtocol.STEER_F_TARGET != 0 }
-        public var newSource: Bool { flags & BtrxProtocol.STEER_F_NEW != 0 }
-        public var linked: Bool { flags & BtrxProtocol.STEER_F_LINKED != 0 }
-        public var gated: Bool { flags & BtrxProtocol.STEER_F_GATED != 0 }
-        public var imuOk: Bool { flags & BtrxProtocol.STEER_F_IMU_OK != 0 }
-        public var muted: Bool { flags & BtrxProtocol.STEER_F_MUTED != 0 }
-        /// Bit 6 (firmware 0x0102): a saved IMU calibration is in use.
-        public var imuCal: Bool { flags & BtrxProtocol.STEER_F_IMU_CAL != 0 }
-        public var portHeard: Bool { rssiPort != BtrxProtocol.rssiNotHeard }
-        public var stbdHeard: Bool { rssiStbd != BtrxProtocol.rssiNotHeard }
-        /// Pod B (the port patch and the IMU) is missing from this report: port not heard and
-        /// the IMU-ok flag clear. That is the board-to-board link, not a direction. Same as Android.
-        public var portBoardSilent: Bool { !portHeard && !imuOk }
-        /// Last 4 characters of the address: never log or show the full address.
-        public var addressTail: String { String(macLsbFirst.reversed().map { String(format: "%02X", $0) }.joined().suffix(4)) }
-    }
-
-    /// One extra STEER source record (build 0x0103, PROTOCOL.md "STEER" multi-source): 6 bytes
-    /// src_id u16, rssi_port i8, rssi_stbd i8, hits nibbles (port low, stbd high), rflags
-    /// (bit 0 new, bit 1 linked, bits 2-4 class). No address. Same as Android.
-    public struct SteerExtra: Sendable, Equatable {
-        public let srcId: Int, rssiPort: Int, rssiStbd: Int, hitsPort: Int, hitsStbd: Int
-        public let newSource: Bool, linked: Bool, devClass: Int
-    }
-
-    public static let steerExtraLen = 6
-    public static let steerMaxExtras = 2
-    public static let steerYawLen = 10
-    /// t_off_ms in a format-2 yaw block: cable clock sync not ready.
-    public static let yawTOffUnknown = -32768
-    public static let YAW_F_RUNNING = 0x01, YAW_F_BIAS = 0x02, YAW_F_STILL = 0x04
-    public static let YAW_F_REG = 0x08, YAW_F_LOST = 0x10, YAW_EPOCH_SHIFT = 5
-
-    /// 10-byte STEER format-2 gyro yaw (PROTOCOL.md "Gyro yaw"), little-endian.
-    /// Yaw grows as the nose turns right (DJI sense). Unwrapped = turns * 360 + yawX10 / 10.
-    public struct GyroYaw: Sendable, Equatable {
-        public let yawX10: Int, yawFixedX10: Int, biasZMdps: Int
-        public let tOffMs: Int, turns: Int, yflags: Int
-        public var sampleReady: Bool { tOffMs != BtrxProtocol.yawTOffUnknown }
-        /// window_end_ms + t_off_ms on pod A's clock; nil when `tOffMs` is unknown.
-        public func sampleMs(_ windowEndMs: UInt32) -> Int64? {
-            sampleReady ? Int64(windowEndMs) + Int64(tOffMs) : nil
-        }
-        public var unwrappedDeg: Double { Double(turns) * 360.0 + Double(yawX10) / 10.0 }
-        public var epoch: Int { (yflags >> BtrxProtocol.YAW_EPOCH_SHIFT) & 0x07 }
-        public init(yawX10: Int, yawFixedX10: Int, biasZMdps: Int, tOffMs: Int, turns: Int, yflags: Int) {
-            self.yawX10 = yawX10; self.yawFixedX10 = yawFixedX10; self.biasZMdps = biasZMdps
-            self.tOffMs = tOffMs; self.turns = turns; self.yflags = yflags
-        }
-    }
-
-    /// Format 2 yaw: count 0 and len 38, or record tails summing to exactly 10 bytes
-    /// (rec_len 16 with one extra, 11 with two). Any other length means no yaw.
-    public static func extractSteerYaw(_ p: [UInt8], format: Int, count: Int) -> GyroYaw? {
-        guard format == 2 else { return nil }
-        var yaw = [UInt8](repeating: 0, count: steerYawLen)
-        if count == 0 {
-            guard p.count == steerLen + 1 + steerYawLen else { return nil }
-            yaw = Array(p[(steerLen + 1)..<(steerLen + 1 + steerYawLen)])
-        } else {
-            guard count <= steerMaxExtras else { return nil }
-            let recLen = (p.count - (steerLen + 1)) / count
-            guard recLen >= steerExtraLen, (recLen - steerExtraLen) * count == steerYawLen else { return nil }
-            let tail = recLen - steerExtraLen
-            var o = 0
-            for i in 0..<count {
-                let start = steerLen + 1 + i * recLen + steerExtraLen
-                yaw.replaceSubrange(o..<(o + tail), with: p[start..<(start + tail)])
-                o += tail
-            }
-        }
-        return GyroYaw(yawX10: u16(yaw, 0), yawFixedX10: u16(yaw, 2), biasZMdps: i16(yaw, 4),
-                       tOffMs: i16(yaw, 6), turns: i8(yaw, 8), yflags: Int(yaw[9]))
-    }
-
-    public static func parseSteer(_ p: [UInt8]) throws -> Steer {
-        try need(p, steerLen, "STEER")
-        var extras: [SteerExtra] = []
-        var format = 0
-        var truncated = false
-        var count = 0
-        if p.count > steerLen {
-            let ext = Int(p[steerLen])
-            count = ext & 0x0F
-            format = ext >> 4
-            // Same rules as btrx_bearing_parse_steer: extras only with a target and format >= 1.
-            if Int(p[1]) & STEER_F_TARGET != 0 && format != 0 && count > 0 {
-                let recLen = (p.count - (steerLen + 1)) / count
-                if count > steerMaxExtras || recLen < steerExtraLen {
-                    truncated = true
-                } else {
-                    extras = (0..<count).map { i in
-                        let o = steerLen + 1 + i * recLen
-                        let hits = Int(p[o + 4]), rf = Int(p[o + 5])
-                        return SteerExtra(srcId: u16(p, o), rssiPort: i8(p, o + 2), rssiStbd: i8(p, o + 3),
-                                          hitsPort: hits & 0x0F, hitsStbd: hits >> 4,
-                                          newSource: rf & 0x01 != 0, linked: rf & 0x02 != 0, devClass: (rf >> 2) & 0x07)
-                    }
-                }
-            }
-        }
-        let yaw = (format == 2 && !truncated) ? extractSteerYaw(p, format: format, count: count) : nil
-        return Steer(steerSeq: Int(p[0]), flags: Int(p[1]), windowEndMs: u32(p, 2), ageMs: u16(p, 6), srcId: u16(p, 8),
-                     rssiPort: i8(p, 10), rssiStbd: i8(p, 11), peakRssi: i8(p, 12), hitsPort: Int(p[13]), hitsStbd: Int(p[14]),
-                     companyId: u16(p, 15), devClass: Int(p[17]), addrType: Int(p[18]), macLsbFirst: Array(p[19..<25]),
-                     rollX2: i8(p, 25), pitchX2: i8(p, 26), extras: extras, extFormat: format, extTruncated: truncated, yaw: yaw)
-    }
-
-    /// STEER encoder (protocol.py pack_steer), for tests and the bench simulator.
-    public static func steerPayload(_ s: Steer) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: steerLen)
-        func b(_ v: Int) -> UInt8 { UInt8(truncatingIfNeeded: v) }
-        out[0] = b(s.steerSeq); out[1] = b(s.flags)
-        putU32(&out, 2, s.windowEndMs)
-        out[6] = b(s.ageMs); out[7] = b(s.ageMs >> 8)
-        out[8] = b(s.srcId); out[9] = b(s.srcId >> 8)
-        out[10] = b(s.rssiPort); out[11] = b(s.rssiStbd); out[12] = b(s.peakRssi)
-        out[13] = b(s.hitsPort); out[14] = b(s.hitsStbd)
-        out[15] = b(s.companyId); out[16] = b(s.companyId >> 8)
-        out[17] = b(s.devClass); out[18] = b(s.addrType)
-        for (i, v) in s.macLsbFirst.prefix(6).enumerated() { out[19 + i] = v }
-        out[25] = b(s.rollX2); out[26] = b(s.pitchX2)
-        return out
-    }
+    // ---- build 0x0111 (RC-37). Layouts: PROTOCOL.md "Source reporting". ----
+    public static let RSSI_NOT_HEARD = BtrxRc37Wire.rssiNone
+    public static let signalAckMax = BtrxRc37Wire.sigMax
+    public static let sackHave = BtrxRc37Wire.opHave
+    public static let sackNeed = BtrxRc37Wire.opNeed
+    public static let srcFAttOk = BtrxRc37Wire.fAttOk
+    public static let srcFImuCal = BtrxRc37Wire.fImuCal
+    public static let srcFPortSilent = BtrxRc37Wire.fPortSilent
+    public static let srcFStbdGap = BtrxRc37Wire.fStbdGap
+    public static let gattqFIncludeRpa = BtrxRc37Wire.gattqIncludeRpa
+    public static func parseSrcReport(_ p: [UInt8]) throws -> BtrxRc37Wire.SrcReport { try BtrxRc37Wire.parseSrcReport(p) }
+    public static func parseNewSignal(_ p: [UInt8]) throws -> BtrxRc37Wire.NewSignal { try BtrxRc37Wire.parseNewSignal(p) }
+    public static func parseMuteAck(_ p: [UInt8]) throws -> BtrxRc37Wire.MuteAck { try BtrxRc37Wire.parseMuteAck(p) }
+    public static func encodeSignalAck(op: Int, pairs: [BtrxRc37Wire.SignalPair]) throws -> [UInt8] { try BtrxRc37Wire.encodeSignalAck(op: op, pairs: pairs) }
+    public static func signalAckFrame(seq: Int, podId: UInt32, op: Int, pairs: [BtrxRc37Wire.SignalPair]) -> [UInt8] { BtrxRc37Wire.signalAckFrame(seq: seq, podId: podId, op: op, pairs: pairs) }
+    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] { BtrxRc37Wire.encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags) }
+    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] { BtrxRc37Wire.gattqCfgFrame(seq: seq, podId: podId, on: on, minRssi: minRssi, perMin: perMin, flags: flags) }
+    public static func parseGattqCfgAck(_ p: [UInt8]) throws -> BtrxRc37Wire.GattqCfg { try BtrxRc37Wire.parseGattqCfgAck(p) }
+    public static func podSrcId(macLsbFirst: [UInt8], addrType: Int) -> Int { BtrxRc37Wire.podSrcId(macLsbFirst: macLsbFirst, addrType: addrType) }
+    public static func maxSignalAckPairs(channel: Int = 1) -> Int { BtrxRc37Wire.maxSignalAckPairs(channel: channel) }
+    public static func srcFlagNames(_ flags: Int) -> String { BtrxRc37Wire.flagNames(flags) }
 
     public struct SteerMute: Sendable, Equatable {
         public let op: Int, srcId: Int

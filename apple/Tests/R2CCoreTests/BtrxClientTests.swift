@@ -137,16 +137,16 @@ final class BtrxClientTests: XCTestCase {
     func testSteerIsLoggedAtDebugLevelWithOnlyTheAddressTail() throws {
         let c = makeClient(.serial)
         try handshakeSerial(c)
-        c.onBytes(M.frame(packet(starboard, P.fromHex(BtrxProtocolTests.steerFrame))))
+        let src = P.encodeFrame(P.SRC_REPORT, seq: 1, payload: BtrxRc37Fixtures.srcReport(tMs: 1_000, srcId: 0xBEEF, port: -61, stbd: -70))
+        c.onBytes(M.frame(packet(starboard, src)))
         let lines = log.debugs.filter { $0.hasPrefix("rx ") }
         XCTAssertEqual(1, lines.count)
         let line = lines.first ?? ""
-        XCTAssertTrue(line.contains("STEER seq=1"), line)
-        XCTAssertTrue(line.contains("src=48879"), line)
-        XCTAssertTrue(line.contains("[..00AA]"), line)
+        XCTAssertTrue(line.contains("SRC_REPORT seq=1"), line)
+        XCTAssertTrue(line.contains("beef:"), line)
         XCTAssertFalse(line.lowercased().contains("aa0000000055"), line)
-        XCTAssertFalse(log.infos.contains { $0.contains(" STEER ") })
-        XCTAssertEqual(1, c.frameCount("STEER"))
+        XCTAssertFalse(log.infos.contains { $0.contains(" SRC_REPORT ") })
+        XCTAssertEqual(1, c.frameCount("SRC_REPORT"))
     }
 
     func testEveryFrameIsDecodedIntoTheLogAndCounted() throws {
@@ -193,15 +193,11 @@ final class BtrxClientTests: XCTestCase {
     func testHealthAndDetectReachTheSessionLogFirstThreeThenOncePer10s() throws {
         let c = makeClient(.serial)
         try handshakeSerial(c)
+        // DETECT is retired, so it is no longer rate-limited. Every one is an info line.
         let detect = BtrxProtocolTests.example("DETECT")
         for _ in 0..<6 { c.onBytes(M.frame(packet(starboard, detect))); now += 1_000 }
-        func rxDebug() -> [String] { log.debugs.filter { $0.hasPrefix("rx ") && $0.contains(" DETECT ") } }
-        XCTAssertEqual(rxDebug().count, 3)
-        XCTAssertEqual(log.infos.filter { $0.hasPrefix("rx ") && $0.contains(" DETECT ") }.count, 3)
-        now += 10_000
-        c.onBytes(M.frame(packet(starboard, detect)))
-        XCTAssertEqual(rxDebug().count, 4)
-        XCTAssertTrue(rxDebug().last?.hasSuffix("(+3 not logged since the last one)") == true, rxDebug().last ?? "")
+        XCTAssertEqual(log.debugs.filter { $0.hasPrefix("rx ") && $0.contains(" DETECT ") }.count, 0)
+        XCTAssertEqual(log.infos.filter { $0.hasPrefix("rx ") && $0.contains(" DETECT ") }.count, 6)
         c.onBytes(M.frame(packet(starboard, BtrxProtocolTests.example("HEALTH"))))
         XCTAssertEqual(log.debugs.filter { $0.hasPrefix("rx ") && $0.contains(" HEALTH ") }.count, 1)
     }
@@ -419,15 +415,10 @@ final class BtrxClientTests: XCTestCase {
         let ack = P.encodeFrame(P.IMU_CAL_ACK, seq: 5, payload: P.fromHex(BtrxProtocolTests.imuCalAckPayload))
         c.onFromRadio(packet(starboard, ack))
         XCTAssertTrue(log.debugs.contains { $0.contains("IMU_CAL_ACK") && $0.contains("status=") && $0.contains("gyro_bias_x10=") })
-        let steer = try P.decodeFrame(P.fromHex(BtrxProtocolTests.steerFrame)).payload
-        func steerWith(_ flags: Int) -> [UInt8] { var p = steer; p[1] = UInt8(flags); return P.encodeFrame(P.STEER, seq: 6, payload: p) }
-        c.onFromRadio(packet(starboard, steerWith(P.STEER_F_TARGET | P.STEER_F_IMU_OK)))
-        c.onFromRadio(packet(starboard, steerWith(P.STEER_F_TARGET | P.STEER_F_IMU_OK)))
-        c.onFromRadio(packet(starboard, steerWith(P.STEER_F_TARGET | P.STEER_F_IMU_OK | P.STEER_F_IMU_CAL)))
-        let changes = log.debugs.filter { $0.hasPrefix("steer flags from") }
-        XCTAssertEqual(2, changes.count)
-        XCTAssertTrue(changes.first?.hasSuffix("(first) -> target,imu (imu_cal=no)") ?? false)
-        XCTAssertTrue(changes.last?.hasSuffix("target,imu -> target,imu,cal (imu_cal=yes)") ?? false)
+        // SRC_REPORT replaced the STEER flag-change line. It is logged at debug on every report.
+        let src = P.encodeFrame(P.SRC_REPORT, seq: 6, payload: BtrxRc37Fixtures.srcReport(tMs: 1_000, srcId: 1, port: -61, stbd: -70, flags: P.srcFAttOk | P.srcFImuCal))
+        c.onFromRadio(packet(starboard, src))
+        XCTAssertTrue(log.debugs.contains { $0.contains("SRC_REPORT") && $0.contains("att=ok,cal") })
     }
 
     func testStaleRoleReportInTheBacklogIsNotTaken() throws {
@@ -455,7 +446,7 @@ final class BtrxClientTests: XCTestCase {
         let before = sent.count
         c.sendFrame(to: starboard, frame: [UInt8](repeating: 0, count: BtrxClient.maxSendFrame + 1))
         XCTAssertEqual(before, sent.count)
-        XCTAssertTrue(log.warns.contains { $0.hasPrefix("ERROR: btrx frame of 201 bytes not sent") })
+        XCTAssertTrue(log.warns.contains { $0.hasPrefix("ERROR: btrx frame of \(BtrxClient.maxSendFrame + 1) bytes not sent") })
         c.sendFrame(to: starboard, frame: [UInt8](repeating: 0, count: BtrxClient.maxSendFrame))
         XCTAssertEqual(before + 1, sent.count)
         XCTAssertLessThanOrEqual(sent.last!.count, BtrxClient.maxToRadioBLE)

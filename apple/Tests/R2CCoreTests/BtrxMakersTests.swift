@@ -30,9 +30,10 @@ final class BtrxMakersTests: XCTestCase {
 
     func testSteeringViewCarriesTheTargetClue() {
         let st = BtrxSteering()
-        let s = P.Steer(steerSeq: 1, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK, windowEndMs: 1000, ageMs: 50, srcId: 9,
-                        rssiPort: -60, rssiStbd: -70, peakRssi: -58, hitsPort: 3, hitsStbd: 3, companyId: 0x004C,
-                        devClass: P.DEV_WEARABLE, addrType: 1, macLsbFirst: [0, 0, 0, 0, 0, 0], rollX2: 0, pitchX2: 0)
+        let s = BtrxSteerSample(seq: 1, windowEndMs: 1000, srcId: 9, rssiPort: -60, rssiStbd: -70, peakRssi: -58,
+                                 hitsPort: 3, hitsStbd: 3, rollX2: 0, pitchX2: 0, target: true, gated: false,
+                                 imuOk: true, imuCal: false, muted: false, portBoardSilent: false,
+                                 devClass: P.DEV_WEARABLE, companyId: 0x004C)
         _ = st.onSteer(s, nowMs: 10_000)
         XCTAssertEqual("Apple · wearable", st.view(nowMs: 10_000)?.clue)
     }

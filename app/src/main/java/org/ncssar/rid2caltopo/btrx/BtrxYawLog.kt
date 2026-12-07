@@ -44,25 +44,22 @@ object BtrxYawLog {
         sink?.invoke(emit)
     }
 
-    fun steerFields(st: P.Steer): String {
-        val y = st.yaw ?: return ""
-        val sample = y.sampleMs(st.windowEndMs)?.toString() ?: "-"
-        return "yaw_x10=${y.yawX10} yaw_fixed_x10=${y.yawFixedX10} turns=${y.turns} " +
-            "bias_z_mdps=${y.biasZMdps} t_off_ms=${y.tOffMs} sample_ms=$sample " +
-            "yflags=0x%02x".format(y.yflags)
-    }
-
-    fun steerLine(arrivalMs: Long, st: P.Steer, backlog: Boolean = false): String? {
-        val y = st.yaw ?: return null
-        val sample = y.sampleMs(st.windowEndMs)?.toString() ?: "-"
+    /**
+     * Same `Btrx gyro_yaw` prefix as the old STEER format-2 line so existing log tools keep matching.
+     * SRC_REPORT has no yaw_fixed, turns, or bias; those words are omitted. sample_ms is the attitude time.
+     */
+    fun srcLine(arrivalMs: Long, st: BtrxRc37Wire.SrcReport, backlog: Boolean = false): String? {
+        val yaw = st.yawX10 ?: return null
+        if (!st.yawOk) return null
+        val sample = st.attitudeMs
+        val yflags = ((st.yawEpoch and 3) shl 5) or (if (st.yawOk) 0x01 else 0) or (if (st.yawSettled) 0x02 else 0)
         val sei = synchronized(lock) { latestSei }
         val seiPart = if (sei != null)
             " sei_t_ms=${sei.tMs} sei_yaw_true_deg=${"%.3f".format(Locale.US, sei.yawTrueDeg)}" +
                 if (sei.stream.isNotEmpty()) " sei_stream=${sei.stream}" else ""
         else ""
-        return "Btrx gyro_yaw arrival_ms=$arrivalMs window_end_ms=${st.windowEndMs} sample_ms=$sample " +
-            "yaw_x10=${y.yawX10} yaw_fixed_x10=${y.yawFixedX10} turns=${y.turns} " +
-            "bias_z_mdps=${y.biasZMdps} yflags=0x%02x t_off_ms=${y.tOffMs} backlog=${if (backlog) 1 else 0}".format(y.yflags) +
+        return "Btrx gyro_yaw arrival_ms=$arrivalMs window_end_ms=${st.tMs} sample_ms=$sample " +
+            "yaw_x10=$yaw yflags=0x%02x epoch=${st.yawEpoch} backlog=${if (backlog) 1 else 0}".format(yflags) +
             seiPart
     }
 
@@ -83,7 +80,7 @@ object BtrxYawLog {
         if (emit != null) sink?.invoke(emit)
     }
 
-    fun logSteer(arrivalMs: Long, st: P.Steer, backlog: Boolean = false) {
-        steerLine(arrivalMs, st, backlog)?.let { sink?.invoke(it) ?: Unit }
+    fun logSrc(arrivalMs: Long, st: BtrxRc37Wire.SrcReport, backlog: Boolean = false) {
+        srcLine(arrivalMs, st, backlog)?.let { sink?.invoke(it) ?: Unit }
     }
 }

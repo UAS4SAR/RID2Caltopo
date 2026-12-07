@@ -627,6 +627,13 @@ object BtrxRc35 {
         private val lastSig = HashMap<Int, String>()
         private val uncMs = HashMap<Int, Long>()
 
+        fun drop(srcId: Int) = synchronized(lock) {
+            rays.remove(srcId)
+            lastLogMs.remove(srcId)
+            lastSig.remove(srcId)
+            uncMs.remove(srcId)
+        }
+
         fun clear() = synchronized(lock) {
             rays.clear()
             lastLogMs.clear()
@@ -659,13 +666,13 @@ object BtrxRc35 {
 
         /** A STEER extra has src_id and no MAC. The book key is that src_id, same as a DETECT2 hash of (mac, addr_type). */
         fun addSteerExtra(
-            extra: BtrxProtocol.SteerExtra,
+            srcId: Int,
             lat: Double,
             lon: Double,
             bearingDeg: Double,
             tMs: Long,
             sigmaDeg: Double = STEER_RAY_SIGMA_DEG,
-        ) = add(extra.srcId, lat, lon, bearingDeg, tMs, sigmaDeg, detect2 = false)
+        ) = add(srcId, lat, lon, bearingDeg, tMs, sigmaDeg, detect2 = false)
 
         /** Uncertainty of the latest DETECT2 sample for [srcId], appended on the next BBELL line. */
         fun noteDetect2Uncertainty(srcId: Int, uncertaintyMs: Long) {

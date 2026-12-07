@@ -10,10 +10,22 @@ public enum BtrxScanMode: Sendable, Equatable {
 /// The strings are the fixture `texts` section (RC-28). Default is on.
 public enum BtrxScan {
     public static let defaultsKey = "btrx.activeScan"
+    /// Default on. GATTQ_CFG on=1 while paired to build 0x0111 or later.
+    public static let readDeviceInfoKey = "btrx_read_device_info"
+    /// Default off. Sets GATTQ_CFG INCLUDE_RPA. ALLOW_TARGET is never set.
+    public static let includePrivateKey = "btrx_include_private_addresses"
 
     /// Nothing stored reads as on (`object(forKey:) as? Bool ?? true`).
     public static func readActiveScan(_ defaults: UserDefaults) -> Bool {
         defaults.object(forKey: defaultsKey) as? Bool ?? true
+    }
+
+    public static func readDeviceInfo(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: readDeviceInfoKey) as? Bool ?? true
+    }
+
+    public static func readIncludePrivate(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: includePrivateKey) as? Bool ?? false
     }
 
     /// 13-byte SCAN_CFG body. Firmware defaults for every field except scan_mode: 1 on, 2 off.

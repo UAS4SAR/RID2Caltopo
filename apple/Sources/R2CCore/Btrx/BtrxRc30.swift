@@ -223,6 +223,19 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         sessionReason = reason
     }
 
+    /// A fingerprint link: the old id was a user mute, so the new id is muted the same way.
+    public mutating func carryUserMute(srcId: Int, nowMs: Int64) -> BtrxPodMuteSync.Step {
+        if srcId == 0 { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: []) }
+        if !desired.contains(where: { $0.srcId == srcId }) {
+            desired.append(BtrxPodMuteSync.Source(srcId: srcId, logicalId: 0, label: "", ageMs: 0, firstHeardUs: 0, prio: BtrxPodMuteSync.prioUser))
+        }
+        if applied[srcId] == nil && !pending.contains(where: { $0.op == BtrxProtocol.MUTE_ADD && $0.srcId == srcId }) {
+            pending.append(BtrxPodMuteSync.Send(op: BtrxProtocol.MUTE_ADD, srcId: srcId, label: "", prio: BtrxPodMuteSync.prioUser, reason: BtrxPodMuteSync.reasonLink))
+        }
+        var logs: [String] = []
+        return finish(nowMs, &logs)
+    }
+
     public mutating func push(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
         present = sources.filter { $0.srcId != 0 }
         let pick = BtrxPodMuteSync.desired(sources, limit: limit)

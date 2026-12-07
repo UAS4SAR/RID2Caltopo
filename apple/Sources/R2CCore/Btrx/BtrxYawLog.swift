@@ -38,18 +38,13 @@ public enum BtrxYawLog {
         state.lastSeiLogMs = nil
     }
 
-    public static func steerFields(_ st: BtrxProtocol.Steer) -> String {
-        guard let y = st.yaw else { return "" }
-        let sample = y.sampleMs(st.windowEndMs).map(String.init) ?? "-"
-        return String(format: "yaw_x10=%d yaw_fixed_x10=%d turns=%d bias_z_mdps=%d t_off_ms=%d sample_ms=%@ yflags=0x%02x",
-                      y.yawX10, y.yawFixedX10, y.turns, y.biasZMdps, y.tOffMs, sample, y.yflags)
-    }
-
-    public static func steerLine(arrivalMs: Int64, _ st: BtrxProtocol.Steer, backlog: Bool = false) -> String? {
-        guard let y = st.yaw else { return nil }
-        let sample = y.sampleMs(st.windowEndMs).map(String.init) ?? "-"
-        var line = String(format: "Btrx gyro_yaw arrival_ms=%lld window_end_ms=%u sample_ms=%@ yaw_x10=%d yaw_fixed_x10=%d turns=%d bias_z_mdps=%d yflags=0x%02x t_off_ms=%d backlog=%d",
-                          arrivalMs, st.windowEndMs, sample, y.yawX10, y.yawFixedX10, y.turns, y.biasZMdps, y.yflags, y.tOffMs, backlog ? 1 : 0)
+    /// Same `Btrx gyro_yaw` prefix as the old STEER format-2 line so existing log tools keep matching.
+    /// SRC_REPORT has no yaw_fixed, turns, or bias; those words are omitted. sample_ms is the attitude time.
+    public static func srcLine(arrivalMs: Int64, _ st: BtrxRc37Wire.SrcReport, backlog: Bool = false) -> String? {
+        guard let yaw = st.yawX10, st.yawOk else { return nil }
+        let yflags = ((st.yawEpoch & 3) << 5) | (st.yawOk ? 0x01 : 0) | (st.yawSettled ? 0x02 : 0)
+        var line = String(format: "Btrx gyro_yaw arrival_ms=%lld window_end_ms=%lld sample_ms=%lld yaw_x10=%d yflags=0x%02x epoch=%d backlog=%d",
+                          arrivalMs, st.tMs, st.attitudeMs, yaw, yflags, st.yawEpoch, backlog ? 1 : 0)
         if let sei = latestSei {
             line += String(format: " sei_t_ms=%lld sei_yaw_true_deg=%.3f", sei.tMs, sei.yawTrueDeg)
             if !sei.stream.isEmpty { line += " sei_stream=\(sei.stream)" }
@@ -79,9 +74,7 @@ public enum BtrxYawLog {
         if let emit { sink?(emit) }
     }
 
-    public static func logSteer(arrivalMs: Int64, _ st: BtrxProtocol.Steer, backlog: Bool = false) {
-        if let line = steerLine(arrivalMs: arrivalMs, st, backlog: backlog) {
-            sink?(line)
-        }
+    public static func logSrc(arrivalMs: Int64, _ st: BtrxRc37Wire.SrcReport, backlog: Bool = false) {
+        if let line = srcLine(arrivalMs: arrivalMs, st, backlog: backlog) { sink?(line) }
     }
 }

@@ -161,6 +161,14 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                     BtrxDeskPodText.healthLines(s).forEach { Text(it) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Read device info", Modifier.weight(1f))
+                        Switch(checked = s.readDeviceInfo, onCheckedChange = { BtrxManager.setReadDeviceInfo(it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Include private addresses", Modifier.weight(1f))
+                        Switch(checked = s.includePrivateAddresses, onCheckedChange = { BtrxManager.setIncludePrivateAddresses(it) })
+                    }
                     Text(org.ncssar.rid2caltopo.btrx.BtrxAttLog.podAttitude(s.steerRollDeg, s.steerPitchDeg, s.steerAttitudeAgeS))
                     Text(s.scanStatusText)
                     Text(BtrxDeskPodText.liveFramesLine(s), style = MaterialTheme.typography.bodySmall)

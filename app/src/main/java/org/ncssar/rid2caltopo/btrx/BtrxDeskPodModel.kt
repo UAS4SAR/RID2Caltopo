@@ -286,6 +286,13 @@ class BtrxDeskPodModel(
         val steerPitchDeg: Double? = null,
         /** Seconds since that STEER. Null before the first STEER. */
         val steerAttitudeAgeS: Long? = null,
+        /** SRC_REPORT counters for this link. Shown once a report has arrived. */
+        val sawSrcReport: Boolean = false,
+        val srcUnsent: Int = 0,
+        val srcLost: Int = 0,
+        val srcMissed: Int = 0,
+        val readDeviceInfo: Boolean = true,
+        val includePrivateAddresses: Boolean = false,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -437,6 +444,15 @@ class BtrxDeskPodModel(
     /** Start of the current wait for the paired pod's HEALTH (session start, pairing, restore). */
     private var quietWatchSinceMs = 0L
     private val steering = BtrxSteering()
+    /** Used only when the bearing layer is not the owner of the steering target. */
+    private val steerTarget = BtrxSrcTarget()
+    /**
+     * The bearing layer picks the target (focus, hysteresis, mutes) and feeds it through
+     * [onSrcSample]. While this is set, a SRC_REPORT does not pick a target of its own.
+     */
+    @Volatile var enginePicksTarget: Boolean = false
+    /** STEER_MUTE op 3 went out for own aircraft. The bearing layer records the src id. */
+    var onOwnOp3: ((Int) -> Unit)? = null
     private val podMutes = BtrxPodMutePlanner()
     private val ownIgnore = BtrxOwnIgnore()
     /** src id the automatic DJI rule just saved. The bearing layer ignores it locally. */
@@ -922,29 +938,18 @@ class BtrxDeskPodModel(
                         healthMountCal = it.flags and P.IMUCAL_F_CALIBRATED != 0
                     }
                     onScanHealthLocked(h)
+                    maybeSendGattqLocked(h, meta.arrivalMs)
                 }
             }
             P.SCAN_CFG_ACK -> if (pairedPod != null) onScanCfgAck(frame)
-            P.DETECT -> {
-                detectTimes.addLast(meta.arrivalMs)
-                lastDetectMs = meta.arrivalMs
-                trimDetects(meta.arrivalMs)
+            P.SRC_REPORT -> onSrcReportLocked(frame, meta)
+            P.NEW_SIGNAL -> if (pairedPod != null && !srcReportPodLocked()) { /* identity is handled in the bearing layer */ }
+            P.MUTE_ACK -> if (pairedPod != null && srcReportPodLocked()) onMuteAckLocked(frame)
+            P.GATTQ_CFG -> if (pairedPod != null && frame.payload.size >= 5) {
+                val ack = runCatching { P.parseGattqCfgAck(frame.payload) }.getOrNull()
+                if (ack != null) log.debug("GATTQ_CFG ack on=${ack.on} min_rssi=${ack.minRssi} per_min=${ack.perMin} flags=0x%02x ok=${ack.ok}".format(ack.flags))
             }
-            // The pod sends STEER only once confirmed; before pairing it is not ours to steer by.
-            P.STEER -> if (pairedPod != null) {
-                val st = P.parseSteer(frame.payload)
-                if (steering.onSteer(st, meta.arrivalMs)) {
-                    log.info("steering: window_end_ms went back to ${st.windowEndMs}: the Drone Pod restarted; src ids, colors and mutes reset")
-                    muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
-                }
-                notePodMuteSteerLocked(st)
-                imuCal.onSteer(st.imuOk, st.imuCal)
-                steerImuOk = st.imuOk
-                steerImuCal = st.imuCal
-                steerAtMs = meta.arrivalMs
-                steerRollX2 = st.rollX2
-                steerPitchX2 = st.pitchX2
-            }
+            P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> noteRetiredLocked(frame)
             P.FILTER_ACK -> if (pairedPod != null) onFilterAck(P.parseFilterAck(frame.payload), frame.flags)
             // Only from the paired pod: an answer before pairing is not ours.
             P.IMU_CAL_ACK -> if (pairedPod != null) {
@@ -1428,6 +1433,12 @@ class BtrxDeskPodModel(
             steerRollDeg = steerRollX2?.div(2.0),
             steerPitchDeg = steerPitchX2?.div(2.0),
             steerAttitudeAgeS = BtrxTime.ageMs(now, steerAtMs)?.let { (it.coerceAtLeast(0L) / 1000L) },
+            sawSrcReport = sawSrcReport,
+            srcUnsent = srcUnsent,
+            srcLost = srcLost,
+            srcMissed = srcMissed,
+            readDeviceInfo = readDeviceInfo,
+            includePrivateAddresses = includePrivateAddresses,
         )
     }
 
@@ -1452,7 +1463,7 @@ class BtrxDeskPodModel(
             BtrxUiGates.Input(
                 paired = pairedPod != null,
                 linkReady = link.phase == LinkPhase.READY && !pausedForUsb,
-                firmwareTooOld = build != null && build < BtrxReadiness.BUILD_MOUNT,
+                firmwareTooOld = firmwareMarkedOld || (build != null && build < P.BUILD_SRC_REPORT),
                 step = v.step,
                 waiting = v.waiting,
                 compass = v.compass.state,
@@ -1553,26 +1564,27 @@ class BtrxDeskPodModel(
     // ---- own aircraft (saved): STEER_MUTE op 3 / 4, FILTER_ACK (firmware 0x0106) ----
 
     /** "Own aircraft (saved)": the pod puts the address behind [srcId] on its saved ignore list. */
-    fun ignoreSourceSaved(srcId: Int) = filterAction(P.MUTE_IGNORE, srcId)
+    fun ignoreSourceSaved(srcId: Int) = filterAction(P.MUTE_IGNORE, srcId, trackOwn = true)
 
     /** "Remove": the pod takes the address behind [srcId] off its saved ignore list. */
     fun unignoreSourceSaved(srcId: Int) = filterAction(P.MUTE_UNIGNORE, srcId)
 
-    private fun filterAction(op: Int, srcId: Int) {
+    private fun filterAction(op: Int, srcId: Int, trackOwn: Boolean = false) {
         val sends = synchronized(this) {
-            filterActionLocked(op, srcId)
+            filterActionLocked(op, srcId, trackOwn)
             takeOutbox()
         }
         deliver(sends)
     }
 
     /** Sends one op 3 / 4 (or says why not in [filterMessage]); true when it went out. */
-    private fun filterActionLocked(op: Int, srcId: Int): Boolean {
+    private fun filterActionLocked(op: Int, srcId: Int, trackOwn: Boolean = false): Boolean {
         val now = clock()
         val pod = pairedPod
         val busy = pendingFilters.any { it.srcId == srcId && now - it.sentMs <= FILTER_ACK_TIMEOUT_MS }
         val blocked = when {
             pod == null -> "No Drone Pod is paired."
+            !srcReportPodLocked() -> "This app sends STEER_MUTE only to build 0x0111 or later."
             !savedIgnoreSupportedLocked() -> "The Drone Pod's firmware does not save ignored sources (needs build 0x0106). Use Own aircraft on this device."
             sender?.isReady != true -> "The Desk Pod is not connected."
             srcId !in 1..0xFFFF -> "That source has no Drone Pod id yet."
@@ -1591,6 +1603,7 @@ class BtrxDeskPodModel(
         pendingFilters.removeAll { it.srcId == srcId } // an expired one not yet ticked out
         pendingFilters += PendingFilter(op, srcId, now)
         filterMessage = if (op == P.MUTE_IGNORE) "Saving on the Drone Pod…" else "Removing from the Drone Pod…"
+        if (trackOwn && op == P.MUTE_IGNORE) onOwnOp3?.invoke(srcId)
         return true
     }
 
@@ -1931,15 +1944,16 @@ class BtrxDeskPodModel(
      * DETECT_ACK to the paired Drone Pod, on the same channel as steer mute. Only while the
      * link is READY. Returns true when the frame was queued.
      */
-    fun sendDetectAck(op: Int, entries: List<BtrxDetect2Cache.AckEntry>): Boolean {
-        if (entries.isEmpty()) return false
+    fun sendSignalAck(op: Int, pairs: List<BtrxRc37Wire.SignalPair>): Boolean {
+        if (pairs.isEmpty()) return false
         val sends = synchronized(this) {
             val pod = pairedPod ?: return false
+            if (!srcReportPodLocked()) return false
             if (link.phase != LinkPhase.READY || sender?.isReady != true) return false
-            val wire = entries.map { P.DetectAckEntry(it.addrType, it.macLsbFirst, it.infoHash) }
-            enqueue(pod.node, channel0 = false) { seq -> P.detectAckFrame(seq, pod.podId, op, wire) }
-            val name = if (op == P.DACK_HAVE) "have" else "need-full"
-            log.debug("tx DETECT_ACK op=$name n=${wire.size}")
+            val chunk = pairs.take(P.maxSignalAckPairs(1))
+            enqueue(pod.node, channel0 = false) { seq -> P.signalAckFrame(seq, pod.podId, op, chunk) }
+            val name = if (op == P.SACK_HAVE) "have" else "need-full"
+            log.debug("tx SIGNAL_ACK op=$name n=${chunk.size}")
             takeOutbox()
         }
         deliver(sends)
@@ -2005,7 +2019,7 @@ class BtrxDeskPodModel(
         val decided = ownIgnore.note(now, views, savedIgnoreSupported = true, podLearnedOwn = podLearnedOwnLocked(), listFull = podListFullLocked())
         for (send in decided.ignore) {
             val result = if (send.retry) "retry" else "sent"
-            if (scanLinkReadyLocked() && filterActionLocked(P.MUTE_IGNORE, send.srcId)) {
+            if (scanLinkReadyLocked() && filterActionLocked(P.MUTE_IGNORE, send.srcId, trackOwn = true)) {
                 BtrxFieldLog.debug(log, BtrxOwnIgnore.line(send.srcId, send.label, result))
             } else ownIgnore.abort(send.srcId, now)
         }
@@ -2028,21 +2042,193 @@ class BtrxDeskPodModel(
         unignoreSourceSaved(srcId)
     }
 
-    private fun notePodMuteSteerLocked(st: P.Steer) {
+    private val muteAcks = BtrxMuteAckTrack()
+    private val retiredLogged = HashSet<Int>()
+    @Volatile private var sawSrcReport = false
+    private var srcUnsent = 0
+    private var srcLost = 0
+    private var srcMissed = 0
+    private var prevLost: Int? = null
+    private var lastSrcTMs: Long? = null
+    private var lastSrcRseq: Int? = null
+    private var readDeviceInfo = true
+    private var includePrivateAddresses = false
+    private var gattqSentAt = 0L
+    private var gattqUptime: Long? = null
+
+    fun setReadDeviceInfo(on: Boolean) {
+        val sends = synchronized(this) {
+            readDeviceInfo = on
+            if (!on && srcReportPodLocked()) sendGattqLocked(false)
+            if (on) gattqSentAt = 0L
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    fun setIncludePrivateAddresses(on: Boolean) {
+        synchronized(this) {
+            includePrivateAddresses = on
+            gattqSentAt = 0L
+        }
+    }
+
+    private fun maybeSendGattqLocked(h: P.Health, now: Long) {
+        if (!srcReportPodLocked()) return
+        val restarted = gattqUptime != null && h.uptimeS < gattqUptime!!
+        gattqUptime = h.uptimeS
+        val onBit = h.gattqState?.let { it and P.GATTQ_ON != 0 }
+        if (!readDeviceInfo) {
+            if (onBit == true && now - gattqSentAt >= 10_000L) sendGattqLocked(false)
+            return
+        }
+        val need = gattqSentAt == 0L || restarted || onBit == false
+        if (need && now - gattqSentAt >= 10_000L) sendGattqLocked(true)
+    }
+
+    private fun sendGattqLocked(on: Boolean) {
+        val pod = pairedPod ?: return
+        if (link.phase != LinkPhase.READY || sender?.isReady != true) return
+        val flags = if (on && includePrivateAddresses) P.GATTQ_F_INCLUDE_RPA else 0
+        enqueue(pod.node, channel0 = false) { seq -> P.gattqCfgFrame(seq, pod.podId, on, 0, 0, flags) }
+        gattqSentAt = clock()
+        log.debug("tx GATTQ_CFG on=${if (on) 1 else 0} min_rssi=0 per_min=0 flags=0x%02x".format(flags))
+    }
+    private var firmwareMarkedOld = false
+
+    private fun srcReportPodLocked(): Boolean {
+        val b = pairedBuildLocked()
+        return b != null && b >= P.BUILD_SRC_REPORT
+    }
+
+    private fun noteRetiredLocked(frame: P.Frame) {
+        if (retiredLogged.add(frame.type)) {
+            log.debug("rx retired ${P.typeName(frame.type)} (0x%02x) from !%08x dropped: this app speaks build 0x0111".format(frame.type, frame.podId))
+        }
+        val build = pairedBuildLocked()
+        if (build == null && (frame.type == P.STEER || frame.type == P.DETECT2)) firmwareMarkedOld = true
+    }
+
+    /** Bearing layer's app-picked target for this SRC_REPORT. This is the overlay's only target while [enginePicksTarget]. */
+    fun onSrcSample(sample: BtrxSteerSample, report: BtrxRc37Wire.SrcReport, arrivalMs: Long) {
+        val sends = synchronized(this) {
+            applySteerLocked(sample, report, arrivalMs)
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    /**
+     * The old src id was muted by the user (op 1) or was own aircraft (op 3). Send that same
+     * op for [srcId]. Op 1 goes through the mute planner and the MUTE_ACK tracker. Op 3 goes
+     * through the saved-ignore path. Ignore is not a pod op.
+     */
+    fun carryDeviceLink(op: Int, srcId: Int) {
+        val sends = synchronized(this) {
+            when (op) {
+                P.MUTE_ADD -> emitMuteStepLocked(podMutes.carryUserMute(srcId, clock()))
+                P.MUTE_IGNORE -> if (ownIgnore.adopt(srcId)) {
+                    if (!filterActionLocked(P.MUTE_IGNORE, srcId, trackOwn = true)) ownIgnore.abort(srcId, clock())
+                }
+            }
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    private fun applySteerLocked(sample: BtrxSteerSample, report: BtrxRc37Wire.SrcReport, arrivalMs: Long) {
+        if (pairedPod != null && steering.onSteer(sample, arrivalMs)) {
+            log.info("steering: reading time went back to ${sample.windowEndMs}: the Drone Pod restarted; src ids, colors and mutes reset")
+            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+        }
+        if (pairedPod != null) {
+            notePodMuteSrcLocked(sample, report)
+            imuCal.onSteer(sample.imuOk, sample.imuCal)
+            steerImuOk = sample.imuOk
+            steerImuCal = sample.imuCal
+            steerAtMs = arrivalMs
+            steerRollX2 = sample.rollX2
+            steerPitchX2 = sample.pitchX2
+        }
+    }
+
+    /** Same rules as the engine when the bearing layer is not running: no focus, no exclusions. */
+    private fun localTargetId(st: BtrxRc37Wire.SrcReport): Int {
+        val cands = ArrayList<BtrxSrcTarget.Cand>()
+        for (r in st.records) {
+            if (r.age == 255) continue
+            val best = BtrxSrcTarget.bestRssi(r.rssiPort, r.rssiStbd) ?: continue
+            cands += BtrxSrcTarget.Cand(r.srcId, best, r.readingMs(st.tMs))
+        }
+        return steerTarget.pick(cands, 0, st.tMs)
+    }
+
+    private fun onSrcReportLocked(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (!srcReportPodLocked() && pairedBuildLocked() != null) return
+        val st = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
+        if (pairedBuildLocked() == null) {
+            // A SRC_REPORT from a paired pod whose build is still unknown is accepted.
+        }
+        detectTimes.addLast(meta.arrivalMs)
+        lastDetectMs = meta.arrivalMs
+        trimDetects(meta.arrivalMs)
+        sawSrcReport = true
+        srcUnsent = st.unsent
+        prevLost?.let { srcLost += (st.lost - it) and 0xFF }
+        prevLost = st.lost
+        if (lastSrcTMs != null && st.tMs < lastSrcTMs!!) {
+            lastSrcRseq = null
+            steerTarget.reset()
+            muteAcks.resetHeld()
+            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+        }
+        lastSrcTMs = st.tMs
+        if (st.n > 0) {
+            val prev = lastSrcRseq
+            if (prev != null) {
+                val gap = (st.rseq - prev - 1) and 0xFF
+                if (gap in 1..50) srcMissed += gap
+            }
+            lastSrcRseq = st.rseq
+        }
+        if (!enginePicksTarget) applySteerLocked(BtrxSteerSample.fromReport(st, localTargetId(st)), st, meta.arrivalMs)
+        if (srcReportPodLocked() && muteAcks.noteMuteCount(st.muteCount, meta.arrivalMs)) {
+            log.debug(BtrxMuteAckTrack.clearedLine(st.muteCount, muteAcks.heldIds().size))
+            muteAcks.resetHeld()
+            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+        }
+        val (resend, gaveUp) = muteAcks.due(meta.arrivalMs)
+        for (g in gaveUp) log.debug(BtrxMuteAckTrack.giveUpLine(g.op, g.srcId))
+        for (r in resend) enqueueMuteLocked(r.op, r.srcId)
+    }
+
+    private fun onMuteAckLocked(frame: P.Frame) {
+        val ack = runCatching { P.parseMuteAck(frame.payload) }.getOrNull() ?: return
+        log.debug(BtrxFrameLog.describe(P.MUTE_ACK, frame.payload))
+        muteAcks.onAck(ack)?.let { log.debug(it) }
+    }
+
+    private fun enqueueMuteLocked(op: Int, srcId: Int) {
+        val pod = pairedPod ?: return
+        if (!srcReportPodLocked() || !scanLinkReadyLocked()) return
+        enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, op, srcId) }
+        muteAcks.noteSend(op, srcId, clock())
+    }
+
+    private fun notePodMuteSrcLocked(sample: BtrxSteerSample, report: BtrxRc37Wire.SrcReport) {
         if (!scanLinkReadyLocked()) return
-        if (st.srcId != 0) {
+        if (sample.target && sample.srcId != 0) {
             val decision = BtrxRc34.appRequestedMute(
-                podMutes.appAskedSrc(st.srcId), st.muted, podMutes.muteTableFull(), st.srcId,
+                podMutes.appAskedSrc(sample.srcId), sample.muted, podMutes.muteTableFull(), sample.srcId,
             )
             val keep = decision.keepLog
             if (keep != null) {
-                if (bit5Kept.add(st.srcId)) log.debug(keep)
-            } else bit5Kept.remove(st.srcId)
+                if (bit5Kept.add(sample.srcId)) log.debug(keep)
+            } else bit5Kept.remove(sample.srcId)
         }
         val fresh = HashSet<Int>()
-        if (st.srcId != 0 && st.hitsPort + st.hitsStbd > 0) fresh.add(st.srcId)
-        for (e in st.extras) if (e.srcId != 0 && e.hitsPort + e.hitsStbd > 0) fresh.add(e.srcId)
-        emitMuteStepLocked(podMutes.onSteer(clock(), st.muted, fresh))
+        for (r in report.records) if (r.srcId != 0 && (r.rssiPort != null || r.rssiStbd != null)) fresh.add(r.srcId)
+        emitMuteStepLocked(podMutes.onSteer(clock(), report.muteCount > 0, fresh))
     }
 
     private fun flushMuteResetLocked() {
@@ -2069,9 +2255,10 @@ class BtrxDeskPodModel(
 
     private fun emitMuteStepLocked(step: BtrxPodMuteSync.Step) {
         val pod = pairedPod
-        if (pod != null && scanLinkReadyLocked()) {
+        if (pod != null && scanLinkReadyLocked() && srcReportPodLocked()) {
             for (f in step.frames) {
                 enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, f.op, f.srcId) }
+                if (f.op <= P.MUTE_REMOVE) muteAcks.noteSend(f.op, f.srcId, clock())
             }
         }
         for (line in step.logs) BtrxFieldLog.debug(log, line)
@@ -2089,6 +2276,7 @@ class BtrxDeskPodModel(
                 pod == null -> log.warn("steering: Mute not sent: no paired Drone Pod")
                 src == null -> log.warn("steering: Mute not sent: no current steering source")
                 sender?.isReady != true -> log.warn("steering: Mute not sent: the Desk Pod is not connected")
+                !srcReportPodLocked() -> log.warn("steering: Mute not sent: Drone Pod firmware is older than 0x0111")
                 else -> {
                     log.info("steering: STEER_MUTE mute src=$src to ${BtrxClient.nodeName(pod.node)}")
                     enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_ADD, src) }
@@ -2194,9 +2382,11 @@ class BtrxDeskPodModel(
             when {
                 pod == null -> log.warn("steering: Clear mutes not sent: no paired Drone Pod")
                 sender?.isReady != true -> log.warn("steering: Clear mutes not sent: the Desk Pod is not connected")
+                !srcReportPodLocked() -> log.warn("steering: Clear mutes not sent: Drone Pod firmware is older than 0x0111")
                 else -> {
                     log.info("steering: STEER_MUTE clear to ${BtrxClient.nodeName(pod.node)}")
                     enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, P.MUTE_CLEAR, 0) }
+                    muteAcks.noteSend(P.MUTE_CLEAR, 0, clock())
                     emitMuteStepLocked(podMutes.onManualClear(clock()))
                 }
             }

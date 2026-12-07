@@ -365,7 +365,6 @@ class BtrxBearingLayer(
         val h = handle
         if (h == 0L) return
         handleLock.write { handle = 0L }
-        detect2.clear()
         deviceInfo.clear()
         engine.destroy(h)
         synchronized(snapLock) { _snapshot.value = null }
@@ -445,53 +444,25 @@ class BtrxBearingLayer(
 
     /**
      * Worker (from BtrxClient.Listener.onFrame). [fromPairedPod]: from the paired Drone
-     * Pod's node; [fromDeskPod]: the Desk Pod's own frame (its HEALTH). STEER, TIME_PONG
-     * HEALTH and DETECT2. DETECT 0x70 is unchanged. Everything else is ignored.
+     * Pod's node; [fromDeskPod]: the Desk Pod's own frame (its HEALTH). SRC_REPORT,
+     * NEW_SIGNAL, TIME_PONG and HEALTH. Retired frames are not forwarded here.
      */
     fun onFrame(frame: P.Frame, meta: BtrxClient.RadioMeta, fromPairedPod: Boolean, fromDeskPod: Boolean) {
         if (handle == 0L) return
         val now = monoUs()
         val arrivalUs = hostUsOfWall(meta.arrivalMs, now, MAX_ARRIVAL_BACK_MS)
         when (frame.type) {
-            P.STEER -> if (fromPairedPod) {
-                val parsed = runCatching { P.parseSteer(frame.payload) }.getOrNull()
-                parsed?.let {
-                    podAtt = PodAtt(
-                        it.rollX2 / 2.0, it.pitchX2 / 2.0, meta.arrivalMs,
-                        it.rollX2 == 127 || it.rollX2 == -128, it.gated,
-                    )
-                }
-                if (!meta.backlog) lastSteerUs = now
-                if (ignoringReports) {
-                    parsed?.let {
-                        dropSrc(it.srcId)
-                        it.extras.forEach { extra -> dropSrc(extra.srcId) }
-                    }
-                } else withHandle(Unit) { h ->
-                    val st = engine.pushSteer(h, frame.payload, arrivalUs, now, meta.backlog, lagTrace)
-                    if (st < 0 && st != E_LATE) log("bearing: STEER not used (status $st)")
-                }
-            }
-            P.DETECT -> if (fromPairedPod) {
-                val d = runCatching { P.parseDetect(frame.payload) }.getOrNull() ?: return
-                if (ignoringReports) {
-                    for (r in d.records) dropSrc(BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addressType))
-                } else withHandle(Unit) { h ->
-                    for (r in d.records) {
-                        // DETECT 0x70 has no advertising bytes, so it cannot carry a name.
-                        engine.pushAdvert(
-                            h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
-                            r.addressType, r.deviceClass, r.companyId, r.uuid16, r.mfg, r.fpHash,
-                            r.rssiPort, r.rssiStbd,
-                            name = null, nameShortened = false,
-                        )
-                    }
-                }
-            }
-            P.DETECT2 -> if (fromPairedPod) onDetect2(frame, arrivalUs)
+            P.SRC_REPORT -> if (fromPairedPod) onSrcReport(frame, meta, arrivalUs, now)
+            P.NEW_SIGNAL -> if (fromPairedPod) onNewSignal(frame, arrivalUs)
             P.TIME_PONG -> if (fromPairedPod) onPong(frame.payload, arrivalUs)
             P.HEALTH -> if (fromPairedPod || fromDeskPod) withHandle(Unit) { h ->
-                if (fromPairedPod && frame.payload.size >= 6) applyStableIds(h, P.savedIgnoreSupported(P.u16(frame.payload, 4)))
+                if (fromPairedPod && frame.payload.size >= 6) {
+                    val build = P.u16(frame.payload, 4)
+                    droneBuild = build
+                    val stable = build >= P.BUILD_STABLE_IDS && build < P.BUILD_SRC_REPORT
+                    applyStableIds(h, stable)
+                    if (build < P.BUILD_SRC_REPORT) firmwareTooOld = true
+                }
                 val st = engine.pushHealth(h, arrivalUs, frame.payload, healthOut)
                 if (st >= 0 && lagTrace) {
                     val lost = if (healthOut[2] != 0L) healthOut[3].toString() else "unknown"
@@ -501,24 +472,197 @@ class BtrxBearingLayer(
         }
     }
 
-    private val detect2 = BtrxDetect2Cache()
-    private val deviceInfo = BtrxDeviceInfoStore()
-    private var detect2Pod = 0L to 0L
-    private var mismatchLogMs = 0L
-
+    @Volatile var firmwareTooOld = false
+        private set
+    private var droneBuild: Int? = null
+    private var lastTMs: Long? = null
+    private var lastRseq: Int? = null
+    private var prevLost: Int? = null
+    @Volatile var reportUnsent = 0
+        private set
+    @Volatile var reportLost = 0
+        private set
+    @Volatile var reportMissed = 0
+        private set
+    @Volatile var sawSrcReport = false
+        private set
+    private val signals = BtrxSignalBook()
+    private val srcTarget = BtrxSrcTarget()
+    private val unmappedIds = IntArray(40)
+    private val unmappedCount = IntArray(1)
+    var onPodRestart: (() -> Unit)? = null
+    var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Long) -> Unit)? = null
     /**
-     * Sends a DETECT_ACK (op, entries) to the paired Drone Pod. Returns true when it went out.
-     * The manager wires this to the same path as steer mute.
+     * Fingerprint link: send this op for the new src id. Op 1 is a user mute, op 3 is own
+     * aircraft. Ignore is not delivered here.
      */
-    var sendDetectAck: (Int, List<BtrxDetect2Cache.AckEntry>) -> Boolean = { _, _ -> false }
+    var onDeviceLink: ((Int, Int) -> Unit)? = null
+    /** Sends SIGNAL_ACK (op, pairs). True when it went out. */
+    var sendSignalAck: (Int, List<BtrxRc37Wire.SignalPair>) -> Boolean = { _, _ -> false }
+
+    private fun podTooOld(): Boolean = firmwareTooOld || (droneBuild != null && droneBuild!! < P.BUILD_SRC_REPORT)
+
+    private fun onSrcReport(frame: P.Frame, meta: BtrxClient.RadioMeta, arrivalUs: Long, nowUs: Long) {
+        if (podTooOld()) return
+        val parsed = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
+        if (!meta.backlog) lastSteerUs = nowUs
+        sawSrcReport = true
+        reportUnsent = parsed.unsent
+        val prev = prevLost
+        if (prev != null) reportLost += (parsed.lost - prev) and 0xFF
+        prevLost = parsed.lost
+        val wentBack = lastTMs?.let { parsed.tMs < it } == true
+        if (wentBack) {
+            lastTMs = parsed.tMs
+            lastRseq = null
+            signals.clear()
+            srcTarget.reset()
+            ownOp3.clear()
+            appIgnored.clear()
+            withHandle(Unit) { engine.signalUnmapAll(it) }
+            onPodRestart?.invoke()
+        } else lastTMs = parsed.tMs
+        if (parsed.n > 0) {
+            val prevSeq = lastRseq
+            if (prevSeq != null) {
+                val gap = (parsed.rseq - prevSeq - 1) and 0xFF
+                if (gap in 1..50) reportMissed += gap
+            }
+            lastRseq = parsed.rseq
+        }
+        if (parsed.stbdGap) log("SRC_REPORT stbd_gap: starboard readings thin")
+        podAtt = PodAtt(
+            if (parsed.attOk) parsed.rollX2 / 2.0 else 0.0,
+            if (parsed.attOk) parsed.pitchX2 / 2.0 else 0.0,
+            meta.arrivalMs,
+            parsed.rollX2 == 127 || parsed.rollX2 == -128,
+            false,
+        )
+        if (ignoringReports) {
+            for (r in parsed.records) {
+                dropSrc(r.srcId)
+                rememberDji(r.srcId, djiName(r.srcId), r.rssiPort ?: r.rssiStbd)
+            }
+            return
+        }
+        val target = pickTarget(parsed)
+        withHandle(Unit) { h ->
+            val st = engine.pushSrcReport(h, frame.payload, arrivalUs, nowUs, meta.backlog, target, unmappedIds, unmappedCount)
+            if (st < 0 && st != E_LATE) log("bearing: SRC_REPORT not used (status $st)")
+            val n = unmappedCount[0].coerceIn(0, unmappedIds.size)
+            if (n > 0) {
+                val ids = (0 until n).map { unmappedIds[it] }
+                val chunks = signals.needFull(ids, wallMs(), P.maxSignalAckPairs(1))
+                for (chunk in chunks) {
+                    if (sendSignalAck(P.SACK_NEED, chunk)) signals.noteAsked(chunk, wallMs())
+                }
+            }
+        }
+        if (!meta.backlog) onSrcSample?.invoke(BtrxSteerSample.fromReport(parsed, target), parsed, meta.arrivalMs)
+    }
+
+    private fun djiName(srcId: Int): String? {
+        return deviceInfo.lookup(listOf(srcId))?.name
+    }
+
+    private fun pickTarget(parsed: BtrxRc37Wire.SrcReport): Int {
+        if (ignoringReports) return 0
+        val answers = _ownAnswers.value
+        val known = _snapshot.value?.sources.orEmpty()
+        val cands = ArrayList<BtrxSrcTarget.Cand>()
+        for (r in parsed.records) {
+            if (r.age == 255) continue
+            val best = BtrxSrcTarget.bestRssi(r.rssiPort, r.rssiStbd) ?: continue
+            if (signals.mapping(r.srcId) == null) continue
+            val carried = signals.decision(r.srcId)
+            if (carried != null && (carried.muted || carried.ignored || carried.own)) continue
+            val rows = known.filter { it.srcId == r.srcId }
+            val excluded = rows.any { s ->
+                s.ignored || s.muted || s.superseded || (s.ownSuspect && s.muted) ||
+                    (answers.answered(s) && !s.ownCleared)
+            }
+            if (excluded) continue
+            cands += BtrxSrcTarget.Cand(r.srcId, best, r.readingMs(parsed.tMs))
+        }
+        val focused = _snapshot.value?.sources?.firstOrNull { it.key == _snapshot.value?.focusKey && it.key != 0L }?.srcId ?: 0
+        return srcTarget.pick(cands, focused, parsed.tMs)
+    }
+
+    private fun onNewSignal(frame: P.Frame, arrivalUs: Long) {
+        if (podTooOld()) return
+        val parsed = runCatching { P.parseNewSignal(frame.payload) }.getOrNull() ?: return
+        val nowMs = wallMs()
+        refreshSignalDecisions()
+        val result = signals.onNewSignal(parsed, nowMs)
+        log(result.log)
+        for (id in result.remapped) {
+            log("BBSIG id=0x%04x remapped: old address gone, per-id state cleared".format(id))
+            BtrxRc35.EllipseBook.drop(id)
+            djiCandidates.remove(id)
+            deviceInfo.drop(id)
+        }
+        for (link in result.links) {
+            log("BBLINK devinfo id=0x%04x same device as id=0x%04x".format(link.newId, link.oldId))
+            if (link.decision.muted) userMutedSrc.add(link.newId)
+            if (link.decision.own) ownOp3.add(link.newId)
+            if (link.decision.ignored) appIgnored.add(link.newId)
+            for (op in link.decision.wireOps()) onDeviceLink?.invoke(op, link.newId)
+        }
+        withHandle(Unit) { h ->
+            for (e in parsed.entries) engine.signalMap(h, e.srcId, e.mac, e.addrType)
+            for (e in parsed.entries) {
+                if (!e.full) continue
+                val ad = engine.advertFromAd(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0), e.infoHash)
+                engine.pushAdvert(
+                    h, arrivalUs, 0, 0, e.mac, e.addrType, 0, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash,
+                    P.RSSI_NOT_HEARD, P.RSSI_NOT_HEARD, ad.name, ad.nameShortened,
+                )
+                val info = BtrxDeviceInfoParser.parse(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0))
+                if (deviceInfo.update(e.srcId, info, nowMs)) log(BtrxDeviceInfoText.logLine(e.srcId, info))
+            }
+        }
+        if (result.have.isNotEmpty()) sendSignalAck(P.SACK_HAVE, result.have)
+    }
+
+    private val deviceInfo = BtrxDeviceInfoStore()
+    private var pairedIdentity = 0L to 0L
+    private var mismatchLogMs = 0L
+    /** Src ids whose own-aircraft ignore was sent as STEER_MUTE op 3. */
+    private val ownOp3 = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    /** Src ids the user ignored in the app. Not sent to the pod. */
+    private val appIgnored = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
     /** The paired Drone Pod changed, or there is none: drop cached addresses. */
     fun notePairedPod(node: Long, podId: Long) {
         val next = node to podId
-        if (next == detect2Pod) return
-        detect2Pod = next
-        detect2.clear()
+        if (next == pairedIdentity) return
+        pairedIdentity = next
         deviceInfo.clear()
+        ownOp3.clear()
+        appIgnored.clear()
+    }
+
+    /** Desk Pod sent STEER_MUTE op 3 for this src id (own aircraft, not a bulk ignore). */
+    fun noteOwnOp3(srcId: Int) {
+        if (srcId != 0) ownOp3.add(srcId)
+    }
+
+    private fun applyCarriedIgnores(snap: BtrxBearingSnapshot) {
+        for (s in snap.sources) {
+            val d = signals.decision(s.srcId) ?: continue
+            if (d.ignored && !s.ignored) setIgnored(s.key, true)
+        }
+    }
+
+    private fun refreshSignalDecisions() {
+        val snap = _snapshot.value ?: return
+        for (s in snap.sources) {
+            if (s.srcId == 0) continue
+            val userMute = s.srcId in userMutedSrc || (s.logicalId != 0 && s.logicalId in userMutedLogical)
+            val own = s.srcId in ownOp3
+            val ignored = (s.ignored || s.srcId in appIgnored) && !own
+            signals.noteDecision(s.srcId, BtrxSignalBook.Decision(userMute, ignored, own))
+        }
     }
 
     /**
@@ -535,110 +679,6 @@ class BtrxBearingLayer(
     fun signalFor(source: BtrxBearingSource, sources: List<BtrxBearingSource>): BtrxDeviceSignal? =
         deviceInfo.signalFor(source, sources)
 
-    private fun onDetect2(frame: P.Frame, arrivalUs: Long) {
-        val d = runCatching { P.parseDetect2(frame.payload) }.getOrNull() ?: return
-        val nowMs = wallMs()
-        if (ignoringReports) {
-            for (r in d.records) {
-                val src = BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addrType)
-                dropSrc(src)
-                val rssi = BtrxDetect2Fields.rssiDbm(r.peakRssi)
-                    ?: BtrxDetect2Fields.rssiDbm(r.rssiPort)
-                    ?: BtrxDetect2Fields.rssiDbm(r.rssiStbd)
-                val name = if (r.full && engine.infoHash(r.adv, r.rsp) == r.infoHash) {
-                    BtrxDeviceInfoParser.parse(r.adv, r.rsp).name
-                } else null
-                rememberDji(src, name, rssi)
-            }
-            noteDeviceInfo(d.records, nowMs)
-            return
-        }
-        val plan = detect2.plan(d.records, nowMs, engine::infoHash, engine::advertFromAd)
-        if (plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000L) {
-            mismatchLogMs = nowMs
-            log("DETECT2 info_hash mismatch: ${plan.rejected} record(s) not used")
-        }
-        withHandle(Unit) { h ->
-            for (r in plan.pushes) {
-                // Verified full records carry the sanitized name. A digest has no name bytes.
-                engine.pushAdvert(
-                    h, arrivalUs, d.windowEndMs.toInt(), r.ageMs, r.macLsbFirst,
-                    r.addrType, 0, r.companyId, r.uuid16, r.mfg, r.fpHash, r.rssiPort, r.rssiStbd,
-                    r.name, r.nameShortened,
-                )
-            }
-        }
-        if (plan.have.isNotEmpty()) sendDetectAck(P.DACK_HAVE, plan.have)
-        if (plan.need.isNotEmpty() && sendDetectAck(P.DACK_NEED_FULL, plan.need)) detect2.noteAsked(plan.need, nowMs)
-        noteDeviceInfo(d.records, nowMs)
-        noteDetect2Rays(d, arrivalUs)
-    }
-
-    /** DETECT2 port/stbd means become ellipse rays. Ignored, own-aircraft, and gated records add nothing. */
-    private fun noteDetect2Rays(d: P.Detect2, arrivalUs: Long) {
-        val answers = _ownAnswers.value
-        val known = _snapshot.value?.sources.orEmpty()
-        val live = known.filter { !it.superseded && it.srcId != 0 }
-        val strongest = live.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
-        for (r in d.records) {
-            val src = BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addrType)
-            val rows = known.filter { it.srcId == src }
-            val excluded = rows.any { s ->
-                s.ignored || s.superseded || (s.ownSuspect && s.muted) ||
-                    (answers.answered(s) && !s.ownCleared) ||
-                    BtrxPodMuteSync.djiOwnAircraft(
-                        advertisedName(s, known) ?: s.uiName,
-                        s.maxRssiDbm ?: s.lastRssiDbm,
-                        strongest,
-                        djiTelemetry,
-                    )
-            }
-            val obs = detect2Rays.observe(
-                scan = true,
-                attitudeFlags = d.attitudeFlags,
-                rollX2 = d.rollX2,
-                arrivalHostUs = arrivalUs,
-                ageMs = r.ageMs,
-                spanDs = r.spanDs,
-                rssiPort = r.rssiPort,
-                rssiStbd = r.rssiStbd,
-                hitsPort = r.hitsPort,
-                hitsStbd = r.hitsStbd,
-                windowEndMs = d.windowEndMs,
-                srcId = src,
-                excluded = excluded,
-                offsetSource = clockSource,
-                podOffsetUs = clockOffsetMs.toLong() * 1_000L,
-                podOffsetErrMs = clockErrMs,
-            ) ?: continue
-            BtrxRc35.EllipseBook.add(obs.srcId, obs.lat, obs.lon, obs.bearingDeg, obs.windowEndMs, obs.sigmaDeg, detect2 = true)
-            BtrxRc35.EllipseBook.noteDetect2Uncertainty(obs.srcId, obs.uncertaintyMs)
-        }
-    }
-
-    /**
-     * Verified full records update name, TX power, appearance, service data and signal.
-     * Every digest updates signal only (a matching cache entry and an unknown one alike).
-     * A full record whose info_hash does not match is not used.
-     */
-    private fun noteDeviceInfo(records: List<P.Detect2Record>, nowMs: Long) {
-        for (r in records) {
-            val src = BtrxDetect2Fields.podSrcId(r.macLsbFirst, r.addrType)
-            if (r.full) {
-                if (engine.infoHash(r.adv, r.rsp) != r.infoHash) continue
-                val info = BtrxDeviceInfoParser.parse(r.adv, r.rsp)
-                if (deviceInfo.update(src, info, nowMs)) log(BtrxDeviceInfoText.logLine(src, info))
-            }
-            deviceInfo.updateSignal(
-                src,
-                BtrxDetect2Fields.rssiDbm(r.rssiPort),
-                BtrxDetect2Fields.rssiDbm(r.rssiStbd),
-                BtrxDetect2Fields.rssiDbm(r.peakRssi),
-                r.hitsPort + r.hitsStbd,
-                nowMs,
-            )
-        }
-    }
 
     private val companyNameCache = HashMap<Int, String?>()
     private fun cachedCompanyName(id: Int): String? {
@@ -853,6 +893,7 @@ class BtrxBearingLayer(
             snap = autoResolveOwn(snap)
             snap = guardFocus(snap)
             logDrawn(snap)
+            applyCarriedIgnores(snap)
             noteSearchRays(snap)
             logAppLinks(snap)
             _snapshot.value = snap
@@ -1208,6 +1249,10 @@ class BtrxBearingLayer(
         withHandle(Unit) { h ->
             engine.setSourceFlags(h, longArrayOf(key), BtrxBearingNative.SRC_IGNORED, if (ignored) BtrxBearingNative.SRC_IGNORED else 0)
         }
+        val src = _snapshot.value?.sources?.firstOrNull { it.key == key }?.srcId ?: 0
+        if (src != 0) {
+            if (ignored) appIgnored.add(src) else appIgnored.remove(src)
+        }
     }
 
     fun setFade(settings: BtrxBearingSettings) {
@@ -1344,7 +1389,10 @@ class BtrxBearingLayer(
      */
     fun answerOwnSuggestion(src: BtrxBearingSource, own: Boolean) {
         _ownAnswers.update { it.plus(src.key, src.srcId) }
-        if (own) setIgnored(src.key, true) else clearOwnSuspect(src.key)
+        if (own) {
+            setIgnored(src.key, true)
+            if (src.srcId != 0 && djiOwnPath() == BtrxOwnIgnore.Path.SAVED_IGNORE) ownOp3.add(src.srcId)
+        } else clearOwnSuspect(src.key)
         log("BBOWN ${src.shortId} answered ${if (own) "own aircraft" else "not mine"}" + if (src.srcId != 0) " (id ${src.srcId})" else "")
     }
 
@@ -1364,7 +1412,10 @@ class BtrxBearingLayer(
         _ownAutoNote.value = null
         ownSuspectSinceUs.remove(note.key)
         setIgnored(note.key, false)
-        if (note.srcId != 0) onUndoAutoOwn?.invoke(note.srcId)
+        if (note.srcId != 0) {
+            ownOp3.remove(note.srcId)
+            onUndoAutoOwn?.invoke(note.srcId)
+        }
     }
 
     /** UI thread: × on the new-source chip. */
@@ -1384,6 +1435,7 @@ class BtrxBearingLayer(
             engine.setSourceFlags(h, plan.localKeys.toLongArray(), BtrxBearingNative.SRC_IGNORED, BtrxBearingNative.SRC_IGNORED)
         }
         _ignoredByAll.update { it + plan.localKeys }
+        for (s in _snapshot.value?.sources.orEmpty()) if (s.key in plan.localKeys && s.srcId != 0) appIgnored.add(s.srcId)
         log("BBIGN all except ${plan.keepId}: ${plan.localKeys.size} ignored here, ${plan.podSrcIds.size} to the Drone Pod " +
             "(room ${plan.podRoom}, ${plan.overLimit} over its list)")
     }
@@ -1393,6 +1445,7 @@ class BtrxBearingLayer(
         val keys = _ignoredByAll.value
         if (keys.isEmpty()) return 0
         withHandle(Unit) { h -> engine.setSourceFlags(h, keys.toLongArray(), BtrxBearingNative.SRC_IGNORED, 0) }
+        for (s in _snapshot.value?.sources.orEmpty()) if (s.key in keys) appIgnored.remove(s.srcId)
         _ignoredByAll.value = emptySet()
         log("BBIGN restore: ${keys.size} no longer ignored here")
         return keys.size

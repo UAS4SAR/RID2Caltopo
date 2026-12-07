@@ -713,12 +713,12 @@ static void test_lag(void) {
     sn = btrx_bearing_snapshot_acquire(h);
     CHECK(sn && sn->stats.late_dropped == 1 && sn->stats.lag[BTRX_BEARING_STAGE_POD_TO_ARRIVAL].late_drops == 1, "late drop counted on pod->arrival");
     btrx_bearing_snapshot_release(h, sn);
-    /* pending-ring overflow drops the oldest: 40 frames waiting for a position that never comes */
+    /* Inbox and pending caps are 512. 520 frames waiting for a position drop the oldest 8. */
     btrx_bearing_destroy(h);
     h = mk(NULL);
     te = 60000000;
     push_pos(h, te - 5000000, 0, 0, 30);
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < BB_PENDING_CAP + 8; i++) {
         memset(&r, 0, sizeof r);
         r.arrival_us = te + i * 1000; r.window_end_ms = (uint32_t)(te / 1000 - 1000 + i); r.flags = 0x51; r.src[0] = e1; r.source_count = 1;
         btrx_bearing_push_report(h, &r);
@@ -726,7 +726,7 @@ static void test_lag(void) {
     }
     for (int64_t t = te - 1100000; t <= te; t += 33333) push_yaw(h, t, 0);
     btrx_bearing_tick(h, te + 50000, NULL);
-    CHECK(h->stats.ring_dropped == 8 && h->pending_n == 32, "pending ring overflow drops the oldest (%u, %d)", h->stats.ring_dropped, h->pending_n);
+    CHECK(h->stats.ring_dropped == 8 && h->pending_n == BB_PENDING_CAP, "pending ring overflow drops the oldest (%u, %d)", h->stats.ring_dropped, h->pending_n);
     btrx_bearing_destroy(h);
 }
 
@@ -1347,7 +1347,7 @@ static void test_watch_fixes(void) {
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
     CHECK(c.max_sources >= 16 && c.max_sources <= BTRX_BEARING_MAX_SOURCES && BTRX_BEARING_MAX_SOURCES == 32, "16-32 sources (%d)", c.max_sources);
-    CHECK(btrx_bearing_abi_version() == 6, "ABI 6");
+    CHECK(btrx_bearing_abi_version() == 7, "ABI 7");
 
     /* 1. eviction by least evidence, not least recent; colour follows the device */
     btrx_bearing_config_t c3 = c; c3.max_sources = 3; c3.extra_min_sightings = 1;
@@ -2767,7 +2767,7 @@ static int parse_json_string(const char **pp, uint8_t *out, int cap, int *out_n)
 
 static void test_rc28_name(void) {
     printf("RC-28 advertised name\n");
-    CHECK(btrx_bearing_abi_version() == 6, "ABI 6");
+    CHECK(btrx_bearing_abi_version() == 7, "ABI 7");
     CHECK(sizeof(btrx_bearing_advert_t) == 72, "advert size %zu", sizeof(btrx_bearing_advert_t));
     CHECK(offsetof(btrx_bearing_advert_t, name_len) == offsetof(btrx_bearing_advert_t, rssi_stbd) + 1,
             "name_len appended (%zu)", offsetof(btrx_bearing_advert_t, name_len));
@@ -3093,7 +3093,7 @@ static void test_rc30_roll(void) {
     printf("RC-30 roll trust and thresholds\n");
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
-    CHECK(btrx_bearing_abi_version() == 6 && c.abi_version == 6, "ABI 6");
+    CHECK(btrx_bearing_abi_version() == 7 && c.abi_version == 7, "ABI 7");
     NEAR(c.roll_plausible_deg, 45, 0, "roll_plausible_deg 45");
     CHECK(c.roll_trust_window == 30, "roll_trust_window 30");
     NEAR(c.roll_distrust_frac, 0.20, 1e-6, "roll_distrust_frac 0.20");

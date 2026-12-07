@@ -83,6 +83,20 @@ class BtrxOwnIgnore {
         }
     }
 
+    /**
+     * The same device came back under [srcId] after an address change. Op 3 is sent on the
+     * saved-ignore path; this row waits for that FILTER_ACK and does not send a second one.
+     * Returns false when op 3 is already waiting or saved.
+     */
+    fun adopt(srcId: Int): Boolean {
+        val row = rows.getOrPut(srcId) { Row() }
+        if (row.phase == SAVED || row.phase == WAIT) return false
+        row.phase = WAIT
+        row.sent = true
+        if (row.label.isEmpty()) row.label = "-"
+        return true
+    }
+
     /** The link did not take the op 3. Stay on the watch so a later snapshot can send it. */
     fun abort(srcId: Int, nowMs: Long) {
         val row = rows[srcId] ?: return

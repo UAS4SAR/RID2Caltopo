@@ -7,40 +7,44 @@ final class BtrxSteeringTests: XCTestCase {
     typealias H = BtrxSteering.Hint
 
     var now: Int64 = 1_000_000
-    /// The pod's clock (window_end_ms), advancing with `now`.
-    var podMs: UInt32 = 50_000
+    /// The pod's clock (reading time), advancing with `now`.
+    var podMs: Int64 = 50_000
     var seq = 0
     var st = BtrxSteering()
 
     @discardableResult
     func steer(_ port: Int, _ stbd: Int, peak: Int? = nil, src: Int = 7, gated: Bool = false, imu: Bool = false, rollX2: Int = 0,
-               target: Bool = true, devClass: Int = P.DEV_PHONE, muted: Bool = false, hitsPort: Int = 3, hitsStbd: Int = 3) -> H? {
-        var f = 0
-        if target { f |= P.STEER_F_TARGET }
-        if gated { f |= P.STEER_F_GATED }
-        if imu { f |= P.STEER_F_IMU_OK }
-        if muted { f |= P.STEER_F_MUTED }
+               target: Bool = true, devClass: Int = P.DEV_PHONE, muted: Bool = false, hitsPort: Int = 3, hitsStbd: Int = 3,
+               portSilent: Bool = false) -> H? {
         seq += 1
-        let s = P.Steer(steerSeq: seq & 0xFF, flags: f, windowEndMs: podMs, ageMs: 100, srcId: target ? src : 0,
-                        rssiPort: target ? port : -128, rssiStbd: target ? stbd : -128, peakRssi: target ? (peak ?? max(port, stbd)) : -128,
-                        hitsPort: target ? hitsPort : 0, hitsStbd: target ? hitsStbd : 0, companyId: 0x4C, devClass: devClass, addrType: 1,
-                        macLsbFirst: [1, 2, 3, 4, 5, 6], rollX2: rollX2, pitchX2: 0)
+        let none = P.RSSI_NOT_HEARD
+        let portV = target ? port : none
+        let stbdV = target ? stbd : none
+        let heard = [portV, stbdV].filter { $0 != none }
+        let peakV = target ? (peak ?? heard.max() ?? none) : none
+        let s = BtrxSteerSample(seq: seq & 0xFF, windowEndMs: podMs, srcId: target ? src : 0,
+                                 rssiPort: portV, rssiStbd: stbdV, peakRssi: peakV,
+                                 hitsPort: target ? hitsPort : 0, hitsStbd: target ? hitsStbd : 0,
+                                 rollX2: rollX2, pitchX2: gated ? 120 : 0, target: target, gated: gated,
+                                 imuOk: imu, imuCal: false, muted: muted, portBoardSilent: portSilent,
+                                 devClass: devClass, companyId: 0x4C)
         st.onSteer(s, nowMs: now)
         return st.view(nowMs: now)?.hint
     }
 
-    func tick(_ ms: Int64 = 1_000) { now += ms; podMs += UInt32(ms) }
+    func tick(_ ms: Int64 = 1_000) { now += ms; podMs += ms }
     var hint: H? { st.view(nowMs: now)?.hint }
     var vector: BtrxSteering.Vector? { st.view(nowMs: now)?.vector }
 
-    func plain(_ seq: Int, src: Int, windowEndMs: UInt32) -> P.Steer {
-        P.Steer(steerSeq: seq, flags: P.STEER_F_TARGET, windowEndMs: windowEndMs, ageMs: 0, srcId: src, rssiPort: -62, rssiStbd: -61,
-                peakRssi: -61, hitsPort: 3, hitsStbd: 3, companyId: 0, devClass: P.DEV_PHONE, addrType: 1, macLsbFirst: [0, 0, 0, 0, 0, 0],
-                rollX2: 0, pitchX2: 0)
+    func plain(_ seq: Int, src: Int, windowEndMs: Int64) -> BtrxSteerSample {
+        BtrxSteerSample(seq: seq, windowEndMs: windowEndMs, srcId: src, rssiPort: -62, rssiStbd: -61, peakRssi: -61,
+                        hitsPort: 3, hitsStbd: 3, rollX2: 0, pitchX2: 0, target: true, gated: false,
+                        imuOk: false, imuCal: false, muted: false, portBoardSilent: false, devClass: P.DEV_PHONE)
     }
 
-    func testSteerHintMatchesTheSimulatorOnTheFirmwareVector() throws {
-        st.onSteer(try P.parseSteer(P.fromHex(BtrxProtocolTests.steerPayload)), nowMs: now)
+    func testSteerHintMatchesTheOldFirmwareVector() {
+        // The retired STEER vector was port -61, starboard -70: hard left. SRC_REPORT carries the same RSSI.
+        _ = steer(-61, -70, src: 0xBEEF)
         XCTAssertEqual(.left, hint)
         XCTAssertEqual(.hardLeft, vector)
     }
@@ -73,20 +77,20 @@ final class BtrxSteeringTests: XCTestCase {
     }
 
     func testHeardOnOnePatchWithTwoHitsIsThatSideAtOnceAndHard() {
-        XCTAssertEqual(.right, steer(P.rssiNotHeard, -80, imu: true, hitsPort: 0, hitsStbd: 2))
+        XCTAssertEqual(.right, steer(P.RSSI_NOT_HEARD, -80, imu: true, hitsPort: 0, hitsStbd: 2))
         XCTAssertEqual(.hardRight, vector)
-        tick(); XCTAssertEqual(.left, steer(-80, P.rssiNotHeard, hitsPort: 2, hitsStbd: 0))
+        tick(); XCTAssertEqual(.left, steer(-80, P.RSSI_NOT_HEARD, hitsPort: 2, hitsStbd: 0))
         XCTAssertEqual(.hardLeft, vector)
     }
 
     func testPortBoardSilentIsNoDirectionNotAHardRight() {
         // A5 bench 10:45:26: port -128, hits 0/7, IMU-ok clear (pod B off the link), stbd -24.
-        XCTAssertEqual(.noPort, steer(P.rssiNotHeard, -24, hitsPort: 0, hitsStbd: 7))
+        XCTAssertEqual(.noPort, steer(P.RSSI_NOT_HEARD, -24, hitsPort: 0, hitsStbd: 7, portSilent: true))
         let v = st.view(nowMs: now)!
         XCTAssertTrue(v.gray)
         XCTAssertEqual(.ahead, v.vector) // nothing learnt: no side
         tick(); XCTAssertEqual(.left, steer(-60, -66, imu: true))
-        for _ in 0..<3 { tick(); XCTAssertEqual(.noPort, steer(P.rssiNotHeard, -24, hitsPort: 0, hitsStbd: 7)) }
+        for _ in 0..<3 { tick(); XCTAssertEqual(.noPort, steer(P.RSSI_NOT_HEARD, -24, hitsPort: 0, hitsStbd: 7, portSilent: true)) }
         XCTAssertEqual(.left, st.view(nowMs: now)?.vector)
         tick(); XCTAssertEqual(.left, steer(-60, -66, imu: true))
     }
@@ -94,10 +98,10 @@ final class BtrxSteeringTests: XCTestCase {
     func testHeardOnOnePatchWithOneHitNeedsConfirming() {
         steer(-60, -64)
         XCTAssertEqual(.left, hint)
-        tick(); XCTAssertEqual(.left, steer(P.rssiNotHeard, -80, imu: true, hitsPort: 0, hitsStbd: 1))
-        tick(); XCTAssertEqual(.right, steer(P.rssiNotHeard, -80, imu: true, hitsPort: 0, hitsStbd: 1))
+        tick(); XCTAssertEqual(.left, steer(P.RSSI_NOT_HEARD, -80, imu: true, hitsPort: 0, hitsStbd: 1))
+        tick(); XCTAssertEqual(.right, steer(P.RSSI_NOT_HEARD, -80, imu: true, hitsPort: 0, hitsStbd: 1))
         XCTAssertEqual(.right, vector)
-        tick(); steer(P.rssiNotHeard, -80, imu: true, hitsPort: 0, hitsStbd: 2)
+        tick(); steer(P.RSSI_NOT_HEARD, -80, imu: true, hitsPort: 0, hitsStbd: 2)
         XCTAssertEqual(.hardRight, vector)
     }
 
@@ -113,9 +117,10 @@ final class BtrxSteeringTests: XCTestCase {
         XCTAssertEqual(.straight, steer(-60, -62, rollX2: 20))
         tick(); steer(-60, -62, imu: true, rollX2: 20); tick()
         XCTAssertEqual(.left, steer(-60, -62, imu: true, rollX2: 20))
-        func s(_ roll: Int) -> P.Steer {
-            P.Steer(steerSeq: 0, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK, windowEndMs: 0, ageMs: 0, srcId: 1, rssiPort: -60, rssiStbd: -62,
-                    peakRssi: -60, hitsPort: 1, hitsStbd: 1, companyId: 0, devClass: 0, addrType: 0, macLsbFirst: [0, 0, 0, 0, 0, 0], rollX2: roll, pitchX2: 0)
+        func s(_ roll: Int) -> BtrxSteerSample {
+            BtrxSteerSample(seq: 0, windowEndMs: 0, srcId: 1, rssiPort: -60, rssiStbd: -62, peakRssi: -60,
+                            hitsPort: 1, hitsStbd: 1, rollX2: roll, pitchX2: 0, target: true, gated: false,
+                            imuOk: true, imuCal: false, muted: false, portBoardSilent: false)
         }
         XCTAssertEqual(4.0, BtrxSteering.deltaDb(s(20), rollCorrection: true), accuracy: 1e-9)
         XCTAssertEqual(0.0, BtrxSteering.deltaDb(s(-20), rollCorrection: true), accuracy: 1e-9)
@@ -159,7 +164,7 @@ final class BtrxSteeringTests: XCTestCase {
     func testANoisySlopeIsNotCalled() throws {
         let peaks = [-72, -62, -72, -62, -70, -63]
         for (i, p) in peaks.enumerated() { steer(-60, -60, peak: p); if i < peaks.count - 1 { tick() } }
-        let fit = try XCTUnwrap(BtrxSteering.fit(peaks.enumerated().map { (UInt32($0.offset * 1000), $0.element) }))
+        let fit = try XCTUnwrap(BtrxSteering.fit(peaks.enumerated().map { (Int64($0.offset * 1000), $0.element) }))
         XCTAssertGreaterThanOrEqual(fit.slopeDbPerS, 0.5)
         XCTAssertLessThan(fit.slopeDbPerS, 2 * fit.stdErr)
         XCTAssertEqual(.straight, hint)
@@ -380,13 +385,13 @@ final class BtrxSteeringTests: XCTestCase {
     func testSumSignalIsTheStrongerPatchMean() {
         steer(-70, -80, peak: -60)
         XCTAssertEqual(BtrxSteering.lengthFor(-70), len, accuracy: 1e-9)
-        let one = P.Steer(steerSeq: 1, flags: P.STEER_F_TARGET, windowEndMs: 1, ageMs: 0, srcId: 9, rssiPort: -128, rssiStbd: -90,
-                          peakRssi: -85, hitsPort: 0, hitsStbd: 2, companyId: 0, devClass: 0, addrType: 1, macLsbFirst: [0, 0, 0, 0, 0, 0],
-                          rollX2: 0, pitchX2: 0)
+        let one = BtrxSteerSample(seq: 1, windowEndMs: 1, srcId: 9, rssiPort: -128, rssiStbd: -90, peakRssi: -85,
+                                   hitsPort: 0, hitsStbd: 2, rollX2: 0, pitchX2: 0, target: true, gated: false,
+                                   imuOk: false, imuCal: false, muted: false, portBoardSilent: false)
         XCTAssertEqual(-90, BtrxSteering.sumDbm(one)!, accuracy: 1e-9)
-        let peakOnly = P.Steer(steerSeq: 1, flags: P.STEER_F_TARGET, windowEndMs: 1, ageMs: 0, srcId: 9, rssiPort: -128, rssiStbd: -128,
-                               peakRssi: -85, hitsPort: 0, hitsStbd: 0, companyId: 0, devClass: 0, addrType: 1, macLsbFirst: [0, 0, 0, 0, 0, 0],
-                               rollX2: 0, pitchX2: 0)
+        let peakOnly = BtrxSteerSample(seq: 1, windowEndMs: 1, srcId: 9, rssiPort: -128, rssiStbd: -128, peakRssi: -85,
+                                        hitsPort: 0, hitsStbd: 0, rollX2: 0, pitchX2: 0, target: true, gated: false,
+                                        imuOk: false, imuCal: false, muted: false, portBoardSilent: false)
         XCTAssertEqual(-85, BtrxSteering.sumDbm(peakOnly)!, accuracy: 1e-9)
     }
 

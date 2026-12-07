@@ -108,6 +108,13 @@ object BtrxDeskPodText {
             add("Drone Pod hears Desk Pod: RSSI ${hh.loraRssi} dBm, SNR ${hh.loraSnr} dB")
             hh.ext?.let { addAll(dronePodExtLines(it)) }
             hh.scanLostPerS?.let { add(scanLostLine(it)) }
+            if (s.droneBuild != null && s.droneBuild < P.BUILD_SRC_REPORT) {
+                add("Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.".format(s.droneBuild))
+            }
+            if (s.sawSrcReport) {
+                add("Drone Pod reports: %d waiting, %d lost, %d missed on the air".format(s.srcUnsent, s.srcLost, s.srcMissed))
+            }
+            cableLines(hh)?.let { addAll(it) }
         }
         val last = s.lastDetectMs?.let { ", last ${ago(s.nowMs - it)}" } ?: ""
         add("Detections: ${s.detectsLastMinute} in the last minute$last")
@@ -156,6 +163,25 @@ object BtrxDeskPodText {
             if (w.powerFlags and P.PWR_PREV_VBUS_LOST != 0) add("USB power lost in the run before")
         }
         if (warn.isNotEmpty()) add("Desk Pod power warning: " + warn.joinToString("; "))
+    }
+
+    /** Pod B cable from a 70-byte HEALTH. Null when those bytes are absent. */
+    fun cableLines(h: P.Health): List<String>? {
+        val uart = h.uartState ?: return null
+        fun baud(fast: Boolean) = if (fast) "460800 baud" else "115200 baud"
+        val podA = baud(uart and P.UART_POD_A_FAST != 0)
+        val podB = when {
+            uart and P.UART_PORT_STAT_FRESH == 0 -> "no data"
+            uart and P.UART_POD_B_FAST != 0 -> "460800"
+            else -> "115200"
+        }
+        val fb = (uart and P.UART_FALLBACK_MASK) ushr 1
+        val lost = h.portUartLostPerS ?: 0
+        val scan = if (h.portScanLostPerS == null) "Pod B scan lost: no data" else "Pod B scan lost: ${h.portScanLostPerS}/s"
+        return listOf(
+            "Pod cable: $podA (pod B $podB), $fb fallbacks, $lost frames lost/s",
+            scan,
+        )
     }
 
     /** A debug log line when the Desk Pod's supply state changes (flags, drops, boot cause), else null. */

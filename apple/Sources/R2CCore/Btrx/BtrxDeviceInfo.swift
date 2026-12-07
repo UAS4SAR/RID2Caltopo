@@ -171,7 +171,7 @@ public final class BtrxDeviceInfoStore {
 
     /// 127 and -128 are the DETECT2 "no sample" sentinels. Anything else is a dBm reading.
     public static func rssiDbm(_ raw: Int) -> Int? {
-        if raw == 127 || raw == BtrxProtocol.rssiNotHeard { return nil }
+        if raw == 127 || raw == BtrxProtocol.RSSI_NOT_HEARD { return nil }
         return raw
     }
 
@@ -253,6 +253,9 @@ public final class BtrxDeviceInfoStore {
                               serialNumber: serial?.serialNumber, firmwareRevision: firmware?.firmwareRevision,
                               hardwareRevision: hardware?.hardwareRevision)
     }
+
+    /// src_id was reused for a different address. The stored row belonged to the old device.
+    public func drop(srcId: Int) { lock.lock(); entries.removeValue(forKey: srcId); lock.unlock() }
 
     public func clear() {
         lock.lock(); defer { lock.unlock() }

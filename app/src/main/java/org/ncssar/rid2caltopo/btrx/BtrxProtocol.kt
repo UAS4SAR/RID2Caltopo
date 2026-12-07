@@ -71,6 +71,9 @@ object BtrxProtocol {
      * only after the key is saved. KEY_RESET is retired: decode old logs, never send it.
      */
     const val BUILD_PAIR_OPEN_NOD = 0x010F
+    /** Build 0x0111: SRC_REPORT, NEW_SIGNAL, SIGNAL_ACK, MUTE_ACK. Older pods are too old to use. */
+    const val BUILD_SRC_REPORT = 0x0111
+    fun speaksSrcReport(buildHash: Int?): Boolean = buildHash != null && buildHash >= BUILD_SRC_REPORT
 
     // Message types (section 5 of the R2C integration brief).
     const val HELLO = 0x01
@@ -122,19 +125,35 @@ object BtrxProtocol {
     const val SCAN_CFG_ACK = 0x51
     const val FILTER_LIST = 0x60
     const val FILTER_ACK = 0x61
+    /** Retired in 0x0111. Named so a log can say what was dropped. Do not send. */
     const val DETECT = 0x70
     const val IMU_SAMPLE = 0x71
     const val ADV_SAMPLE = 0x72
+    /** Retired in 0x0111. Named so a log can say what was dropped. Do not send. */
     const val STEER = 0x73
     const val STEER_MUTE = 0x74
     const val IMU_CAL = 0x75
     const val IMU_CAL_ACK = 0x76
-    /** Starboard board to R2C: orientation block (build 0x010D; every 1.5 s during a compass session). */
+    /** Starboard board to R2C: orientation block (build 0x010D; from 0x0111 only while heading is trusted). */
     const val ORIENT = 0x77
-    /** Pod A to R2C: raw advertising, full or digest records (build 0x010E). */
+    /** Retired in 0x0111. Named so a log can say what was dropped. Do not send. */
     const val DETECT2 = 0x78
-    /** R2C to pod A: full records received, or a request to send them again (build 0x010E). */
-    const val DETECT_ACK = 0x79
+    /** R2C to pod A: SIGNAL_ACK (0x79). Was DETECT_ACK; the layout changed in 0x0111. */
+    const val SIGNAL_ACK = 0x79
+    /** The old name of [SIGNAL_ACK], kept so a log of a pre-0x0111 frame can still say DETECT_ACK. */
+    const val DETECT_ACK = SIGNAL_ACK
+    /** R2C to pod A: Device Information query switch (build 0x0111). The ack is the same type. */
+    const val GATTQ_CFG = 0x7A
+    /** Retired, never released. Named so a log can say what was dropped. */
+    const val GATTQ_GET = 0x7B
+    /** Retired, never released. Named so a log can say what was dropped. */
+    const val GATTQ_RES = 0x7C
+    /** Pod A to R2C: every unmuted source's RSSI and one attitude (build 0x0111). */
+    const val SRC_REPORT = 0x7D
+    /** Pod A to R2C: which address and identity a source id stands for (build 0x0111). */
+    const val NEW_SIGNAL = 0x7E
+    /** Pod A to R2C: answer to STEER_MUTE ops 0-2 (build 0x0111). */
+    const val MUTE_ACK = 0x7F
     const val HEALTH = 0x80
     const val DFU_REQ = 0x90
     const val DFU_ACK = 0x91
@@ -152,7 +171,10 @@ object BtrxProtocol {
         FILTER_ACK to "FILTER_ACK", DETECT to "DETECT", IMU_SAMPLE to "IMU_SAMPLE",
         ADV_SAMPLE to "ADV_SAMPLE", STEER to "STEER", STEER_MUTE to "STEER_MUTE",
         IMU_CAL to "IMU_CAL", IMU_CAL_ACK to "IMU_CAL_ACK", ORIENT to "ORIENT",
-        DETECT2 to "DETECT2", DETECT_ACK to "DETECT_ACK", HEALTH to "HEALTH",
+        DETECT2 to "DETECT2", SIGNAL_ACK to "SIGNAL_ACK", GATTQ_CFG to "GATTQ_CFG",
+        GATTQ_GET to "GATTQ_GET", GATTQ_RES to "GATTQ_RES",
+        SRC_REPORT to "SRC_REPORT", NEW_SIGNAL to "NEW_SIGNAL", MUTE_ACK to "MUTE_ACK",
+        HEALTH to "HEALTH",
         DFU_REQ to "DFU_REQ", DFU_ACK to "DFU_ACK",
     )
 
@@ -557,6 +579,16 @@ object BtrxProtocol {
          * IMU_CAL_ACK flags, heading quality. Null on a 60-byte HEALTH: unknown, never 0.
          */
         val imuCal: HealthImuCal? = null,
+        /** Bytes 63-64 (build 0x0111, 65-byte and 70-byte HEALTH). Null on a 63-byte HEALTH. */
+        val gattqState: Int? = null,
+        val gattqAttempts: Int? = null,
+        /**
+         * Bytes 65-69 (build 0x0111, 70-byte HEALTH). [portScanLostPerS] null means the pod sent
+         * 0xFFFF (no PORT_STAT for 3 s). [uartState] is the raw byte.
+         */
+        val portScanLostPerS: Int? = null,
+        val portUartLostPerS: Int? = null,
+        val uartState: Int? = null,
     )
 
     /** HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH. */
@@ -585,6 +617,16 @@ object BtrxProtocol {
     const val HEALTH_KEY_LEN = 60
     /** 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail. */
     const val HEALTH_CAL_LEN = 63
+    /** 65-byte HEALTH (build 0x0111): bytes 63-64 are the Device Information query. */
+    const val HEALTH_GATTQ_LEN = 65
+    /** 70-byte HEALTH (build 0x0111): bytes 65-69 are the cable. */
+    const val HEALTH_CABLE_LEN = 70
+    const val GATTQ_ON = 0x01
+    const val GATTQ_RUNNING = 0x02
+    const val UART_POD_A_FAST = 0x01
+    const val UART_FALLBACK_MASK = 0x0E
+    const val UART_POD_B_FAST = 0x10
+    const val UART_PORT_STAT_FRESH = 0x20
 
     // HEALTH key_state (build 0x010E). Bit 3 is reserved as of 0x010F (it was the KEY_RESET wait).
     const val KEY_STATE_BTRX_KEY = 0x01
@@ -670,8 +712,16 @@ object BtrxProtocol {
                 HealthPower(u16(p, 46), u16(p, 48), u16(p, 50), u16(p, 52), u16(p, 54), u8(p, 56), u8(p, 57), u8(p, 58)) else null,
             keyState = if (p.size >= HEALTH_KEY_LEN) u8(p, 59) else null,
             imuCal = if (p.size >= HEALTH_CAL_LEN) HealthImuCal(u8(p, 60), u8(p, 61), u8(p, 62)) else null,
+            gattqState = if (p.size >= HEALTH_GATTQ_LEN) u8(p, 63) else null,
+            gattqAttempts = if (p.size >= HEALTH_GATTQ_LEN) u8(p, 64) else null,
+            portScanLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 65).let { if (it == 0xFFFF) null else it } else null,
+            portUartLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 67) else null,
+            uartState = if (p.size >= HEALTH_CABLE_LEN) u8(p, 69) else null,
         )
     }
+
+    /** True when a 70-byte HEALTH carried port_scan_lost 0xFFFF (the field is null, the cable bytes are present). */
+    fun healthPortScanStale(p: ByteArray): Boolean = p.size >= HEALTH_CABLE_LEN && u16(p, 65) == 0xFFFF
 
     // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).
     // Status 2 is refused or the save failed. 1, 3 and 4 are reserved (retired); log only.
@@ -755,333 +805,30 @@ object BtrxProtocol {
     fun timePingFrame(seq: Int, podId: Long, pingSeq: Int, t1Ms: Long): ByteArray =
         encodeFrame(TIME_PING, seq = seq, podId = podId, payload = timePingPayload(pingSeq, t1Ms))
 
-    const val DETECT_HEADER_LEN = 11
-    const val DETECT_RECORD_LEN = 29
-    const val DETECT_MAX_RECORDS = 7
-    const val UUID16_REMOTE_ID = 0xFFFA
+    // ---- build 0x0111 (RC-37). Layouts: PROTOCOL.md "Source reporting". ----
+    // RC-37 types live on BtrxRc37Wire (SrcReport, NewSignal, MuteAck, SignalPair, GattqCfg).
+    const val RSSI_NOT_HEARD = BtrxRc37Wire.RSSI_NONE
+    const val SIGNAL_ACK_MAX = BtrxRc37Wire.SIG_MAX
+    const val SACK_HAVE = BtrxRc37Wire.OP_HAVE
+    const val SACK_NEED = BtrxRc37Wire.OP_NEED
+    const val SRC_F_ATT_OK = BtrxRc37Wire.F_ATT_OK
+    const val SRC_F_IMU_CAL = BtrxRc37Wire.F_IMU_CAL
+    const val SRC_F_PORT_SILENT = BtrxRc37Wire.F_PORT_SILENT
+    const val SRC_F_STBD_GAP = BtrxRc37Wire.F_STBD_GAP
+    const val GATTQ_F_INCLUDE_RPA = BtrxRc37Wire.GATTQ_INCLUDE_RPA
+    fun parseSrcReport(p: ByteArray) = BtrxRc37Wire.parseSrcReport(p)
+    fun parseNewSignal(p: ByteArray) = BtrxRc37Wire.parseNewSignal(p)
+    fun parseMuteAck(p: ByteArray) = BtrxRc37Wire.parseMuteAck(p)
+    fun encodeSignalAck(op: Int, pairs: List<BtrxRc37Wire.SignalPair>) = BtrxRc37Wire.encodeSignalAck(op, pairs)
+    fun signalAckFrame(seq: Int, podId: Long, op: Int, pairs: List<BtrxRc37Wire.SignalPair>) = BtrxRc37Wire.signalAckFrame(seq, podId, op, pairs)
+    fun encodeGattqCfg(on: Boolean, minRssi: Int, perMin: Int, flags: Int) = BtrxRc37Wire.encodeGattqCfg(on, minRssi, perMin, flags)
+    fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int) =
+        BtrxRc37Wire.gattqCfgFrame(seq, podId, on, minRssi, perMin, flags)
+    fun parseGattqCfgAck(p: ByteArray) = BtrxRc37Wire.parseGattqCfgAck(p)
+    fun podSrcId(macLsbFirst: ByteArray, addrType: Int) = BtrxRc37Wire.podSrcId(macLsbFirst, addrType)
+    fun maxSignalAckPairs(channel: Int = 1) = BtrxRc37Wire.maxSignalAckPairs(channel)
+    fun srcFlagNames(flags: Int) = BtrxRc37Wire.flagNames(flags)
 
-    class DetectRecord(
-        val ageMs: Int, val windowDs: Int,
-        /** Bluetooth address, least significant byte first as on the wire. */
-        val macLsbFirst: ByteArray,
-        val meta: Int, val rssiPort: Int, val rssiStbd: Int, val hits: Int, val companyId: Int,
-        val fpHash: Int, val rxMask: Int, val pduType: Int, val mfgLen: Int, val mfg: ByteArray, val uuid16: Int,
-    ) {
-        val addressType: Int get() = meta and 0x03
-        val deviceClass: Int get() = (meta ushr 2) and 0x0F
-        val longRange: Boolean get() = meta and 0x40 != 0
-        val hasManufacturerData: Boolean get() = meta and 0x80 != 0
-        val isRemoteId: Boolean get() = uuid16 == UUID16_REMOTE_ID
-        /** Printed address, most significant byte first, e.g. 11:22:33:44:55:66. */
-        val address: String get() = macLsbFirst.reversed().joinToString(":") { "%02X".format(it.toInt() and 0xFF) }
-        /** Last 4 characters of the address (decision 3): never log or show the full address. */
-        val addressTail: String get() = address.replace(":", "").takeLast(4)
-    }
-
-    class Detect(
-        val windowEndMs: Long, val rollX2: Int, val pitchX2: Int, val rollRateDps: Int,
-        val attitudeFlags: Int, val tiltCode: Int, val records: List<DetectRecord>,
-    ) {
-        val tilted: Boolean get() = attitudeFlags and 0x01 != 0
-        val imuOk: Boolean get() = attitudeFlags and 0x02 != 0
-        val imuMissing: Boolean get() = attitudeFlags and 0x04 != 0
-    }
-
-    fun parseDetect(p: ByteArray): Detect {
-        need(p, DETECT_HEADER_LEN, "DETECT")
-        val n = u8(p, 10)
-        if (n > DETECT_MAX_RECORDS || p.size < DETECT_HEADER_LEN + n * DETECT_RECORD_LEN) {
-            throw PayloadException("DETECT payload truncated")
-        }
-        val records = (0 until n).map { i ->
-            val o = DETECT_HEADER_LEN + i * DETECT_RECORD_LEN
-            val mfgLen = u8(p, o + 18)
-            DetectRecord(
-                ageMs = u16(p, o), windowDs = u8(p, o + 2), macLsbFirst = p.copyOfRange(o + 3, o + 9),
-                meta = u8(p, o + 9), rssiPort = i8(p, o + 10), rssiStbd = i8(p, o + 11), hits = u8(p, o + 12),
-                companyId = u16(p, o + 13), fpHash = u8(p, o + 15), rxMask = u8(p, o + 16), pduType = u8(p, o + 17),
-                mfgLen = mfgLen, mfg = p.copyOfRange(o + 19, o + 19 + minOf(mfgLen, 8)), uuid16 = u16(p, o + 27),
-            )
-        }
-        return Detect(u32(p, 0), i8(p, 4), i8(p, 5), i16(p, 6), u8(p, 8), u8(p, 9), records)
-    }
-
-    const val DETECT2_HDR_LEN = 12
-    const val DETECT2_DIGEST_LEN = 18
-    const val DETECT2_FULL_MIN = 20
-    const val DETECT2_MAX_REC = 11
-    const val DETECT_ACK_MAX = 24
-    const val DETECT_ACK_ENT = 9
-    const val ADV_CAP = 31
-    const val DACK_HAVE = 0
-    const val DACK_NEED_FULL = 1
-    const val D2_ADDR_MASK = 0x03
-    const val D2_PDU_MASK = 0x0C
-    const val D2_CODED = 0x10
-    const val D2_VARIED = 0x20
-    const val D2_FULL = 0x80
-
-    class Detect2Record(
-        val addrType: Int, val pdu: Int, val coded: Boolean, val varied: Boolean, val full: Boolean,
-        /** Bluetooth address, least significant byte first as on the wire. Not for logs or the screen. */
-        val macLsbFirst: ByteArray,
-        val infoHash: Int, val ageMs: Int, val spanDs: Int,
-        val rssiPort: Int, val rssiStbd: Int, val peakRssi: Int, val hitsPort: Int, val hitsStbd: Int,
-        val adv: ByteArray, val rsp: ByteArray,
-    )
-
-    class Detect2(
-        val windowEndMs: Long, val rollX2: Int, val pitchX2: Int, val rollRateDps: Int,
-        val attitudeFlags: Int, val tiltCode: Int, val n: Int, val nSeen: Int,
-        val records: List<Detect2Record>,
-    )
-
-    /**
-     * DETECT2 (0x78). A record is skipped when it is shorter than a digest, a full record is
-     * shorter than 20 bytes, or adv_len/rsp_len exceed 31 or their own record. Bytes after the
-     * known fields are skipped by the record's own length. Stops at [n] records or the payload end.
-     */
-    fun parseDetect2(p: ByteArray): Detect2 {
-        need(p, DETECT2_HDR_LEN, "DETECT2")
-        val n = u8(p, 10)
-        val records = ArrayList<Detect2Record>()
-        var o = DETECT2_HDR_LEN
-        var got = 0
-        while (got < n && o < p.size) {
-            val size = u8(p, o) + 1
-            if (o + size > p.size) break
-            parseDetect2Record(p, o, size)?.let { records += it }
-            o += size
-            got++
-        }
-        return Detect2(u32(p, 0), i8(p, 4), i8(p, 5), i16(p, 6), u8(p, 8), u8(p, 9), n, u8(p, 11), records)
-    }
-
-    private fun parseDetect2Record(p: ByteArray, o: Int, size: Int): Detect2Record? {
-        if (size < DETECT2_DIGEST_LEN) return null
-        val meta = u8(p, o + 1)
-        val full = meta and D2_FULL != 0
-        if (full && size < DETECT2_FULL_MIN) return null
-        var adv = ByteArray(0)
-        var rsp = ByteArray(0)
-        if (full) {
-            val advLen = u8(p, o + 18)
-            if (advLen > ADV_CAP || 19 + advLen + 1 > size) return null
-            val rspLen = u8(p, o + 19 + advLen)
-            if (rspLen > ADV_CAP || 20 + advLen + rspLen > size) return null
-            adv = p.copyOfRange(o + 19, o + 19 + advLen)
-            rsp = p.copyOfRange(o + 20 + advLen, o + 20 + advLen + rspLen)
-        }
-        return Detect2Record(
-            addrType = meta and D2_ADDR_MASK, pdu = (meta and D2_PDU_MASK) ushr 2,
-            coded = meta and D2_CODED != 0, varied = meta and D2_VARIED != 0, full = full,
-            macLsbFirst = p.copyOfRange(o + 2, o + 8), infoHash = u16(p, o + 8), ageMs = u16(p, o + 10),
-            spanDs = u8(p, o + 12), rssiPort = i8(p, o + 13), rssiStbd = i8(p, o + 14), peakRssi = i8(p, o + 15),
-            hitsPort = u8(p, o + 16), hitsStbd = u8(p, o + 17), adv = adv, rsp = rsp,
-        )
-    }
-
-    class DetectAck(val op: Int, val entries: List<DetectAckEntry>) {
-        val n: Int get() = entries.size
-    }
-
-    /** One DETECT_ACK entry. The address is for the frame only. */
-    class DetectAckEntry(val addrType: Int, val macLsbFirst: ByteArray, val infoHash: Int)
-
-    fun parseDetectAck(p: ByteArray): DetectAck {
-        need(p, 2, "DETECT_ACK")
-        val n = u8(p, 1)
-        if (n > DETECT_ACK_MAX || p.size < 2 + n * DETECT_ACK_ENT) throw PayloadException("DETECT_ACK payload truncated")
-        val entries = (0 until n).map { i ->
-            val q = 2 + i * DETECT_ACK_ENT
-            DetectAckEntry(u8(p, q), p.copyOfRange(q + 1, q + 7), u16(p, q + 7))
-        }
-        return DetectAck(u8(p, 0), entries)
-    }
-
-    fun detectAckPayload(op: Int, entries: List<DetectAckEntry>): ByteArray {
-        val n = minOf(entries.size, DETECT_ACK_MAX)
-        val out = ByteArray(2 + n * DETECT_ACK_ENT)
-        out[0] = op.toByte()
-        out[1] = n.toByte()
-        for (i in 0 until n) {
-            val e = entries[i]
-            val q = 2 + i * DETECT_ACK_ENT
-            out[q] = e.addrType.toByte()
-            e.macLsbFirst.copyInto(out, q + 1, 0, minOf(6, e.macLsbFirst.size))
-            out[q + 7] = (e.infoHash and 0xFF).toByte()
-            out[q + 8] = ((e.infoHash ushr 8) and 0xFF).toByte()
-        }
-        return out
-    }
-
-    fun detectAckFrame(seq: Int, podId: Long, op: Int, entries: List<DetectAckEntry>): ByteArray =
-        encodeFrame(DETECT_ACK, seq = seq, podId = podId, payload = detectAckPayload(op, entries))
-
-    const val STEER_LEN = 27
-    /** STEER RSSI value for "not heard on this patch". */
-    const val RSSI_NOT_HEARD = -128
-
-    /**
-     * STEER (0x73), 27 bytes, firmware/PROTOCOL.md "STEER": the single strongest source
-     * in the pod's last 1 s window. Port is pod B (the IMU board), starboard pod A; port
-     * stronger means the source is to the left.
-     */
-    class Steer(
-        val steerSeq: Int, val flags: Int, val windowEndMs: Long, val ageMs: Int, val srcId: Int,
-        val rssiPort: Int, val rssiStbd: Int, val peakRssi: Int, val hitsPort: Int, val hitsStbd: Int,
-        val companyId: Int, val devClass: Int, val addrType: Int,
-        /** Address as received, least significant byte first (as in DETECT). */
-        val macLsbFirst: ByteArray,
-        val rollX2: Int, val pitchX2: Int,
-        /** Build 0x0103 multi-source records (byte 27 count 1-2); empty for 27-byte frames. */
-        val extras: List<SteerExtra> = emptyList(),
-        /** Byte 27 bits 4-7 (record format); 0 for 27-byte frames. */
-        val extFormat: Int = 0,
-        /** The extension was present but unreadable: only bytes 0-26 were used. */
-        val extTruncated: Boolean = false,
-        /** Format 2 gyro yaw (firmware 0x010C); null when the format is not 2 or the length does not fit. */
-        val yaw: GyroYaw? = null,
-    ) {
-        val target: Boolean get() = flags and STEER_F_TARGET != 0
-        val newSource: Boolean get() = flags and STEER_F_NEW != 0
-        val linked: Boolean get() = flags and STEER_F_LINKED != 0
-        val gated: Boolean get() = flags and STEER_F_GATED != 0
-        val imuOk: Boolean get() = flags and STEER_F_IMU_OK != 0
-        val muted: Boolean get() = flags and STEER_F_MUTED != 0
-        /** Bit 6: pod B uses a saved IMU calibration (set only with the IMU ok). */
-        val imuCal: Boolean get() = flags and STEER_F_IMU_CAL != 0
-        val portHeard: Boolean get() = rssiPort != RSSI_NOT_HEARD
-        /**
-         * Pod B (the port patch and the IMU) is missing from this report: port not heard and
-         * the IMU-ok flag clear. That is the board-to-board link, not a direction: a source
-         * heard at -20 dBm on starboard is not inaudible on port 10 cm away.
-         */
-        val portBoardSilent: Boolean get() = !portHeard && !imuOk
-        val stbdHeard: Boolean get() = rssiStbd != RSSI_NOT_HEARD
-        /** Last 4 characters of the address: never log or show the full address. */
-        val addressTail: String get() = macLsbFirst.reversed().joinToString("") { "%02X".format(it.toInt() and 0xFF) }.takeLast(4)
-    }
-
-    /**
-     * One extra STEER source record (build 0x0103, PROTOCOL.md "STEER" multi-source): 6 bytes
-     * src_id u16, rssi_port i8, rssi_stbd i8, hits nibbles (port low, stbd high), rflags
-     * (bit 0 new, bit 1 linked, bits 2-4 class). No address. Ellipse rays join DETECT2 by src_id only.
-     */
-    data class SteerExtra(
-        val srcId: Int, val rssiPort: Int, val rssiStbd: Int, val hitsPort: Int, val hitsStbd: Int,
-        val newSource: Boolean, val linked: Boolean, val devClass: Int,
-    )
-
-    const val STEER_EXTRA_LEN = 6
-    const val STEER_MAX_EXTRAS = 2
-    const val STEER_YAW_LEN = 10
-    /** t_off_ms in a format-2 yaw block: cable clock sync not ready. */
-    const val YAW_T_OFF_UNKNOWN = -32768
-    const val YAW_F_RUNNING = 0x01
-    const val YAW_F_BIAS = 0x02
-    const val YAW_F_STILL = 0x04
-    const val YAW_F_REG = 0x08
-    const val YAW_F_LOST = 0x10
-    const val YAW_EPOCH_SHIFT = 5
-
-    /**
-     * 10-byte STEER format-2 gyro yaw (PROTOCOL.md "Gyro yaw"), little-endian.
-     * yaw grows as the nose turns right (DJI sense). Unwrapped = turns * 360 + yawX10 / 10.
-     */
-    class GyroYaw(
-        val yawX10: Int, val yawFixedX10: Int, val biasZMdps: Int,
-        val tOffMs: Int, val turns: Int, val yflags: Int,
-    ) {
-        val sampleReady: Boolean get() = tOffMs != YAW_T_OFF_UNKNOWN
-        /** window_end_ms + t_off_ms on pod A's clock; null when [tOffMs] is unknown. */
-        fun sampleMs(windowEndMs: Long): Long? = if (sampleReady) windowEndMs + tOffMs.toLong() else null
-        val unwrappedDeg: Double get() = turns * 360.0 + yawX10 / 10.0
-        val epoch: Int get() = (yflags ushr YAW_EPOCH_SHIFT) and 0x07
-    }
-
-    /**
-     * Format 2 yaw: count 0 and len 38, or record tails summing to exactly 10 bytes
-     * (rec_len 16 with one extra, 11 with two). Any other length means no yaw.
-     */
-    fun extractSteerYaw(p: ByteArray, format: Int, count: Int): GyroYaw? {
-        if (format != 2) return null
-        val yaw = ByteArray(STEER_YAW_LEN)
-        if (count == 0) {
-            if (p.size != STEER_LEN + 1 + STEER_YAW_LEN) return null
-            p.copyInto(yaw, 0, STEER_LEN + 1, STEER_LEN + 1 + STEER_YAW_LEN)
-        } else {
-            if (count > STEER_MAX_EXTRAS) return null
-            val recLen = (p.size - (STEER_LEN + 1)) / count
-            if (recLen < STEER_EXTRA_LEN || (recLen - STEER_EXTRA_LEN) * count != STEER_YAW_LEN) return null
-            val tail = recLen - STEER_EXTRA_LEN
-            var o = 0
-            for (i in 0 until count) {
-                val start = STEER_LEN + 1 + i * recLen + STEER_EXTRA_LEN
-                p.copyInto(yaw, o, start, start + tail)
-                o += tail
-            }
-        }
-        return GyroYaw(
-            yawX10 = u16(yaw, 0), yawFixedX10 = u16(yaw, 2), biasZMdps = i16(yaw, 4),
-            tOffMs = i16(yaw, 6), turns = i8(yaw, 8), yflags = u8(yaw, 9),
-        )
-    }
-
-    fun parseSteer(p: ByteArray): Steer {
-        need(p, STEER_LEN, "STEER")
-        var extras = emptyList<SteerExtra>()
-        var format = 0
-        var truncated = false
-        var count = 0
-        if (p.size > STEER_LEN) {
-            val ext = u8(p, STEER_LEN)
-            count = ext and 0x0F
-            format = ext ushr 4
-            // Same rules as btrx_bearing_parse_steer: extras only with a target and format >= 1.
-            if (u8(p, 1) and STEER_F_TARGET != 0 && format != 0 && count > 0) {
-                val recLen = (p.size - (STEER_LEN + 1)) / count
-                if (count > STEER_MAX_EXTRAS || recLen < STEER_EXTRA_LEN) {
-                    truncated = true
-                } else {
-                    extras = (0 until count).map { i ->
-                        val o = STEER_LEN + 1 + i * recLen
-                        val hits = u8(p, o + 4)
-                        val rf = u8(p, o + 5)
-                        SteerExtra(
-                            srcId = u16(p, o), rssiPort = i8(p, o + 2), rssiStbd = i8(p, o + 3),
-                            hitsPort = hits and 0x0F, hitsStbd = hits ushr 4,
-                            newSource = rf and 0x01 != 0, linked = rf and 0x02 != 0, devClass = (rf ushr 2) and 0x07,
-                        )
-                    }
-                }
-            }
-        }
-        val yaw = if (format == 2 && !truncated) extractSteerYaw(p, format, count) else null
-        return Steer(
-            steerSeq = u8(p, 0), flags = u8(p, 1), windowEndMs = u32(p, 2), ageMs = u16(p, 6), srcId = u16(p, 8),
-            rssiPort = i8(p, 10), rssiStbd = i8(p, 11), peakRssi = i8(p, 12), hitsPort = u8(p, 13), hitsStbd = u8(p, 14),
-            companyId = u16(p, 15), devClass = u8(p, 17), addrType = u8(p, 18), macLsbFirst = p.copyOfRange(19, 25),
-            rollX2 = i8(p, 25), pitchX2 = i8(p, 26),
-            extras = extras, extFormat = format, extTruncated = truncated, yaw = yaw,
-        )
-    }
-
-    /** STEER encoder (protocol.py pack_steer), for tests and the bench simulator. */
-    fun steerPayload(s: Steer): ByteArray {
-        val out = ByteArray(STEER_LEN)
-        out[0] = s.steerSeq.toByte(); out[1] = s.flags.toByte()
-        putU32(out, 2, s.windowEndMs)
-        out[6] = s.ageMs.toByte(); out[7] = (s.ageMs ushr 8).toByte()
-        out[8] = s.srcId.toByte(); out[9] = (s.srcId ushr 8).toByte()
-        out[10] = s.rssiPort.toByte(); out[11] = s.rssiStbd.toByte(); out[12] = s.peakRssi.toByte()
-        out[13] = s.hitsPort.toByte(); out[14] = s.hitsStbd.toByte()
-        out[15] = s.companyId.toByte(); out[16] = (s.companyId ushr 8).toByte()
-        out[17] = s.devClass.toByte(); out[18] = s.addrType.toByte()
-        s.macLsbFirst.copyInto(out, 19, 0, minOf(6, s.macLsbFirst.size))
-        out[25] = s.rollX2.toByte(); out[26] = s.pitchX2.toByte()
-        return out
-    }
 
     data class SteerMute(val op: Int, val srcId: Int)
 

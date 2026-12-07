@@ -39,17 +39,18 @@ final class BtrxWatchFixesTests: XCTestCase {
                 layer.onPosition(designator: "Drone 1", lat: 37.0, lon: -122.0, fixWallMs: wall)
             }
             if step % 2 == 0 { layer.tick { _, _ in false } }
+            if step == 0 {
+                layer.onFrame(frame(P.NEW_SIGNAL, BtrxRc37Fixtures.newSignalShort(srcId: 0x0202, mac: [9, 8, 7, 6, 5, 4])),
+                              meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+            }
             if step % 5 == 4 {
                 let rel = (90.0 - yaw) * .pi / 180
-                // Measured port-stbd: true -6 sin(rel) dB, minus the roll bias (k 0.10 x 12 deg).
                 let delta = -6 * sin(rel) - 0.10 * 12
-                let s = P.Steer(steerSeq: seq & 0xFF, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK | P.STEER_F_GATED,
-                                windowEndMs: UInt32(truncatingIfNeeded: clock.us / 1000), ageMs: 0, srcId: 0x0202,
-                                rssiPort: Int((-58 + delta / 2).rounded()), rssiStbd: Int((-58 - delta / 2).rounded()), peakRssi: -54,
-                                hitsPort: 5, hitsStbd: 5, companyId: 0, devClass: 2, addrType: 0, macLsbFirst: [9, 8, 7, 6, 5, 4],
-                                rollX2: 24, pitchX2: 0)
                 seq += 1
-                layer.onFrame(frame(P.STEER, P.steerPayload(s)), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+                let payload = BtrxRc37Fixtures.srcReport(rseq: seq, tMs: clock.us / 1000, srcId: 0x0202,
+                                                         port: Int((-58 + delta / 2).rounded()), stbd: Int((-58 - delta / 2).rounded()),
+                                                         flags: P.srcFAttOk, rollX2: 24)
+                layer.onFrame(frame(P.SRC_REPORT, payload), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
             }
             if step == 600, let key = snaps.last?.sources.first?.key {
                 layer.setFocus(key); focused = true

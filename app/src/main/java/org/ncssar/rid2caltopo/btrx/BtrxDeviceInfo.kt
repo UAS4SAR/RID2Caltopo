@@ -203,6 +203,9 @@ class BtrxDeviceInfoStore {
 
     fun clear() = synchronized(lock) { entries.clear() }
 
+    /** src_id was reused for a different address. The stored row belonged to the old device. */
+    fun drop(srcId: Int) { synchronized(lock) { entries.remove(srcId) } }
+
     /** True when the stored name text is present and new or changed (the one-time log). */
     fun update(srcId: Int, info: BtrxDeviceInfo, nowMs: Long): Boolean = synchronized(lock) {
         val prev = entries[srcId]

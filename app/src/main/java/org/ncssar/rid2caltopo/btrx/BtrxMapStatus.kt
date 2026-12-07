@@ -44,7 +44,13 @@ object BtrxMapStatus {
      * from the paired pod, and not PAIR_REQ (a pod asking to pair is not reporting).
      */
     fun isDronePodReport(frameType: Int, backlog: Boolean, fromPairedPod: Boolean): Boolean =
-        fromPairedPod && !backlog && frameType != BtrxProtocol.PAIR_REQ
+        fromPairedPod && !backlog && frameType != BtrxProtocol.PAIR_REQ && frameType !in RETIRED
+
+    /** Frames a 0x0111 pod never sends. They do not refresh "Drone Pod reports". */
+    private val RETIRED = setOf(
+        BtrxProtocol.DETECT, BtrxProtocol.STEER, BtrxProtocol.DETECT2,
+        BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES,
+    )
 
     /** [lastReportMs] 0 = none since the link came up. */
     fun dronePodReporting(lastReportMs: Long, nowMs: Long): Boolean =

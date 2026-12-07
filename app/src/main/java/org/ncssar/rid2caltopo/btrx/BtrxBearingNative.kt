@@ -14,6 +14,18 @@ interface BtrxBearingEngine {
     fun destroy(handle: Long)
     fun pushPose(handle: Long, tUs: Long, pushUs: Long, mask: Int, lat: Double, lon: Double, aglM: Float, yawTrueDeg: Float): Int
     fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int
+    /** ABI 7: NEW_SIGNAL is authoritative for src_id -> address (LSB first). */
+    fun signalMap(handle: Long, srcId: Int, macLsbFirst: ByteArray, addrType: Int): Int = 0
+    /** ABI 7: drop every src_id mapping (pod restart, pod change, unpair). */
+    fun signalUnmapAll(handle: Long): Int = 0
+    /**
+     * ABI 7: push a SRC_REPORT. [unmappedOut] receives deduplicated ids with no mapping.
+     * [countOut] length 1 receives the unmapped count. Returns the engine status.
+     */
+    fun pushSrcReport(
+        handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean,
+        targetSrcId: Int, unmappedOut: IntArray, countOut: IntArray,
+    ): Int = 0
     /** DETECT record → btrx_bearing_push_advert (ABI 5). Defaults so JVM fakes and older callers still compile.
      *  [name] is sanitized UTF-8, or null when the record has none. [nameShortened] is the 0x08 local name. */
     fun pushAdvert(
@@ -74,7 +86,7 @@ interface BtrxBearingEngine {
 }
 
 object BtrxBearingNative : BtrxBearingEngine {
-    const val ABI_VERSION = 6
+    const val ABI_VERSION = 7
     const val MAX_SOURCES = 32
     const val TRAIL_MAX = 600
     /** Fine layer raster side (btrx_bearing_config_t.fine_grid_cells default). */
@@ -135,6 +147,13 @@ object BtrxBearingNative : BtrxBearingEngine {
         nativePushPose(handle, tUs, pushUs, mask, lat, lon, aglM, yawTrueDeg)
     override fun pushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean) =
         nativePushSteer(handle, payload, arrivalUs, pushUs, backlog, logInput)
+    override fun signalMap(handle: Long, srcId: Int, macLsbFirst: ByteArray, addrType: Int) =
+        nativeSignalMap(handle, srcId, macLsbFirst, addrType)
+    override fun signalUnmapAll(handle: Long) = nativeSignalUnmapAll(handle)
+    override fun pushSrcReport(
+        handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean,
+        targetSrcId: Int, unmappedOut: IntArray, countOut: IntArray,
+    ) = nativePushSrcReport(handle, payload, arrivalUs, pushUs, backlog, targetSrcId, unmappedOut, countOut)
     override fun pushAdvert(
         handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
         addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,
@@ -189,6 +208,12 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativeDestroy(handle: Long)
     private external fun nativePushPose(handle: Long, tUs: Long, pushUs: Long, mask: Int, lat: Double, lon: Double, agl: Float, yaw: Float): Int
     private external fun nativePushSteer(handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean, logInput: Boolean): Int
+    private external fun nativeSignalMap(handle: Long, srcId: Int, macLsbFirst: ByteArray, addrType: Int): Int
+    private external fun nativeSignalUnmapAll(handle: Long): Int
+    private external fun nativePushSrcReport(
+        handle: Long, payload: ByteArray, arrivalUs: Long, pushUs: Long, backlog: Boolean,
+        targetSrcId: Int, unmappedOut: IntArray, countOut: IntArray,
+    ): Int
     private external fun nativePushAdvert(
         handle: Long, arrivalUs: Long, windowEndMs: Int, ageMs: Int, macLsbFirst: ByteArray,
         addrType: Int, podClass: Int, companyId: Int, uuid16: Int, mfg: ByteArray, fpHash: Int,

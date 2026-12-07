@@ -147,7 +147,11 @@ object BtrxManager {
     )
 
     init {
-        bearing.sendDetectAck = { op: Int, entries: List<BtrxDetect2Cache.AckEntry> -> model.sendDetectAck(op, entries) }
+        bearing.sendSignalAck = { op: Int, pairs: List<BtrxRc37Wire.SignalPair> -> model.sendSignalAck(op, pairs) }
+        bearing.onSrcSample = { sample, report, arrival -> model.onSrcSample(sample, report, arrival) }
+        bearing.onDeviceLink = { op, srcId -> model.carryDeviceLink(op, srcId) }
+        model.enginePicksTarget = true
+        model.onOwnOp3 = { srcId -> bearing.noteOwnOp3(srcId) }
         bearing.djiOwnPath = {
             val pod = model.snapshot()
             when {
@@ -387,12 +391,12 @@ object BtrxManager {
                 lastDronePodReportMs = android.os.SystemClock.elapsedRealtime()
             }
             model.onFrame(frame, meta)
-            // The overlay follows each STEER (about every second), not only the 1 s tick.
-            if ((frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.IMU_CAL_ACK) && !meta.backlog) {
+            // The overlay follows each SRC_REPORT (about every second), not only the 1 s tick.
+            if ((frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.IMU_CAL_ACK) && !meta.backlog) {
                 worker.execute { publish() }
             }
-            if (bearing.isRunning && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.TIME_PONG ||
-                    frame.type == BtrxProtocol.HEALTH || frame.type == BtrxProtocol.DETECT2)) {
+            if (bearing.isRunning && (frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.NEW_SIGNAL ||
+                    frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH)) {
                 if (origin != BtrxDeskPodModel.BEARING_FROM_OTHER) worker.execute {
                     bearing.onFrame(frame, meta, origin == BtrxDeskPodModel.BEARING_FROM_POD, origin == BtrxDeskPodModel.BEARING_FROM_DESK)
                 }
@@ -424,6 +428,8 @@ object BtrxManager {
             // The saved pod is a hint. pairedPod stays null until this Desk Pod's table (or one confirmed HEALTH) adopts it.
             model.rememberPairedHint(loadPairedPod(), loadSavedIgnores())
             model.restoreActiveScan(BtrxScan.storedOrDefault(if (p.contains(BtrxScan.PREF_KEY)) p.getBoolean(BtrxScan.PREF_KEY, true) else null))
+            model.setReadDeviceInfo(if (p.contains(BtrxScan.PREF_READ_DEVICE_INFO)) p.getBoolean(BtrxScan.PREF_READ_DEVICE_INFO, true) else true)
+            model.setIncludePrivateAddresses(p.getBoolean(BtrxScan.PREF_INCLUDE_RPA, false))
             val enabled = p.getBoolean(KEY_BLE_ENABLED, false)
             _bluetoothEnabled.value = enabled
             val usbDebug = p.getBoolean(KEY_USB_DEBUG, false)
@@ -590,6 +596,18 @@ object BtrxManager {
 
     /** "Active Bluetooth scanning". The model persists it and sends SCAN_CFG when it can. */
     fun setActiveScan(on: Boolean) = worker.execute { model.setActiveScan(on); publish() }
+
+    fun setReadDeviceInfo(on: Boolean) = worker.execute {
+        prefs().edit().putBoolean(BtrxScan.PREF_READ_DEVICE_INFO, on).apply()
+        model.setReadDeviceInfo(on)
+        publish()
+    }
+
+    fun setIncludePrivateAddresses(on: Boolean) = worker.execute {
+        prefs().edit().putBoolean(BtrxScan.PREF_INCLUDE_RPA, on).apply()
+        model.setIncludePrivateAddresses(on)
+        publish()
+    }
 
     fun dismissScanWarning() = worker.execute { model.dismissScanWarning(); publish() }
 

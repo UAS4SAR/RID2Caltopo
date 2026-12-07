@@ -312,6 +312,10 @@ public enum BtrxDetect2Rays {
 /// App-side ellipse rays keyed only by src_id. A STEER extra has no MAC; a zero MAC or an
 /// invented address is not a key. DETECT2 joins the same book when its hashed src_id matches.
 public enum BtrxEllipseBook {
+    public static func drop(_ book: inout [Int: [BtrxRayFit.Obs]], srcId: Int) {
+        book.removeValue(forKey: srcId)
+    }
+
     public static func add(_ book: inout [Int: [BtrxRayFit.Obs]], srcId: Int, _ obs: BtrxRayFit.Obs) {
         guard srcId != 0 else { return }
         var list = book[srcId] ?? []
@@ -441,6 +445,18 @@ public struct BtrxOwnIgnore: Equatable {
     /// Undo: forget the track. The caller sends op 4 with this src id.
     public mutating func undo(_ srcId: Int) {
         tracks[srcId] = nil
+    }
+
+    /// The same device came back under `srcId` after an address change. Op 3 is sent on the
+    /// saved-ignore path; this row waits for that FILTER_ACK and does not send a second one.
+    /// Returns false when op 3 is already waiting or saved.
+    public mutating func adopt(_ srcId: Int) -> Bool {
+        var row = tracks[srcId] ?? Track()
+        if row.phase == .saved || row.phase == .awaitingAck { return false }
+        row.phase = .awaitingAck
+        if row.label.isEmpty { row.label = "-" }
+        tracks[srcId] = row
+        return true
     }
 
     /// The op 3 frame did not go out. A first send can be tried again; a retry is not consumed.

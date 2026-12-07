@@ -170,6 +170,52 @@ JNIEXPORT jint JNICALL JFN(nativePushSteer)(JNIEnv *env, jobject self, jlong han
     return btrx_bearing_push_report(w->h, &r);
 }
 
+JNIEXPORT jint JNICALL JFN(nativeSignalMap)(JNIEnv *env, jobject self, jlong handle,
+        jint src_id, jbyteArray mac_lsb_first, jint addr_type) {
+    (void)self;
+    bbn_t *w = bbn(handle);
+    if (!w || !mac_lsb_first || (*env)->GetArrayLength(env, mac_lsb_first) < 6) return BTRX_BEARING_E_INVALID;
+    uint8_t mac[6];
+    (*env)->GetByteArrayRegion(env, mac_lsb_first, 0, 6, (jbyte *)mac);
+    return btrx_bearing_signal_map(w->h, (uint16_t)src_id, mac, (uint8_t)addr_type);
+}
+
+JNIEXPORT jint JNICALL JFN(nativeSignalUnmapAll)(JNIEnv *env, jobject self, jlong handle) {
+    (void)env; (void)self;
+    bbn_t *w = bbn(handle);
+    if (!w) return BTRX_BEARING_E_INVALID;
+    return btrx_bearing_signal_unmap_all(w->h);
+}
+
+/* Returns status. Writes unmapped ids into unmapped_out and the count into count_out[0]. */
+JNIEXPORT jint JNICALL JFN(nativePushSrcReport)(JNIEnv *env, jobject self, jlong handle, jbyteArray payload,
+        jlong arrival_us, jlong push_us, jboolean backlog, jint target_src_id,
+        jintArray unmapped_out, jintArray count_out) {
+    (void)self;
+    bbn_t *w = bbn(handle);
+    if (!w || !payload) return BTRX_BEARING_E_INVALID;
+    jsize len = (*env)->GetArrayLength(env, payload);
+    if (len <= 0 || len > 255) return BTRX_BEARING_E_INVALID;
+    uint8_t buf[256];
+    (*env)->GetByteArrayRegion(env, payload, 0, len, (jbyte *)buf);
+    uint16_t ids[BTRX_BEARING_SRC_MAX];
+    int n = 0;
+    btrx_bearing_status_t st = btrx_bearing_push_src_report(w->h, buf, (size_t)len, arrival_us, push_us,
+            backlog == JNI_TRUE, (uint16_t)target_src_id, ids, BTRX_BEARING_SRC_MAX, &n);
+    if (count_out && (*env)->GetArrayLength(env, count_out) >= 1) {
+        jint c = n;
+        (*env)->SetIntArrayRegion(env, count_out, 0, 1, &c);
+    }
+    if (unmapped_out && n > 0) {
+        jsize cap = (*env)->GetArrayLength(env, unmapped_out);
+        int m = n < cap ? n : cap;
+        jint tmp[BTRX_BEARING_SRC_MAX];
+        for (int i = 0; i < m; i++) tmp[i] = ids[i];
+        if (m > 0) (*env)->SetIntArrayRegion(env, unmapped_out, 0, m, tmp);
+    }
+    return st;
+}
+
 /* DETECT record: address hashed in the library; the advertised name is copied and never logged. */
 JNIEXPORT jint JNICALL JFN(nativePushAdvert)(JNIEnv *env, jobject self, jlong handle, jlong arrival_us,
         jint window_end_ms, jint age_ms, jbyteArray mac_lsb_first, jint addr_type, jint pod_class,

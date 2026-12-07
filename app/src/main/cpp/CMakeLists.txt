@@ -143,6 +143,7 @@ add_library(btrx_bearing SHARED
     "${BTRX_BEARING_ROOT}/bb_render.c"
     "${BTRX_BEARING_ROOT}/bb_siphash.c"
     "${BTRX_BEARING_ROOT}/bb_steer.c"
+    "${BTRX_BEARING_ROOT}/bb_src.c"
     "${BTRX_BEARING_ROOT}/bb_ident.c"
     "${BTRX_BEARING_ROOT}/bb_company.c"
     "${BTRX_BEARING_ROOT}/bb_tiles.c"

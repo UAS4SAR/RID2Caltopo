@@ -87,9 +87,7 @@ final class BtrxRc36cTests: XCTestCase {
     func testSteerExtraAndDetect2ShareOneEllipseBySrcId() {
         let mac: [UInt8] = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66]
         let src = BtrxDetect2Fields.podSrcId(macLsbFirst: mac, addrType: 1)
-        let extra = BtrxProtocol.SteerExtra(srcId: src, rssiPort: -60, rssiStbd: -55, hitsPort: 4, hitsStbd: 4,
-                                            newSource: false, linked: false, devClass: 1)
-        XCTAssertEqual(extra.srcId, src)
+        XCTAssertEqual(src, BtrxDetect2Fields.podSrcId(macLsbFirst: mac, addrType: 1))
         func at(_ east: Double, _ north: Double, _ bearing: Double, detect2: Bool) -> BtrxRayFit.Obs {
             let lat0 = 37.0
             let lon0 = -122.0
@@ -105,7 +103,7 @@ final class BtrxRc36cTests: XCTestCase {
         var book: [Int: [BtrxRayFit.Obs]] = [:]
         BtrxEllipseBook.add(&book, srcId: 0, steer[0])
         XCTAssertTrue(book.isEmpty, "a missing or zero address is not an ellipse key")
-        for obs in steer { BtrxEllipseBook.add(&book, srcId: extra.srcId, obs) }
+        for obs in steer { BtrxEllipseBook.add(&book, srcId: src, obs) }
         let hashed = BtrxDetect2Fields.podSrcId(macLsbFirst: mac, addrType: 1)
         for obs in detect2 { BtrxEllipseBook.add(&book, srcId: hashed, obs) }
         XCTAssertEqual(Array(book.keys), [src])

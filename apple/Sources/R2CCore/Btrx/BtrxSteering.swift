@@ -51,7 +51,7 @@ import Foundation
 public final class BtrxSteering {
     public enum Hint: String, Sendable {
         case left = "LEFT", right = "RIGHT", straight = "STRAIGHT", closer = "CLOSER", farther = "FARTHER", level = "LEVEL", lost = "LOST"
-        /// Pod B silent (``BtrxProtocol/Steer/portBoardSilent``): no direction, last hint held, vector gray.
+        /// Pod B silent (``BtrxSteerSample/portBoardSilent``): no direction, last hint held, vector gray.
         case noPort = "NO PORT"
         public var word: String { rawValue }
     }
@@ -126,15 +126,15 @@ public final class BtrxSteering {
     private var hard = false
     private var along = Along.none
     /// (window_end_ms, peak_rssi) of target, ungated reports while STRAIGHT.
-    private var peaks: [(UInt32, Int)] = []
-    private var last: BtrxProtocol.Steer?
+    private var peaks: [(Int64, Int)] = []
+    private var last: BtrxSteerSample?
     private var lastSteerMs: Int64?
     private var lastTargetMs: Int64?
     private var targetDevClass = BtrxProtocol.DEV_UNKNOWN
     private var targetCompanyId = 0
     /// Smoothed arrow length (0..1) and the window_end_ms it was last updated at.
     private var length: Double?
-    private var lengthWindowMs: UInt32?
+    private var lengthWindowMs: Int64?
 
     public init() {}
 
@@ -165,7 +165,7 @@ public final class BtrxSteering {
 
     /// Returns true when this report showed the pod restarted (state was reset first).
     @discardableResult
-    public func onSteer(_ s: BtrxProtocol.Steer, nowMs: Int64) -> Bool {
+    public func onSteer(_ s: BtrxSteerSample, nowMs: Int64) -> Bool {
         let restarted = last.map { s.windowEndMs < $0.windowEndMs } ?? false
         if restarted {
             reset()
@@ -213,7 +213,7 @@ public final class BtrxSteering {
             }
         }
         return View(srcId: src, colorIndex: colors[src], hint: hint, vector: vector, gray: hint == .level || hint == .noPort,
-                    faded: lost || !s.target || stale, devClass: targetDevClass, muted: s.muted, steerSeq: s.steerSeq,
+                    faded: lost || !s.target || stale, devClass: targetDevClass, muted: s.muted, steerSeq: s.seq,
                     ageMs: nowMs - seen, canMute: !lost && src != 0,
                     length: length ?? Self.lengthDefault, closer: !lost && side == .straight && along == .closer, companyId: targetCompanyId)
     }
@@ -237,14 +237,14 @@ public final class BtrxSteering {
         length = nil; lengthWindowMs = nil
     }
 
-    private func updateLength(_ s: BtrxProtocol.Steer) {
+    private func updateLength(_ s: BtrxSteerSample) {
         guard let sum = Self.sumDbm(s) else { return }
         let dtS = lengthWindowMs.map { min(max(Double(Int64(s.windowEndMs) - Int64($0)) / 1000, 0), Self.lengthMaxDtS) } ?? 1
         length = Self.smoothLength(length, Self.lengthFor(sum), dtS: dtS)
         lengthWindowMs = s.windowEndMs
     }
 
-    private func updateSide(_ s: BtrxProtocol.Steer) {
+    private func updateSide(_ s: BtrxSteerSample) {
         let oneSide: Side?
         switch (s.portHeard, s.stbdHeard) {
         case (true, true): oneSide = nil
@@ -273,7 +273,7 @@ public final class BtrxSteering {
         hard = side != .straight && side == candidate && hardNow
     }
 
-    private func updateAlong(_ s: BtrxProtocol.Steer) {
+    private func updateAlong(_ s: BtrxSteerSample) {
         if side != .straight {
             along = .none
             peaks = []
@@ -341,12 +341,12 @@ public final class BtrxSteering {
     public static let lengthDefault = 1.0
 
     /// Section 17.2 Sigma-bar: the stronger of the two patch means; the peak if neither mean was heard.
-    public static func sumDbm(_ s: BtrxProtocol.Steer) -> Double? {
+    public static func sumDbm(_ s: BtrxSteerSample) -> Double? {
         switch (s.portHeard, s.stbdHeard) {
         case (true, true): return Double(max(s.rssiPort, s.rssiStbd))
         case (true, false): return Double(s.rssiPort)
         case (false, true): return Double(s.rssiStbd)
-        case (false, false): return s.peakRssi != BtrxProtocol.rssiNotHeard ? Double(s.peakRssi) : nil
+        case (false, false): return s.peakRssi != BtrxProtocol.RSSI_NOT_HEARD ? Double(s.peakRssi) : nil
         }
     }
 
@@ -416,13 +416,13 @@ public final class BtrxSteering {
     }
 
     /// Port minus starboard, roll-corrected when `rollCorrection` is on and the pod's IMU is OK.
-    public static func deltaDb(_ s: BtrxProtocol.Steer, rollCorrection: Bool = rollCorrectionDefault) -> Double {
+    public static func deltaDb(_ s: BtrxSteerSample, rollCorrection: Bool = rollCorrectionDefault) -> Double {
         let raw = Double(s.rssiPort - s.rssiStbd)
         return rollCorrection && s.imuOk ? raw + rollDbPerDeg * (Double(s.rollX2) / 2) : raw
     }
 
     /// Least-squares slope of peak (dB) against window_end_ms, in dB/s, with its standard error.
-    public static func fit(_ points: [(UInt32, Int)]) -> Fit? {
+    public static func fit(_ points: [(Int64, Int)]) -> Fit? {
         let n = points.count
         if n < 3 { return nil }
         let t0 = Int64(points[0].0)

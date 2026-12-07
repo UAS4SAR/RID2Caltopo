@@ -49,6 +49,8 @@ object BtrxReadiness {
     const val SHORT_DESK = "Desk Pod not connected"
     const val SHORT_POD = "no Drone Pod"
     const val SHORT_FIRMWARE = "pod firmware too old"
+    /** Map chip when the paired pod is older than build 0x0111. */
+    const val SHORT_POD_FIRMWARE = "Pod firmware too old"
     const val SHORT_FIRMWARE_OLD = "pod firmware older than 0x010f"
     const val SHORT_DESK_FIRMWARE = "Desk Pod firmware too old"
     const val SHORT_IMU_OK = "IMU not answering"
@@ -238,12 +240,13 @@ object BtrxReadiness {
         outcomes[ID_FIRMWARE] = when {
             !pod -> unknown(ID_FIRMWARE)
             input.droneBuild == null -> unknown(ID_FIRMWARE)
-            input.droneBuild < BUILD_MOUNT -> fail(ID_FIRMWARE, SHORT_FIRMWARE, firmwareTooOld(input.droneBuild))
+            input.droneBuild < BtrxProtocol.BUILD_SRC_REPORT ->
+                fail(ID_FIRMWARE, SHORT_POD_FIRMWARE, firmwareSrcReport(input.droneBuild))
             else -> pass(ID_FIRMWARE)
         }
         outcomes[ID_FIRMWARE_OLD] = when {
             !pod || input.droneBuild == null -> unknown(ID_FIRMWARE_OLD)
-            input.droneBuild >= BUILD_MOUNT && input.droneBuild < BUILD_HEALTH_CAL ->
+            input.droneBuild >= BtrxProtocol.BUILD_SRC_REPORT && input.droneBuild < BUILD_HEALTH_CAL ->
                 advisory(ID_FIRMWARE_OLD, SHORT_FIRMWARE_OLD, firmwareOld(input.droneBuild))
             else -> unknown(ID_FIRMWARE_OLD)
         }
@@ -519,6 +522,9 @@ object BtrxReadiness {
     }
 
     private fun hex4(build: Int): String = "0x%04x".format(Locale.US, build)
+
+    private fun firmwareSrcReport(build: Int): String =
+        "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.".format(build)
 
     private fun firmwareTooOld(build: Int): String =
         "Drone Pod firmware ${hex4(build)} is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH)."

@@ -72,6 +72,8 @@ struct DeskPodView: View {
                         Text(recent).font(.footnote)
                     }
                     ForEach(Text_.healthLines(s), id: \.self) { Text($0) }
+                    Toggle("Read device info", isOn: Binding(get: { s.readDeviceInfo }, set: { center.setReadDeviceInfo($0) }))
+                    Toggle("Include private addresses", isOn: Binding(get: { s.includePrivateAddresses }, set: { center.setIncludePrivateAddresses($0) }))
                     Text(s.scanStatusText)
                     Text(Text_.liveFramesLine(s)).font(.footnote)
                     Text(Text_.countsLine("Backlog frames (old, display only)", s.backlogCounts)).font(.footnote)

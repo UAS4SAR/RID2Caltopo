@@ -84,36 +84,26 @@ public enum BtrxFrameLog {
                 + (h.imuCal.map { c in
                     " imu_cal=\(P.calQuad(c.cal)) imu_cal_flags=\(P.imuCalFlagNames(c.flags)) hdg_q=\(P.hdgQName(c.hdgQ))"
                 } ?? "")
+                + (h.gattqState.map { " gattq=\(gattqLog($0, h.gattqAttempts ?? 0))" } ?? "")
+                + (h.uartState.map { " \(cableLog(h.portScanLostPerS, h.portUartLostPerS ?? 0, $0))" } ?? "")
                 + faultSuffix(h.role, h.flags)
-        case P.DETECT2:
-            return String(BtrxDetect2Log.describe(try P.parseDetect2(p)).dropFirst("DETECT2 ".count))
-        case P.DETECT_ACK:
-            let ack = try P.parseDetectAck(p)
-            return "op=\(ack.op == P.DACK_HAVE ? "have" : "need-full") n=\(ack.n)"
-        case P.DETECT:
-            let d = try P.parseDetect(p)
-            let head = "window_end_ms=\(d.windowEndMs) roll=\(Double(d.rollX2) / 2) pitch=\(Double(d.pitchX2) / 2) roll_rate=\(d.rollRateDps) attitude=\(String(format: "0x%02x", d.attitudeFlags)) n=\(d.records.count)"
-            let recs = d.records.map { r in
-                String(format: "[..%@ cls=%d at=%d port=%d stbd=%d hits=%d age=%d cid=0x%04x uuid16=0x%04x%@]",
-                       r.addressTail, r.deviceClass, r.addressType, r.rssiPort, r.rssiStbd, r.hits, r.ageMs, r.companyId, r.uuid16, r.isRemoteID ? " rid" : "")
-            }.joined(separator: " ")
-            return recs.isEmpty ? head : "\(head) \(recs)"
-        case P.STEER:
-            let st = try P.parseSteer(p)
-            let head = "steer_seq=\(st.steerSeq) steer_flags=\(P.steerFlagNames(st.flags)) src=\(st.srcId)"
-            let target = !st.target ? "" : String(
-                format: " kind=%@ cid=0x%04x rssi_port=%d rssi_stbd=%d peak=%d hits_port=%d hits_stbd=%d age_ms=%d [..%@] addr_type=%d",
-                P.devClassName(st.devClass), st.companyId, st.rssiPort, st.rssiStbd, st.peakRssi, st.hitsPort, st.hitsStbd, st.ageMs,
-                st.addressTail, st.addrType)
-            let extras = st.extras.enumerated().map { i, x in
-                var flags = ""
-                if x.newSource { flags += " new" }
-                if x.linked { flags += " linked" }
-                return " x\(i)=src:\(x.srcId) cls=\(x.devClass) port=\(x.rssiPort) stbd=\(x.rssiStbd) hits=\(x.hitsPort)/\(x.hitsStbd)\(flags)"
-            }.joined()
-            let ext = st.extFormat != 0 ? " ext_format=\(st.extFormat)" : ""
-            let yaw = st.yaw != nil ? " \(BtrxYawLog.steerFields(st))" : ""
-            return "\(head)\(target)\(extras) window_end_ms=\(st.windowEndMs) roll_x2=\(st.rollX2) pitch_x2=\(st.pitchX2)\(ext)\(yaw)"
+        case P.SRC_REPORT:
+            return srcReportBody(try P.parseSrcReport(p))
+        case P.NEW_SIGNAL:
+            return String(BtrxSignalBook().onNewSignal(try BtrxRc37Wire.parseNewSignal(p), nowMs: 0).log.dropFirst("NEW_SIGNAL ".count))
+        case P.SIGNAL_ACK:
+            return signalAckBody(p)
+        case P.MUTE_ACK:
+            let a = try P.parseMuteAck(p)
+            return String(format: "op=%@ id=0x%04x result=%d evicted=0x%04x mute=%d", BtrxMuteAckTrack.opName(a.op), a.srcId, a.result, a.evicted, a.muteCount)
+        case P.GATTQ_CFG:
+            if p.count >= 5 {
+                let a = try P.parseGattqCfgAck(p)
+                return String(format: "on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d", a.on, a.minRssi, a.perMin, a.flags, a.ok ?? -1)
+            }
+            return "on=\(p.first.map { Int($0) } ?? -1)"
+        case P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES:
+            return "retired"
         case P.FILTER_ACK:
             let f = try P.parseFilterAck(p)
             return String(format: "version=%d op=%d ok=%d list_crc=0x%04x stored=%d", f.version, f.op, f.ok, f.listCrc, f.stored)
@@ -146,6 +136,43 @@ public enum BtrxFrameLog {
     }
 
     /// HEALTH supply fields (build 0x010B), same text as Android.
+    public static func srcReportBody(_ st: BtrxRc37Wire.SrcReport) -> String {
+        let yaw = st.yawX10.map { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double($0) / 10.0) } ?? "-"
+        let attAge = st.attAge == 255 ? ">5100" : "\(st.attAge * 20)ms"
+        let recs = st.records.map { r -> String in
+            let port = r.rssiPort.map(String.init) ?? "-"
+            let stbd = r.rssiStbd.map(String.init) ?? "-"
+            let age = r.age == 255 ? ">5100" : "\(r.age * 20)"
+            return String(format: "%04x:%@/%@@%@", r.srcId, port, stbd, age)
+        }.joined(separator: ",")
+        let roll = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double(st.rollX2) / 2.0)
+        let pitch = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double(st.pitchX2) / 2.0)
+        return "SRC_REPORT rseq=\(st.rseq) t=\(st.tMs) n=\(st.n) unsent=\(st.unsent) lost=\(st.lost) mute=\(st.muteCount) " +
+            "att=\(BtrxProtocol.srcFlagNames(st.flags)) roll=\(roll) pitch=\(pitch) yaw=\(yaw) att_age=\(attAge) epoch=\(st.yawEpoch) recs=[\(recs)]"
+    }
+
+    private static func signalAckBody(_ p: [UInt8]) -> String {
+        if p.isEmpty || (p.count - 1) % 4 != 0 { return "decode-error=length" }
+        let n = (p.count - 1) / 4
+        let op = Int(p[0]) == BtrxProtocol.sackHave ? "have" : "need-full"
+        return "op=\(op) n=\(n)"
+    }
+
+    public static func gattqLog(_ state: Int, _ attempts: Int) -> String {
+        let on = state & BtrxProtocol.gattqOn != 0 ? "on" : "off"
+        let running = state & BtrxProtocol.gattqRunning != 0 ? "running" : "idle"
+        return "\(on),\(running) attempts=\(attempts)"
+    }
+
+    public static func cableLog(_ scanLost: Int?, _ uartLost: Int, _ uart: Int) -> String {
+        let scan = scanLost.map { "\($0)/s" } ?? "stale"
+        let fast = uart & BtrxProtocol.uartPodAFast != 0 ? "460800" : "115200"
+        let podB = uart & BtrxProtocol.uartPortStatFresh == 0 ? "no-data" : (uart & BtrxProtocol.uartPodBFast != 0 ? "podB460800" : "podB115200")
+        let fb = (uart & BtrxProtocol.uartFallbackMask) >> 1
+        let fresh = uart & BtrxProtocol.uartPortStatFresh != 0 ? "fresh" : "stale"
+        return "portScanLost=\(scan) cableLost=\(uartLost)/s uart=\(fast),\(podB),fallbacks=\(fb),\(fresh)"
+    }
+
     public static func powerFields(_ w: BtrxProtocol.HealthPower) -> String {
         String(format: " vdd_mv=%d vdd_min_mv=%d vddh_mv=%d vddh_min_mv=%d vbat_mv=%d power_flags=0x%02x(%@) boot_cause=%d(%@) vbus_drops=%d",
                w.vddMv, w.vddMinMv, w.vddhMv, w.vddhMinMv, w.vbatMv, w.powerFlags, BtrxProtocol.powerFlagNames(w.powerFlags),

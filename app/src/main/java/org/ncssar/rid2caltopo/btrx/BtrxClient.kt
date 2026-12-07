@@ -452,10 +452,9 @@ class BtrxClient(
         else if (frame.type == P.ORIENT) logOrientQuiet(now, "rx $radio ${BtrxFrameLog.format(frame)}")
         else if (frame.type in RATE_LOGGED) logRateLimited(frame.type, now, "rx $radio ${BtrxFrameLog.format(frame)}")
         else log.info("rx $radio ${BtrxFrameLog.format(frame)}")
-        if (frame.type == P.STEER) {
-            logSteerFlagChange(packet.from, frame)
-            runCatching { P.parseSteer(frame.payload) }.getOrNull()?.let { st ->
-                BtrxYawLog.steerLine(meta.arrivalMs, st, meta.backlog)?.let { log.debug(it) }
+        if (frame.type == P.SRC_REPORT) {
+            runCatching { P.parseSrcReport(frame.payload) }.getOrNull()?.let { st ->
+                BtrxYawLog.srcLine(meta.arrivalMs, st, meta.backlog)?.let { log.debug(it) }
             }
         }
         if (frame.type == P.ROLE_REPORT && packet.from == localNode && backlog) {
@@ -528,18 +527,6 @@ class BtrxClient(
         }
     }
 
-    private val steerFlags = HashMap<Long, Int>()
-
-    /** One line whenever a Drone Pod's STEER flags change (bit 6: IMU calibration in use). */
-    private fun logSteerFlagChange(from: Long, frame: P.Frame) {
-        val flags = runCatching { P.parseSteer(frame.payload).flags }.getOrNull() ?: return
-        val old = steerFlags.put(from, flags)
-        if (old != flags) {
-            log.debug("steer flags from ${nodeName(from)}: ${old?.let { P.steerFlagNames(it) } ?: "(first)"} -> ${P.steerFlagNames(flags)}" +
-                " (imu_cal=${if (flags and P.STEER_F_IMU_CAL != 0) "yes" else "no"})")
-        }
-    }
-
     private fun count(map: MutableMap<String, Int>, key: String) {
         map[key] = (map[key] ?: 0) + 1
     }
@@ -548,7 +535,12 @@ class BtrxClient(
         /** The Desk Pod's ATT MTU is 247 and it rejects long writes: 247 - 3. */
         const val MAX_TO_RADIO_BLE = 244
         /** Largest btrx frame R2C sends; leaves room for the ToRadio/MeshPacket wrapper. */
-        const val MAX_SEND_FRAME = 200
+        /**
+         * Largest btrx frame whose ToRadio still fits [MAX_TO_RADIO_BLE] when the packet
+         * carries a one-byte channel (the paired pod's key channel). SIGNAL_ACK of 51
+         * pairs is 218 bytes; 52 pairs is 222 and wraps to 246 with that channel.
+         */
+        const val MAX_SEND_FRAME = 218
         /** Below this ATT MTU even PAIR_CONFIRM's ToRadio does not fit comfortably. */
         const val MIN_USABLE_MTU = 100
         /** USB: the connect backlog ends at the first gap this long with no serial bytes. */
@@ -556,7 +548,7 @@ class BtrxClient(
         /** Frame types logged at debug (shown at every app log level): STEER, and the rare
          *  frames that pairing, the role check and IMU calibration turn on. */
         /** Frame types logged at debug rate-limited: the first [RATE_LOG_FIRST], then one per [RATE_LOG_INTERVAL_MS]. */
-        val RATE_LOGGED = setOf(P.HEALTH, P.DETECT, P.DETECT2)
+        val RATE_LOGGED = setOf(P.HEALTH)
         const val RATE_LOG_FIRST = 3
         const val RATE_LOG_INTERVAL_MS = 10_000L
         /** Sent CONFIRM_RSP keepalives and TIME_PINGs: the first this many per session at debug... */
@@ -575,7 +567,8 @@ class BtrxClient(
         /** Dropped (non-btrx) packets logged per session; all are counted. */
         const val DROPPED_LOG_LIMIT = 5
         val ALWAYS_LOGGED = setOf(
-            P.STEER, P.PAIR_REQ, P.PAIR_ACK, P.KEY_ACK, P.DESK_PAIR, P.ROLE_REPORT, P.IMU_CAL_ACK, P.CONFIRM_REQ, P.POD_KEYS,
+            P.SRC_REPORT, P.NEW_SIGNAL, P.MUTE_ACK, P.GATTQ_CFG,
+            P.PAIR_REQ, P.PAIR_ACK, P.KEY_ACK, P.DESK_PAIR, P.ROLE_REPORT, P.IMU_CAL_ACK, P.CONFIRM_REQ, P.POD_KEYS,
             P.TIME_PING, P.TIME_PONG,
         )
         /** ROLE_REPORT answer timeout, counted from this session's ROLE_GET. */

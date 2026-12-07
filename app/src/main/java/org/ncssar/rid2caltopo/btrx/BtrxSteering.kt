@@ -41,7 +41,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  *   turn around); cleared below [ALONG_EXIT_DB_S] dB/s.
  * - LEVEL at once while the latest report is gated: vector gray, last hint held.
  * - NO_PORT at once while pod B is missing from the latest report (port -128 and IMU-ok
- *   clear, [P.Steer.portBoardSilent]): vector gray, last hint and length held. Such a
+ *   clear, [BtrxSteerSample.portBoardSilent]): vector gray, last hint and length held. Such a
  *   report used to count as "heard on starboard only" and gave a hard RIGHT (A5 bench,
  *   Nov 12 2026: 10:45:21-10:47:05, port board off the link, every source RIGHT).
  * - Faded at once when the latest report has no target, or no STEER for [STALE_MS].
@@ -63,7 +63,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
 class BtrxSteering {
     enum class Hint(val word: String) {
         LEFT("LEFT"), RIGHT("RIGHT"), STRAIGHT("STRAIGHT"), CLOSER("CLOSER"), FARTHER("FARTHER"), LEVEL("LEVEL"), LOST("LOST"),
-        /** Pod B silent ([P.Steer.portBoardSilent]): no direction, last hint held, vector gray. */
+        /** Pod B silent ([BtrxSteerSample.portBoardSilent]): no direction, last hint held, vector gray. */
         NO_PORT("NO PORT")
     }
 
@@ -131,7 +131,7 @@ class BtrxSteering {
     private var along = Along.NONE
     /** (window_end_ms, peak_rssi) of target, ungated reports while STRAIGHT. */
     private val peaks = ArrayDeque<Pair<Long, Int>>()
-    private var last: P.Steer? = null
+    private var last: BtrxSteerSample? = null
     private var lastSteerMs: Long? = null
     private var lastTargetMs: Long? = null
     private var targetDevClass = P.DEV_UNKNOWN
@@ -164,7 +164,7 @@ class BtrxSteering {
     }
 
     /** Returns true when this report showed the pod restarted (state was reset first). */
-    fun onSteer(s: P.Steer, nowMs: Long): Boolean {
+    fun onSteer(s: BtrxSteerSample, nowMs: Long): Boolean {
         val restarted = last?.let { s.windowEndMs < it.windowEndMs } == true
         if (restarted) {
             reset()
@@ -218,7 +218,7 @@ class BtrxSteering {
         return View(
             srcId = src, colorIndex = colors[src], hint = hint, vector = vector, gray = hint == Hint.LEVEL || hint == Hint.NO_PORT,
             faded = lost || !s.target || stale, devClass = targetDevClass,
-            muted = s.muted, steerSeq = s.steerSeq, ageMs = nowMs - seen, canMute = !lost && src != 0,
+            muted = s.muted, steerSeq = s.seq, ageMs = nowMs - seen, canMute = !lost && src != 0,
             length = length ?: LENGTH_DEFAULT, closer = !lost && side == Side.STRAIGHT && along == Along.CLOSER,
             companyId = targetCompanyId,
         )
@@ -240,14 +240,14 @@ class BtrxSteering {
         length = null; lengthWindowMs = null
     }
 
-    private fun updateLength(s: P.Steer) {
+    private fun updateLength(s: BtrxSteerSample) {
         val sum = sumDbm(s) ?: return
         val dtS = lengthWindowMs?.let { ((s.windowEndMs - it) / 1000.0).coerceIn(0.0, LENGTH_MAX_DT_S) } ?: 1.0
         length = smoothLength(length, lengthFor(sum), dtS)
         lengthWindowMs = s.windowEndMs
     }
 
-    private fun updateSide(s: P.Steer) {
+    private fun updateSide(s: BtrxSteerSample) {
         val oneSide: Side? = when {
             s.portHeard && s.stbdHeard -> null
             s.portHeard -> Side.LEFT
@@ -280,7 +280,7 @@ class BtrxSteering {
         hard = side != Side.STRAIGHT && side == candidate && hardNow
     }
 
-    private fun updateAlong(s: P.Steer) {
+    private fun updateAlong(s: BtrxSteerSample) {
         if (side != Side.STRAIGHT) {
             along = Along.NONE
             peaks.clear()
@@ -354,7 +354,7 @@ class BtrxSteering {
         const val LENGTH_DEFAULT = 1.0
 
         /** Section 17.2 Sigma-bar: the stronger of the two patch means; the peak if neither mean was heard. */
-        fun sumDbm(s: P.Steer): Double? = when {
+        fun sumDbm(s: BtrxSteerSample): Double? = when {
             s.portHeard && s.stbdHeard -> max(s.rssiPort, s.rssiStbd).toDouble()
             s.portHeard -> s.rssiPort.toDouble()
             s.stbdHeard -> s.rssiStbd.toDouble()
@@ -437,7 +437,7 @@ class BtrxSteering {
         }
 
         /** Port minus starboard, roll-corrected when [rollCorrection] is on and the pod's IMU is OK. */
-        fun deltaDb(s: P.Steer, rollCorrection: Boolean = ROLL_CORRECTION_DEFAULT): Double {
+        fun deltaDb(s: BtrxSteerSample, rollCorrection: Boolean = ROLL_CORRECTION_DEFAULT): Double {
             val raw = (s.rssiPort - s.rssiStbd).toDouble()
             return if (rollCorrection && s.imuOk) raw + ROLL_DB_PER_DEG * (s.rollX2 / 2.0) else raw
         }

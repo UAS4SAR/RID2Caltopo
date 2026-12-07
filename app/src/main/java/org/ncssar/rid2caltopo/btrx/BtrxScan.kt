@@ -10,6 +10,10 @@ enum class BtrxScanMode { ACTIVE, PASSIVE, NOT_SCANNING, UNKNOWN }
 object BtrxScan {
     /** Android SharedPreferences key. Nothing stored means on. */
     const val PREF_KEY = "btrx_active_scan"
+    /** Default on. GATTQ_CFG on=1 while paired to build 0x0111 or later. */
+    const val PREF_READ_DEVICE_INFO = "btrx_read_device_info"
+    /** Default off. Sets GATTQ_CFG INCLUDE_RPA. ALLOW_TARGET is never set. */
+    const val PREF_INCLUDE_RPA = "btrx_include_private_addresses"
 
     const val TITLE = "Active Bluetooth scanning"
     const val EXPLANATION = "Makes the Drone Pod send scan requests to nearby devices to get their names and extra info."

@@ -15,7 +15,7 @@ class BtrxRc32Test {
         deskReady = true,
         paired = true,
         pairedAgeMs = 60_000L,
-        droneBuild = 0x010F,
+        droneBuild = 0x0111,
         deskBuild = 0x010F,
         steerAgeS = 1f,
         steerImuOk = true,

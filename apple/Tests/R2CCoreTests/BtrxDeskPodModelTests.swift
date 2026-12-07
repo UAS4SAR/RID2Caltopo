@@ -444,14 +444,15 @@ final class BtrxDeskPodModelTests: XCTestCase {
     // MARK: link health
 
     func testHealthAndDetectRateComeFromLiveFrames() {
-        let health = example("HEALTH"), detect = example("DETECT")
-        model.onFrame(detect, meta: meta(pod, backlog: true))
-        for _ in 0..<5 { now += 3_000; model.onFrame(detect, meta: meta(pod)) }
+        let health = example("HEALTH")
+        let report = steerFrame()
+        model.onFrame(report, meta: meta(pod, backlog: true))
+        for _ in 0..<5 { now += 3_000; model.onFrame(steerFrame(), meta: meta(pod)) }
         model.onFrame(health, meta: meta(pod))
         var s = model.snapshot()
         XCTAssertEqual(5, s.detectsLastMinute)
-        XCTAssertEqual(1, s.backlogCounts["DETECT"])
-        XCTAssertEqual(5, s.liveCounts["DETECT"])
+        XCTAssertEqual(1, s.backlogCounts["SRC_REPORT"])
+        XCTAssertEqual(5, s.liveCounts["SRC_REPORT"])
         XCTAssertEqual(pod, s.dronePodHealth?.node)
         XCTAssertEqual(1, s.dronePodHealth?.health.confirmed)
         let lines = BtrxDeskPodText.healthLines(s)
@@ -589,11 +590,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         now += BtrxClient.serialQuietGapMs
         client.checkQuietGap()
 
-        let steer27 = P.steerPayload(P.Steer(steerSeq: 9, flags: P.STEER_F_TARGET | P.STEER_F_IMU_OK, windowEndMs: 145_298, ageMs: 61,
-                                             srcId: 1, rssiPort: -37, rssiStbd: -30, peakRssi: -25, hitsPort: 7, hitsStbd: 7, companyId: 0,
-                                             devClass: 0, addrType: 0, macLsbFirst: [1, 2, 3, 4, 5, 6], rollX2: 5, pitchX2: 6))
-        let steer40 = steer27 + [0x12] + [2, 0, UInt8(bitPattern: -50), UInt8(bitPattern: -55), 0x33, 1 << 2]
-            + [3, 0, UInt8(bitPattern: -70), UInt8(bitPattern: -128), 0x01, 2 << 2]
+        let steer40 = [UInt8](repeating: 0, count: 40)
         XCTAssertEqual(steer40.count, 40)
         var health34 = [UInt8](repeating: 0, count: 34)
         P.putU32(&health34, 0, 300); health34[4] = 0x04; health34[5] = 0x01; health34[6] = 2; health34[8] = 1; health34[29] = 1
@@ -613,10 +610,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(s.liveCounts["STEER"], 1); XCTAssertEqual(s.liveCounts["HEALTH"], 1); XCTAssertEqual(s.liveCounts["DETECT"], 1)
         XCTAssertEqual(s.dronePodHealth?.node, pod)
         XCTAssertEqual(s.dronePodHealth?.health.buildHash, 0x0104)
-        XCTAssertEqual(s.detectsLastMinute, 1)
+        XCTAssertEqual(s.detectsLastMinute, 0, "a retired DETECT does not count as a Drone Pod report")
         XCTAssertEqual(s.pairedPodIdMismatches, 0)
         XCTAssertEqual(s.otherPodNodes, 0)
-        XCTAssertNotNil(s.lastSteer)
+        XCTAssertNil(s.lastSteer, "a retired STEER is not a steering sample")
     }
 
     func podFrame(_ name: String, podId: UInt32 = 0) -> P.Frame {
@@ -637,10 +634,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
 
     func testOncePairedOnlyThePairedNodeCounts() {
         installCommitted()
-        model.onFrame(podFrame("DETECT"), meta: meta(0x2222_3333))
-        model.onFrame(podFrame("DETECT"), meta: meta(pod))
-        model.onFrame(podFrame("DETECT", podId: 0x45D3_5AF0), meta: meta(pod))
-        model.onFrame(podFrame("DETECT", podId: 0x1234_5678), meta: meta(pod))
+        model.onFrame(steerFrame(podId: 0), meta: meta(0x2222_3333))
+        model.onFrame(steerFrame(podId: 0), meta: meta(pod))
+        model.onFrame(steerFrame(podId: 0x45D3_5AF0), meta: meta(pod))
+        model.onFrame(steerFrame(podId: 0x1234_5678), meta: meta(pod))
         model.onFrame(podFrame("HEALTH", podId: 0x1234_5678), meta: meta(pod))
         let s = model.snapshot()
         XCTAssertEqual(2, s.detectsLastMinute)
@@ -895,12 +892,14 @@ final class BtrxDeskPodModelTests: XCTestCase {
     // MARK: steering (STEER / STEER_MUTE)
 
     let pairedPodId: UInt32 = 0x45D3_5AF0
+    var srcT: Int64 = 10_000
     func ready() { model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready)) }
-    func steerFrame(podId: UInt32? = nil, src: Int = 0xBEEF) -> P.Frame {
-        var p = P.fromHex(BtrxProtocolTests.steerPayload)
-        p[8] = UInt8(src & 0xFF); p[9] = UInt8(src >> 8)
+    func steerFrame(podId: UInt32? = nil, src: Int = 0xBEEF, tMs: Int64? = nil, flags: Int = 0, port: Int = -61, stbd: Int = -70) -> P.Frame {
+        let t: Int64
+        if let tMs { t = tMs } else { srcT += 1_000; t = srcT }
         podSeq += 1
-        return try! P.decodeFrame(P.encodeFrame(P.STEER, seq: podSeq, podId: podId ?? pairedPodId, payload: p))
+        let payload = BtrxRc37Fixtures.srcReport(rseq: podSeq & 0xFF, tMs: t, srcId: src, port: port, stbd: stbd, flags: flags)
+        return try! P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq: podSeq, podId: podId ?? pairedPodId, payload: payload))
     }
     /// A finished pairing (KEY_ACK status 0). The persisted pref is not what sets the pod.
     /// Not listed in a POD_KEYS table yet, so a table that omits it does not clear it.
@@ -971,6 +970,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
     func testMuteAndClearMutesGoToThePairedPodNode() throws {
         ready()
         restorePaired()
+        podHealth(0x0111)
+        sender.sent.removeAll()
         model.muteSteeringSource()
         XCTAssertTrue(sender.sent.isEmpty) // no source yet
         XCTAssertTrue(log.warns.contains { $0.hasPrefix("steering: Mute not sent") })
@@ -1061,10 +1062,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     func testImuCalTimesOutCheckClearAndSteerBit6() {
         ready()
         restorePaired()
-        var p = P.fromHex(BtrxProtocolTests.steerPayload)
-        p[1] = UInt8(P.STEER_F_IMU_OK | P.STEER_F_IMU_CAL)
-        podSeq += 1
-        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.STEER, seq: podSeq, podId: pairedPodId, payload: p)), meta: meta(pod))
+        model.onFrame(steerFrame(flags: P.srcFAttOk | P.srcFImuCal), meta: meta(pod))
         XCTAssertEqual(true, imu.calibrated)
         XCTAssertTrue(imu.calibratedFromSteer)
         model.checkImuCal()
@@ -1137,14 +1135,13 @@ final class BtrxDeskPodModelTests: XCTestCase {
         ready()
         restorePaired()
         model.onFrame(steerFrame(src: 5), meta: meta(pod))
-        model.onFrame(steerFrame(src: 6), meta: meta(pod))
+        // Two reports 3 dB louder are what it takes to leave the held target.
+        model.onFrame(steerFrame(src: 6, port: -50), meta: meta(pod))
+        model.onFrame(steerFrame(src: 6, port: -50), meta: meta(pod))
         XCTAssertEqual(1, model.snapshot().steerOverlay?.colorIndex)
-        var p = P.fromHex(BtrxProtocolTests.steerPayload)
-        P.putU32(&p, 2, 1_000); p[8] = 6; p[9] = 0 // window_end_ms went back
-        podSeq += 1
-        model.onFrame(try! P.decodeFrame(P.encodeFrame(P.STEER, seq: podSeq, podId: pairedPodId, payload: p)), meta: meta(pod))
+        model.onFrame(steerFrame(src: 6, tMs: 1_000, port: -50), meta: meta(pod))
         XCTAssertEqual(0, model.snapshot().steerOverlay?.colorIndex)
-        XCTAssertTrue(log.infos.contains { $0.hasPrefix("steering: window_end_ms went back to 1000: the Drone Pod restarted") })
+        XCTAssertTrue(log.infos.contains { $0.hasPrefix("steering: reading time went back to 1000: the Drone Pod restarted") })
     }
 
     func testRollCorrectionIsOffUntilSwitchedOn() {
@@ -1285,11 +1282,15 @@ final class BtrxDeskPodModelTests: XCTestCase {
         sender.sent.removeAll()
         model.ignoreSourceSaved(0x148C)
         XCTAssertTrue(sender.sent.isEmpty, "older or unknown build: nothing sent")
-        XCTAssertTrue(model.snapshot().filterMessage!.contains("0x0106"))
+        XCTAssertTrue(model.snapshot().filterMessage!.contains("0x0111"))
         podHealth(0x0105, size: 34)
         XCTAssertFalse(model.snapshot().savedIgnoreSupported)
         podHealth(0x0106)
         XCTAssertTrue(model.snapshot().savedIgnoreSupported)
+        model.ignoreSourceSaved(0xF1A3)
+        XCTAssertTrue(sender.sent.isEmpty, "build 0x0106 is too old for STEER_MUTE")
+        podHealth(0x0111)
+        sender.sent.removeAll()
         model.ignoreSourceSaved(0xF1A3)
         XCTAssertEqual(sender.sent.count, 1)
         XCTAssertEqual(sender.sent[0].0, pod)
@@ -1362,7 +1363,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertNil(model.snapshot().ignoreWarning)
     }
 
-    private func savedIgnoreReady(_ saved: [Int] = [], build: Int = 0x0106) {
+    private func savedIgnoreReady(_ saved: [Int] = [], build: Int = 0x0111) {
         useSavedListModel()
         model.restorePairedPod(pod0106, savedIgnoreIds: saved)
         model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
@@ -1389,7 +1390,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testEightByteAcksMatchByEchoedSrcId() {
-        savedIgnoreReady(build: 0x0107)
+        savedIgnoreReady(build: 0x0111)
         model.ignoreSourceSaved(0x0001)
         model.ignoreSourceSaved(0x0002)
         filterAck(op: P.FILTER_OP_ADD, ok: 1, stored: 1, srcId: 0x0002)   // out of order
@@ -1440,7 +1441,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testRemoveOfASavedButAbsentSourceOnBuild0107() {
-        savedIgnoreReady([0x148C, 0x2000], build: 0x0107)
+        savedIgnoreReady([0x148C, 0x2000], build: 0x0111)
         model.unignoreSourceSaved(0x148C)
         filterAck(op: P.FILTER_OP_REMOVE, ok: 1, stored: 1, srcId: 0x148C)
         XCTAssertEqual(model.snapshot().savedIgnores, [0x2000])
@@ -1678,7 +1679,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         useSavedListModel()
         installCommitted()
         model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
-        podHealth(0x0109)
+        podHealth(0x0111)
         sender.sent.removeAll()
     }
 
@@ -2124,10 +2125,10 @@ final class BtrxDeskPodModelTests: XCTestCase {
     func testPairedPodIdIsAcceptedAndADifferentPodIdIsRefused() {
         let pairedPod = BtrxDeskPodModel.PairedPod(node: pod, podId: 0x45D3_5AF0, devA: 0x4C8C_125B, devB: 0x351C_2971)
         installCommitted()
-        model.onFrame(podFrame("DETECT", podId: pairedPod.podId), meta: meta(pod))
+        model.onFrame(steerFrame(podId: pairedPod.podId), meta: meta(pod))
         XCTAssertEqual(model.snapshot().detectsLastMinute, 1)
         XCTAssertEqual(model.snapshot().pairedPodIdMismatches, 0)
-        model.onFrame(podFrame("DETECT", podId: 0x1111_1111), meta: meta(pod))
+        model.onFrame(steerFrame(podId: 0x1111_1111), meta: meta(pod))
         XCTAssertEqual(model.snapshot().detectsLastMinute, 1)
         XCTAssertEqual(model.snapshot().pairedPodIdMismatches, 1)
         XCTAssertEqual(model.snapshot().lastMismatchPodId, 0x1111_1111)
@@ -2145,6 +2146,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertTrue(paired.isEmpty)
         sender.sent.removeAll()
         XCTAssertTrue(model.sendTimePing(pingSeq: 1, t1Ms: 1234))
+        podHealth(0x0111)
         model.clearSteeringMutes()
         XCTAssertEqual(sender.sent.map(\.0), [pod, pod])
         XCTAssertEqual(try P.decodeFrame(sender.sent[0].1).podId, pod0106.podId)
@@ -2448,6 +2450,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     func testCommandsUseThePodChannelAndPairingStaysOnChannel0() throws {
         ready()
         restorePaired()
+        podHealth(0x0111)
         model.onFrame(steerFrame(src: 0x0102), meta: meta(pod))
         XCTAssertEqual(pingChannel(), 0)
         model.startImuCal()

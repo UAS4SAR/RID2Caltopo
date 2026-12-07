@@ -13,7 +13,7 @@ class BtrxRc31Test {
         deskReady = true,
         paired = true,
         pairedAgeMs = 60_000L,
-        droneBuild = 0x010F,
+        droneBuild = 0x0111,
         deskBuild = 0x010F,
         steerAgeS = 1f,
         steerImuOk = true,
@@ -74,9 +74,9 @@ class BtrxRc31Test {
         assertFalse(BtrxReadiness.evaluate(ready().copy(paired = false, steerImuCal = false)).fails.any { it.id == BtrxReadiness.ID_IMU_MOUNT })
 
         val fw = fail(ready().copy(droneBuild = 0x0101, steerImuCal = false, mountCalibrated = null), BtrxReadiness.ID_FIRMWARE)
-        assertEquals(BtrxReadiness.SHORT_FIRMWARE, fw.short)
+        assertEquals(BtrxReadiness.SHORT_POD_FIRMWARE, fw.short)
         assertEquals(
-            "Drone Pod firmware 0x0101 is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH).",
+            "Drone Pod firmware too old (build 0x0101). This app needs build 0x0111 or later.",
             fw.text,
         )
         assertFalse(BtrxReadiness.evaluate(ready().copy(droneBuild = 0x0101, steerImuCal = false, mountCalibrated = null)).fails.any { it.id == BtrxReadiness.ID_IMU_MOUNT })
@@ -159,20 +159,15 @@ class BtrxRc31Test {
     @Test
     fun firmwareAdvisoryDoesNotBlockReadyAndCurrentBuildHasNoFirmwareItem() {
         val mid = BtrxReadiness.evaluate(ready().copy(droneBuild = 0x0102))
-        assertTrue(mid.ready)
-        assertEquals(BtrxReadiness.ID_FIRMWARE_OLD, mid.advisories.single().id)
-        assertEquals(BtrxReadiness.SHORT_FIRMWARE_OLD, mid.advisories.single().short)
-        assertEquals(
-            "Drone Pod firmware 0x0102 works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.",
-            mid.advisories.single().text,
-        )
+        assertFalse(mid.ready)
+        assertEquals(BtrxReadiness.SHORT_POD_FIRMWARE, mid.fails.single { it.id == BtrxReadiness.ID_FIRMWARE }.short)
         val older = BtrxReadiness.evaluate(ready().copy(droneBuild = 0x010E))
-        assertTrue(older.ready)
+        assertFalse(older.ready)
         assertEquals(
-            "Drone Pod firmware 0x010e works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.",
-            older.advisories.single().text,
+            "Drone Pod firmware too old (build 0x010E). This app needs build 0x0111 or later.",
+            older.fails.single { it.id == BtrxReadiness.ID_FIRMWARE }.text,
         )
-        val current = BtrxReadiness.evaluate(ready().copy(droneBuild = 0x010F))
+        val current = BtrxReadiness.evaluate(ready().copy(droneBuild = 0x0111))
         assertTrue(current.fails.none { it.id == BtrxReadiness.ID_FIRMWARE || it.id == BtrxReadiness.ID_FIRMWARE_OLD })
         assertTrue(current.advisories.none { it.id == BtrxReadiness.ID_FIRMWARE || it.id == BtrxReadiness.ID_FIRMWARE_OLD })
     }

@@ -170,15 +170,11 @@ class BtrxClientTest {
     @Test
     fun healthAndDetectReachTheSessionLogFirstThreeThenOncePer10s() {
         handshake()
-        val detect = P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("DETECT"))
-        repeat(6) { feed(btrxPacket(starboard, detect)); now += 1_000 } // 6 within 6 s
-        val rxDebug = { debugs.filter { it.startsWith("rx ") && it.contains(" DETECT ") } }
-        assertEquals(3, rxDebug().size)
-        assertEquals(3, infos.count { it.startsWith("rx ") && it.contains(" DETECT ") })
-        now += 10_000
-        feed(btrxPacket(starboard, detect))
-        assertEquals(4, rxDebug().size)
-        assertTrue(rxDebug().last(), rxDebug().last().endsWith("(+3 not logged since the last one)"))
+        val src = P.encodeFrame(P.SRC_REPORT, seq = 2, payload = P.fromHex("0740e2010005fad87b00020000003412c3ba08"))
+        repeat(6) { feed(btrxPacket(starboard, src)); now += 1_000 }
+        val rxDebug = { debugs.filter { it.startsWith("rx ") && it.contains(" SRC_REPORT ") } }
+        assertEquals(6, rxDebug().size)
+        assertEquals(0, infos.count { it.startsWith("rx ") && it.contains(" SRC_REPORT ") })
         feed(btrxPacket(starboard, P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("HEALTH"))))
         assertEquals(1, debugs.count { it.startsWith("rx ") && it.contains(" HEALTH ") })
     }
@@ -204,14 +200,14 @@ class BtrxClientTest {
         c.onBytes(MeshtasticSerial.frame(ProtoWriter().varint(7, configId).bytes()))
         now += BtrxClient.SERIAL_QUIET_GAP_MS
         c.checkQuietGap()
-        c.onBytes(MeshtasticSerial.frame(btrxPacket(starboard, P.fromHex(BtrxProtocolTest.STEER_FRAME))))
+        val src = P.encodeFrame(P.SRC_REPORT, seq = 1, payload = P.fromHex("0740e2010005fad87b00020000003412c3ba08"))
+        c.onBytes(MeshtasticSerial.frame(btrxPacket(starboard, src)))
         val line = debugs.single { it.startsWith("rx ") }
-        assertTrue(line, line.contains("STEER seq=1"))
-        assertTrue(line, line.contains("src=48879"))
-        assertTrue(line, line.contains("[..00AA]"))
-        assertFalse(line, line.contains("AA0000000055") || line.contains("aa0000000055"))
+        assertTrue(line, line.contains("SRC_REPORT seq=1"))
+        assertTrue(line, line.contains("1234:-61/-70@160"))
+        assertFalse(line, line.contains("aa0000000055"))
         assertTrue(infos.none { it.contains(" STEER ") })
-        assertEquals(1, c.frameCount("STEER"))
+        assertEquals(1, c.frameCount("SRC_REPORT"))
     }
 
     @Test
@@ -519,15 +515,9 @@ class BtrxClientTest {
         val ack = P.encodeFrame(P.IMU_CAL_ACK, seq = 5, payload = P.fromHex(BtrxProtocolTest.IMU_CAL_ACK_PAYLOAD))
         c.onFromRadio(btrxPacket(starboard, ack))
         assertTrue(debugs.any { it.contains("IMU_CAL_ACK") && it.contains("status=") && it.contains("gyro_bias_x10=") })
-        val steer = P.decodeFrame(P.fromHex(BtrxProtocolTest.STEER_FRAME)).payload
-        fun steerWith(flags: Int) = P.encodeFrame(P.STEER, seq = 6, payload = steer.copyOf().also { it[1] = flags.toByte() })
-        c.onFromRadio(btrxPacket(starboard, steerWith(P.STEER_F_TARGET or P.STEER_F_IMU_OK)))
-        c.onFromRadio(btrxPacket(starboard, steerWith(P.STEER_F_TARGET or P.STEER_F_IMU_OK)))
-        c.onFromRadio(btrxPacket(starboard, steerWith(P.STEER_F_TARGET or P.STEER_F_IMU_OK or P.STEER_F_IMU_CAL)))
-        val changes = debugs.filter { it.startsWith("steer flags from") }
-        assertEquals(2, changes.size)
-        assertTrue(changes[0].endsWith("(first) -> target,imu (imu_cal=no)"))
-        assertTrue(changes[1].endsWith("target,imu -> target,imu,cal (imu_cal=yes)"))
+        val src = P.encodeFrame(P.SRC_REPORT, seq = 6, payload = P.fromHex("0740e2010005fad87b00020000003412c3ba08"))
+        c.onFromRadio(btrxPacket(starboard, src))
+        assertTrue(debugs.any { it.contains("SRC_REPORT") && it.contains("rseq=7") })
     }
 
     @Test
@@ -561,7 +551,7 @@ class BtrxClientTest {
         val before = out.size
         c.sendFrame(starboard, ByteArray(BtrxClient.MAX_SEND_FRAME + 1))
         assertEquals(before, out.size)
-        assertTrue(warns.any { it.startsWith("ERROR: btrx frame of 201 bytes not sent") })
+        assertTrue(warns.any { it.startsWith("ERROR: btrx frame of ${BtrxClient.MAX_SEND_FRAME + 1} bytes not sent") })
         c.sendFrame(starboard, ByteArray(BtrxClient.MAX_SEND_FRAME))
         assertEquals(before + 1, out.size)
         assertTrue(out.last().size <= BtrxClient.MAX_TO_RADIO_BLE)

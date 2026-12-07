@@ -35,8 +35,7 @@ class BtrxMakersTest {
     @Test
     fun steeringViewCarriesTheTargetClue() {
         val st = BtrxSteering()
-        val s = P.Steer(1, P.STEER_F_TARGET or P.STEER_F_IMU_OK, 1000L, 50, 9, -60, -70, -58, 3, 3, 0x004C, P.DEV_WEARABLE, 1,
-            ByteArray(6), 0, 0)
+        val s = BtrxSteerSample(1, 1000L, 9, -60, -70, -58, 3, 3, 0, 0, true, false, true, false, false, false, P.DEV_WEARABLE, 0x004C)
         st.onSteer(s, 10_000L)
         assertEquals("Apple · wearable", st.view(10_000L)!!.clue)
     }

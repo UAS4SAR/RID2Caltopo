@@ -147,7 +147,7 @@ final class BtrxRc36bModelTests: XCTestCase {
         BtrxRadioMeta(fromNode: from, toNode: from == desk ? desk : 0xFFFF_FFFF, rxRssi: -40, rxSnr: 8, arrivalMs: now, backlog: backlog)
     }
 
-    func health(build: Int = 0x0106, confirmed: UInt8 = 1, flags: Int = 0, from: UInt32? = nil, id: UInt32? = nil, backlog: Bool = false) {
+    func health(build: Int = 0x0111, confirmed: UInt8 = 1, flags: Int = 0, from: UInt32? = nil, id: UInt32? = nil, backlog: Bool = false) {
         var p = [UInt8](repeating: 0, count: 44)
         P.putU32(&p, 0, 500)
         p[4] = UInt8(build & 0xFF); p[5] = UInt8(build >> 8)

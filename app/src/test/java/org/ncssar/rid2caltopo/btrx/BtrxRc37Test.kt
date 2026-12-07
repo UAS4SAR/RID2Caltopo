@@ -1,0 +1,268 @@
+package org.ncssar.rid2caltopo.btrx
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
+
+/** RC-37 wire examples from PROTOCOL.md (build 0x0111). */
+class BtrxRc37Test {
+    private fun h(s: String) = P.fromHex(s)
+
+    @Test fun srcReportExample() {
+        val s = P.parseSrcReport(h("0740e2010005fad87b00020000003412c3ba08"))
+        assertEquals(7, s.rseq)
+        assertEquals(123456L, s.tMs)
+        assertEquals(0x05, s.flags)
+        assertEquals(-6, s.rollX2)
+        assertEquals(-40, s.pitchX2)
+        assertEquals(123, s.yawX10)
+        assertEquals(2, s.attAge)
+        assertEquals(1, s.n)
+        assertEquals(0x1234, s.records[0].srcId)
+        assertEquals(-61, s.records[0].rssiPort)
+        assertEquals(-70, s.records[0].rssiStbd)
+        assertEquals(8, s.records[0].age)
+        assertEquals(123296L, s.records[0].readingMs(s.tMs))
+        assertEquals(123416L, s.attitudeMs)
+        assertEquals("ok,yaw", P.srcFlagNames(s.flags))
+    }
+
+    @Test fun srcReportRejectsABadLength() {
+        try {
+            P.parseSrcReport(ByteArray(15)); throw AssertionError("accepted")
+        } catch (e: P.PayloadException) {
+            assertTrue(e.message!!.contains("SRC_REPORT"))
+        }
+    }
+
+    @Test fun newSignalShortExample() {
+        val n = P.parseNewSignal(h("0b3412015544332211c00000"))
+        assertEquals(1, n.entries.size)
+        assertEquals(0x1234, n.entries[0].srcId)
+        assertEquals(1, n.entries[0].addrType)
+        assertEquals(0, n.entries[0].pdu)
+        assertEquals(false, n.entries[0].full)
+        assertEquals(0, n.entries[0].infoHash)
+        assertEquals("55", "%02x".format(n.entries[0].mac[0]))
+    }
+
+    @Test fun muteAckExampleIsExactlySeven() {
+        val a = P.parseMuteAck(h("01341200420020"))
+        assertEquals(1, a.op)
+        assertEquals(0x1234, a.srcId)
+        assertEquals(0, a.result)
+        assertEquals(0x0042, a.evicted)
+        assertEquals(32, a.muteCount)
+        try {
+            P.parseMuteAck(ByteArray(8)); throw AssertionError("longer ack accepted")
+        } catch (e: P.PayloadException) { }
+    }
+
+    @Test fun signalAckAndGattq() {
+        val p = P.encodeSignalAck(P.SACK_HAVE, listOf(BtrxRc37Wire.SignalPair(0x1234, 0)))
+        assertEquals(5, p.size)
+        assertEquals(0, p[0].toInt())
+        val ack = P.parseGattqCfgAck(h("01b0020001"))
+        assertEquals(1, ack.on)
+        assertEquals(-80, ack.minRssi)
+        assertEquals(2, ack.perMin)
+        assertEquals(1, ack.ok)
+    }
+
+    @Test fun signalAckPairsThatFitThePodChannel() {
+        val n = P.maxSignalAckPairs(1)
+        assertTrue("pairs=$n", n in 45..54)
+        val frame = BtrxRc37Wire.signalAckFrame(1, 1L, 0, List(n) { BtrxRc37Wire.SignalPair(it + 1, 0) })
+        val radio = MeshtasticSerial.toRadioPacket(1L, 2L, P.PRIVATE_APP_PORT, frame, 1)
+        assertTrue(radio.size <= BtrxClient.MAX_TO_RADIO_BLE)
+        assertTrue(frame.size <= BtrxClient.MAX_SEND_FRAME)
+        println("RC37 max SIGNAL_ACK pairs channel=1: $n frame=${frame.size} toradio=${radio.size}")
+    }
+
+    @Test fun targetTieGoesToTheLowerSrcId() {
+        val t = BtrxSrcTarget()
+        val hi = BtrxSrcTarget.Cand(0x0200, -50, 0)
+        val lo = BtrxSrcTarget.Cand(0x0100, -50, 0)
+        assertEquals(0x0100, t.pick(listOf(hi, lo), 0, 0))
+        val held = BtrxSrcTarget()
+        assertEquals(0x0300, held.pick(listOf(BtrxSrcTarget.Cand(0x0300, -60, 0)), 0, 0))
+        val rivals = listOf(
+            BtrxSrcTarget.Cand(0x0300, -60, 1_000),
+            BtrxSrcTarget.Cand(0x0200, -57, 1_000),
+            BtrxSrcTarget.Cand(0x0100, -57, 1_000),
+        )
+        assertEquals(0x0300, held.pick(rivals, 0, 1_000))
+        assertEquals(0x0100, held.pick(rivals.map { it.copy(readingMs = 2_000) }, 0, 2_000))
+    }
+
+    @Test fun focusWinsAndTheOverlayUsesThatSameId() {
+        val owner = BtrxSrcTarget()
+        val loud = BtrxSrcTarget.Cand(0x0200, -40, 1_000)
+        val focus = BtrxSrcTarget.Cand(0x0100, -70, 1_000)
+        val id = owner.pick(listOf(loud, focus), 0x0100, 1_000)
+        assertEquals(0x0100, id)
+        val report = BtrxRc37Wire.SrcReport(
+            1, 1_000, BtrxRc37Wire.F_ATT_OK, 0, 0, null, 1, 0, 0, 0,
+            listOf(
+                BtrxRc37Wire.SrcRecord(0x0200, -40, -42, 1),
+                BtrxRc37Wire.SrcRecord(0x0100, -70, -72, 1),
+            ),
+        )
+        val sample = BtrxSteerSample.fromReport(report, id)
+        assertEquals(id, sample.srcId)
+        val rig = rig()
+        rig.model.enginePicksTarget = true
+        rig.model.onFrame(rig.srcFrame(report), rig.meta())
+        assertNull(rig.model.snapshot().steerOverlay)
+        rig.model.onSrcSample(sample, report, rig.now)
+        assertEquals(0x0100, rig.model.snapshot().steerOverlay!!.srcId)
+        rig.model.onFrame(rig.srcFrame(report), rig.meta())
+        assertEquals(0x0100, rig.model.snapshot().steerOverlay!!.srcId)
+    }
+
+    @Test fun fingerprintLinkSendsThePodOpTheOldIdHad() {
+        val book = BtrxSignalBook()
+        book.noteDecision(0x0100, BtrxSignalBook.Decision(muted = true, ignored = true, own = false))
+        book.onNewSignal(signal(0x0100, 1), 0)
+        val muted = book.onNewSignal(signal(0x0200, 2), 0).links.single()
+        assertEquals(0x0100, muted.oldId)
+        assertEquals(listOf(P.MUTE_ADD), muted.decision.wireOps())
+        val ownBook = BtrxSignalBook()
+        ownBook.noteDecision(0x0100, BtrxSignalBook.Decision(false, false, true))
+        ownBook.onNewSignal(signal(0x0100, 1), 0)
+        val own = ownBook.onNewSignal(signal(0x0200, 2), 0).links.single()
+        assertEquals(listOf(P.MUTE_IGNORE), own.decision.wireOps())
+        val ignoreBook = BtrxSignalBook()
+        ignoreBook.noteDecision(0x0100, BtrxSignalBook.Decision(false, true, false))
+        ignoreBook.onNewSignal(signal(0x0100, 1), 0)
+        val ignored = ignoreBook.onNewSignal(signal(0x0200, 2), 0).links.single()
+        assertTrue(ignored.decision.wireOps().isEmpty())
+        assertTrue(ignored.decision.ignored)
+
+        val rig = rig()
+        rig.model.carryDeviceLink(P.MUTE_ADD, 0x0200)
+        val add = P.decodeFrame(rig.sent.last().second)
+        assertEquals(P.STEER_MUTE, add.type)
+        assertEquals("010002", P.hex(add.payload))
+        rig.now += BtrxMuteAckTrack.RETRY_MS
+        rig.model.onFrame(rig.srcFrame(BtrxRc37Wire.SrcReport(1, 5_000, 0, 0, 0, null, 255, 0, 0, 0, emptyList())), rig.meta())
+        val resent = rig.sent.map { P.decodeFrame(it.second) }.filter { it.type == P.STEER_MUTE }
+        assertEquals(2, resent.size)
+        assertEquals("010002", P.hex(resent[1].payload))
+
+        rig.sent.clear()
+        rig.model.carryDeviceLink(P.MUTE_IGNORE, 0x0300)
+        val op3 = P.decodeFrame(rig.sent.single().second)
+        assertEquals(P.STEER_MUTE, op3.type)
+        assertEquals(P.MUTE_IGNORE, P.parseSteerMute(op3.payload).op)
+        assertEquals(0x0300, P.parseSteerMute(op3.payload).srcId)
+        rig.sent.clear()
+        rig.model.carryDeviceLink(P.MUTE_IGNORE, 0x0300)
+        assertTrue(rig.sent.isEmpty())
+    }
+
+    @Test fun targetHoldsThenYieldsToALouderSource() {
+        val t = BtrxSrcTarget()
+        val a = BtrxSrcTarget.Cand(1, -60, 0)
+        assertEquals(1, t.pick(listOf(a), 0, 0))
+        val louder = BtrxSrcTarget.Cand(2, -50, 1000)
+        assertEquals(1, t.pick(listOf(a, louder), 0, 1000))
+        assertEquals(2, t.pick(listOf(a.copy(readingMs = 2000), louder.copy(readingMs = 2000)), 0, 2000))
+    }
+
+    @Test fun muteAckSuccessAndEviction() {
+        val m = BtrxMuteAckTrack()
+        m.noteSend(P.MUTE_ADD, 0x1234, 0)
+        assertTrue(m.onAck(BtrxRc37Wire.MuteAck(P.MUTE_ADD, 0x1234, 0, 0x42, 1))!!.contains("evicted"))
+        assertTrue(0x1234 in m.heldIds())
+        assertTrue(!m.heldIds().contains(0x42))
+    }
+
+    @Test fun healthCableFields() {
+        val p = ByteArray(70)
+        p[63] = 0x03
+        p[64] = 3
+        p[65] = 12; p[66] = 0
+        p[67] = 0; p[68] = 0
+        p[69] = (P.UART_POD_A_FAST or P.UART_POD_B_FAST or P.UART_PORT_STAT_FRESH).toByte()
+        val h = P.parseHealth(p)
+        assertEquals(0x03, h.gattqState)
+        assertEquals(3, h.gattqAttempts)
+        assertEquals(12, h.portScanLostPerS)
+        assertEquals(0, h.portUartLostPerS)
+        val lines = BtrxDeskPodText.cableLines(h)!!
+        assertEquals("Pod cable: 460800 baud (pod B 460800), 0 fallbacks, 0 frames lost/s", lines[0])
+        assertEquals("Pod B scan lost: 12/s", lines[1])
+    }
+
+    private fun signal(id: Int, mac0: Int) = BtrxRc37Wire.NewSignal(
+        listOf(BtrxRc37Wire.NewSignalEntry(
+            id, 1, 0, false, true, byteArrayOf(mac0.toByte(), 0, 0, 0, 0, 1), 1,
+            null, null, null, "Acme", "Pod", "SN1", null, null, true,
+        )),
+        0,
+    )
+
+    private class Rig {
+        var now = 10_000L
+        val sent = mutableListOf<Pair<Long, ByteArray>>()
+        val node = 0x018968BEL
+        val podId = 0x45D35AF0L
+        val model: BtrxDeskPodModel
+
+        init {
+            val log = object : BtrxClient.Logger {
+                override fun info(message: String) {}
+                override fun warn(message: String) {}
+                override fun debug(message: String) {}
+            }
+            val sender = object : BtrxFrameSender {
+                override var isReady = true
+                private var seq = 0
+                override fun nextSeq() = ++seq
+                override fun sendFrame(to: Long, frame: ByteArray, channel: Int) { sent += to to frame }
+            }
+            model = BtrxDeskPodModel(log, clock = { now })
+            model.attach(sender)
+            model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+            model.onConfigured(0x66C842CAL)
+            model.restorePairedPod(BtrxDeskPodModel.PairedPod(node, podId, 0x4C8C125BL, 0x351C2971L))
+            val health = ByteArray(44)
+            P.putU32(health, 0, 500)
+            health[4] = 0x11
+            health[5] = 0x01
+            health[6] = P.ROLE_STARBOARD.toByte()
+            model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = 1, podId = podId, payload = health)), meta())
+            sent.clear()
+        }
+
+        fun meta() = BtrxClient.RadioMeta(node, 0xFFFFFFFFL, -45, 9.5f, now, false)
+
+        fun srcFrame(st: BtrxRc37Wire.SrcReport): P.Frame {
+            val p = ByteArray(14 + st.records.size * 5)
+            p[0] = st.rseq.toByte()
+            P.putU32(p, 1, st.tMs)
+            p[5] = st.flags.toByte()
+            p[6] = st.rollX2.toByte()
+            p[7] = st.pitchX2.toByte()
+            val yaw = st.yawX10 ?: BtrxRc37Wire.YAW_NONE
+            p[8] = (yaw and 0xFF).toByte()
+            p[9] = ((yaw ushr 8) and 0xFF).toByte()
+            p[10] = st.attAge.toByte()
+            p[11] = st.muteCount.toByte()
+            st.records.forEachIndexed { i, r ->
+                val o = 14 + i * 5
+                p[o] = (r.srcId and 0xFF).toByte()
+                p[o + 1] = ((r.srcId ushr 8) and 0xFF).toByte()
+                p[o + 2] = (r.rssiPort ?: BtrxRc37Wire.RSSI_NONE).toByte()
+                p[o + 3] = (r.rssiStbd ?: BtrxRc37Wire.RSSI_NONE).toByte()
+                p[o + 4] = r.age.toByte()
+            }
+            return P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = 2, podId = podId, payload = p))
+        }
+    }
+
+    private fun rig() = Rig()
+}

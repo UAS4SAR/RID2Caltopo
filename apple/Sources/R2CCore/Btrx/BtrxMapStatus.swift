@@ -40,8 +40,14 @@ public enum BtrxMapStatus {
     /// A frame that shows the paired Drone Pod is reporting: live (not the connect backlog),
     /// from the paired pod, and not PAIR_REQ (a pod asking to pair is not reporting).
     public static func isDronePodReport(frameType: Int, backlog: Bool, fromPairedPod: Bool) -> Bool {
-        fromPairedPod && !backlog && frameType != BtrxProtocol.PAIR_REQ
+        fromPairedPod && !backlog && frameType != BtrxProtocol.PAIR_REQ && !retired.contains(frameType)
     }
+
+    /// Frames a 0x0111 pod never sends. They do not refresh "Drone Pod reports".
+    private static let retired: Set<Int> = [
+        BtrxProtocol.DETECT, BtrxProtocol.STEER, BtrxProtocol.DETECT2,
+        BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES,
+    ]
 
     /// `secondsSinceReport`: nil = none since the link came up.
     public static func dronePodReporting(secondsSinceReport: Double?) -> Bool {

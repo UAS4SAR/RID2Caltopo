@@ -8,7 +8,7 @@ final class BtrxRc31Tests: XCTestCase {
         i.deskReady = true
         i.paired = true
         i.pairedAgeMs = 30_000
-        i.droneBuild = 0x010F
+        i.droneBuild = 0x0111
         i.deskBuild = 0x010F
         i.steerAgeS = 1
         i.steerImuOk = true
@@ -68,8 +68,8 @@ final class BtrxRc31Tests: XCTestCase {
 
         only({ $0.deskReady = false }, id: "desk_link", short: BtrxReadiness.deskLinkShort, text: BtrxReadiness.deskLinkText)
         only({ $0.paired = false }, id: "pod_pair", short: BtrxReadiness.podPairShort, text: BtrxReadiness.podPairText)
-        only({ $0.droneBuild = 0x0101 }, id: "firmware", short: BtrxReadiness.firmwareShort,
-             text: "Drone Pod firmware 0x0101 is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH).")
+        only({ $0.droneBuild = 0x0101 }, id: "firmware", short: BtrxReadiness.podFirmwareShort,
+             text: "Drone Pod firmware too old (build 0x0101). This app needs build 0x0111 or later.")
         only({ $0.deskBuild = 0x00FF }, id: "desk_firmware", short: BtrxReadiness.deskFirmwareShort,
              text: "Desk Pod firmware 0x00ff is older than this app supports. Update the Desk Pod to 0x0100 or later.")
         only({ $0.steerImuOk = false }, id: "imu_ok", short: BtrxReadiness.imuOkShort, text: BtrxReadiness.imuOkText)
@@ -115,7 +115,8 @@ final class BtrxRc31Tests: XCTestCase {
         old.steerImuCal = false
         old.mountCalibrated = nil
         let tooOld = BtrxReadiness.evaluate(old)
-        XCTAssertEqual(item(tooOld, "firmware")?.text, "Drone Pod firmware 0x0101 is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH).")
+        XCTAssertEqual(item(tooOld, "firmware")?.short, BtrxReadiness.podFirmwareShort)
+        XCTAssertEqual(item(tooOld, "firmware")?.text, "Drone Pod firmware too old (build 0x0101). This app needs build 0x0111 or later.")
         XCTAssertNil(item(tooOld, "imu_mount"))
         XCTAssertNil(item(tooOld, "firmware_old"))
 
@@ -123,12 +124,11 @@ final class BtrxRc31Tests: XCTestCase {
             var mid = readyInput()
             mid.droneBuild = build
             let report = BtrxReadiness.evaluate(mid)
-            XCTAssertTrue(report.ready, String(format: "0x%04x", build))
-            XCTAssertNil(item(report, "firmware"))
-            XCTAssertEqual(item(report, "firmware_old")?.short, "pod firmware older than 0x010f")
-            XCTAssertEqual(item(report, "firmware_old")?.text,
-                           String(format: "Drone Pod firmware 0x%04x works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.", build))
-            XCTAssertEqual(item(report, "firmware_old")?.severity, .advisory)
+            XCTAssertFalse(report.ready, String(format: "0x%04x", build))
+            XCTAssertEqual(item(report, "firmware")?.short, BtrxReadiness.podFirmwareShort)
+            XCTAssertEqual(item(report, "firmware")?.text,
+                           String(format: "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.", build))
+            XCTAssertNil(item(report, "firmware_old"))
         }
 
         let current = BtrxReadiness.evaluate(readyInput())

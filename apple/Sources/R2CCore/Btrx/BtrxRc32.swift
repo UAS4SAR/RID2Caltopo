@@ -236,8 +236,8 @@ public struct BtrxUiGate: Equatable, Sendable {
 public enum BtrxUiGates {
     public static let ids = ["imu_calibrate", "imu_starboard", "imu_cancel", "imu_check", "imu_clear", "imu_close", "compass_start", "compass_end"]
 
-    public static func evaluate(paired: Bool, linkReady: Bool, droneBuild: Int?, view: BtrxImuCal.View) -> [String: BtrxUiGate] {
-        let block = common(paired: paired, linkReady: linkReady, droneBuild: droneBuild)
+    public static func evaluate(paired: Bool, linkReady: Bool, droneBuild: Int?, view: BtrxImuCal.View, firmwareTooOld: Bool = false) -> [String: BtrxUiGate] {
+        let block = common(paired: paired, linkReady: linkReady, droneBuild: droneBuild, firmwareTooOld: firmwareTooOld)
         let session = view.compass.state == .STARTING || view.compass.state == .OPEN || view.compass.state == .ENDING
         func gate(_ on: Bool, _ why: String) -> BtrxUiGate { BtrxUiGate(enabled: on, reason: why) }
         return [
@@ -252,10 +252,10 @@ public enum BtrxUiGates {
         ]
     }
 
-    private static func common(paired: Bool, linkReady: Bool, droneBuild: Int?) -> String? {
+    private static func common(paired: Bool, linkReady: Bool, droneBuild: Int?, firmwareTooOld: Bool) -> String? {
         if !paired { return BtrxDeskPodText.uiNoPod }
         if !linkReady { return BtrxDeskPodText.uiLinkNotReady }
-        if let droneBuild, droneBuild < BtrxReadiness.firmwareCal { return BtrxDeskPodText.uiFirmwareOld }
+        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return BtrxDeskPodText.uiFirmwareOld }
         return nil
     }
 

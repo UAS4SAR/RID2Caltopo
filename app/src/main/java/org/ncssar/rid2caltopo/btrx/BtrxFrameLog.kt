@@ -88,6 +88,8 @@ object BtrxFrameLog {
                 (it.imuCal?.let { c ->
                     " imu_cal=${P.calQuad(c.cal)} imu_cal_flags=${P.imuCalFlagNames(c.flags)} hdg_q=${P.hdgQName(c.hdgQ)}"
                 } ?: "") +
+                (it.gattqState?.let { g -> " gattq=${gattqLog(g, it.gattqAttempts ?: 0)}" } ?: "") +
+                (it.uartState?.let { u -> " ${cableLog(it.portScanLostPerS, it.portUartLostPerS ?: 0, u)}" } ?: "") +
                 faultSuffix(it.role, it.flags)
         }
         P.CONFIRM_REQ -> P.parseConfirmReq(p).let {
@@ -95,36 +97,13 @@ object BtrxFrameLog {
         }
         P.CONFIRM_RSP -> P.parseConfirmRsp(p).let { "version=${it.version} token=${it.token} answer=${P.confirmAnswerName(it.answer)}" }
         P.PAIR_OPEN -> if (p.isEmpty()) "seconds=default" else "seconds=${p[0].toInt() and 0xFF}"
-        P.DETECT2 -> BtrxDetect2Log.describe(P.parseDetect2(p)).removePrefix("DETECT2 ")
-        P.DETECT_ACK -> P.parseDetectAck(p).let {
-            "op=${if (it.op == P.DACK_HAVE) "have" else "need-full"} n=${it.n}"
-        }
-        P.DETECT -> P.parseDetect(p).let { d ->
-            val head = "window_end_ms=${d.windowEndMs} roll=${d.rollX2 / 2.0} pitch=${d.pitchX2 / 2.0} roll_rate=${d.rollRateDps} " +
-                "attitude=0x%02x n=${d.records.size}".format(d.attitudeFlags)
-            val recs = d.records.joinToString(" ") { r ->
-                "[..%s cls=%d at=%d port=%d stbd=%d hits=%d age=%d cid=0x%04x uuid16=0x%04x%s]".format(
-                    r.addressTail, r.deviceClass, r.addressType, r.rssiPort, r.rssiStbd, r.hits, r.ageMs,
-                    r.companyId, r.uuid16, if (r.isRemoteId) " rid" else "")
-            }
-            if (recs.isEmpty()) head else "$head $recs"
-        }
-        P.STEER -> P.parseSteer(p).let { st ->
-            val head = "steer_seq=${st.steerSeq} steer_flags=${P.steerFlagNames(st.flags)} src=${st.srcId}"
-            val target = if (!st.target) "" else
-                " kind=${P.devClassName(st.devClass)} cid=0x%04x rssi_port=%d rssi_stbd=%d peak=%d hits_port=%d hits_stbd=%d age_ms=%d [..%s] addr_type=%d".format(
-                    st.companyId, st.rssiPort, st.rssiStbd, st.peakRssi, st.hitsPort, st.hitsStbd, st.ageMs, st.addressTail, st.addrType)
-            val extras = st.extras.mapIndexed { i, x ->
-                val flags = buildString {
-                    if (x.newSource) append(" new")
-                    if (x.linked) append(" linked")
-                }
-                " x$i=src:${x.srcId} cls=${x.devClass} port=${x.rssiPort} stbd=${x.rssiStbd} hits=${x.hitsPort}/${x.hitsStbd}$flags"
-            }.joinToString("")
-            val ext = if (st.extFormat != 0) " ext_format=${st.extFormat}" else ""
-            val yaw = st.yaw?.let { " ${BtrxYawLog.steerFields(st)}" } ?: ""
-            "$head$target$extras window_end_ms=${st.windowEndMs} roll_x2=${st.rollX2} pitch_x2=${st.pitchX2}$ext$yaw"
-        }
+        P.SRC_REPORT -> srcReportBody(P.parseSrcReport(p))
+        P.NEW_SIGNAL -> BtrxRc37Wire.parseNewSignal(p).let { BtrxSignalBook().onNewSignal(it, 0L).log.removePrefix("NEW_SIGNAL ") }
+        P.SIGNAL_ACK -> signalAckBody(p)
+        P.MUTE_ACK -> P.parseMuteAck(p).let { "op=${BtrxMuteAckTrack.opName(it.op)} id=0x%04x result=${it.result} evicted=0x%04x mute=%d".format(it.srcId, it.evicted, it.muteCount) }
+        P.GATTQ_CFG -> if (p.size >= 5) P.parseGattqCfgAck(p).let { "on=${it.on} min_rssi=${it.minRssi} per_min=${it.perMin} flags=0x%02x ok=${it.ok}".format(it.flags) }
+            else "on=${p.getOrNull(0)?.toInt()?.and(0xFF) ?: -1}"
+        P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> "retired"
         P.STEER_MUTE -> P.parseSteerMute(p).let { "op=${P.muteOpName(it.op)} src=${it.srcId}" }
         P.IMU_CAL -> P.parseImuCal(p).let {
             "op=${P.imuCalOpName(it.op)} tag=${it.tag}" + (it.airframe?.let { a -> " airframe=$a" } ?: "")
@@ -152,4 +131,40 @@ object BtrxFrameLog {
         " vdd_mv=%d vdd_min_mv=%d vddh_mv=%d vddh_min_mv=%d vbat_mv=%d power_flags=0x%02x(%s) boot_cause=%d(%s) vbus_drops=%d".format(
             w.vddMv, w.vddMinMv, w.vddhMv, w.vddhMinMv, w.vbatMv, w.powerFlags, P.powerFlagNames(w.powerFlags),
             w.bootCause, P.bootCauseName(w.bootCause), w.vbusDrops)
+
+    fun srcReportBody(st: BtrxRc37Wire.SrcReport): String {
+        val yaw = st.yawX10?.let { "%.1f".format(Locale.US, it / 10.0) } ?: "-"
+        val attAge = if (st.attAge == 255) ">5100" else "${st.attAge * 20}ms"
+        val recs = st.records.joinToString(",") { r ->
+            val port = r.rssiPort?.toString() ?: "-"
+            val stbd = r.rssiStbd?.toString() ?: "-"
+            val age = if (r.age == 255) ">5100" else "${r.age * 20}"
+            "%04x:%s/%s@%s".format(r.srcId, port, stbd, age)
+        }
+        return "SRC_REPORT rseq=${st.rseq} t=${st.tMs} n=${st.n} unsent=${st.unsent} lost=${st.lost} mute=${st.muteCount} " +
+            "att=${P.srcFlagNames(st.flags)} roll=${"%.1f".format(Locale.US, st.rollX2 / 2.0)} pitch=${"%.1f".format(Locale.US, st.pitchX2 / 2.0)} " +
+            "yaw=$yaw att_age=$attAge epoch=${st.yawEpoch} recs=[$recs]"
+    }
+
+    private fun signalAckBody(p: ByteArray): String {
+        if (p.isEmpty() || (p.size - 1) % 4 != 0) return "decode-error=length"
+        val n = (p.size - 1) / 4
+        val op = if ((p[0].toInt() and 0xFF) == P.SACK_HAVE) "have" else "need-full"
+        return "op=$op n=$n"
+    }
+
+    fun gattqLog(state: Int, attempts: Int): String {
+        val on = if (state and P.GATTQ_ON != 0) "on" else "off"
+        val running = if (state and P.GATTQ_RUNNING != 0) "running" else "idle"
+        return "$on,$running attempts=$attempts"
+    }
+
+    fun cableLog(scanLost: Int?, uartLost: Int, uart: Int): String {
+        val scan = scanLost?.let { "$it/s" } ?: "stale"
+        val fast = if (uart and P.UART_POD_A_FAST != 0) "460800" else "115200"
+        val podB = if (uart and P.UART_PORT_STAT_FRESH == 0) "no-data" else if (uart and P.UART_POD_B_FAST != 0) "podB460800" else "podB115200"
+        val fb = (uart and P.UART_FALLBACK_MASK) ushr 1
+        val fresh = if (uart and P.UART_PORT_STAT_FRESH != 0) "fresh" else "stale"
+        return "portScanLost=$scan cableLost=$uartLost/s uart=$fast,$podB,fallbacks=$fb,$fresh"
+    }
 }

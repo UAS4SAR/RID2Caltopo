@@ -151,13 +151,11 @@ class BtrxRc36cTest {
         val zeroMac = BtrxDetect2Fields.podSrcId(ByteArray(6), 0)
         assertNotEquals(0, src)
         assertNotEquals(zeroMac, src)
-        val extra = P.SteerExtra(src, -40, -50, 4, 4, false, false, 1)
-        assertEquals(src, extra.srcId)
         BtrxRc35.EllipseBook.clear()
         val steer = listOf(0.0 to 0L, 80.0 to 1_000L)
         for ((bearing, t) in steer) {
             val ray = rayAt(bearing, 100.0, t, detect2 = false, sigma = BtrxRc35.STEER_RAY_SIGMA_DEG)
-            BtrxRc35.EllipseBook.addSteerExtra(extra, ray.lat, ray.lon, ray.bearingDeg, ray.tMs, ray.sigmaDeg)
+            BtrxRc35.EllipseBook.addSteerExtra(src, ray.lat, ray.lon, ray.bearingDeg, ray.tMs, ray.sigmaDeg)
         }
         val detect2 = listOf(40.0 to 2_000L, 130.0 to 3_000L)
         for ((bearing, t) in detect2) {

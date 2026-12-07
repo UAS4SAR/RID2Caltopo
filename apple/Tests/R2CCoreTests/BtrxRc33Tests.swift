@@ -9,7 +9,7 @@ final class BtrxRc33Tests: XCTestCase {
         i.deskReady = true
         i.paired = true
         i.pairedAgeMs = 30_000
-        i.droneBuild = 0x010F
+        i.droneBuild = 0x0111
         i.deskBuild = 0x010F
         i.steerAgeS = 1
         i.steerImuOk = true

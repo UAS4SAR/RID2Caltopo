@@ -24,6 +24,8 @@ public enum BtrxReadiness {
     public static let podPairShort = "no Drone Pod"
     public static let podPairText = "No Drone Pod is paired. Pair or adopt the Drone Pod on the Desk Pod screen before flight."
     public static let firmwareShort = "pod firmware too old"
+    /// Map chip when the paired pod is older than build 0x0111.
+    public static let podFirmwareShort = "Pod firmware too old"
     public static let firmwareOldShort = "pod firmware older than 0x010f"
     public static let deskFirmwareShort = "Desk Pod firmware too old"
     public static let imuOkShort = "IMU not answering"
@@ -241,16 +243,16 @@ public enum BtrxReadiness {
 
         if !pod {
             note("firmware", "unknown", "-")
-        } else if let build = input.droneBuild, build < firmwareCal {
-            let text = String(format: "Drone Pod firmware 0x%04x is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH).", build)
-            fail("firmware", firmwareShort, text)
+        } else if let build = input.droneBuild, build < BtrxProtocol.buildSrcReport {
+            let text = String(format: "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.", build)
+            fail("firmware", podFirmwareShort, text)
         } else if input.droneBuild != nil {
             note("firmware", "pass", "-")
         } else {
             note("firmware", "unknown", "-")
         }
 
-        if pod, let build = input.droneBuild, build >= firmwareCal, build < firmwareHealth {
+        if pod, let build = input.droneBuild, build >= BtrxProtocol.buildSrcReport, build < firmwareHealth {
             let text = String(format: "Drone Pod firmware 0x%04x works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.", build)
             advisory("firmware_old", firmwareOldShort, text)
         } else {

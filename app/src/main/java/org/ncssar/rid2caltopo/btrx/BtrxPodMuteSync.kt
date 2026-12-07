@@ -222,6 +222,23 @@ class BtrxPodMutePlanner {
         return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
     }
 
+    /**
+     * A fingerprint link: the old id was a user mute, so the new id is muted the same way.
+     * Queues STEER_MUTE op 1 (reason link) unless that add is already applied or waiting.
+     */
+    fun carryUserMute(srcId: Int, nowMs: Long): BtrxPodMuteSync.Step {
+        if (srcId == 0) return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        if (desired.none { it.srcId == srcId }) {
+            desired = desired + BtrxPodMuteSync.Source(srcId, 0, "", 0L, 0L, BtrxPodMuteSync.PRIO_USER)
+        }
+        if (applied[srcId] == null && pending.none { it.op == BtrxProtocol.MUTE_ADD && it.srcId == srcId }) {
+            pending += BtrxPodMuteSync.Send(
+                BtrxProtocol.MUTE_ADD, srcId, "", BtrxPodMuteSync.PRIO_USER, BtrxPodMuteSync.REASON_LINK,
+            )
+        }
+        return finish(nowMs, ArrayList())
+    }
+
     /** Latest desired set, and any frames due at [nowMs] (at most 4 in the last second). */
     fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
         present = sources.filter { it.srcId != 0 }

@@ -20,9 +20,11 @@
 #define BB_PONG_SAMPLES 16
 #define BB_ARRIVAL_SAMPLES 256
 #define BB_DIVERSITY_RING 256
-#define BB_PENDING_CAP 32
+/* RC-37: a 40-record SRC_REPORT every second can wait ~2 s for a pose, and the
+ * engine test holds 10 s of them (400 reports). 512 leaves that queue intact. */
+#define BB_PENDING_CAP 512
 #define BB_IN_POSES 1024
-#define BB_IN_REPORTS 64
+#define BB_IN_REPORTS 512
 #define BB_IN_SYNCS 16
 #define BB_IN_HEALTH 16
 #define BB_IN_CMDS 128
@@ -38,6 +40,17 @@
 #define BB_COVER_STEP_M 5.0f             /* track decimation for the coverage term */
 #define BB_COVER_CAP 8192
 #define BB_ROLL_TRUST_CAP 128            /* ABI 6: largest roll_trust_window config_ok accepts */
+#define BB_SIGMAP 128                    /* ABI 7: src_id -> address mappings */
+#define BB_SIGMAP_STALE_US (120LL * 1000000LL)
+
+typedef struct {
+    bool used;
+    uint16_t src_id;
+    uint8_t mac[6];              /* LSB first, as on the wire */
+    uint8_t addr_type;
+    uint64_t addr_key;
+    int64_t touched_us;          /* last signal_map or record use; 0 = not yet timed */
+} bb_sigmap_t;
 
 /* ---------- tiles and buckets (bb_tiles.c) ---------- */
 typedef struct {
@@ -252,6 +265,9 @@ struct btrx_bearing {
 
     pthread_mutex_t in_mu;
     pthread_cond_t in_cv;
+    /* ABI 7: src_id -> address, guarded by in_mu. Ids are reused after 60 s. */
+    bb_sigmap_t sigmap[BB_SIGMAP];
+    int64_t sigmap_clock_us;
     bb_inbox_t *inbox[2];
     int32_t inbox_active;
 

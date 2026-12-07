@@ -128,7 +128,7 @@ class BtrxRc36bTest {
 
     @Test fun modelSendsOp3ThenOp4WithTheSavedId() {
         val fx = ModelFixture()
-        fx.readySaved(0x0107)
+        fx.readySaved(0x0111)
         fx.ownAt(0L); fx.ownAt(1_000L)
         val sent = fx.ownAt(3_000L)
         val ignores = fx.mutes().filter { it.op == P.MUTE_IGNORE }
@@ -144,7 +144,7 @@ class BtrxRc36bTest {
 
     @Test fun modelRefusalMutesThenRetriesOp3() {
         val fx = ModelFixture()
-        fx.readySaved(0x0107)
+        fx.readySaved(0x0111)
         fx.ownAt(0L); fx.ownAt(1_000L); fx.ownAt(3_000L)
         fx.ack(7, ok = 0)
         assertTrue(fx.logs.any { it == BtrxOwnIgnore.line(7, "DJI UAV-16148C", "refused") })
@@ -160,7 +160,7 @@ class BtrxRc36bTest {
 
     @Test fun modelBit10SendsNothing() {
         val fx = ModelFixture()
-        fx.readySaved(0x0107, exclude = 0x10)
+        fx.readySaved(0x0111, exclude = 0x10)
         assertTrue(fx.model.snapshot().podLearnedOwnAircraft)
         fx.ownAt(0L); fx.ownAt(1_000L); fx.ownAt(3_000L)
         assertTrue(fx.mutes().isEmpty())

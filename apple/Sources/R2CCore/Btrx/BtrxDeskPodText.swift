@@ -281,6 +281,13 @@ public enum BtrxDeskPodText {
             out.append("Drone Pod hears Desk Pod: RSSI \(hh.loraRssi) dBm, SNR \(hh.loraSnr) dB")
             if let e = hh.ext { out.append(contentsOf: dronePodExtLines(e)) }
             if let lost = hh.scanLostPerS { out.append(scanLostLine(lost)) }
+            if let build = s.dronePodHealth?.health.buildHash, build < BtrxProtocol.buildSrcReport {
+                out.append(String(format: "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.", build))
+            }
+            if s.sawSrcReport {
+                out.append(String(format: "Drone Pod reports: %d waiting, %d lost, %d missed on the air", s.srcUnsent, s.srcLost, s.srcMissed))
+            }
+            if let lines = cableLines(hh) { out.append(contentsOf: lines) }
         } else {
             out.append("Drone Pod: no HEALTH report yet (one arrives about every 60 s)")
             out.append(BtrxAttLog.linkHealth(rollDeg: s.podRollDeg, pitchDeg: s.podPitchDeg, ageS: s.podAttitudeAgeS))
@@ -357,6 +364,22 @@ public enum BtrxDeskPodText {
     }
 
     /// Drone Pod HEALTH offset 44 (build 0x010A; absent on 0x0109). Same as Android.
+    /// Pod B cable from a 70-byte HEALTH. Nil when those bytes are absent.
+    public static func cableLines(_ h: BtrxProtocol.Health) -> [String]? {
+        guard let uart = h.uartState else { return nil }
+        func baud(_ fast: Bool) -> String { fast ? "460800 baud" : "115200 baud" }
+        let podA = baud(uart & BtrxProtocol.uartPodAFast != 0)
+        let podB: String = {
+            if uart & BtrxProtocol.uartPortStatFresh == 0 { return "no data" }
+            if uart & BtrxProtocol.uartPodBFast != 0 { return "460800" }
+            return "115200"
+        }()
+        let fb = (uart & BtrxProtocol.uartFallbackMask) >> 1
+        let lost = h.portUartLostPerS ?? 0
+        let scan = h.portScanLostPerS == nil ? "Pod B scan lost: no data" : "Pod B scan lost: \(h.portScanLostPerS!)/s"
+        return ["Pod cable: \(podA) (pod B \(podB)), \(fb) fallbacks, \(lost) frames lost/s", scan]
+    }
+
     public static func scanLostLine(_ perS: Int) -> String { "Drone Pod scan reports lost: \(perS) per second" }
 
     /// Drone Pod HEALTH fields from build 0x0106 (offsets 34-43).

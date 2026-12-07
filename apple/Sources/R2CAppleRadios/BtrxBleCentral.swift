@@ -164,7 +164,11 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 events.forgotten()
             }, activeScan: activeScan, onActiveScanChanged: { events.onActiveScanChanged($0) })
             model = m
-            layer.sendDetectAck = { [weak m] op, entries in m?.sendDetectAck(op: op, entries: entries) ?? false }
+            layer.sendSignalAck = { [weak m] op, pairs in m?.sendSignalAck(op: op, pairs: pairs) ?? false }
+            layer.onSrcSample = { [weak m] sample, report, arrival in m?.onSrcSample(sample, report, arrivalMs: arrival) }
+            layer.onDeviceLink = { [weak m] op, srcId in m?.carryDeviceLink(op: op, srcId: srcId) }
+            m.enginePicksTarget = true
+            m.onOwnOp3 = { [weak layer] srcId in layer?.noteOwnOp3(srcId) }
             layer.onUndoAutoOwn = { [weak self] srcId in
                 self?.queue.async {
                     guard let self, self.model.snapshot().savedIgnoreSupported else { return }
@@ -350,6 +354,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func dismissIgnoreWarning() { queue.async { [self] in model.dismissIgnoreWarning(); publish() } }
     func dismissScanWarning() { queue.async { [self] in model.dismissScanWarning(); publish() } }
     func setActiveScan(_ on: Bool) { queue.async { [self] in model.setActiveScan(on); publish() } }
+    func setReadDeviceInfo(_ on: Bool) { queue.async { [self] in model.setReadDeviceInfo(on); publish() } }
+    func setIncludePrivateAddresses(_ on: Bool) { queue.async { [self] in model.setIncludePrivateAddresses(on); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
     func ignoreAllExcept(_ srcIds: [Int], keepId: String, localCount: Int) {
         queue.async { [self] in model.ignoreAllExcept(srcIds, keepId: keepId, localCount: localCount); publish() }
@@ -992,11 +998,10 @@ extension BtrxBleCentral: BtrxClientListener {
         model.onFrame(frame, meta: meta)
         // STEER moves the overlay. An IMU_CAL_ACK refreshes readiness in the same publish,
         // so a Part A save is not stuck on the previous HEALTH until the 1 s tick.
-        if !meta.backlog && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.IMU_CAL_ACK) { publish() }
+        if !meta.backlog && (frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.IMU_CAL_ACK) { publish() }
         if bearing.isRunning,
-           frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT
-            || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH
-            || frame.type == BtrxProtocol.DETECT2 {
+           frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.NEW_SIGNAL
+            || frame.type == BtrxProtocol.TIME_PONG || frame.type == BtrxProtocol.HEALTH {
             if origin != Model.bearingFromOther {
                 bearing.onFrame(frame, meta: meta, fromPairedPod: origin == Model.bearingFromPod, fromDeskPod: origin == Model.bearingFromDesk)
             }
@@ -1144,6 +1149,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
         let activeScan = BtrxScan.readActiveScan(defaults)
         central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores, activeScan: activeScan)
+        central.setReadDeviceInfo(BtrxScan.readDeviceInfo(defaults))
+        central.setIncludePrivateAddresses(BtrxScan.readIncludePrivate(defaults))
         central.bearing.setLaunchAutoMute(bearingDisplay.launchAutoMute)
     }
 
@@ -1263,6 +1270,16 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func dismissScanWarning() { central.dismissScanWarning() }
     /// Active Bluetooth scanning. Default on. Persisted under `btrx.activeScan`.
     public func setActiveScan(_ on: Bool) { central.setActiveScan(on) }
+    /// "Read device info". Default on. Persisted under `btrx_read_device_info`.
+    public func setReadDeviceInfo(_ on: Bool) {
+        defaults.set(on, forKey: BtrxScan.readDeviceInfoKey)
+        central.setReadDeviceInfo(on)
+    }
+    /// "Include private addresses". Default off. Persisted under `btrx_include_private_addresses`.
+    public func setIncludePrivateAddresses(_ on: Bool) {
+        defaults.set(on, forKey: BtrxScan.includePrivateKey)
+        central.setIncludePrivateAddresses(on)
+    }
     public func ignoreSourceSaved(_ srcId: Int) { central.ignoreSourceSaved(srcId) }
     /// Own-aircraft suggestion answers, published so the banner closes at once (Nov 17).
     @Published public private(set) var ownAnswers = BtrxOwnAnswers()

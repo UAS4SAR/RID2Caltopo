@@ -56,10 +56,11 @@ class BtrxMapStatusTest {
 
     @Test
     fun onlyLivePairedPodFramesOtherThanPairReqCount() {
-        assertTrue(BtrxMapStatus.isDronePodReport(BtrxProtocol.STEER, backlog = false, fromPairedPod = true))
+        assertTrue(BtrxMapStatus.isDronePodReport(BtrxProtocol.SRC_REPORT, backlog = false, fromPairedPod = true))
         assertTrue(BtrxMapStatus.isDronePodReport(BtrxProtocol.HEALTH, backlog = false, fromPairedPod = true))
-        assertTrue(BtrxMapStatus.isDronePodReport(BtrxProtocol.DETECT, backlog = false, fromPairedPod = true))
-        assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.STEER, backlog = true, fromPairedPod = true))
+        assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.DETECT, backlog = false, fromPairedPod = true))
+        assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.STEER, backlog = false, fromPairedPod = true))
+        assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.SRC_REPORT, backlog = true, fromPairedPod = true))
         assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.HEALTH, backlog = false, fromPairedPod = false)) // Desk Pod's own HEALTH
         assertFalse(BtrxMapStatus.isDronePodReport(BtrxProtocol.PAIR_REQ, backlog = false, fromPairedPod = true))
     }

@@ -465,13 +465,14 @@ class BtrxDeskPodModelTest {
     fun healthAndDetectRateComeFromLiveFrames() {
         val health = P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("HEALTH")))
         val detect = P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("DETECT")))
-        model.onFrame(detect, meta(pod, backlog = true))
-        repeat(5) { now += 3_000; model.onFrame(detect, meta(pod)) }
+        val src = P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = detect.seq, podId = detect.podId, payload = ByteArray(14)))
+        model.onFrame(src, meta(pod, backlog = true))
+        repeat(5) { now += 3_000; model.onFrame(src, meta(pod)) }
         model.onFrame(health, meta(pod))
         var s = model.snapshot()
         assertEquals(5, s.detectsLastMinute)
-        assertEquals(1, s.backlogCounts["DETECT"])
-        assertEquals(5, s.liveCounts["DETECT"])
+        assertEquals(1, s.backlogCounts["SRC_REPORT"])
+        assertEquals(5, s.liveCounts["SRC_REPORT"])
         assertEquals(pod, s.dronePodHealth!!.node)
         assertEquals(1, s.dronePodHealth!!.health.confirmed)
         val lines = BtrxDeskPodText.healthLines(s)
@@ -579,65 +580,6 @@ class BtrxDeskPodModelTest {
      * (two extra sources) and 34-byte HEALTH (build 0x0104) through Desk Pod !66c842ca. The whole
      * path (Meshtastic FromRadio -> BtrxClient -> model) must keep them for the paired pod.
      */
-    @Test
-    fun build0104FramesFromPairedPod018968beReachTheScreenThroughTheClient() {
-        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, 0x45D35AF0L, 0x4C8C125BL, 0x351C2971L))
-        model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.USB, BtrxDeskPodModel.LinkPhase.READY))
-        val out = mutableListOf<ByteArray>()
-        val quiet = object : BtrxClient.Logger {
-            override fun info(message: String) {}
-            override fun warn(message: String) { throw AssertionError("client warned: $message") }
-            override fun debug(message: String) {}
-        }
-        val client = BtrxClient(
-            send = { out += it }, log = quiet,
-            listener = object : BtrxClient.Listener {
-                override fun onConfigured(localNode: Long) = model.onConfigured(localNode)
-                override fun onLocalRoleReport(report: P.RoleReport) = model.onLocalRoleReport(report)
-                override fun onFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) = model.onFrame(frame, meta)
-                override fun onPacketDropped(encrypted: Boolean) = model.onPacketDropped(encrypted)
-            },
-            random = java.util.Random(1), clock = { now },
-        )
-        client.start()
-        val msgs = mutableListOf<ByteArray>()
-        MeshtasticSerial.StreamDecoder({ msgs += it }).also { d -> out.forEach { d.feed(it) } }
-        val configId = MeshtasticSerial.ProtoReader(msgs.single()).let { r -> r.tag(); r.varint() }
-        fun feed(proto: ByteArray) = client.onBytes(MeshtasticSerial.frame(proto))
-        feed(MeshtasticSerial.ProtoWriter().bytesField(3, MeshtasticSerial.ProtoWriter().varint(1, desk).bytes()).bytes())
-        feed(MeshtasticSerial.ProtoWriter().varint(7, configId).bytes())
-        now += BtrxClient.SERIAL_QUIET_GAP_MS
-        client.checkQuietGap()
-
-        val steer27 = P.steerPayload(P.Steer(steerSeq = 9, flags = P.STEER_F_TARGET or P.STEER_F_IMU_OK, windowEndMs = 145_298L, ageMs = 61,
-            srcId = 1, rssiPort = -37, rssiStbd = -30, peakRssi = -25, hitsPort = 7, hitsStbd = 7, companyId = 0, devClass = 0, addrType = 0,
-            macLsbFirst = byteArrayOf(1, 2, 3, 4, 5, 6), rollX2 = 5, pitchX2 = 6))
-        val steer40 = steer27 + byteArrayOf(0x12) +
-            byteArrayOf(2, 0, (-50).toByte(), (-55).toByte(), 0x33, (1 shl 2).toByte()) +
-            byteArrayOf(3, 0, (-70).toByte(), (-128).toByte(), 0x01, (2 shl 2).toByte())
-        assertEquals(40, steer40.size)
-        val health34 = ByteArray(34).also { P.putU32(it, 0, 300); it[4] = 0x04; it[5] = 0x01; it[6] = 2; it[8] = 1; it[29] = 1; P.putU32(it, 30, 0) }
-        fun fromPod(type: Int, payload: ByteArray, seq: Int) = MeshtasticSerialTest.fromRadioPacket(
-            pod, 0xFFFFFFFFL, -68, 13f, P.PRIVATE_APP_PORT, P.encodeFrame(type, seq = seq, podId = 0x45D35AF0L, payload = payload))
-        feed(fromPod(P.STEER, steer40, 1))
-        feed(fromPod(P.HEALTH, health34, 2))
-        feed(fromPod(P.DETECT, P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("DETECT"))).payload, 3))
-
-        assertEquals(1, client.frameCount("STEER"))
-        assertEquals(1, client.frameCount("HEALTH"))
-        assertFalse(client.summary(), client.summary().contains("rejected"))
-        val s = model.snapshot()
-        assertEquals(1, s.liveCounts["STEER"]); assertEquals(1, s.liveCounts["HEALTH"]); assertEquals(1, s.liveCounts["DETECT"])
-        assertEquals(pod, s.dronePodHealth!!.node)
-        assertEquals(0x0104, s.dronePodHealth!!.health.buildHash)
-        assertEquals(1, s.detectsLastMinute)
-        assertEquals(0, s.pairedPodIdMismatches)
-        assertEquals(0, s.otherPodNodes)
-        assertTrue(s.lastSteer != null)
-    }
-
-    // ---- backlog and paired-pod filtering ----
-
     private fun podFrame(name: String, podId: Long = 0): P.Frame {
         val ex = P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue(name)))
         return P.decodeFrame(P.encodeFrame(ex.type, seq = ex.seq, podId = podId, payload = ex.payload))
@@ -658,10 +600,10 @@ class BtrxDeskPodModelTest {
     @Test
     fun oncePairedOnlyThePairedNodeCounts() {
         model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, 0x45D35AF0L, 0x4C8C125BL, 0x351C2971L))
-        model.onFrame(podFrame("DETECT"), meta(0x22223333L))        // another pod: refused
-        model.onFrame(podFrame("DETECT"), meta(pod))                // queued before pairing: pod_id 0, right node
-        model.onFrame(podFrame("DETECT", 0x45D35AF0L), meta(pod))   // the paired pod_id
-        model.onFrame(podFrame("DETECT", 0x12345678L), meta(pod))   // a different pod_id: refused
+        model.onFrame(steerFrame(0), meta(0x22223333L))
+        model.onFrame(steerFrame(0), meta(pod))
+        model.onFrame(steerFrame(0x45D35AF0L), meta(pod))
+        model.onFrame(steerFrame(0x12345678L), meta(pod))
         model.onFrame(podFrame("HEALTH", 0x12345678L), meta(pod))
         val s = model.snapshot()
         assertEquals(2, s.detectsLastMinute)
@@ -927,10 +869,18 @@ class BtrxDeskPodModelTest {
     }
 
     private fun ready() = model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
+
+    /** One-record SRC_REPORT. Port -61, starboard -70, so the section-41 hint is LEFT. */
     private fun steerFrame(podId: Long = pairedPodId, src: Int = 0xBEEF): P.Frame {
-        val s = P.parseSteer(P.fromHex(BtrxProtocolTest.STEER_PAYLOAD))
-        val p = P.steerPayload(s); p[8] = src.toByte(); p[9] = (src ushr 8).toByte()
-        return P.decodeFrame(P.encodeFrame(P.STEER, seq = ++podSeq, podId = podId, payload = p))
+        val p = ByteArray(19)
+        p[0] = (++podSeq and 0xFF).toByte()
+        P.putU32(p, 1, 1_000_000L + podSeq)
+        p[5] = 0x05
+        p[8] = 0xFF.toByte(); p[9] = 0xFF.toByte()
+        p[10] = 255.toByte()
+        p[14] = src.toByte(); p[15] = (src ushr 8).toByte()
+        p[16] = (-61).toByte(); p[17] = (-70).toByte(); p[18] = 1
+        return P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = podSeq, podId = podId, payload = p))
     }
 
     @Test
@@ -971,6 +921,8 @@ class BtrxDeskPodModelTest {
     fun muteAndClearMutesGoToThePairedPodNode() {
         ready()
         model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L))
+        podHealth(0x0111)
+        sender.sent.clear()
         model.muteSteeringSource()
         assertTrue(sender.sent.isEmpty()) // no source yet
         assertTrue(logs.any { it.startsWith("W steering: Mute not sent") })
@@ -1060,33 +1012,6 @@ class BtrxDeskPodModelTest {
         assertEquals("The Desk Pod is not connected.", imu.message)
     }
 
-    @Test
-    fun imuCalTimesOutCheckClearAndSteerBit6() {
-        ready()
-        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L))
-        val p = P.steerPayload(P.parseSteer(P.fromHex(BtrxProtocolTest.STEER_PAYLOAD)))
-        p[1] = (P.STEER_F_IMU_OK or P.STEER_F_IMU_CAL).toByte()
-        model.onFrame(P.decodeFrame(P.encodeFrame(P.STEER, seq = ++podSeq, podId = pairedPodId, payload = p)), meta(pod))
-        assertEquals(true, imu.calibrated)
-        assertTrue(imu.calibratedFromSteer)
-        model.checkImuCal()
-        assertEquals("0301", P.hex(lastImuCal().second.payload))
-        advance(BtrxImuCal.ACK_TIMEOUT_MS)
-        assertEquals(BtrxImuCal.Step.FAILED, imu.step)
-        assertEquals(
-            "Check: no response from Drone Pod !018968be (pod 45d35af0) within 8 s. Check the link; IMU calibration needs Drone Pod firmware 0x0102 or later.",
-            imu.message,
-        )
-        assertTrue(logs.contains("W imu cal: ${imu.message}"))
-        model.clearImuCal()
-        assertEquals("0002", P.hex(lastImuCal().second.payload))
-        model.onFrame(imuAck(0, 2, flags = P.IMUCAL_F_IMU_OK), meta(pod))
-        assertEquals(false, imu.calibrated)
-        model.closeImuCalResult()
-        assertEquals("", imu.message)
-    }
-
-    @Test
     fun imuCalTimeoutNamesLevelAndCompassOps() {
         ready()
         model.restorePairedPod(paired018968())
@@ -1138,21 +1063,6 @@ class BtrxDeskPodModelTest {
         assertNull(model.snapshot().steerOverlay)
     }
 
-    @Test
-    fun aPodRestartIsLoggedAndResetsSteering() {
-        ready()
-        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, pairedPodId, 0x4C8C125BL, 0x351C2971L))
-        model.onFrame(steerFrame(src = 5), meta(pod))
-        model.onFrame(steerFrame(src = 6), meta(pod))
-        assertEquals(1, model.snapshot().steerOverlay!!.colorIndex)
-        val p = P.steerPayload(P.parseSteer(P.fromHex(BtrxProtocolTest.STEER_PAYLOAD)))
-        P.putU32(p, 2, 1_000L); p[8] = 6; p[9] = 0 // window_end_ms went back
-        model.onFrame(P.decodeFrame(P.encodeFrame(P.STEER, seq = ++podSeq, podId = pairedPodId, payload = p)), meta(pod))
-        assertEquals(0, model.snapshot().steerOverlay!!.colorIndex)
-        assertTrue(logs.any { it.startsWith("steering: window_end_ms went back to 1000: the Drone Pod restarted") })
-    }
-
-    @Test
     fun rollCorrectionIsOffUntilSwitchedOn() {
         assertFalse(model.snapshot().steeringRollCorrection)
         model.setSteeringRollCorrection(true)
@@ -1292,11 +1202,15 @@ class BtrxDeskPodModelTest {
         sender.sent.clear()
         model.ignoreSourceSaved(0x148C)
         assertTrue("older or unknown build: nothing sent", sender.sent.isEmpty())
-        assertTrue(model.snapshot().filterMessage!!.contains("0x0106"))
+        assertTrue(model.snapshot().filterMessage!!.contains("0x0111"))
         podHealth(0x0105, size = 34)
         assertFalse(model.snapshot().savedIgnoreSupported)
         podHealth(0x0106)
         assertTrue(model.snapshot().savedIgnoreSupported)
+        model.ignoreSourceSaved(0xF1A3)
+        assertTrue("build 0x0106 is too old for STEER_MUTE", sender.sent.isEmpty())
+        podHealth(0x0111)
+        sender.sent.clear()
         model.ignoreSourceSaved(0xF1A3)
         val f = P.decodeFrame(sender.sent.single().second)
         assertEquals(pod, sender.sent.single().first)
@@ -1333,7 +1247,7 @@ class BtrxDeskPodModelTest {
         assertEquals("No answer from the Drone Pod for source 0003. Try again.", model.snapshot().filterMessage)
     }
 
-    private fun savedIgnoreReady(saved: List<Int> = emptyList(), build: Int = 0x0106) {
+    private fun savedIgnoreReady(saved: List<Int> = emptyList(), build: Int = 0x0111) {
         model.restorePairedPod(pod0106, saved)
         model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.USB, BtrxDeskPodModel.LinkPhase.READY))
         podHealth(build)
@@ -1361,7 +1275,7 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun eightByteAcksMatchByEchoedSrcId() {
-        savedIgnoreReady(build = 0x0107)
+        savedIgnoreReady(build = 0x0111)
         model.ignoreSourceSaved(0x0001)
         model.ignoreSourceSaved(0x0002)
         filterAck(P.FILTER_OP_ADD, 1, 1, srcId = 0x0002)  // out of order
@@ -1415,7 +1329,7 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun removeOfASavedButAbsentSourceOnBuild0107() {
-        savedIgnoreReady(listOf(0x148C, 0x2000), build = 0x0107)
+        savedIgnoreReady(listOf(0x148C, 0x2000), build = 0x0111)
         model.unignoreSourceSaved(0x148C)
         filterAck(P.FILTER_OP_REMOVE, 1, 1, srcId = 0x148C) // 0x0107 removes the saved entry
         assertEquals(listOf(0x2000), model.snapshot().savedIgnores)
@@ -1649,7 +1563,7 @@ class BtrxDeskPodModelTest {
     private fun readyPod0109() {
         model.restorePairedPod(pod0106)
         model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.USB, BtrxDeskPodModel.LinkPhase.READY))
-        podHealth(0x0109)
+        podHealth(0x0111)
         sender.sent.clear()
     }
 
@@ -2081,10 +1995,10 @@ class BtrxDeskPodModelTest {
     fun pairedPodIdIsAcceptedAndADifferentPodIdIsRefused() {
         val pairedPod = BtrxDeskPodModel.PairedPod(pod, 0x45D35AF0L, 0x4C8C125BL, 0x351C2971L)
         model.restorePairedPod(pairedPod)
-        model.onFrame(podFrame("DETECT", pairedPod.podId), meta(pod))
+        model.onFrame(steerFrame(pairedPod.podId), meta(pod))
         assertEquals(1, model.snapshot().detectsLastMinute)
         assertEquals(0, model.snapshot().pairedPodIdMismatches)
-        model.onFrame(podFrame("DETECT", 0x11111111L), meta(pod))
+        model.onFrame(steerFrame(0x11111111L), meta(pod))
         assertEquals(1, model.snapshot().detectsLastMinute)
         assertEquals(1, model.snapshot().pairedPodIdMismatches)
         assertEquals(0x11111111L, model.snapshot().lastMismatchPodId)
@@ -2104,6 +2018,7 @@ class BtrxDeskPodModelTest {
         assertTrue(paired.isEmpty())
         sender.sent.clear()
         assertTrue(model.sendTimePing(1, 1234))
+        podHealth(0x0111)
         model.clearSteeringMutes()
         assertEquals(listOf(pod, pod), sender.sent.map { it.first })
         assertEquals(pod0106.podId, P.decodeFrame(sender.sent[0].second).podId)
@@ -2419,6 +2334,7 @@ class BtrxDeskPodModelTest {
     fun pairedPodCommandsUseItsChannelAndPairingStaysOnZero() {
         ready()
         model.restorePairedPod(paired018968())
+        podHealth(0x0111)
         clearSent()
         assertTrue(model.sendTimePing(1, 1000))
         model.onFrame(steerFrame(src = 0x0102), meta(pod))

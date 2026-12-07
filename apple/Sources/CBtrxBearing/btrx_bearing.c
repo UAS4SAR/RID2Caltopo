@@ -64,6 +64,8 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->roll_trust_window = 30;
     c->roll_distrust_frac = 0.20f;
     c->roll_untrusted_weight = 0.8f;
+    c->pitch_full_weight_deg = 35;
+    c->pitch_max_deg = 55;
 }
 
 int32_t btrx_bearing_fine_cells(const btrx_bearing_config_t *c) {
@@ -120,6 +122,8 @@ static bool config_ok(const btrx_bearing_config_t *c) {
     if (!(c->roll_plausible_deg > 0) || c->roll_trust_window < 1 || c->roll_trust_window > BB_ROLL_TRUST_CAP) return false;
     if (!(c->roll_distrust_frac > 0 && c->roll_distrust_frac <= 1)) return false;
     if (!(c->roll_untrusted_weight > 0 && c->roll_untrusted_weight <= 1)) return false;
+    if (!(c->pitch_full_weight_deg >= 0) || !(c->pitch_max_deg >= 0)) return false;
+    if (c->pitch_max_deg > 0 && !(c->pitch_max_deg > c->pitch_full_weight_deg)) return false;
     return true;
 }
 
@@ -691,6 +695,13 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
         if (a > mx) frame_gated = true;
         else if (a > full && mx > full) att_w = 1.0f - 0.75f * (a - full) / (mx - full);
     }
+    /* ABI 7: pitch multiplies the roll weight while imu-ok. Full to 35°, 0.5 at 55°, gated above. */
+    if (imu_ok && h->cfg.pitch_max_deg > h->cfg.pitch_full_weight_deg) {
+        float ap = fabsf(0.5f * (float)r->pitch_x2);
+        float pfull = h->cfg.pitch_full_weight_deg, pmx = h->cfg.pitch_max_deg;
+        if (ap > pmx) frame_gated = true;
+        else if (ap > pfull) att_w *= 1.0f - 0.5f * (ap - pfull) / (pmx - pfull);
+    }
     if (!f && (pose.yaw_rate > h->cfg.max_yaw_rate_dps || pose.yaw_change > h->cfg.max_yaw_change_deg)) frame_gated = true;
     if (!f && frame_gated) { h->stats.gated++; rec->fate = BB_FATE_GATED; }
     if (r->source_count == 0 && !rec->fate) rec->fate = BB_FATE_EMPTY;
@@ -742,6 +753,12 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
              * would read a side lobe several dB hot), one side alone 3 dB down */
             if (have_pos) near_note(h, s, t_rep, &pp, hp0 && hs0
                     ? (int8_t)lrintf(0.5f * ((float)rs->rssi_port + (float)rs->rssi_stbd)) : (int8_t)(best - 3));
+        }
+        /* ABI 7: age 255 is presence only. Heard above; never a ray. Counted as gated. */
+        if (r->no_bearing) {
+            h->stats.gated++;
+            *ef = BB_FATE_GATED;
+            continue;
         }
         if (f || frame_gated) continue;
         if (s->flags & BTRX_BEARING_SRC_IGNORED) { h->stats.ignored++; *ef = BB_FATE_IGNORED; continue; }

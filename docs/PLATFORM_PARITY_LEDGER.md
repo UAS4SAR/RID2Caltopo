@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-37 source reports, build 0x0111 (December 6, 2026)
+
+- **A.** Android (`versionCode` 456, `versionName` 2.6.1): the live path is SRC_REPORT 0x7D, NEW_SIGNAL 0x7E, SIGNAL_ACK 0x79, MUTE_ACK 0x7F, and GATTQ_CFG 0x7A. DETECT 0x70, STEER 0x73, DETECT2 0x78, GATTQ_GET 0x7B, and GATTQ_RES 0x7C are retired. A paired pod older than 0x0111 is "Pod firmware too old" and its reports are not used. iOS protocol and Desk Pod twins are not in this change.
+- **B.** Shared C engine ABI 7 (`apple/Sources/CBtrxBearing`): `btrx_bearing_push_src_report`, a 128-entry signal map, `no_bearing` on age 255, and pitch weight (full to 35°, 0.5 at 55°, gated above). Inbox and pending rings are 512. `parse_steer` remains for offline replay. Apple `CURRENT_PROJECT_VERSION` stays 455.
+- **C.** The app picks the steering target. STEER_MUTE ops 0–2 wait for MUTE_ACK. Device-info strings stay in memory and are not logged. "Read device info" defaults on; "Include private addresses" defaults off. GATTQ_CFG never sets ALLOW_TARGET.
+
 ### Unreleased — RC-36c DETECT2 time, TIME_PONG debug, extras by src_id (December 6, 2026)
 
 - **A.** Android (`versionCode` 455, `versionName` 2.6.1): mute cap stays 32 at HEALTH `build_hash` >= 0x0110 and 8 when the build is older or unknown. The saved ignore list stays 32 (`BTRX_FILTER_MAX`), separate from the RAM mute table. STEER is not given a mute count. iOS twin still to land.

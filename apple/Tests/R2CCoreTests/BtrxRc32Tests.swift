@@ -8,7 +8,7 @@ final class BtrxRc32Tests: XCTestCase {
         i.deskReady = true
         i.paired = true
         i.pairedAgeMs = 30_000
-        i.droneBuild = 0x010F
+        i.droneBuild = 0x0111
         i.deskBuild = 0x010F
         i.steerAgeS = 1
         i.steerImuOk = true
@@ -351,7 +351,7 @@ final class BtrxRc32Tests: XCTestCase {
         XCTAssertEqual(link["imu_check"]?.reason, BtrxDeskPodText.uiLinkNotReady)
         let old = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x0101, view: idle)
         XCTAssertEqual(old["compass_end"]?.reason, BtrxDeskPodText.uiFirmwareOld)
-        let ready = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x010F, view: idle)
+        let ready = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x0111, view: idle)
         XCTAssertEqual(ready["imu_calibrate"]?.enabled, true)
         XCTAssertEqual(ready["imu_starboard"]?.reason, BtrxDeskPodText.uiNeedLevel)
         XCTAssertEqual(ready["imu_cancel"]?.reason, BtrxDeskPodText.uiNoCalInProgress)

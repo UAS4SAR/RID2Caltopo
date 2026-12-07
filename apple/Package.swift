@@ -20,7 +20,7 @@ let package = Package(
         .target(name: "CBtrxBearing", exclude: ["README.md"], publicHeadersPath: "include"),
         .target(name: "R2CCore", dependencies: ["CAOL", "CBtrxBearing"], resources: [.process("Resources")]),
         .target(name: "R2CAppleRadios", dependencies: ["R2CCore"]),
-        .testTarget(name: "R2CCoreTests", dependencies: ["R2CCore"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "R2CCoreTests", dependencies: ["R2CCore", "CBtrxBearing"], resources: [.copy("Fixtures")]),
         .testTarget(name: "R2CMappingTests", dependencies: ["R2CMapping"]),
     ],
     cxxLanguageStandard: .cxx17

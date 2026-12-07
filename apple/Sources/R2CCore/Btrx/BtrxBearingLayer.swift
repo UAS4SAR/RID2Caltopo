@@ -321,14 +321,27 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public private(set) var lastStatus: BtrxBearingStatus?
     public private(set) var lastError: String?
 
-    private let detect2 = BtrxDetect2Cache()
-    /// Advertised name / TX power / appearance. Cleared with ``detect2``.
+    /// Advertised name / TX power / appearance.
     private let deviceInfo = BtrxDeviceInfoStore()
-    private var detect2Pod: (UInt32, UInt32) = (0, 0)
-    private var mismatchLogMs: Int64 = 0
-    /// Sends a DETECT_ACK (op, entries) to the paired Drone Pod. True when it went out.
-    /// The link wires this to the same path as steer mute.
-    public var sendDetectAck: (Int, [BtrxDetect2Cache.AckEntry]) -> Bool = { _, _ in false }
+    private var pairedIdentity: (UInt32, UInt32) = (0, 0)
+    public private(set) var firmwareTooOld = false
+    private var droneBuild: Int?
+    private var lastTMs: Int64?
+    private var lastRseq: Int?
+    private var prevLost: Int?
+    public private(set) var reportUnsent = 0
+    public private(set) var reportLost = 0
+    public private(set) var reportMissed = 0
+    public private(set) var sawSrcReport = false
+    private let signals = BtrxSignalBook()
+    private let srcTarget = BtrxSrcTarget()
+    public var onPodRestart: (() -> Void)?
+    public var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Int64) -> Void)?
+    public var onDeviceLink: ((Int, Int) -> Void)?
+    /// Sends SIGNAL_ACK (op, pairs). True when it went out.
+    public var sendSignalAck: (Int, [BtrxRc37Wire.SignalPair]) -> Bool = { _, _ in false }
+    private var ownOp3 = Set<Int>()
+    private var appIgnored = Set<Int>()
     /// Test hook. The app leaves this nil. Called with each advert about to be pushed, name included.
     var onPushAdvert: ((btrx_bearing_advert_t) -> Void)?
 
@@ -462,8 +475,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         handle = nil
         pthread_rwlock_unlock(&rw)
         guard let h else { return }
-        detect2.clear()
         deviceInfo.clear()
+        signals.clear()
         btrx_bearing_destroy(h)
         snapLock.lock(); haveSnap = false; current = nil; snapLock.unlock()
         onSnapshot?(nil)
@@ -491,10 +504,17 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// The paired Drone Pod changed, or there is none: drop cached addresses.
     public func notePairedPod(node: UInt32, podId: UInt32) {
         let next = (node, podId)
-        if next == detect2Pod { return }
-        detect2Pod = next
-        detect2.clear()
+        if next == pairedIdentity { return }
+        pairedIdentity = next
         deviceInfo.clear()
+        signals.clear()
+        ownOp3.removeAll()
+        appIgnored.removeAll()
+        withHandle(()) { _ = btrx_bearing_signal_unmap_all($0) }
+    }
+
+    public func noteOwnOp3(_ srcId: Int) {
+        if srcId != 0 { ownOp3.insert(srcId) }
     }
 
     /// Name, TX power and appearance for `source`, also from rotation partners that share its
@@ -525,83 +545,20 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let arrival = hostUs(ofWall: meta.arrivalMs, now: now, maxBackMs: Self.maxArrivalBackMs)
         let dropReports = BtrxListenSession.shared.mode == .ignore
         switch frame.type {
-        case BtrxProtocol.STEER where fromPairedPod:
-            if !meta.backlog {
-                let parsed = try? BtrxProtocol.parseSteer(frame.payload)
-                stateLock.lock()
-                lastSteerUs = now
-                if let parsed {
-                    attRollX2 = parsed.rollX2
-                    attPitchX2 = parsed.pitchX2
-                    attGated = parsed.gated
-                    attSteerMs = meta.arrivalMs
-                }
-                stateLock.unlock()
-                if let parsed { noteSteerKeep(parsed) }
-                if dropReports, let parsed {
-                    noteWatch(parsed.srcId, name: nil, rssi: Self.heardRssi([parsed.rssiPort, parsed.rssiStbd, parsed.peakRssi]))
-                    noteListenDrop(parsed.srcId)
-                    for extra in parsed.extras {
-                        noteWatch(extra.srcId, name: nil, rssi: Self.heardRssi([extra.rssiPort, extra.rssiStbd]))
-                        noteListenDrop(extra.srcId)
-                    }
-                }
-            }
-            if dropReports { break }
-            withHandle(()) { h in
-                var r = btrx_bearing_report_t()
-                let st = frame.payload.withUnsafeBufferPointer {
-                    btrx_bearing_parse_steer(h, $0.baseAddress, $0.count, arrival, meta.backlog, &r)
-                }
-                guard st == BTRX_BEARING_OK else { return }
-                r.push_us = now
-                if lagTrace { traceLog(Self.reportLine(r)) }
-                let pushed = btrx_bearing_push_report(h, &r)
-                if pushed.rawValue < 0 && pushed != BTRX_BEARING_E_LATE { log("bearing: STEER not used (status \(pushed.rawValue))") }
-            }
-        case BtrxProtocol.DETECT where fromPairedPod:
-            guard let d = try? BtrxProtocol.parseDetect(frame.payload) else { return }
-            if dropReports {
-                for rec in d.records {
-                    let src = BtrxDetect2Fields.podSrcId(macLsbFirst: rec.macLsbFirst, addrType: rec.addressType)
-                    noteWatch(src, name: nil, rssi: Self.heardRssi([rec.rssiPort, rec.rssiStbd]))
-                    noteListenDrop(src)
-                }
-                break
-            }
-            withHandle(()) { h in
-                for rec in d.records {
-                    var a = btrx_bearing_advert_t()
-                    a.arrival_us = arrival
-                    a.window_end_ms = d.windowEndMs
-                    a.age_ms = UInt16(clamping: rec.ageMs)
-                    withUnsafeMutableBytes(of: &a.addr_lsb_first) { dst in
-                        for i in 0..<min(6, rec.macLsbFirst.count) { dst[i] = rec.macLsbFirst[i] }
-                    }
-                    a.addr_type = UInt8(clamping: rec.addressType)
-                    a.pod_dev_class = UInt8(clamping: rec.deviceClass)
-                    a.company_id = UInt16(clamping: rec.companyId)
-                    a.uuid16 = UInt16(clamping: rec.uuid16)
-                    let mfgN = min(8, rec.mfg.count)
-                    a.mfg_len = UInt8(mfgN)
-                    withUnsafeMutableBytes(of: &a.mfg) { dst in
-                        for i in 0..<mfgN { dst[i] = rec.mfg[i] }
-                    }
-                    a.fp_hash = UInt8(clamping: rec.fpHash)
-                    a.rssi_port = Int8(clamping: rec.rssiPort)
-                    a.rssi_stbd = Int8(clamping: rec.rssiStbd)
-                    // DETECT 0x70 has no advertising name. name_len stays 0.
-                    pushAdvert(h, &a)
-                }
-            }
-        case BtrxProtocol.DETECT2 where fromPairedPod:
-            onDetect2(frame, arrivalUs: arrival, dropReports: dropReports)
+        case BtrxProtocol.SRC_REPORT where fromPairedPod:
+            onSrcReport(frame, meta: meta, arrivalUs: arrival, nowUs: now, dropReports: dropReports)
+        case BtrxProtocol.NEW_SIGNAL where fromPairedPod:
+            onNewSignal(frame, arrivalUs: arrival)
         case BtrxProtocol.TIME_PONG where fromPairedPod:
             onPong(frame.payload, t4Us: arrival)
         case BtrxProtocol.HEALTH where fromPairedPod || fromDeskPod:
             withHandle(()) { h in
                 if fromPairedPod && frame.payload.count >= 6 {
-                    applyStableIds(h, BtrxProtocol.savedIgnoreSupported(Int(frame.payload[4]) | Int(frame.payload[5]) << 8))
+                    let build = Int(frame.payload[4]) | (Int(frame.payload[5]) << 8)
+                    droneBuild = build
+                    let stable = build >= BtrxProtocol.buildStableIds && build < BtrxProtocol.buildSrcReport
+                    applyStableIds(h, stable)
+                    if build < BtrxProtocol.buildSrcReport { firmwareTooOld = true }
                 }
                 var hl = btrx_bearing_health_t()
                 let st = frame.payload.withUnsafeBufferPointer { btrx_bearing_parse_health($0.baseAddress, $0.count, &hl) }
@@ -612,37 +569,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         default:
             break
         }
-    }
-
-    /// Verified full records update every field they carry. A digest updates signal only, and only
-    /// when its info_hash matches the cached full record or this address is not cached yet.
-    /// Logged once per name change. A digest never clears the name.
-    private func noteDeviceInfo(_ records: [BtrxProtocol.Detect2Record], _ nowMs: Int64) {
-        for r in records {
-            let src = BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType)
-            if r.full {
-                if BtrxDetect2Fields.infoHash(adv: r.adv, rsp: r.rsp) != r.infoHash { continue }
-                let info = BtrxDeviceInfoParser.parse(adv: r.adv, rsp: r.rsp)
-                if deviceInfo.update(srcId: src, info: info, nowMs: nowMs) {
-                    debugLog(BtrxDeviceInfoText.logLine(srcId: src, info: info))
-                }
-                noteWatch(src, name: info.name, rssi: nil)
-                noteSignal(src, r, nowMs)
-            } else if detect2.digestUpdatesSignal(addrType: r.addrType, macLsbFirst: r.macLsbFirst, infoHash: r.infoHash) {
-                noteSignal(src, r, nowMs)
-            }
-        }
-    }
-
-    /// 127 and -128 are "no sample" and do not clear a previous reading. Hits are port + starboard.
-    private func noteSignal(_ src: Int, _ r: BtrxProtocol.Detect2Record, _ nowMs: Int64) {
-        deviceInfo.updateSignal(srcId: src,
-                                rssiPortDbm: BtrxDeviceInfoStore.rssiDbm(r.rssiPort),
-                                rssiStbdDbm: BtrxDeviceInfoStore.rssiDbm(r.rssiStbd),
-                                peakRssiDbm: BtrxDeviceInfoStore.rssiDbm(r.peakRssi),
-                                hits: r.hitsPort + r.hitsStbd,
-                                nowMs: nowMs)
-        noteWatch(src, name: nil, rssi: Self.heardRssi([r.rssiPort, r.rssiStbd, r.peakRssi]))
     }
 
     /// UTF-8 of the sanitized name, already within the engine's 29-byte cap. Longer than that is
@@ -663,93 +589,192 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         _ = btrx_bearing_push_advert(h, &a)
     }
 
-    private func onDetect2(_ frame: BtrxProtocol.Frame, arrivalUs: Int64, dropReports: Bool) {
-        guard let d = try? BtrxProtocol.parseDetect2(frame.payload) else { return }
-        let nowMs = wallMs()
-        noteDeviceInfo(d.records, nowMs)
+    private func onSrcReport(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta, arrivalUs: Int64, nowUs: Int64, dropReports: Bool) {
+        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return }
+        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else { return }
+        if st.flags & BtrxProtocol.srcFStbdGap != 0 {
+            log("SRC_REPORT stbd_gap: starboard readings thin")
+        }
+        var restarted = false
+        if let last = lastTMs, st.tMs < last {
+            lastRseq = nil
+            prevLost = nil
+            reportLost = 0
+            reportMissed = 0
+            srcTarget.reset()
+            signals.clear()
+            ownOp3.removeAll()
+            appIgnored.removeAll()
+            withHandle(()) { _ = btrx_bearing_signal_unmap_all($0) }
+            restarted = true
+        }
+        lastTMs = st.tMs
+        sawSrcReport = true
+        reportUnsent = st.unsent
+        if let prev = prevLost { reportLost += (st.lost - prev) & 0xFF }
+        prevLost = st.lost
+        if st.n > 0 {
+            if let prev = lastRseq {
+                let gap = (st.rseq - prev - 1) & 0xFF
+                if (1...50).contains(gap) { reportMissed += gap }
+            }
+            lastRseq = st.rseq
+        }
+        if !meta.backlog {
+            stateLock.lock()
+            lastSteerUs = nowUs
+            attRollX2 = st.rollX2
+            attPitchX2 = st.pitchX2
+            attSteerMs = meta.arrivalMs
+            stateLock.unlock()
+        }
+        if restarted { onPodRestart?() }
         if dropReports {
-            for r in d.records {
-                noteListenDrop(BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType))
+            for r in st.records {
+                noteWatch(r.srcId, name: deviceInfo.lookup(srcIds: [r.srcId])?.name, rssi: r.rssiPort ?? r.rssiStbd)
+                noteListenDrop(r.srcId)
             }
             return
         }
-        let plan = detect2.plan(d.records, nowMs)
-        if plan.rejected > 0 && nowMs - mismatchLogMs >= 10_000 {
-            mismatchLogMs = nowMs
-            log("DETECT2 info_hash mismatch: \(plan.rejected) record(s) not used")
+        let target = pickTarget(st)
+        if !meta.backlog {
+            let sample = BtrxSteerSample.fromReport(st, targetId: target)
+            stateLock.lock()
+            attGated = sample.gated
+            stateLock.unlock()
+            noteSteerKeep(sample)
+            onSrcSample?(sample, st, meta.arrivalMs)
         }
-        withHandle(()) { h in
-            for r in plan.pushes {
-                var a = btrx_bearing_advert_t()
-                a.arrival_us = arrivalUs
-                a.window_end_ms = d.windowEndMs
-                a.age_ms = UInt16(clamping: r.ageMs)
-                withUnsafeMutableBytes(of: &a.addr_lsb_first) { dst in
-                    for i in 0..<min(6, r.macLsbFirst.count) { dst[i] = r.macLsbFirst[i] }
+        var unmapped = [UInt16](repeating: 0, count: 40)
+        var nUnmapped: Int32 = 0
+        let payload = frame.payload
+        let stCode: btrx_bearing_status_t = unmapped.withUnsafeMutableBufferPointer { buf in
+            payload.withUnsafeBufferPointer { bytes in
+                withHandle(BTRX_BEARING_E_INVALID) { h in
+                    btrx_bearing_push_src_report(h, bytes.baseAddress, bytes.count, arrivalUs, nowUs, meta.backlog,
+                                                 UInt16(truncatingIfNeeded: target), buf.baseAddress, Int32(buf.count), &nUnmapped)
                 }
-                a.addr_type = UInt8(clamping: r.addrType)
-                a.pod_dev_class = 0
-                a.company_id = UInt16(clamping: r.companyId)
-                a.uuid16 = UInt16(clamping: r.uuid16)
-                let mfgN = min(8, r.mfg.count)
-                a.mfg_len = UInt8(mfgN)
-                withUnsafeMutableBytes(of: &a.mfg) { dst in
-                    for i in 0..<mfgN { dst[i] = r.mfg[i] }
-                }
-                a.fp_hash = UInt8(clamping: r.fpHash)
-                a.rssi_port = Int8(clamping: r.rssiPort)
-                a.rssi_stbd = Int8(clamping: r.rssiStbd)
-                writeAdvertName(&a, name: r.name, shortened: r.nameShortened)
-                pushAdvert(h, &a)
             }
         }
-        if !plan.have.isEmpty { _ = sendDetectAck(BtrxProtocol.DACK_HAVE, plan.have) }
-        if !plan.need.isEmpty && sendDetectAck(BtrxProtocol.DACK_NEED_FULL, plan.need) {
-            detect2.noteAsked(plan.need, nowMs)
+        if stCode != BTRX_BEARING_OK && stCode != BTRX_BEARING_E_LATE && stCode != BTRX_BEARING_W_DROPPED {
+            log("bearing: SRC_REPORT not used (status \(stCode))")
         }
-        noteDetect2Rays(d, arrivalUs: arrivalUs)
+        if nUnmapped > 0 && !meta.backlog { askNeedFull(Array(unmapped.prefix(Int(nUnmapped)))) }
+        if lagTrace { traceLog("BBv1 R \(arrivalUs) \(st.tMs) \(st.rseq) n=\(st.n)") }
     }
 
-    /// DETECT2 port/stbd means, placed with the app's own pose. One ray per record per window.
-    private func noteDetect2Rays(_ d: BtrxProtocol.Detect2, arrivalUs: Int64) {
-        guard BtrxListenSession.shared.mode == .scan else { return }
-        let flags = d.attitudeFlags
-        stateLock.lock()
-        let fixes = poseRing
-        let answers = _ownAnswers
-        stateLock.unlock()
-        snapLock.lock(); let snap = current; snapLock.unlock()
-        var excluded = Set<Int>()
-        if let snap {
-            let ownIds = BtrxPodMuteSync.djiOwnIds(snap.sources, telemetry: steeringDesignator != nil)
-            for s in snap.sources where s.srcId != 0 && (s.ignored || s.superseded || (s.ownSuspect && s.muted)
-                || (answers.answered(s) && !s.ownCleared) || ownIds.contains(s.srcId)) {
-                excluded.insert(s.srcId)
+    private func pickTarget(_ st: BtrxRc37Wire.SrcReport) -> Int {
+        let snap = currentSnapshot()
+        let focus: Int = {
+            guard let snap, snap.focusKey != 0, let s = snap.sources.first(where: { $0.key == snap.focusKey }) else { return 0 }
+            return s.srcId
+        }()
+        var cands: [BtrxSrcTarget.Cand] = []
+        for r in st.records {
+            if r.age == 255 { continue }
+            if signals.mapping(r.srcId) == nil { continue }
+            if let d = signals.decision(r.srcId), d.muted || d.ignored || d.own { continue }
+            if let snap, let s = snap.sources.first(where: { $0.srcId == r.srcId }) {
+                if s.ignored || s.muted || s.superseded { continue }
+                if s.ownSuspect && s.muted { continue }
+                if ownAnswers.answered(s) && !s.ownCleared { continue }
+            }
+            guard let best = BtrxSrcTarget.bestRssi(port: r.rssiPort, stbd: r.rssiStbd) else { continue }
+            cands.append(BtrxSrcTarget.Cand(srcId: r.srcId, bestRssi: best, readingMs: r.readingMs(st.tMs)))
+        }
+        return srcTarget.pick(cands, focusedSrcId: focus, reportMs: st.tMs)
+    }
+
+    private func askNeedFull(_ ids: [UInt16]) {
+        let chunks = signals.needFull(ids.map { Int($0) }, nowMs: wallMs(), maxPairs: BtrxProtocol.maxSignalAckPairs(channel: 1))
+        for pairs in chunks where sendSignalAck(BtrxProtocol.sackNeed, pairs) {
+            signals.noteAsked(pairs, nowMs: wallMs())
+        }
+    }
+
+    private func onNewSignal(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
+        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return }
+        guard let msg = try? BtrxProtocol.parseNewSignal(frame.payload) else { return }
+        let result = signals.onNewSignal(msg, nowMs: wallMs())
+        log(result.log)
+        for id in result.remapped {
+            d2Obs.removeValue(forKey: id)
+            rayObs.removeValue(forKey: id)
+            deviceInfo.drop(srcId: id)
+            signalWatch.removeValue(forKey: id)
+            log(String(format: "BBSIG id=0x%04x remapped: old address gone, per-id state cleared", id))
+        }
+        for link in result.links {
+            log(String(format: "BBLINK devinfo id=0x%04x same device as id=0x%04x", link.newId, link.oldId))
+            for op in link.decision.wireOps() {
+                if op == BtrxProtocol.MUTE_ADD { stateLock.lock(); userMutedSrc.insert(link.newId); stateLock.unlock() }
+                if op == BtrxProtocol.MUTE_IGNORE { ownOp3.insert(link.newId) }
+                onDeviceLink?(op, link.newId)
             }
         }
-        let records = d.records.map { r in
-            BtrxDetect2Rays.Record(srcId: BtrxDetect2Fields.podSrcId(macLsbFirst: r.macLsbFirst, addrType: r.addrType),
-                                   rssiPort: r.rssiPort, rssiStbd: r.rssiStbd, hitsPort: r.hitsPort, hitsStbd: r.hitsStbd,
-                                   ageMs: r.ageMs, spanDs: r.spanDs, windowEndMs: d.windowEndMs)
+        refreshSignalDecisions()
+        for e in msg.entries where e.full {
+            let advBytes = e.adv ?? []
+            let rspBytes = e.rsp ?? []
+            let parsedAdv = BtrxDetect2Fields.advertFromAd(adv: advBytes, rsp: rspBytes, infoHash: e.infoHash)
+            var info = BtrxDeviceInfoParser.parse(adv: advBytes, rsp: rspBytes)
+            info.manufacturerName = e.manufacturer
+            info.modelNumber = e.model
+            info.serialNumber = e.serial
+            info.firmwareRevision = e.firmware
+            info.hardwareRevision = e.hardware
+            if e.hasDevInfoTags || info.name != nil {
+                let changed = deviceInfo.update(srcId: e.srcId, info: info, nowMs: wallMs())
+                if changed, let stored = deviceInfo.lookup(srcIds: [e.srcId]) {
+                    log(BtrxDeviceInfoText.logLine(srcId: e.srcId, info: stored))
+                }
+            }
+            if !advBytes.isEmpty {
+                withHandle(()) { h in
+                    var a = btrx_bearing_advert_t()
+                    a.arrival_us = arrivalUs
+                    a.age_ms = 0
+                    withUnsafeMutableBytes(of: &a.addr_lsb_first) { dst in
+                        for i in 0..<min(6, e.mac.count) { dst[i] = e.mac[i] }
+                    }
+                    a.addr_type = UInt8(clamping: e.addrType)
+                    a.company_id = UInt16(clamping: parsedAdv.companyId)
+                    a.uuid16 = UInt16(clamping: parsedAdv.uuid16)
+                    let mfgN = min(8, parsedAdv.mfg.count)
+                    a.mfg_len = UInt8(mfgN)
+                    withUnsafeMutableBytes(of: &a.mfg) { dst in for i in 0..<mfgN { dst[i] = parsedAdv.mfg[i] } }
+                    a.fp_hash = UInt8(clamping: parsedAdv.fpHash)
+                    a.rssi_port = Int8(clamping: BtrxProtocol.RSSI_NOT_HEARD)
+                    a.rssi_stbd = Int8(clamping: BtrxProtocol.RSSI_NOT_HEARD)
+                    let name = Array((info.name ?? "").utf8.prefix(31))
+                    a.name_len = UInt8(name.count)
+                    withUnsafeMutableBytes(of: &a.name) { dst in for i in 0..<name.count { dst[i] = name[i] } }
+                    pushAdvert(h, &a)
+                }
+            }
         }
-        let poses = fixes.map { BtrxDetect2Rays.Pose(tMs: $0.tUs / 1_000, lat: $0.lat, lon: $0.lon, yawDeg: $0.yaw) }
-        let hits = BtrxDetect2Rays.collect(scan: true, gated: flags & 0x01 != 0, imuOk: flags & 0x02 != 0,
-                                           imuMissing: flags & 0x04 != 0, rollX2: d.rollX2, records: records,
-                                           arrivalMs: arrivalUs / 1_000, poses: poses, excludedSrc: excluded,
-                                           offsetSource: snap?.stats.offsetSource ?? 0,
-                                           podOffsetUs: Int64(snap?.stats.podOffsetMs ?? 0) * 1_000,
-                                           podOffsetErrMs: snap?.stats.podOffsetErrMs ?? 0,
-                                           arrivalHostUs: arrivalUs)
-        guard !hits.isEmpty else { return }
-        stateLock.lock()
-        for hit in hits {
-            let key = "\(hit.srcId):\(hit.windowEndMs)"
-            guard d2Seen.insert(key).inserted else { continue }
-            BtrxEllipseBook.add(&d2Obs, srcId: hit.srcId, hit.obs)
-            d2UncMs[hit.srcId] = hit.uncertaintyMs
+        for e in msg.entries {
+            let mac = e.mac
+            mac.withUnsafeBufferPointer { buf in
+                _ = withHandle(BTRX_BEARING_E_INVALID) { h in
+                    btrx_bearing_signal_map(h, UInt16(truncatingIfNeeded: e.srcId), buf.baseAddress, UInt8(truncatingIfNeeded: e.addrType))
+                }
+            }
         }
-        if d2Seen.count > 8_192 { d2Seen.removeAll() }
-        stateLock.unlock()
+        if !result.have.isEmpty && sendSignalAck(BtrxProtocol.sackHave, result.have) {
+            signals.noteAsked(result.have, nowMs: wallMs())
+        }
+    }
+
+    private func refreshSignalDecisions() {
+        let snap = currentSnapshot()
+        for id in signals.srcIds() {
+            let s = snap?.sources.first { $0.srcId == id }
+            let muted = userMutedSrc.contains(id) || (s?.muted ?? false)
+            let ignored = appIgnored.contains(id) || (s?.ignored ?? false)
+            let own = ownOp3.contains(id) || (s?.ownSuspect == true && s?.muted == true)
+            signals.noteDecision(id, BtrxSignalBook.Decision(muted: muted, ignored: ignored, own: own))
+        }
     }
 
     /// ``stateLock`` is held. One pushPose sample. Only the fields that call carried are stored.
@@ -760,7 +785,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if poseRing.count > 256 { poseRing.removeFirst(poseRing.count - 256) }
     }
 
-    // Company short names from the C table (ABI 4); process-wide cache (table is fixed).
     private static let companyNameLock = NSLock()
     nonisolated(unsafe) private static var companyNameCache: [Int: String?] = [:]
     private static func companyName(_ id: Int) -> String? {
@@ -770,19 +794,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let name = btrx_bearing_company_name(UInt16(clamping: id)).map { String(cString: $0) }
         companyNameCache[id] = name
         return name
-    }
-
-    /// The BBv1 R line of a parsed report (spec 9.2); keys only, no addresses.
-    static func reportLine(_ r: btrx_bearing_report_t) -> String {
-        var line = "BBv1 R \(r.arrival_us) \(r.window_end_ms) \(r.steer_seq) \(r.flags) \(r.roll_x2) \(r.pitch_x2) \(r.backlog ? 1 : 0) \(r.ext_format) \(r.truncated ? 1 : 0) \(r.source_count)"
-        withUnsafeBytes(of: r.src) { raw in
-            let srcs = raw.bindMemory(to: btrx_bearing_report_source_t.self)
-            for i in 0..<Int(r.source_count) {
-                let s = srcs[i]
-                line += " \(s.src_id) \(String(format: "%016llx", s.addr_key)) \(s.rssi_port) \(s.rssi_stbd) \(s.peak_rssi) \(s.hits_port) \(s.hits_stbd) \(s.age_ms) \(s.is_new ? 1 : 0) \(s.linked ? 1 : 0) \(s.pod_dev_class) \(s.company_id)"
-            }
-        }
-        return line
     }
 
     private func onPong(_ payload: [UInt8], t4Us: Int64) {
@@ -1105,7 +1116,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     }
 
     /// STEER bit 5 is pod-wide. Do not copy it onto this target. Log when the target stays visible.
-    private func noteSteerKeep(_ st: BtrxProtocol.Steer) {
+    private func noteSteerKeep(_ st: BtrxSteerSample) {
         guard st.muted, st.target, st.srcId != 0 else { return }
         if steerTargetAsked(st.srcId) { return }
         if steerKeepLogged.insert(st.srcId).inserted {
@@ -1419,6 +1430,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
         var k = key
         withHandle(()) { h in _ = btrx_bearing_set_source_flags(h, &k, 1, mask, ignored ? mask : 0) }
+        if let src = currentSnapshot()?.sources.first(where: { $0.key == key })?.srcId, src != 0 {
+            if ignored { appIgnored.insert(src) } else { appIgnored.remove(src) }
+        }
     }
 
     /// The paired Drone Pod's build decides how extras are keyed (stable src_id from 0x0106). Same as Android.
@@ -1722,7 +1736,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         ownSuspectSinceUs.removeValue(forKey: note.key)
         stateLock.unlock()
         setIgnored(note.key, ignored: false)
-        if note.srcId != 0 { onUndoAutoOwn?(note.srcId) }
+        if note.srcId != 0 {
+            ownOp3.remove(note.srcId)
+            appIgnored.remove(note.srcId)
+            onUndoAutoOwn?(note.srcId)
+        }
         log("BBOWN \(note.shortId) undo")
     }
 
@@ -1782,7 +1800,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// on grid work.
     public func answerOwnSuggestion(_ src: BtrxBearingSource, own: Bool) {
         stateLock.lock(); _ownAnswers = _ownAnswers.plus(key: src.key, srcId: src.srcId); stateLock.unlock()
-        if own { setIgnored(src.key, ignored: true) } else { clearOwnSuspect(src.key) }
+        if own {
+            setIgnored(src.key, ignored: true)
+            if src.srcId != 0 { ownOp3.insert(src.srcId) }
+        } else { clearOwnSuspect(src.key) }
         log("BBOWN \(src.shortID) answered \(own ? "own aircraft" : "not mine")" + (src.srcId != 0 ? " (id \(src.srcId))" : ""))
     }
 
