@@ -90,6 +90,13 @@ object BtrxDeskPodText {
         }
     }
 
+    /** Waiting, the too-old sentence, or nothing once the paired pod's build is fresh and OK. */
+    fun podBuildLine(s: BtrxDeskPodModel.Snapshot): String? = when (val st = s.podBuild) {
+        is BtrxPodBuild.Status.Unknown -> if (s.pairedPod != null) BtrxPodBuild.WAITING_FOR_POD else null
+        is BtrxPodBuild.Status.Old -> BtrxPodBuild.oldText(st.build)
+        is BtrxPodBuild.Status.Ok -> null
+    }
+
     fun firmwareLine(s: BtrxDeskPodModel.Snapshot): String {
         val r = s.role ?: return "Firmware: not reported yet"
         return "Firmware build: %s (%s)".format(Locale.US, hex4(r.buildHash), P.buildSupportText(r.buildHash))
@@ -100,6 +107,7 @@ object BtrxDeskPodText {
         val h = s.dronePodHealth
         if (h == null) {
             add("Drone Pod: no HEALTH report yet (one arrives about every 60 s)")
+            podBuildLine(s)?.let { add(it) }
         } else {
             val hh = h.health
             add("Drone Pod ${BtrxClient.nodeName(h.node)}: ${if (hh.confirmed == 1) "confirmed" else "not confirmed"}, ${if (hh.scanning == 1) "listening" else "not listening"}")
@@ -108,9 +116,7 @@ object BtrxDeskPodText {
             add("Drone Pod hears Desk Pod: RSSI ${hh.loraRssi} dBm, SNR ${hh.loraSnr} dB")
             hh.ext?.let { addAll(dronePodExtLines(it)) }
             hh.scanLostPerS?.let { add(scanLostLine(it)) }
-            if (s.droneBuild != null && s.droneBuild < P.BUILD_SRC_REPORT) {
-                add("Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.".format(s.droneBuild))
-            }
+            podBuildLine(s)?.let { add(it) }
             if (s.sawSrcReport) {
                 add("Drone Pod reports: %d waiting, %d lost, %d missed on the air".format(s.srcUnsent, s.srcLost, s.srcMissed))
             }

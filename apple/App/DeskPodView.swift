@@ -229,7 +229,7 @@ private extension DeskPodView {
         if let v = s.imuCal {
             let gates = BtrxUiGates.evaluate(paired: s.pairedPod != nil,
                                              linkReady: s.link.phase == .ready && !s.bluetoothPausedForUSB,
-                                             droneBuild: s.dronePodHealth?.health.buildHash, view: v)
+                                             droneBuild: s.gateDroneBuild, view: v, firmwareTooOld: s.podBuildTooOld)
             Text(BtrxImuCal.calibratedLine(v)).fontWeight(v.calibrated == true ? .semibold : .regular)
             Text(Text_.imuCalHint).font(.footnote).foregroundStyle(.secondary)
             if !v.message.isEmpty {
@@ -1205,6 +1205,7 @@ struct BtrxStatusSheet: View {
                     ForEach(report.advisories, id: \.text) { item in
                         Text(item.text).font(.body).fixedSize(horizontal: false, vertical: true)
                     }
+                    scanRow
                     if let muted {
                         HStack {
                             Text(muted).font(.body).foregroundStyle(.secondary)
@@ -1256,6 +1257,28 @@ struct BtrxStatusSheet: View {
             Button(BtrxRc33.cancel, role: .cancel) {}
         }
     }
+
+    /// Same toggle as the map chip, so Scan/Ignore stays reachable when the map slot is not drawn.
+    @ViewBuilder
+    private var scanRow: some View {
+        let row = BtrxScanGate.sheetRow(mode: ui.listen, gate: center.snapshot.scanGate)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(.body)
+                    Text(row.mode).font(.body).fontWeight(.semibold)
+                }
+                Spacer()
+                Button(row.switchLabel) {
+                    let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
+                    if let log = ui.setListen(next) { center.bearing.logDebug(log) }
+                }
+            }
+            if let hint = row.hint {
+                Text(hint).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 /// Map slot composed last among the BTRX overlays: a centered focus line and toast, and the
@@ -1284,24 +1307,36 @@ struct BtrxFocusChip: View {
                                                focused: src != nil, queued: queued)
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
-                            if let log = ui.setListen(next) { center.bearing.logDebug(log) }
-                        } label: {
-                            Text(chip)
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(ui.listen == .scan ? Color.white : Color(red: 1, green: 0xB3 / 255, blue: 0))
-                                .padding(.horizontal, 10)
-                                .frame(height: 32)
-                                .background(ui.listen == .scan
-                                            ? Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
-                                            : Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255),
-                                           in: RoundedRectangle(cornerRadius: 8))
+                        HStack(alignment: .center, spacing: 6) {
+                            Button {
+                                let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
+                                if let log = ui.setListen(next) { center.bearing.logDebug(log) }
+                            } label: {
+                                Text(chip)
+                                    .font(.footnote.weight(.bold))
+                                    .foregroundStyle(ui.listen == .scan ? Color.white : Color(red: 1, green: 0xB3 / 255, blue: 0))
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 32)
+                                    .background(ui.listen == .scan
+                                                ? Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
+                                                : Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255),
+                                               in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .fixedSize()
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Scan or ignore new signals")
+                            .accessibilityIdentifier("btrx-listen-mode")
+                            if let hint = center.snapshot.scanGate.hint {
+                                Text(hint)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: Capsule())
+                            }
                         }
-                        .fixedSize()
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Scan or ignore new signals")
-                        .accessibilityIdentifier("btrx-listen-mode")
                         if let src {
                             VStack(spacing: 4) {
                                 focusLine(src, kind: kindLine(src, snap), trend: ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm))

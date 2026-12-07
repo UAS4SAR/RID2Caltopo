@@ -257,7 +257,8 @@ public enum BtrxUiGates {
     private static func common(paired: Bool, linkReady: Bool, droneBuild: Int?, firmwareTooOld: Bool) -> String? {
         if !paired { return BtrxDeskPodText.uiNoPod }
         if !linkReady { return BtrxDeskPodText.uiLinkNotReady }
-        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return BtrxDeskPodText.uiFirmwareOld }
+        if firmwareTooOld { return BtrxDeskPodText.uiFirmwareOld }
+        _ = droneBuild
         return nil
     }
 

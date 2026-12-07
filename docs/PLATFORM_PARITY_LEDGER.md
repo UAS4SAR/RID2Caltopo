@@ -12,6 +12,11 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-38 stale firmware and Scan/Ignore reach (December 7, 2026)
+
+- **A.** Android (`versionCode` 458, `versionName` 2.6.1): paired Drone Pod build evidence is `BtrxPodBuild` (`UNKNOWN`, `OLD`, `OK`). It goes stale after 150 s and clears when the Desk Pod link leaves READY, on unpair, repair, or a different pod. A stale or missing build does not fail readiness `firmware` and does not keep the "too old" latches. SRC_REPORT and NEW_SIGNAL are processed even after an older HEALTH. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.
+- **B.** `BtrxScanGate` explains an empty Scan list (`DESK_NOT_CONNECTED`, `NO_POD`, `POD_TOO_OLD`, `WAITING`, `READY`) and never disables the Scan/Ignore control. The status sheet row is `New signals: Ignore / Scan`. The hint log is `BBUI scan_gate state=<STATE> build=<0x%04x|none> reason=<hint|->`.
+
 ### Unreleased — RC-37c counts and protect_id (December 7, 2026)
 
 - **A.** Android (`versionCode` 457, `versionName` 2.6.1): SRC_REPORT records are 6 bytes, `14 + 6n` with n = 0..33. A count of 0 with a real RSSI is stored as no reading and logged once per src id per side per link. GATTQ_CFG is always 6 bytes; `protect_id` is the steering target or 0xFFFF, resent on change at most once per 2 s, and at once on reconnect or pod restart. `allow_target` stays unset. A 5-byte GATTQ ack is still accepted; 7 or more bytes carry `protect_id`; 6 bytes are rejected. SIGNAL_ACK stays 51 pairs. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.

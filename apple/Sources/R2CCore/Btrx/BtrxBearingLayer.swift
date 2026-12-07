@@ -324,7 +324,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// Advertised name / TX power / appearance.
     private let deviceInfo = BtrxDeviceInfoStore()
     private var pairedIdentity: (UInt32, UInt32) = (0, 0)
-    public private(set) var firmwareTooOld = false
+    private var podBuild = BtrxPodBuild()
+    /// True only while fresh evidence says the paired pod is older than 0x0111. Not a latch.
+    public var firmwareTooOld: Bool { podBuild.tooOld(nowMs: wallMs()) }
     private var droneBuild: Int?
     private var lastTMs: Int64?
     private var lastRseq: Int?
@@ -460,6 +462,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         nextStatusUs = 0
         lastStatus = nil
         let now = monoUs()
+        podBuild.reset()
         if linkUp { btrx_bearing_note_connected(h, now) }
         startBurst(now)
         log("bearing: layer on (fade \(BtrxBearingSettings.minSec(s.fadeTotalS)), p \(String(format: "%.1f", s.fadeShapeP))\(trace ? ", lag trace" : ""))")
@@ -506,6 +509,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let next = (node, podId)
         if next == pairedIdentity { return }
         pairedIdentity = next
+        podBuild.reset()
         deviceInfo.clear()
         signals.clear()
         ownOp3.removeAll()
@@ -549,6 +553,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             onSrcReport(frame, meta: meta, arrivalUs: arrival, nowUs: now, dropReports: dropReports)
         case BtrxProtocol.NEW_SIGNAL where fromPairedPod:
             onNewSignal(frame, arrivalUs: arrival)
+        case BtrxProtocol.STEER, BtrxProtocol.DETECT2:
+            if fromPairedPod { podBuild.onRetired(type: frame.type, nowMs: wallMs()) }
         case BtrxProtocol.TIME_PONG where fromPairedPod:
             onPong(frame.payload, t4Us: arrival)
         case BtrxProtocol.HEALTH where fromPairedPod || fromDeskPod:
@@ -558,7 +564,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     droneBuild = build
                     let stable = build >= BtrxProtocol.buildStableIds && build < BtrxProtocol.buildSrcReport
                     applyStableIds(h, stable)
-                    if build < BtrxProtocol.buildSrcReport { firmwareTooOld = true }
+                    podBuild.onHealth(build: build, nowMs: wallMs())
                 }
                 var hl = btrx_bearing_health_t()
                 let st = frame.payload.withUnsafeBufferPointer { btrx_bearing_parse_health($0.baseAddress, $0.count, &hl) }
@@ -590,8 +596,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     }
 
     private func onSrcReport(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta, arrivalUs: Int64, nowUs: Int64, dropReports: Bool) {
-        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return }
-        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else { return }
+        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else {
+            podBuild.onSrcReportOrNewSignal(nowMs: wallMs())
+            return
+        }
         if st.flags & BtrxProtocol.srcFStbdGap != 0 {
             log("SRC_REPORT stbd_gap: starboard readings thin")
         }
@@ -607,7 +615,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             appIgnored.removeAll()
             withHandle(()) { _ = btrx_bearing_signal_unmap_all($0) }
             restarted = true
+            podBuild.reset()
         }
+        podBuild.onSrcReportOrNewSignal(nowMs: wallMs())
         lastTMs = st.tMs
         sawSrcReport = true
         reportUnsent = st.unsent
@@ -693,7 +703,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     }
 
     private func onNewSignal(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
-        if firmwareTooOld || (droneBuild != nil && droneBuild! < BtrxProtocol.buildSrcReport) { return }
+        podBuild.onSrcReportOrNewSignal(nowMs: wallMs())
         guard let msg = try? BtrxProtocol.parseNewSignal(frame.payload) else { return }
         let result = signals.onNewSignal(msg, nowMs: wallMs())
         log(result.log)
@@ -832,6 +842,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// BTRX queue: the app (re)connected to the Desk Pod.
     public func onConnected() {
         guard isRunning else { return }
+        podBuild.reset()
         let now = monoUs()
         withHandle(()) { h in _ = btrx_bearing_note_connected(h, now) }
         startBurst(now)

@@ -281,9 +281,7 @@ public enum BtrxDeskPodText {
             out.append("Drone Pod hears Desk Pod: RSSI \(hh.loraRssi) dBm, SNR \(hh.loraSnr) dB")
             if let e = hh.ext { out.append(contentsOf: dronePodExtLines(e)) }
             if let lost = hh.scanLostPerS { out.append(scanLostLine(lost)) }
-            if let build = s.dronePodHealth?.health.buildHash, build < BtrxProtocol.buildSrcReport {
-                out.append(String(format: "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.", build))
-            }
+            if s.pairedPod != nil, let line = BtrxPodBuild.firmwareLine(s.podBuild) { out.append(line) }
             if s.sawSrcReport {
                 out.append(String(format: "Drone Pod reports: %d waiting, %d lost, %d missed on the air", s.srcUnsent, s.srcLost, s.srcMissed))
             }
@@ -291,6 +289,7 @@ public enum BtrxDeskPodText {
         } else {
             out.append("Drone Pod: no HEALTH report yet (one arrives about every 60 s)")
             out.append(BtrxAttLog.linkHealth(rollDeg: s.podRollDeg, pitchDeg: s.podPitchDeg, ageS: s.podAttitudeAgeS))
+            if s.pairedPod != nil, let line = BtrxPodBuild.firmwareLine(s.podBuild) { out.append(line) }
         }
         let last = s.lastDetectMs.map { ", last \(ago(s.nowMs - $0))" } ?? ""
         out.append("Detections: \(s.detectsLastMinute) in the last minute\(last)")

@@ -596,11 +596,30 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         val cap = if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight * 0.5f else 360.dp
         val phone = maxWidth < BtrxRc35.BREAKPOINT_DP.dp
         val nextMode = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
-        BtrxListenChip(
-            listen,
-            onToggle = { BtrxManager.setListenMode(nextMode) },
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
-        )
+        val scanGate = org.ncssar.rid2caltopo.btrx.BtrxScanGate.fromSnapshot(pod)
+        Row(
+            Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BtrxListenChip(listen, onToggle = { BtrxManager.setListenMode(nextMode) })
+            scanGate.hint?.let { hint ->
+                Surface(
+                    Modifier.padding(start = 4.dp).widthIn(max = 220.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(BtrxRc35.CHIP_IGNORE_RGB),
+                    contentColor = Color(BtrxRc35.CHIP_AMBER_RGB),
+                ) {
+                    Text(
+                        hint,
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
         if (s != null) BtrxRc33TopCenter(s, hidden, onClear, listen, Modifier.align(Alignment.TopCenter).padding(top = 40.dp))
         val cardSrc = s?.let { snap ->
             listen.cardKey?.let { key -> snap.sources.firstOrNull { it.key == key && !it.superseded } }
@@ -1160,6 +1179,13 @@ private fun BtrxStatusSheet() {
     val answers by BtrxManager.bearing.ownAnswers.collectAsState()
     val ignores by BtrxManager.ignores.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
+    val listen by BtrxManager.listenUi.collectAsState()
+    val pod by BtrxManager.snapshot.collectAsState()
+    val scanRow = org.ncssar.rid2caltopo.btrx.BtrxScanGate.sheetRow(
+        listen.mode,
+        org.ncssar.rid2caltopo.btrx.BtrxScanGate.fromSnapshot(pod),
+    )
+    val nextListen = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
     var restoreAsk by remember { mutableStateOf(false) }
     val launch = snap?.let { BtrxShowLaunch.counts(it.sources, answers) }
     val launchText = launch?.let { org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(it.first, it.second) }
@@ -1191,6 +1217,17 @@ private fun BtrxStatusSheet() {
                 BtrxManager.setSignalsHidden(!hidden, "sheet")
             }) { Text(if (hidden) BtrxRc33.SHOW_SIGNALS else BtrxRc33.HIDE_SIGNALS) }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(scanRow.title)
+                Text(scanRow.mode, fontWeight = FontWeight.SemiBold)
+            }
+            Button(onClick = {
+                BtrxManager.logDebug("BBUI tap id=btrx_sheet_listen")
+                BtrxManager.setListenMode(nextListen)
+            }) { Text(scanRow.button) }
+        }
+        scanRow.hint?.let { Text(it, color = Color(BtrxRc35.CHIP_AMBER_RGB)) }
         Button(onClick = {
             BtrxManager.logDebug("BBUI tap id=btrx_sheet_desk")
             BtrxManager.closeStatusSheet()

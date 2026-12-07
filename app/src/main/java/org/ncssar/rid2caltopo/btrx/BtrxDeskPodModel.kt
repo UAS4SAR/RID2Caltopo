@@ -297,6 +297,10 @@ class BtrxDeskPodModel(
         val srcMissed: Int = 0,
         val readDeviceInfo: Boolean = true,
         val includePrivateAddresses: Boolean = false,
+        /** Paired Drone Pod build evidence. [droneBuild] can still hold a stale HEALTH. */
+        val podBuild: BtrxPodBuild.Status = BtrxPodBuild.Status.Unknown,
+        /** A parsed SRC_REPORT from the paired pod within the last 15 s. */
+        val podReporting: Boolean = false,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -514,6 +518,7 @@ class BtrxDeskPodModel(
                 }
             } else if (previous.phase == LinkPhase.READY) {
                 scanLinkDownLocked()
+                resetPodBuildLocked()
             }
             takeOutbox()
         }
@@ -673,6 +678,7 @@ class BtrxDeskPodModel(
             steerAtMs = null
             steerRollX2 = null
             steerPitchX2 = null
+            resetPodBuildLocked()
         }
         pairedPod = pod
         pairedAtMs = if (pod != null) clock() else 0L
@@ -752,6 +758,7 @@ class BtrxDeskPodModel(
         pairedPod = null
         pairedAtMs = 0L
         lastHealth = null
+        resetPodBuildLocked()
         lastPairedHeardMs = 0L
         pairedVia = null
         pairedSeenInTable = false
@@ -938,6 +945,7 @@ class BtrxDeskPodModel(
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
                 refreshWaitNodMessageLocked()
                 if (pairedPod != null) {
+                    podBuild.onHealth(h.buildHash, meta.arrivalMs)
                     imuCal.onHealth(h.imuCal, meta.arrivalMs)
                     h.imuCal?.let {
                         healthMountAt = meta.arrivalMs
@@ -948,14 +956,17 @@ class BtrxDeskPodModel(
                 }
             }
             P.SCAN_CFG_ACK -> if (pairedPod != null) onScanCfgAck(frame)
-            P.SRC_REPORT -> onSrcReportLocked(frame, meta)
-            P.NEW_SIGNAL -> if (pairedPod != null && !srcReportPodLocked()) { /* identity is handled in the bearing layer */ }
+            P.SRC_REPORT -> {
+                if (pairedPod != null) podBuild.onSrcReportOrNewSignal(meta.arrivalMs)
+                onSrcReportLocked(frame, meta)
+            }
+            P.NEW_SIGNAL -> if (pairedPod != null) podBuild.onSrcReportOrNewSignal(meta.arrivalMs)
             P.MUTE_ACK -> if (pairedPod != null && srcReportPodLocked()) onMuteAckLocked(frame)
             P.GATTQ_CFG -> if (pairedPod != null && (frame.payload.size == BtrxRc37Wire.GATTQ_ACK_LEN || frame.payload.size >= BtrxRc37Wire.GATTQ_ACK_WITH_ID)) {
                 val ack = runCatching { P.parseGattqCfgAck(frame.payload) }.getOrNull()
                 if (ack != null) log.debug("GATTQ_CFG ack on=${ack.on} min_rssi=${ack.minRssi} per_min=${ack.perMin} flags=0x%02x ok=${ack.ok} ${BtrxRc37Wire.protectLog(ack.protectId)}".format(ack.flags))
             }
-            P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> noteRetiredLocked(frame)
+            P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> noteRetiredLocked(frame, meta.arrivalMs)
             P.FILTER_ACK -> if (pairedPod != null) onFilterAck(P.parseFilterAck(frame.payload), frame.flags)
             // Only from the paired pod: an answer before pairing is not ours.
             P.IMU_CAL_ACK -> if (pairedPod != null) {
@@ -1121,6 +1132,7 @@ class BtrxDeskPodModel(
         if (pairedPod != pod) {
             imuCal.reset()
             clearMountEvidenceLocked()
+            resetPodBuildLocked()
         }
         val bOk = pairing.bOk
         pairedPod = pod
@@ -1210,6 +1222,7 @@ class BtrxDeskPodModel(
             }
             local!!
             confirmAtMs = 0L
+            resetPodBuildLocked()
             log.debug("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=${seconds ?: "default"} (pod_id 0), DESK_PAIR to the Desk Pod")
             enqueue(MeshtasticSerial.BROADCAST, channel0 = true) { seq -> P.pairOpenFrame(seq, 0L, seconds) }
             queueDeskPairOpen(local)
@@ -1446,6 +1459,8 @@ class BtrxDeskPodModel(
             srcMissed = srcMissed,
             readDeviceInfo = readDeviceInfo,
             includePrivateAddresses = includePrivateAddresses,
+            podBuild = podBuild.status(now),
+            podReporting = BtrxMapStatus.dronePodReporting(lastSrcReportAtMs, now),
         )
     }
 
@@ -1465,12 +1480,11 @@ class BtrxDeskPodModel(
     fun collectUiGateLogs(): List<String> {
         val now = clock()
         val v = imuCal.view(now)
-        val build = lastHealth?.health?.buildHash
         val disabled = BtrxUiGates.disabled(
             BtrxUiGates.Input(
                 paired = pairedPod != null,
                 linkReady = link.phase == LinkPhase.READY && !pausedForUsb,
-                firmwareTooOld = firmwareMarkedOld || (build != null && build < P.BUILD_SRC_REPORT),
+                firmwareTooOld = podBuild.tooOld(now),
                 step = v.step,
                 waiting = v.waiting,
                 compass = v.compass.state,
@@ -1484,6 +1498,30 @@ class BtrxDeskPodModel(
         )
         return uiGateLog.diff(disabled)
     }
+
+    /** Scan/Ignore hint line, only when the state, build, or hint changed. */
+    @Synchronized
+    fun collectScanGateLog(): String? {
+        val now = clock()
+        val status = podBuild.status(now)
+        val line = BtrxScanGate.logLine(status, scanGateLocked(now))
+        if (line == scanGateLogged) return null
+        scanGateLogged = line
+        return line
+    }
+
+    @Synchronized
+    fun podBuildStatus(): BtrxPodBuild.Status = podBuild.status(clock())
+
+    @Synchronized
+    fun scanDecision(): BtrxScanGate.Decision = scanGateLocked(clock())
+
+    private fun scanGateLocked(now: Long): BtrxScanGate.Decision = BtrxScanGate.evaluate(
+        deskReady = link.phase == LinkPhase.READY && !pausedForUsb,
+        paired = pairedPod != null,
+        status = podBuild.status(now),
+        podReporting = BtrxMapStatus.dronePodReporting(lastSrcReportAtMs, now),
+    )
 
     /**
      * RC-32 input, about once a second and on an IMU_CAL_ACK. [yawAgeS], [rollDistrusted],
@@ -1500,8 +1538,14 @@ class BtrxDeskPodModel(
         val now = clock()
         val paired = pairedPod != null
         val health = lastHealth?.health
-        val droneBuild = health?.buildHash
-        val bit6Usable = droneBuild == null || droneBuild >= BtrxReadiness.BUILD_MOUNT
+        val healthBuild = health?.buildHash
+        val bit6Usable = healthBuild == null || healthBuild >= BtrxReadiness.BUILD_MOUNT
+        val evidence = podBuild.status(now)
+        val droneBuild = when (evidence) {
+            is BtrxPodBuild.Status.Ok -> evidence.build
+            is BtrxPodBuild.Status.Old -> evidence.build
+            else -> null
+        }
         val cal = imuCal.view(now)
         val mountFromFlags = BtrxMountFreshness.choose(
             healthMountAt, healthMountCal, ackMountAt, ackMountCal,
@@ -1516,6 +1560,7 @@ class BtrxDeskPodModel(
             paired = paired,
             pairedAgeMs = if (!paired || pairedAtMs == 0L) 0L else (now - pairedAtMs).coerceAtLeast(0L),
             droneBuild = droneBuild,
+            podBuild = evidence,
             deskBuild = deskBuildLocked(),
             steerAgeS = ageS,
             steerImuOk = if (steerAtMs != null) steerImuOk else null,
@@ -2119,19 +2164,23 @@ class BtrxDeskPodModel(
         log.debug("tx GATTQ_CFG on=${if (on) 1 else 0} min_rssi=0 per_min=0 flags=0x%02x protect=0x%04x".format(flags, protectId))
         return true
     }
-    private var firmwareMarkedOld = false
+    private val podBuild = BtrxPodBuild()
+    private var lastSrcReportAtMs = 0L
+    private var scanGateLogged: String? = null
 
-    private fun srcReportPodLocked(): Boolean {
-        val b = pairedBuildLocked()
-        return b != null && b >= P.BUILD_SRC_REPORT
+    /** Link left READY, the pod changed, or [lastHealth] was cleared. */
+    private fun resetPodBuildLocked() {
+        podBuild.reset()
+        lastSrcReportAtMs = 0L
     }
 
-    private fun noteRetiredLocked(frame: P.Frame) {
+    private fun srcReportPodLocked(): Boolean = podBuild.status(clock()) is BtrxPodBuild.Status.Ok
+
+    private fun noteRetiredLocked(frame: P.Frame, nowMs: Long) {
         if (retiredLogged.add(frame.type)) {
             log.debug("rx retired ${P.typeName(frame.type)} (0x%02x) from !%08x dropped: this app speaks build 0x0111".format(frame.type, frame.podId))
         }
-        val build = pairedBuildLocked()
-        if (build == null && (frame.type == P.STEER || frame.type == P.DETECT2)) firmwareMarkedOld = true
+        if (pairedPod != null) podBuild.onRetired(frame.type, nowMs)
     }
 
     /** Bearing layer's app-picked target for this SRC_REPORT. This is the overlay's only target while [enginePicksTarget]. */
@@ -2191,11 +2240,9 @@ class BtrxDeskPodModel(
     }
 
     private fun onSrcReportLocked(frame: P.Frame, meta: BtrxClient.RadioMeta) {
-        if (!srcReportPodLocked() && pairedBuildLocked() != null) return
+        // A SRC_REPORT is itself proof of build 0x0111. An older HEALTH must not drop it.
         val st = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
-        if (pairedBuildLocked() == null) {
-            // A SRC_REPORT from a paired pod whose build is still unknown is accepted.
-        }
+        if (pairedPod != null) lastSrcReportAtMs = meta.arrivalMs
         detectTimes.addLast(meta.arrivalMs)
         lastDetectMs = meta.arrivalMs
         trimDetects(meta.arrivalMs)
@@ -2639,6 +2686,25 @@ class BtrxDeskPodModel(
         if (!meta.backlog && meta.fromNode != localNode) notePodHeard(frame, meta)
         if (acceptsPodTraffic(frame, meta)) onPodTraffic(frame, meta)
         considerAdoption()
+        notePairedEvidenceLocked(frame, meta)
+    }
+
+    /**
+     * The frame that adopted this pod is already past [onPodTraffic], which only records
+     * build evidence once [pairedPod] is set. Recording it here covers that frame.
+     * A second note of the same frame does not change the result.
+     */
+    private fun notePairedEvidenceLocked(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (meta.backlog) return
+        val pod = pairedPod ?: return
+        if (meta.fromNode != pod.node) return
+        when (frame.type) {
+            P.HEALTH -> runCatching { P.parseHealth(frame.payload) }.getOrNull()?.let {
+                podBuild.onHealth(it.buildHash, meta.arrivalMs)
+            }
+            P.SRC_REPORT, P.NEW_SIGNAL -> podBuild.onSrcReportOrNewSignal(meta.arrivalMs)
+            P.STEER, P.DETECT2, P.DETECT, P.GATTQ_GET, P.GATTQ_RES -> podBuild.onRetired(frame.type, meta.arrivalMs)
+        }
     }
 
     private fun notePodHeard(frame: P.Frame, meta: BtrxClient.RadioMeta) {
@@ -2736,6 +2802,7 @@ class BtrxDeskPodModel(
         steerPitchX2 = null
         savedIgnores.clear()
         if (sameNode) savedIgnores += pairedHintIgnores
+        resetPodBuildLocked()
         pairedPod = pod
         pairedAtMs = clock()
         pairedVia = localNode

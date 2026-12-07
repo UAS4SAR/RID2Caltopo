@@ -169,6 +169,11 @@ object BtrxReadiness {
         /** Null when no Drone Pod HEALTH has arrived. False when that HEALTH says imu_ok == 0. */
         val healthImuOk: Boolean? = null,
         val healthImuMissing: Boolean = false,
+        /**
+         * Paired-pod build evidence. Null means derive it from [droneBuild] (older callers).
+         * Unknown never fails [ID_FIRMWARE]. Old fails it. Ok passes it.
+         */
+        val podBuild: BtrxPodBuild.Status? = null,
     ) {
         val steerFresh: Boolean get() = steerAgeS != null && steerAgeS <= STEER_FRESH_S
     }
@@ -237,17 +242,18 @@ object BtrxReadiness {
             else -> pass(ID_POD_PAIR)
         }
 
+        val heard = input.podBuild ?: BtrxPodBuild.inferred(input.droneBuild)
         outcomes[ID_FIRMWARE] = when {
-            !pod -> unknown(ID_FIRMWARE)
-            input.droneBuild == null -> unknown(ID_FIRMWARE)
-            input.droneBuild < BtrxProtocol.BUILD_SRC_REPORT ->
-                fail(ID_FIRMWARE, SHORT_POD_FIRMWARE, firmwareSrcReport(input.droneBuild))
+            !pod || heard is BtrxPodBuild.Status.Unknown -> unknown(ID_FIRMWARE)
+            heard is BtrxPodBuild.Status.Old ->
+                fail(ID_FIRMWARE, SHORT_POD_FIRMWARE, BtrxPodBuild.oldText(heard.build))
             else -> pass(ID_FIRMWARE)
         }
+        val freshKnown = (heard as? BtrxPodBuild.Status.Ok)?.build
         outcomes[ID_FIRMWARE_OLD] = when {
-            !pod || input.droneBuild == null -> unknown(ID_FIRMWARE_OLD)
-            input.droneBuild >= BtrxProtocol.BUILD_SRC_REPORT && input.droneBuild < BUILD_HEALTH_CAL ->
-                advisory(ID_FIRMWARE_OLD, SHORT_FIRMWARE_OLD, firmwareOld(input.droneBuild))
+            !pod || freshKnown == null -> unknown(ID_FIRMWARE_OLD)
+            freshKnown >= BtrxProtocol.BUILD_SRC_REPORT && freshKnown < BUILD_HEALTH_CAL ->
+                advisory(ID_FIRMWARE_OLD, SHORT_FIRMWARE_OLD, firmwareOld(freshKnown))
             else -> unknown(ID_FIRMWARE_OLD)
         }
         outcomes[ID_DESK_FIRMWARE] = when {
@@ -462,7 +468,14 @@ object BtrxReadiness {
             if (existing.text == BtrxMapStatus.ACTIVE) return BtrxMapStatus.Status(BADGE_READY, active = true, warning = false)
             return existing
         }
-        if (report.fails.isNotEmpty()) return BtrxMapStatus.Status(report.badge, active = true, warning = true)
+        if (report.fails.isNotEmpty()) {
+            val firmware = report.checks.firstOrNull { it.id == ID_FIRMWARE }
+            val linkOnly = report.fails.all { it.id == ID_LINK }
+            if (linkOnly && firmware?.result == RESULT_UNKNOWN) {
+                return BtrxMapStatus.Status(BtrxMapStatus.ACTIVE_NO_REPORTS, active = true, warning = true)
+            }
+            return BtrxMapStatus.Status(report.badge, active = true, warning = true)
+        }
         return existing
     }
 
@@ -522,12 +535,6 @@ object BtrxReadiness {
     }
 
     private fun hex4(build: Int): String = "0x%04x".format(Locale.US, build)
-
-    private fun firmwareSrcReport(build: Int): String =
-        "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.".format(build)
-
-    private fun firmwareTooOld(build: Int): String =
-        "Drone Pod firmware ${hex4(build)} is too old for IMU calibration and these bearings. Update the Drone Pod to 0x0102 or later (0x010F recommended, so the app can read calibration status from HEALTH)."
 
     private fun firmwareOld(build: Int): String =
         "Drone Pod firmware ${hex4(build)} works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can."

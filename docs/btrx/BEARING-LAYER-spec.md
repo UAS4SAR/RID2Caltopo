@@ -2073,3 +2073,9 @@ SRC_REPORT records are 6 bytes. The payload is `14 + 6n`, n = 0 to 33. Any other
 `btrx_bearing_push_src_report` copies those nibbles into `hits_port` and `hits_stbd`. The mean is weighted by the counts. A count of 1 on one side only stays below the two-hit gate. `parse_steer` remains for replay.
 
 GATTQ_CFG is always 6 bytes. `protect_id` is the current steering target src id, or 0xFFFF when there is none. The app never sends a 4-byte cfg. `allow_target` stays unset. A target change resends the whole cfg, at most once per 2 s; a change inside that window is sent when it elapses, or at once on reconnect or pod restart. Turning the setting off also sends 6 bytes. A 5-byte ack is still accepted (`protect_id` absent). A 7-byte ack carries `protect_id`; a longer ack uses the first 7 bytes. A 6-byte ack is malformed. SIGNAL_ACK still splits at 51 pairs.
+
+## RC-38
+
+Android `versionCode` 458. `versionName` stays 2.6.1. The shared C engine is unchanged. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.
+
+`BtrxPodBuild` is the paired Drone Pod's build evidence: `UNKNOWN`, `OLD(build)`, or `OK(build)`. HEALTH, SRC_REPORT, NEW_SIGNAL, and a retired STEER or DETECT2 while still unknown are the only inputs. Evidence older than 150 s reads `UNKNOWN`. It is cleared when the Desk Pod link leaves READY, on unpair, repair, or a different pod. It is not a latch. A SRC_REPORT or NEW_SIGNAL is processed even when an older HEALTH is still stored. Readiness `firmware` is unknown while the evidence is `UNKNOWN`, and fails only while it is `OLD`. The Scan/Ignore control stays tappable. `BtrxScanGate` adds the hint, and the status sheet has the row `New signals: Ignore / Scan`.

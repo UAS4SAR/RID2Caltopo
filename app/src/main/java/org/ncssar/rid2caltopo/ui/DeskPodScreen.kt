@@ -331,7 +331,7 @@ private fun imuGates(
 ) = org.ncssar.rid2caltopo.btrx.BtrxUiGates.Input(
     paired = s.pairedPod != null,
     linkReady = s.link.phase == org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase.READY && !s.bluetoothPausedForUsb,
-    firmwareTooOld = s.droneBuild != null && s.droneBuild < org.ncssar.rid2caltopo.btrx.BtrxReadiness.BUILD_MOUNT,
+    firmwareTooOld = s.podBuild is org.ncssar.rid2caltopo.btrx.BtrxPodBuild.Status.Old,
     step = v.step,
     waiting = v.waiting,
     compass = v.compass.state,

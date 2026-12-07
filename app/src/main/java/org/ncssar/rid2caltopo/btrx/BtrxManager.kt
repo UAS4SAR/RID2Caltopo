@@ -805,6 +805,7 @@ object BtrxManager {
 
     private fun publish() {
         model.collectUiGateLogs().forEach { logger.debug(it) }
+        model.collectScanGateLog()?.let { logger.debug(it) }
         _snapshot.value = model.snapshot()
         updateMapStatus()
         updateReadiness()

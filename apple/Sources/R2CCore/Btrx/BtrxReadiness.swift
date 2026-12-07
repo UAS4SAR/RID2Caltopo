@@ -159,6 +159,9 @@ public enum BtrxReadiness {
         /// Milliseconds since pair/adopt. 0 if unpaired.
         public var pairedAgeMs: Int64 = 0
         public var droneBuild: Int? = nil
+        /// RC-38. Nil keeps the older ``droneBuild`` rule for callers that do not set it.
+        /// When set, `firmware` follows this and an unknown build is never a fail.
+        public var podBuild: BtrxPodBuild.Status? = nil
         public var deskBuild: Int? = nil
         /// Nil when no STEER has arrived.
         public var steerAgeS: Double? = nil
@@ -243,16 +246,31 @@ public enum BtrxReadiness {
 
         if !pod {
             note("firmware", "unknown", "-")
+        } else if let status = input.podBuild {
+            switch status {
+            case .UNKNOWN:
+                note("firmware", "unknown", "-")
+            case .OLD(let build):
+                fail("firmware", podFirmwareShort, BtrxPodBuild.oldText(build))
+            case .OK:
+                note("firmware", "pass", "-")
+            }
         } else if let build = input.droneBuild, build < BtrxProtocol.buildSrcReport {
-            let text = String(format: "Drone Pod firmware too old (build 0x%04X). This app needs build 0x0111 or later.", build)
-            fail("firmware", podFirmwareShort, text)
+            fail("firmware", podFirmwareShort, BtrxPodBuild.oldText(build))
         } else if input.droneBuild != nil {
             note("firmware", "pass", "-")
         } else {
             note("firmware", "unknown", "-")
         }
 
-        if pod, let build = input.droneBuild, build >= BtrxProtocol.buildSrcReport, build < firmwareHealth {
+        let freshBuild: Int? = {
+            if let status = input.podBuild {
+                if case .OK(let build) = status { return build }
+                return nil
+            }
+            return input.droneBuild
+        }()
+        if pod, let build = freshBuild, build >= BtrxProtocol.buildSrcReport, build < firmwareHealth {
             let text = String(format: "Drone Pod firmware 0x%04x works, but 0x010f or later reports IMU calibration in HEALTH. Update when you can.", build)
             advisory("firmware_old", firmwareOldShort, text)
         } else {
@@ -486,6 +504,14 @@ public enum BtrxReadiness {
     public static func chip(existing: BtrxMapStatus.Status?, report: Report) -> BtrxMapStatus.Status? {
         guard let existing else { return nil }
         if !existing.active { return existing }
+        let onlyLink = report.fails.count == 1 && report.fails[0].id == "link"
+        let firmwareUnknown = report.checks.first { $0.id == "firmware" }?.result == "unknown"
+        if onlyLink && firmwareUnknown {
+            if existing.text == BtrxMapStatus.active {
+                return BtrxMapStatus.Status(text: BtrxMapStatus.activeNoReports, active: true, warning: true)
+            }
+            return existing
+        }
         if !report.fails.isEmpty || (report.ready && report.badge != readyBadge) {
             return BtrxMapStatus.Status(text: report.badge, active: true, warning: true)
         }

@@ -343,6 +343,7 @@ class BtrxBearingLayer(
         lastError = null
         lagTrace = trace
         stableSrcIds = false
+        podBuildEvidence.reset()
         engine.setLaunchAutoMute(h, launchAutoMute)
         handleLock.write { handle = h }
         rgbaBuffer = null
@@ -452,8 +453,14 @@ class BtrxBearingLayer(
         val now = monoUs()
         val arrivalUs = hostUsOfWall(meta.arrivalMs, now, MAX_ARRIVAL_BACK_MS)
         when (frame.type) {
-            P.SRC_REPORT -> if (fromPairedPod) onSrcReport(frame, meta, arrivalUs, now)
-            P.NEW_SIGNAL -> if (fromPairedPod) onNewSignal(frame, arrivalUs)
+            P.SRC_REPORT -> if (fromPairedPod) {
+                podBuildEvidence.onSrcReportOrNewSignal(wallMs())
+                onSrcReport(frame, meta, arrivalUs, now)
+            }
+            P.NEW_SIGNAL -> if (fromPairedPod) {
+                podBuildEvidence.onSrcReportOrNewSignal(wallMs())
+                onNewSignal(frame, arrivalUs)
+            }
             P.TIME_PONG -> if (fromPairedPod) onPong(frame.payload, arrivalUs)
             P.HEALTH -> if (fromPairedPod || fromDeskPod) withHandle(Unit) { h ->
                 if (fromPairedPod && frame.payload.size >= 6) {
@@ -461,7 +468,7 @@ class BtrxBearingLayer(
                     droneBuild = build
                     val stable = build >= P.BUILD_STABLE_IDS && build < P.BUILD_SRC_REPORT
                     applyStableIds(h, stable)
-                    if (build < P.BUILD_SRC_REPORT) firmwareTooOld = true
+                    podBuildEvidence.onHealth(build, wallMs())
                 }
                 val st = engine.pushHealth(h, arrivalUs, frame.payload, healthOut)
                 if (st >= 0 && lagTrace) {
@@ -472,8 +479,12 @@ class BtrxBearingLayer(
         }
     }
 
-    @Volatile var firmwareTooOld = false
-        private set
+    private val podBuildEvidence = BtrxPodBuild()
+
+    /** Fresh paired-pod evidence is [BtrxPodBuild.Status.Old]. Not a latch. */
+    val firmwareTooOld: Boolean
+        get() = podBuildEvidence.tooOld(wallMs())
+
     private var droneBuild: Int? = null
     private var lastTMs: Long? = null
     private var lastRseq: Int? = null
@@ -500,10 +511,7 @@ class BtrxBearingLayer(
     /** Sends SIGNAL_ACK (op, pairs). True when it went out. */
     var sendSignalAck: (Int, List<BtrxRc37Wire.SignalPair>) -> Boolean = { _, _ -> false }
 
-    private fun podTooOld(): Boolean = firmwareTooOld || (droneBuild != null && droneBuild!! < P.BUILD_SRC_REPORT)
-
     private fun onSrcReport(frame: P.Frame, meta: BtrxClient.RadioMeta, arrivalUs: Long, nowUs: Long) {
-        if (podTooOld()) return
         val parsed = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
         if (!meta.backlog) lastSteerUs = nowUs
         sawSrcReport = true
@@ -513,6 +521,8 @@ class BtrxBearingLayer(
         prevLost = parsed.lost
         val wentBack = lastTMs?.let { parsed.tMs < it } == true
         if (wentBack) {
+            podBuildEvidence.reset()
+            podBuildEvidence.onSrcReportOrNewSignal(wallMs())
             lastTMs = parsed.tMs
             lastRseq = null
             signals.clear()
@@ -589,7 +599,6 @@ class BtrxBearingLayer(
     }
 
     private fun onNewSignal(frame: P.Frame, arrivalUs: Long) {
-        if (podTooOld()) return
         val parsed = runCatching { P.parseNewSignal(frame.payload) }.getOrNull() ?: return
         val nowMs = wallMs()
         refreshSignalDecisions()
@@ -637,6 +646,7 @@ class BtrxBearingLayer(
         val next = node to podId
         if (next == pairedIdentity) return
         pairedIdentity = next
+        podBuildEvidence.reset()
         deviceInfo.clear()
         ownOp3.clear()
         appIgnored.clear()
@@ -725,6 +735,7 @@ class BtrxBearingLayer(
 
     /** Worker: the app (re)connected to the Desk Pod. */
     fun onConnected() {
+        podBuildEvidence.reset()
         if (handle == 0L) return
         val now = monoUs()
         withHandle(Unit) { h -> engine.noteConnected(h, now) }

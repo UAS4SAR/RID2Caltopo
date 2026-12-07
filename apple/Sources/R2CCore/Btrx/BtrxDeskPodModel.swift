@@ -281,6 +281,12 @@ public final class BtrxDeskPodModel {
         public var podMuteWarnings: [String] = []
         /// Pre-flight readiness (RC-31). Recomputed in ``snapshot()`` about once a second.
         public var readiness = BtrxReadiness.evaluate(BtrxReadiness.Input())
+        /// Paired Drone Pod firmware evidence (RC-38). ``UNKNOWN`` until a fresh frame.
+        public var podBuild = BtrxPodBuild.Status.UNKNOWN
+        /// Build passed to UI gates: a known build only while ``podBuild`` is ``OK`` or ``OLD``.
+        public var gateDroneBuild: Int? = nil
+        public var podBuildTooOld = false
+        public var scanGate = BtrxScanGate.Result(state: .DESK_NOT_CONNECTED, hint: BtrxScanGate.deskNotConnected)
         public init() {}
         /// An op 3 / 4 for `srcId` is waiting for its FILTER_ACK.
         public func filterPendingFor(_ srcId: Int) -> Bool { filterPending.contains { $0.srcId == srcId } }
@@ -470,7 +476,10 @@ public final class BtrxDeskPodModel {
     private var gattqSentAt: Int64 = 0
     private var gattqUptime: UInt32?
     private let gattqProtect = BtrxGattqProtect()
-    private var firmwareMarkedOld = false
+    private var podBuild = BtrxPodBuild()
+    private var lastScanLog: String?
+    /// Scan / Ignore for this process. The map chip uses the same session.
+    public private(set) var listenMode = BtrxListenMode.ignore
     private var mutePlanner = BtrxPodMutePlanner()
     private var ownIgnore = BtrxOwnIgnore()
     /// FILTER_ACK ok=1 for an automatic op 3. The layer answers that source as own aircraft.
@@ -572,7 +581,10 @@ public final class BtrxDeskPodModel {
         pendingDetachReason = nil
         link = status
         pausedForUSB = bluetoothPausedForUSB
-        if previous.phase == .ready && status.phase != .ready { scanLinkLost() }
+        if previous.phase == .ready && status.phase != .ready {
+            podBuild.reset()
+            scanLinkLost()
+        }
         if previous.phase != .ready && status.phase == .ready {
             let had = pairedPod
             scanLinkReady()
@@ -725,6 +737,7 @@ public final class BtrxDeskPodModel {
         pairedPod = nil
         pairedAtMs = nil
         lastHealth = nil
+        podBuild.reset()
         lastPairedHeardMs = 0
         pairedVia = nil
         pairedFromFallback = false
@@ -903,6 +916,7 @@ public final class BtrxDeskPodModel {
         clearCalEvidence()
         steering.reset()
         clearSteerSample()
+        podBuild.reset()
         savedIgnores = ignores
         ownIgnore = BtrxOwnIgnore()
         mutePlanner.notePod(podId: podId, buildHash: lastHealth.flatMap { $0.node == node ? $0.health.buildHash : nil })
@@ -1001,7 +1015,29 @@ public final class BtrxDeskPodModel {
             // Logged with decode-error by BtrxFrameLog; nothing to act on.
         }
         // A live frame can complete an adoption that was waiting on this node. Backlog cannot.
-        if !meta.backlog { considerAdoption() }
+        // onPodTraffic only records build evidence once pairedPod is set, so the adopting
+        // frame is noted again after adoption. A second note of the same frame is the same result.
+        if !meta.backlog {
+            considerAdoption()
+            notePairedEvidence(frame, meta)
+        }
+    }
+
+    private func notePairedEvidence(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
+        guard let pod = pairedPod, meta.fromNode == pod.node else { return }
+        switch frame.type {
+        case BtrxProtocol.HEALTH:
+            if let h = try? BtrxProtocol.parseHealth(frame.payload) {
+                podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs)
+            }
+        case BtrxProtocol.SRC_REPORT, BtrxProtocol.NEW_SIGNAL:
+            podBuild.onSrcReportOrNewSignal(nowMs: meta.arrivalMs)
+        case BtrxProtocol.STEER, BtrxProtocol.DETECT2, BtrxProtocol.DETECT,
+             BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES:
+            podBuild.onRetired(type: frame.type, nowMs: meta.arrivalMs)
+        default:
+            break
+        }
     }
 
     /// Live frames only; once paired, the LoRa sender must be the paired node, and pod_id 0 or pod A's id.
@@ -1037,6 +1073,7 @@ public final class BtrxDeskPodModel {
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
+            if pairedPod != nil { podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs) }
             refreshWaitNodMessage()
             if let pod = pairedPod, meta.fromNode == pod.node {
                 mutePlanner.notePod(podId: pod.podId, buildHash: h.buildHash)
@@ -1056,7 +1093,7 @@ public final class BtrxDeskPodModel {
         case BtrxProtocol.SRC_REPORT:
             onSrcReport(frame, meta)
         case BtrxProtocol.NEW_SIGNAL:
-            break
+            if pairedPod != nil { podBuild.onSrcReportOrNewSignal(nowMs: meta.arrivalMs) }
         case BtrxProtocol.MUTE_ACK:
             if pairedPod != nil && srcReportPod() { onMuteAck(frame) }
         case BtrxProtocol.GATTQ_CFG:
@@ -1065,7 +1102,7 @@ public final class BtrxDeskPodModel {
                 log.debug(String(format: "GATTQ_CFG ack on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d %@", ack.on, ack.minRssi, ack.perMin, ack.flags, ack.ok ?? -1, BtrxRc37Wire.protectLog(ack.protectId)))
             }
         case BtrxProtocol.DETECT, BtrxProtocol.STEER, BtrxProtocol.DETECT2, BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES:
-            noteRetired(frame)
+            noteRetired(frame, nowMs: meta.arrivalMs)
         case BtrxProtocol.FILTER_ACK:
             if pairedPod != nil { onFilterAck(try BtrxProtocol.parseFilterAck(frame.payload), frameFlags: frame.flags) }
         // Only from the paired pod: an answer before pairing is not ours.
@@ -1245,6 +1282,7 @@ public final class BtrxDeskPodModel {
         if pairedPod != pod {
             imuCal.reset()
             clearCalEvidence()
+            podBuild.reset()
         }
         let bOk = pairing.bOk
         pairedPod = pod
@@ -1325,6 +1363,7 @@ public final class BtrxDeskPodModel {
             pairing.step = .failed; pairing.failedAt = .openWindow; pairing.message = "The Desk Pod is not connected. \(Self.repairKept)"
             return
         }
+        podBuild.reset()
         confirmAtMs = 0
         log.debug("pairing: re-pair: PAIR_OPEN broadcast on channel 0 seconds=\(seconds.map { String($0) } ?? "default") (pod_id 0), DESK_PAIR to the Desk Pod")
         s.sendFrame(to: MeshtasticPhoneAPI.broadcast, frame: BtrxProtocol.pairOpenFrame(seq: s.nextSeq(), podId: 0, seconds: seconds), channel: 0)
@@ -1548,8 +1587,27 @@ public final class BtrxDeskPodModel {
         for line in report.logTransitions { log.debug(line) }
         lastReadiness = report
         s.readiness = report
+        let gate = gateBuild(nowMs: now)
+        s.podBuild = gate.status
+        s.gateDroneBuild = gate.build
+        s.podBuildTooOld = gate.tooOld
+        let reporting = BtrxMapStatus.dronePodReporting(secondsSinceReport: lastDetectMs.map { Double(max(Int64(0), now - $0)) / 1000 })
+        let scan = BtrxScanGate.evaluate(deskReady: s.link.phase == .ready && !pausedForUSB, paired: s.pairedPod != nil,
+                                         status: gate.status, podReporting: reporting)
+        s.scanGate = scan
+        let scanLog = BtrxScanGate.logLine(state: scan.state, status: gate.status, hint: scan.hint)
+        if scanLog != lastScanLog {
+            lastScanLog = scanLog
+            log.debug(scanLog)
+        }
         logUiGates(s.imuCal, paired: s.pairedPod != nil, linkReady: s.link.phase == .ready && !pausedForUSB)
         return s
+    }
+
+    /// Scan / Ignore. Never blocked by ``BtrxScanGate``. Same session the bearing layer reads.
+    public func setListenMode(_ mode: BtrxListenMode) {
+        listenMode = mode
+        BtrxListenSession.shared.setUserMode(mode)
     }
 
     /// Freshest calibration bit. A successful clear is false even if the flag byte still says calibrated.
@@ -1570,11 +1628,22 @@ public final class BtrxDeskPodModel {
         log.debug(BtrxUiLog.tap(id: id, state: uiTapState()))
     }
 
+    private func gateBuild(nowMs: Int64) -> (status: BtrxPodBuild.Status, build: Int?, tooOld: Bool) {
+        let status = pairedPod == nil ? BtrxPodBuild.Status.UNKNOWN : podBuild.status(nowMs: nowMs)
+        switch status {
+        case .OK(let build), .OLD(let build):
+            let known = build
+            let old = { if case .OLD = status { return true }; return false }()
+            return (status, known, old)
+        case .UNKNOWN:
+            return (status, nil, false)
+        }
+    }
+
     private func logUiGates(_ view: BtrxImuCal.View?, paired: Bool, linkReady: Bool) {
         guard let view else { return }
-        let build = (pairedPod != nil) ? lastHealth?.health.buildHash : nil
-        let tooOld = firmwareMarkedOld || (build != nil && build! < BtrxProtocol.buildSrcReport)
-        let gates = BtrxUiGates.evaluate(paired: paired, linkReady: linkReady, droneBuild: build, view: view, firmwareTooOld: tooOld)
+        let gate = gateBuild(nowMs: clock())
+        let gates = BtrxUiGates.evaluate(paired: paired, linkReady: linkReady, droneBuild: gate.build, view: view, firmwareTooOld: gate.tooOld)
         for id in BtrxUiGates.ids {
             guard let gate = gates[id] else { continue }
             let previous = uiGates[id]
@@ -1597,7 +1666,9 @@ public final class BtrxDeskPodModel {
         input.deskReady = link.phase == .ready && !pausedForUSB
         input.paired = pairedPod != nil
         input.pairedAgeMs = pairedPod == nil ? 0 : pairedAtMs.map { max(Int64(0), now - $0) } ?? 0
-        input.droneBuild = health?.buildHash
+        let gate = gateBuild(nowMs: now)
+        input.podBuild = gate.status
+        input.droneBuild = gate.build
         input.deskBuild = deskBuild
         input.steerAgeS = lastSteerAtMs.map { Double(max(Int64(0), now - $0)) / 1000 }
         input.steerImuOk = lastSteerImuOk
@@ -2254,17 +2325,15 @@ public final class BtrxDeskPodModel {
     }
 
     private func srcReportPod() -> Bool {
-        guard let b = lastHealth?.health.buildHash else { return false }
-        return b >= BtrxProtocol.buildSrcReport
+        if case .OK = podBuild.status(nowMs: clock()) { return true }
+        return false
     }
 
-    private func noteRetired(_ frame: BtrxProtocol.Frame) {
+    private func noteRetired(_ frame: BtrxProtocol.Frame, nowMs: Int64) {
         if retiredLogged.insert(frame.type).inserted {
             log.debug(String(format: "rx retired %@ (0x%02x) from !%08x dropped: this app speaks build 0x0111", BtrxProtocol.typeName(frame.type), frame.type, frame.podId))
         }
-        if lastHealth == nil && (frame.type == BtrxProtocol.STEER || frame.type == BtrxProtocol.DETECT2) {
-            firmwareMarkedOld = true
-        }
+        if pairedPod != nil { podBuild.onRetired(type: frame.type, nowMs: nowMs) }
     }
 
     /// Bearing layer's app-picked target for this SRC_REPORT.
@@ -2320,8 +2389,14 @@ public final class BtrxDeskPodModel {
     }
 
     private func onSrcReport(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
-        if !srcReportPod() && lastHealth != nil { return }
-        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else { return }
+        guard let st = try? BtrxProtocol.parseSrcReport(frame.payload) else {
+            if pairedPod != nil { podBuild.onSrcReportOrNewSignal(nowMs: meta.arrivalMs) }
+            return
+        }
+        if pairedPod != nil {
+            if let last = lastSrcTMs, st.tMs < last { podBuild.reset() }
+            podBuild.onSrcReportOrNewSignal(nowMs: meta.arrivalMs)
+        }
         detectTimes.append(meta.arrivalMs)
         lastDetectMs = meta.arrivalMs
         trimDetects(meta.arrivalMs)

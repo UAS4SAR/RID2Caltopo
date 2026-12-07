@@ -350,7 +350,7 @@ final class BtrxRc32Tests: XCTestCase {
         XCTAssertFalse(blocked["compass_start"]?.enabled ?? true)
         let link = BtrxUiGates.evaluate(paired: true, linkReady: false, droneBuild: 0x010F, view: idle)
         XCTAssertEqual(link["imu_check"]?.reason, BtrxDeskPodText.uiLinkNotReady)
-        let old = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x0101, view: idle)
+        let old = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x0101, view: idle, firmwareTooOld: true)
         XCTAssertEqual(old["compass_end"]?.reason, BtrxDeskPodText.uiFirmwareOld)
         let ready = BtrxUiGates.evaluate(paired: true, linkReady: true, droneBuild: 0x0111, view: idle)
         XCTAssertEqual(ready["imu_calibrate"]?.enabled, true)
