@@ -2014,10 +2014,36 @@ FILTER_ACK ok=0 falls back to the op 1 mute and retries op 3 at most every 30 s 
 
 ### DETECT2 rays
 
-DETECT2 `rssi_port` and `rssi_stbd` feed the provisional ellipse. The mapping is the engine's (`HPBW_DEG` 90, Student-t `STUDENT_NU` 4, `SIGMA_SAMPLE_DB` 5.5, `SIGMA_C0_DB` 0.5, `SIGMA_MODEL_DB` 2, `RAY_HALFWIDTH_LL` −0.5, `RAY_AMBIGUOUS_LL` 0.5, `FOOTPRINT_M` 400, `DEFAULT_AGL_M` 30, `ROLL_MAX_DEG` 45). A record is used only in Scan, when the header is not gated and the IMU is ok, both patches have at least two hits, roll is inside that gate, and the source is not ignored, superseded, or own aircraft. Sample time is arrival minus `DETECT2_LATENCY_MS` (600) minus `age_ms`. Position and circular-mean yaw are taken over `[sample − span, sample]`. No pose within 2 s, yaw range over the span above 15°, or a missing position skips the record with no log. One observation per source per window.
+DETECT2 `rssi_port` and `rssi_stbd` feed the provisional ellipse. The mapping is the engine's (`HPBW_DEG` 90, Student-t `STUDENT_NU` 4, `SIGMA_SAMPLE_DB` 5.5, `SIGMA_C0_DB` 0.5, `SIGMA_MODEL_DB` 2, `RAY_HALFWIDTH_LL` −0.5, `RAY_AMBIGUOUS_LL` 0.5, `FOOTPRINT_M` 400, `DEFAULT_AGL_M` 30, `ROLL_MAX_DEG` 45). A record is used only in Scan, when the header is not gated and the IMU is ok, both patches have at least two hits, roll is inside that gate, and the source is not ignored, superseded, or own aircraft. Sample time and the pose gate are the RC-36c rules; the fixed 600 ms lag is retired. One observation per source per window.
 
 STEER rays keep equal weight (`STEER_RAY_SIGMA_DEG` 10). A DETECT2 ray uses sigma = max(2 × that half-width, 25°) and counts as 0.5 toward the 3-ray gate. The 50 m and 20° gates are unchanged. Mixed rays are weighted by 1/sigma². `BBELL` appends `d2=<n>`.
 
 ### POD_KEYS after the connect backlog
 
 A POD_KEYS reply that arrives while the connect backlog is draining is still ignored. When the drain ends, the app sends one more POD_KEYS request if no live table has been applied on this link, and logs `pairing: POD_KEYS re-request after connect backlog`. An empty table is still not authority. The first confirmed HEALTH can adopt in both the live-reply and the backlog-reply orderings.
+
+## RC-36c
+
+Android `versionCode` 455. `versionName` stays 2.6.1. The C bearing engine is unchanged. iOS uses the same strings and log lines when that side lands.
+
+### DETECT2 sample time
+
+`DETECT2_LATENCY_MS` (600) is not used. The layer passes the latest engine `offset_source`, `pod_offset_ms` (converted to microseconds) and `pod_offset_err_ms`. `pod_offset` is host−pod, the same quantity as the engine's `off_us`.
+
+- `offset_source` 2 (TIME_PONG): `sample_host_us = window_end_ms * 1000 + pod_offset_us − age_ms * 1000`. Uncertainty is `max(pod_offset_err_ms, 400)`.
+- `offset_source` 1 (arrival minimum): the same sample time. Uncertainty is `max(pod_offset_err_ms, 2000)`.
+- No offset yet (`offset_source` 0): `sample_host_us = arrival_host_us − DETECT2_FALLBACK_LATENCY_MS * 1000 − age_ms * 1000`, with `DETECT2_FALLBACK_LATENCY_MS` 1250 (median STEER delay 250 ms plus the 1.0 s DETECT2 wait) and `DETECT2_FALLBACK_UNCERTAIN_MS` 4500.
+
+Position and circular-mean yaw still come from poses in `[sample − span, sample]`. If no pose lies within `max(2000, uncertainty_ms)` of the sample, the record is skipped. Yaw is also taken over `[sample − uncertainty, sample + uncertainty]`. `extra_sigma_deg = max(yaw_span_over_uncertainty / 2, yaw_rate_deg_per_s * uncertainty_s)`. If that is above 45°, the record is skipped. Otherwise `sigma = max(2 × half_width, 25) + extra_sigma_deg`. With a tight TIME_PONG offset and a steady heading, extra sigma is about 0 and the 15° check still applies: yaw span over `[sample − span, sample]` above 15° skips the record. A skipped record is not logged. `BBELL` keeps `d2=<n>` and, once a DETECT2 ray has been added for that source, appends ` unc_ms=<uncertainty>`.
+
+STEER extras have src_id and no MAC. The ellipse book and DETECT2 rays are keyed only by src_id, so an extra and a DETECT2 record whose hashed `(mac, addr_type)` is that same src_id share one book. The saved ignore list stays 32 (`BTRX_FILTER_MAX`), separate from the RAM mute table. Mute capacity stays 32 at HEALTH `build_hash` >= 0x0110 and 8 below that or when the build is unknown. STEER is not extended with a mute count.
+
+### TIME_PONG log
+
+`TIME_PONG` and `TIME_PING` are in the always-logged debug set, so they reach the session log. Info lines do not. An accepted pong always logs, with lag trace off or on:
+
+`BBCLOCK src=pong t1=<us> t2=<pod_ms> t3=<pod_ms> t4=<us> rtt_ms=<n> offset_ms=<n>`
+
+`BBv1 S` stays behind lag trace. An ignored pong (unknown seq, stale t1, or RTT over the max) logs:
+
+`BBCLOCK src=pong ignored reason=unknown_seq|stale|rtt src_id=- ping_seq=<n>`

@@ -151,15 +151,16 @@ public final class BtrxClient: BtrxFrameSender {
     private var rateSkipped: [Int: Int] = [:]
     private var steerFlags: [UInt32: Int] = [:]
 
-    /// Frame types logged at debug (shown at every app log level): STEER, and the rare
-    /// frames that pairing, the role check and IMU calibration turn on. Same as Android.
+    /// Frame types logged at debug (shown at every app log level): STEER, TIME_PING, TIME_PONG,
+    /// and the rare frames that pairing, the role check and IMU calibration turn on. Same as Android.
     /// Frame types logged at debug rate-limited: the first ``rateLogFirst``, then one per ``rateLogIntervalMs``. Same as Android.
     public static let rateLogged: Set<Int> = [BtrxProtocol.HEALTH, BtrxProtocol.DETECT, BtrxProtocol.DETECT2]
     public static let rateLogFirst = 3
     public static let rateLogIntervalMs: Int64 = 10_000
     /// Dropped (non-btrx) packets logged per session; all are counted.
     public static let droppedLogLimit = 5
-    public static let alwaysLogged: Set<Int> = [BtrxProtocol.STEER, BtrxProtocol.PAIR_REQ, BtrxProtocol.PAIR_ACK,
+    public static let alwaysLogged: Set<Int> = [BtrxProtocol.STEER, BtrxProtocol.TIME_PING, BtrxProtocol.TIME_PONG,
+                                                BtrxProtocol.PAIR_REQ, BtrxProtocol.PAIR_ACK,
                                                 BtrxProtocol.KEY_ACK, BtrxProtocol.DESK_PAIR, BtrxProtocol.ROLE_REPORT,
                                                 BtrxProtocol.IMU_CAL_ACK, BtrxProtocol.CONFIRM_REQ, BtrxProtocol.POD_KEYS]
 

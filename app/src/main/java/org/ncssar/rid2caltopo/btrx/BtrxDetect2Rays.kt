@@ -20,6 +20,8 @@ class BtrxDetect2Rays {
         val bearingDeg: Double,
         val sigmaDeg: Double,
         val windowEndMs: Long,
+        val sampleHostUs: Long,
+        val uncertaintyMs: Long,
     )
 
     private val lock = Any()
@@ -42,8 +44,11 @@ class BtrxDetect2Rays {
 
     /**
      * One DETECT2 record. Null unless Scan is on, the header is not gated and the IMU is ok,
-     * both patches have at least two hits, a pose
-     * exists, and the source is not ignored, superseded, or own aircraft.
+     * both patches have at least two hits, a pose exists near the sample, and the source is not
+     * ignored, superseded, or own aircraft.
+     *
+     * [offsetSource] 2 is TIME_PONG, 1 is the arrival-minimum fallback, 0 is no offset yet.
+     * [podOffsetUs] is host−pod, the same quantity as the engine's `off_us`.
      */
     fun observe(
         scan: Boolean,
@@ -59,6 +64,9 @@ class BtrxDetect2Rays {
         windowEndMs: Long,
         srcId: Int,
         excluded: Boolean,
+        offsetSource: Int = 0,
+        podOffsetUs: Long = 0L,
+        podOffsetErrMs: Int = 0,
     ): Obs? {
         if (!scan || srcId == 0 || excluded) return null
         if (attitudeFlags and ATT_GATED != 0) return null
@@ -70,18 +78,26 @@ class BtrxDetect2Rays {
         val rollForRay = if (saturated || kotlin.math.abs(roll) > BtrxRssiRay.ROLL_MAX_DEG) 0f else roll
         if (hitsPort < 2 || hitsStbd < 2) return null
         if (rssiPort == BtrxRssiRay.RSSI_NOT_HEARD || rssiStbd == BtrxRssiRay.RSSI_NOT_HEARD) return null
-        val sampleUs = arrivalHostUs - DETECT2_LATENCY_MS * 1_000L - ageMs.toLong() * 1_000L
+        val sampleUs = sampleHostUs(arrivalHostUs, ageMs, windowEndMs, offsetSource, podOffsetUs)
+        val uncertainty = uncertaintyMs(offsetSource, podOffsetErrMs)
         val spanUs = spanDs.toLong() * 100_000L
+        val gateUs = max(POSE_MATCH_MS, uncertainty) * 1_000L
+        val uncUs = uncertainty * 1_000L
         val poses = synchronized(lock) {
             if (!seenWindow.add(windowKey(srcId, windowEndMs))) return null
-            ring.filter { it.hostUs in (sampleUs - POSE_MATCH_US)..sampleUs }.toList()
+            ring.toList()
         }
-        if (poses.isEmpty()) return undo(srcId, windowEndMs)
+        if (poses.none { val dt = it.hostUs - sampleUs; dt >= -gateUs && dt <= gateUs }) return undo(srcId, windowEndMs)
         val window = poses.filter { it.hostUs in (sampleUs - spanUs)..sampleUs }
         val yaws = window.mapNotNull { it.yawTrueDeg }
         val positions = window.mapNotNull { p -> if (p.lat != null && p.lon != null) p.lat to p.lon else null }
         if (yaws.isEmpty() || positions.isEmpty()) return undo(srcId, windowEndMs)
         if (yawRangeDeg(yaws) > YAW_SWING_MAX_DEG) return undo(srcId, windowEndMs)
+        val uncYaws = poses.mapNotNull { p ->
+            if (p.hostUs in (sampleUs - uncUs)..(sampleUs + uncUs) && p.yawTrueDeg != null) p.hostUs to p.yawTrueDeg else null
+        }
+        val extra = extraSigmaDeg(uncYaws, uncertainty)
+        if (extra > EXTRA_SIGMA_MAX_DEG) return undo(srcId, windowEndMs)
         val yaw = circularMean(yaws).toFloat()
         val lat = positions.sumOf { it.first } / positions.size
         val lon = positions.sumOf { it.second } / positions.size
@@ -93,8 +109,10 @@ class BtrxDetect2Rays {
             lat = lat,
             lon = lon,
             bearingDeg = geom.centreTrueDeg,
-            sigmaDeg = BtrxRssiRay.detect2SigmaDeg(geom.halfWidthDeg),
+            sigmaDeg = BtrxRssiRay.detect2SigmaDeg(geom.halfWidthDeg) + extra,
             windowEndMs = windowEndMs,
+            sampleHostUs = sampleUs,
+            uncertaintyMs = uncertainty,
         )
     }
 
@@ -106,14 +124,67 @@ class BtrxDetect2Rays {
     private fun windowKey(srcId: Int, windowEndMs: Long) = (srcId.toLong() shl 32) xor (windowEndMs and 0xFFFFFFFFL)
 
     companion object {
-        const val DETECT2_LATENCY_MS = 600L
+        /** No clock offset yet: median STEER delay 250 ms plus the 1.0 s DETECT2 wait. */
+        const val DETECT2_FALLBACK_LATENCY_MS = 1_250L
+        /** No clock offset yet. Covers the p90/max DETECT2 lag behind STEER. */
+        const val DETECT2_FALLBACK_UNCERTAIN_MS = 4_500L
+        /** TIME_PONG offset uncertainty floor (offsetSource 2). */
+        const val TIME_PONG_UNCERTAIN_FLOOR_MS = 400L
+        /** Arrival-minimum offset uncertainty floor (offsetSource 1). */
+        const val ARRIVAL_MIN_UNCERTAIN_FLOOR_MS = 2_000L
         const val POSE_MATCH_MS = 2_000L
         const val YAW_SWING_MAX_DEG = 15.0
+        const val EXTRA_SIGMA_MAX_DEG = 45.0
         const val ATT_GATED = 0x01
         const val ATT_IMU_OK = 0x02
         const val ATT_IMU_MISSING = 0x04
-        private const val POSE_MATCH_US = POSE_MATCH_MS * 1_000L
         private const val RING_US = 30_000_000L
+
+        /**
+         * Host time of the DETECT2 sample.
+         * offsetSource 2 (TIME_PONG) and 1 (arrival minimum): window_end + pod offset − age.
+         * Otherwise arrival − [DETECT2_FALLBACK_LATENCY_MS] − age.
+         */
+        fun sampleHostUs(arrivalHostUs: Long, ageMs: Int, windowEndMs: Long, offsetSource: Int, podOffsetUs: Long): Long =
+            when (offsetSource) {
+                1, 2 -> windowEndMs * 1_000L + podOffsetUs - ageMs.toLong() * 1_000L
+                else -> arrivalHostUs - DETECT2_FALLBACK_LATENCY_MS * 1_000L - ageMs.toLong() * 1_000L
+            }
+
+        /** Time uncertainty of [sampleHostUs], milliseconds. */
+        fun uncertaintyMs(offsetSource: Int, podOffsetErrMs: Int): Long = when (offsetSource) {
+            2 -> max(podOffsetErrMs.toLong(), TIME_PONG_UNCERTAIN_FLOOR_MS)
+            1 -> max(podOffsetErrMs.toLong(), ARRIVAL_MIN_UNCERTAIN_FLOOR_MS)
+            else -> DETECT2_FALLBACK_UNCERTAIN_MS
+        }
+
+        /**
+         * Extra bearing sigma from yaw over the uncertainty interval.
+         * max(yaw span / 2, yaw rate × uncertainty seconds). Above [EXTRA_SIGMA_MAX_DEG] the ray is dropped.
+         */
+        fun extraSigmaDeg(yaws: List<Pair<Long, Double>>, uncertaintyMs: Long): Double {
+            if (yaws.isEmpty()) return 0.0
+            val span = yawRangeDeg(yaws.map { it.second })
+            return max(span / 2.0, yawRateDegPerS(yaws) * (uncertaintyMs / 1_000.0))
+        }
+
+        /** Absolute heading change per second across [yaws], unwrapped sample to sample. */
+        fun yawRateDegPerS(yaws: List<Pair<Long, Double>>): Double {
+            if (yaws.size < 2) return 0.0
+            val sorted = yaws.sortedBy { it.first }
+            var turned = 0.0
+            for (i in 1 until sorted.size) turned += kotlin.math.abs(signedDelta(sorted[i].second, sorted[i - 1].second))
+            val dtS = (sorted.last().first - sorted.first().first) / 1_000_000.0
+            if (dtS <= 0.0) return 0.0
+            return turned / dtS
+        }
+
+        private fun signedDelta(to: Double, from: Double): Double {
+            var d = (to - from) % 360.0
+            if (d > 180.0) d -= 360.0
+            if (d < -180.0) d += 360.0
+            return d
+        }
 
         fun yawRangeDeg(degs: List<Double>): Double {
             if (degs.size < 2) return 0.0

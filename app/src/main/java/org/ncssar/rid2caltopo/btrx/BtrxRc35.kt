@@ -625,13 +625,18 @@ object BtrxRc35 {
         private val rays = HashMap<Int, ArrayDeque<RayObs>>()
         private val lastLogMs = HashMap<Int, Long>()
         private val lastSig = HashMap<Int, String>()
+        private val uncMs = HashMap<Int, Long>()
 
         fun clear() = synchronized(lock) {
             rays.clear()
             lastLogMs.clear()
             lastSig.clear()
+            uncMs.clear()
         }
 
+        /**
+         * Keyed only by src_id. A STEER extra has no MAC; do not key it by a zero or invented address.
+         */
         fun add(
             srcId: Int,
             lat: Double,
@@ -652,6 +657,22 @@ object BtrxRc35 {
             }
         }
 
+        /** A STEER extra has src_id and no MAC. The book key is that src_id, same as a DETECT2 hash of (mac, addr_type). */
+        fun addSteerExtra(
+            extra: BtrxProtocol.SteerExtra,
+            lat: Double,
+            lon: Double,
+            bearingDeg: Double,
+            tMs: Long,
+            sigmaDeg: Double = STEER_RAY_SIGMA_DEG,
+        ) = add(extra.srcId, lat, lon, bearingDeg, tMs, sigmaDeg, detect2 = false)
+
+        /** Uncertainty of the latest DETECT2 sample for [srcId], appended on the next BBELL line. */
+        fun noteDetect2Uncertainty(srcId: Int, uncertaintyMs: Long) {
+            if (srcId == 0) return
+            synchronized(lock) { uncMs[srcId] = uncertaintyMs }
+        }
+
         fun rays(srcId: Int): List<RayObs> = synchronized(lock) { rays[srcId]?.toList().orEmpty() }
 
         /** On change, at most once per 5 s per source. */
@@ -665,7 +686,9 @@ object BtrxRc35 {
                 lastSig[srcId] = sig
             }
             val d2 = synchronized(lock) { rays[srcId]?.count { it.detect2 } ?: 0 }
-            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2"
+            val unc = synchronized(lock) { uncMs[srcId] }
+            val tail = if (unc != null) " unc_ms=$unc" else ""
+            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2$tail"
         }
     }
 

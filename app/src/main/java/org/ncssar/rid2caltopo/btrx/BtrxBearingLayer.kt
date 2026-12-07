@@ -416,6 +416,16 @@ class BtrxBearingLayer(
     var onUndoAutoOwn: ((Int) -> Unit)? = null
 
     private val detect2Rays = BtrxDetect2Rays()
+    /** Latest engine clock, copied with stats. 0 = no offset yet. */
+    private var clockSource = 0
+    private var clockOffsetMs = 0
+    private var clockErrMs = 0
+
+    private fun rememberClock(st: BtrxBearingStats) {
+        clockSource = st.offsetSource
+        clockOffsetMs = st.podOffsetMs
+        clockErrMs = st.podOffsetErrMs
+    }
     private val djiCandidates = LinkedHashMap<Int, BtrxPodMuteSync.Source>()
 
     private fun dropSrc(srcId: Int) {
@@ -597,8 +607,12 @@ class BtrxBearingLayer(
                 windowEndMs = d.windowEndMs,
                 srcId = src,
                 excluded = excluded,
+                offsetSource = clockSource,
+                podOffsetUs = clockOffsetMs.toLong() * 1_000L,
+                podOffsetErrMs = clockErrMs,
             ) ?: continue
             BtrxRc35.EllipseBook.add(obs.srcId, obs.lat, obs.lon, obs.bearingDeg, obs.windowEndMs, obs.sigmaDeg, detect2 = true)
+            BtrxRc35.EllipseBook.noteDetect2Uncertainty(obs.srcId, obs.uncertaintyMs)
         }
     }
 
@@ -647,11 +661,25 @@ class BtrxBearingLayer(
     private fun onPong(payload: ByteArray, t4Us: Long) {
         val t = try { P.parseTime(payload) } catch (_: P.PayloadException) { return }
         val i = t.pingSeq and 0xFF
-        if (pingT1Ms[i] < 0 || pingT1Ms[i] != t.t1) return   // not ours, or a stale sequence
+        val sentT1 = pingT1Ms[i]
+        if (sentT1 < 0) {
+            log("BBCLOCK src=pong ignored reason=unknown_seq src_id=- ping_seq=${t.pingSeq}")
+            return
+        }
+        if (sentT1 != t.t1) {
+            log("BBCLOCK src=pong ignored reason=stale src_id=- ping_seq=${t.pingSeq}")
+            return
+        }
         val t1Us = pingT1Us[i]
         pingT1Ms[i] = -1L
-        if (t4Us < t1Us || t4Us - t1Us > MAX_PONG_RTT_US) return
+        val rttUs = t4Us - t1Us
+        if (rttUs < 0 || rttUs > MAX_PONG_RTT_US) {
+            log("BBCLOCK src=pong ignored reason=rtt src_id=- ping_seq=${t.pingSeq}")
+            return
+        }
         withHandle(Unit) { h -> engine.pushTimeSync(h, t1Us, t.t2, t.t3, t4Us) }
+        val offUs = ((t1Us - t.t2 * 1_000L) + (t4Us - t.t3 * 1_000L)) / 2
+        log("BBCLOCK src=pong t1=$t1Us t2=${t.t2} t3=${t.t3} t4=$t4Us rtt_ms=${rttUs / 1_000L} offset_ms=${offUs / 1_000L}")
         if (lagTrace) traceLog("BBv1 S $t1Us ${t.t2} ${t.t3} $t4Us")
     }
 
@@ -797,6 +825,7 @@ class BtrxBearingLayer(
     /** Worker, about once a second: the map status line from the stats and the pose feeds. */
     private fun updateStatus(now: Long) {
         val stats = if (withHandle(-1) { h -> engine.copyStats(h, statsBuf) } == 0) decodeStats(statsBuf, 0) else _snapshot.value?.stats
+        if (stats != null) rememberClock(stats)
         val snap = _snapshot.value
         val shaded = snap?.sources?.filter { it.peakAlpha > 0f }.orEmpty()
         val drawing = shaded.any { !it.muted && !it.ignored }
@@ -820,6 +849,7 @@ class BtrxBearingLayer(
             val n = withHandle(-1) { h -> engine.copySnapshot(h, buf, fbuf, trailBuf, keys, shortIds, meta) }
             if (n < 0) return@synchronized null
             var snap = stampLabels(decode(buf, fbuf, n))
+            rememberClock(snap.stats)
             snap = autoResolveOwn(snap)
             snap = guardFocus(snap)
             logDrawn(snap)
@@ -989,6 +1019,7 @@ class BtrxBearingLayer(
             if (s.ignored || s.superseded) continue
             val ray = s.latestRay
             if (ray != null) {
+                // Engine sources, including STEER extras, are already keyed by src_id. No MAC.
                 BtrxRc35.EllipseBook.add(s.srcId, ray.apexLat, ray.apexLon, ray.centreTrueDeg.toDouble(), ray.tUs / 1000L)
             }
             val focused = s.key == snap.focusKey && snap.focusKey != 0L

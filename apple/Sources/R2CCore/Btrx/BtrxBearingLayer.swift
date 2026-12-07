@@ -735,16 +735,18 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         let poses = fixes.map { BtrxDetect2Rays.Pose(tMs: $0.tUs / 1_000, lat: $0.lat, lon: $0.lon, yawDeg: $0.yaw) }
         let hits = BtrxDetect2Rays.collect(scan: true, gated: flags & 0x01 != 0, imuOk: flags & 0x02 != 0,
                                            imuMissing: flags & 0x04 != 0, rollX2: d.rollX2, records: records,
-                                           arrivalMs: arrivalUs / 1_000, poses: poses, excludedSrc: excluded)
+                                           arrivalMs: arrivalUs / 1_000, poses: poses, excludedSrc: excluded,
+                                           offsetSource: snap?.stats.offsetSource ?? 0,
+                                           podOffsetUs: Int64(snap?.stats.podOffsetMs ?? 0) * 1_000,
+                                           podOffsetErrMs: snap?.stats.podOffsetErrMs ?? 0,
+                                           arrivalHostUs: arrivalUs)
         guard !hits.isEmpty else { return }
         stateLock.lock()
         for hit in hits {
             let key = "\(hit.srcId):\(hit.windowEndMs)"
             guard d2Seen.insert(key).inserted else { continue }
-            var list = d2Obs[hit.srcId] ?? []
-            list.append(hit.obs)
-            if list.count > 64 { list.removeFirst(list.count - 64) }
-            d2Obs[hit.srcId] = list
+            BtrxEllipseBook.add(&d2Obs, srcId: hit.srcId, hit.obs)
+            d2UncMs[hit.srcId] = hit.uncertaintyMs
         }
         if d2Seen.count > 8_192 { d2Seen.removeAll() }
         stateLock.unlock()
@@ -786,12 +788,34 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private func onPong(_ payload: [UInt8], t4Us: Int64) {
         guard let t = try? BtrxProtocol.parseTime(payload) else { return }
         let i = t.pingSeq & 0xFF
-        guard pingT1Ms[i] >= 0, pingT1Ms[i] == Int64(t.t1) else { return }   // not ours, or stale
+        if pingT1Ms[i] < 0 {
+            debugLog(Self.clockIgnored(reason: "unknown_seq", pingSeq: t.pingSeq))
+            return
+        }
+        if pingT1Ms[i] != Int64(t.t1) {
+            debugLog(Self.clockIgnored(reason: "stale", pingSeq: t.pingSeq))
+            return
+        }
         let t1Us = pingT1Us[i]
         pingT1Ms[i] = -1
-        guard t4Us >= t1Us, t4Us - t1Us <= Self.maxPongRttUs else { return }
+        guard t4Us >= t1Us, t4Us - t1Us <= Self.maxPongRttUs else {
+            debugLog(Self.clockIgnored(reason: "rtt", pingSeq: t.pingSeq))
+            return
+        }
         withHandle(()) { h in _ = btrx_bearing_push_time_sync(h, t1Us, t.t2, t.t3, t4Us) }
+        debugLog(Self.clockAccepted(t1Us: t1Us, t2: t.t2, t3: t.t3, t4Us: t4Us))
         if lagTrace { traceLog("BBv1 S \(t1Us) \(t.t2) \(t.t3) \(t4Us)") }
+    }
+
+    /// Accepted TIME_PONG. `t1`/`t4` are host microseconds; `t2`/`t3` are pod milliseconds.
+    static func clockAccepted(t1Us: Int64, t2: UInt32, t3: UInt32, t4Us: Int64) -> String {
+        let rttMs = (t4Us - t1Us) / 1_000
+        let offUs = ((t1Us - Int64(t2) * 1_000) + (t4Us - Int64(t3) * 1_000)) / 2
+        return "BBCLOCK src=pong t1=\(t1Us) t2=\(t2) t3=\(t3) t4=\(t4Us) rtt_ms=\(rttMs) offset_ms=\(offUs / 1_000)"
+    }
+
+    static func clockIgnored(reason: String, pingSeq: Int) -> String {
+        "BBCLOCK src=pong ignored reason=\(reason) src_id=- ping_seq=\(pingSeq)"
     }
 
     /// BTRX queue: the app (re)connected to the Desk Pod.
@@ -1488,9 +1512,13 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     private var rc33Hidden = Set<UInt64>()
     private var signalWatch: [Int: (name: String, rssi: Int)] = [:]
-    private var rayObs: [UInt64: [BtrxRayFit.Obs]] = [:]
-    private var rayStamp: [UInt64: Int64] = [:]
+    /// STEER rays by src_id. Extras have no MAC; this is never a zero or invented address.
+    private var rayObs: [Int: [BtrxRayFit.Obs]] = [:]
+    /// Sources the engine has not given a src_id yet, still keyed by their address key.
+    private var rayObsAddr: [UInt64: [BtrxRayFit.Obs]] = [:]
+    private var rayStamp: [String: Int64] = [:]
     private var d2Obs: [Int: [BtrxRayFit.Obs]] = [:]
+    private var d2UncMs: [Int: Int64] = [:]
     private var d2Seen = Set<String>()
     private struct PoseFix { var tUs: Int64; var lat: Double?; var lon: Double?; var yaw: Double? }
     private var poseRing: [PoseFix] = []
@@ -1527,8 +1555,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         guard BtrxListenSession.shared.takeScanReset() else { return }
         reset()
         rayObs.removeAll()
+        rayObsAddr.removeAll()
         rayStamp.removeAll()
-        stateLock.lock(); d2Obs.removeAll(); d2Seen.removeAll(); stateLock.unlock()
+        stateLock.lock(); d2Obs.removeAll(); d2Seen.removeAll(); d2UncMs.removeAll(); stateLock.unlock()
         ellLogAt.removeAll()
         ellLogLine.removeAll()
         BtrxEllipseCache.shared.clear()
@@ -1543,36 +1572,71 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         stateLock.lock()
         let answers = _ownAnswers
         let detect2 = d2Obs
+        let uncBySrc = d2UncMs
         stateLock.unlock()
+        var displayKey: [Int: UInt64] = [:]
         for s in snap.sources where !s.superseded {
-            var list = rayObs[s.key] ?? []
-            if let ray = s.latestRay, rayStamp[s.key] != ray.tUs {
-                rayStamp[s.key] = ray.tUs
-                list.append(BtrxRayFit.Obs(lat: ray.apexLat, lon: ray.apexLon, bearingDeg: Double(ray.centreTrueDeg)))
-                if list.count > 64 { list.removeFirst(list.count - 64) }
-                rayObs[s.key] = list
+            if let ray = s.latestRay {
+                let stamp = "\(s.srcId):\(s.key)"
+                if rayStamp[stamp] != ray.tUs {
+                    rayStamp[stamp] = ray.tUs
+                    let obs = BtrxRayFit.Obs(lat: ray.apexLat, lon: ray.apexLon, bearingDeg: Double(ray.centreTrueDeg))
+                    if s.srcId != 0 {
+                        BtrxEllipseBook.add(&rayObs, srcId: s.srcId, obs)
+                    } else {
+                        var list = rayObsAddr[s.key] ?? []
+                        list.append(obs)
+                        if list.count > 64 { list.removeFirst(list.count - 64) }
+                        rayObsAddr[s.key] = list
+                    }
+                }
             }
+            if s.srcId != 0 {
+                // An address-backed source wins over an extra that is still keyed only by src_id.
+                if s.srcKeyed {
+                    if displayKey[s.srcId] == nil { displayKey[s.srcId] = s.key }
+                } else {
+                    displayKey[s.srcId] = s.key
+                }
+            }
+        }
+        var loggedSrc = Set<Int>()
+        for s in snap.sources where !s.superseded {
             let own = s.ignored || (answers.answered(s) && !s.ownCleared)
-            let extra = own ? [] : (detect2[s.srcId] ?? [])
-            let combined = list + extra
+            let steer: [BtrxRayFit.Obs]
+            let extra: [BtrxRayFit.Obs]
+            let drawKey: UInt64
+            if s.srcId != 0 {
+                guard displayKey[s.srcId] == s.key, loggedSrc.insert(s.srcId).inserted else { continue }
+                steer = rayObs[s.srcId] ?? []
+                extra = own ? [] : (detect2[s.srcId] ?? [])
+                drawKey = s.key
+            } else {
+                steer = rayObsAddr[s.key] ?? []
+                extra = []
+                drawKey = s.key
+            }
+            let combined = steer + extra
             let fitted = BtrxRayFit.fit(combined)
+            let unc = extra.isEmpty ? nil : uncBySrc[s.srcId]
             if let e = s.estimate {
                 logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,
                            major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est",
-                           d2: extra.count, nowMs: nowMs)
+                           d2: extra.count, uncMs: unc, nowMs: nowMs)
             } else if let fitted {
-                fits[s.key] = BtrxEllipseCache.Fit(lat: fitted.lat, lon: fitted.lon, majorM: fitted.majorM,
-                                                   minorM: fitted.minorM, axisDeg: fitted.axisDeg)
+                fits[drawKey] = BtrxEllipseCache.Fit(lat: fitted.lat, lon: fitted.lon, majorM: fitted.majorM,
+                                                     minorM: fitted.minorM, axisDeg: fitted.axisDeg)
                 logEllipse(src: s.srcId, rays: fitted.rays, spread: fitted.spreadDeg, major: fitted.majorM,
-                           minor: fitted.minorM, kind: "prov", d2: fitted.d2, nowMs: nowMs)
+                           minor: fitted.minorM, kind: "prov", d2: fitted.d2, uncMs: unc, nowMs: nowMs)
             }
         }
         BtrxEllipseCache.shared.replace(fits)
         return snap
     }
 
-    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int, nowMs: Int64) {
-        let line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind, d2: d2)
+    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int, uncMs: Int64?, nowMs: Int64) {
+        var line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind, d2: d2)
+        if d2 > 0, let uncMs { line += " unc_ms=\(uncMs)" }
         if ellLogLine[src] == line { return }
         if let at = ellLogAt[src], nowMs - at < 5_000 { return }
         ellLogLine[src] = line

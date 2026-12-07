@@ -12,7 +12,7 @@ class BtrxRc36bTest {
     @Test fun legacyBuildStopsAtEightAndANewBuildSendsThirtyTwo() {
         assertEquals(8, BtrxPodMuteSync.limitForBuild(null))
         assertEquals(8, BtrxPodMuteSync.limitForBuild(0x010F))
-        assertEquals(32, BtrxPodMuteSync.limitForBuild(BtrxPodMuteSync.MUTE32_FIRST_BUILD))
+        assertEquals(32, BtrxPodMuteSync.limitForBuild(BtrxPodMuteSync.MUTE32_FIRST_BUILD /* 0x0110 */))
         val legacy = BtrxPodMutePlanner()
         legacy.setPodCap(1L, 0x010F)
         val legacyAdds = drainAdds(legacy, (1..10).map { mute(it) }, 5)
@@ -197,7 +197,7 @@ class BtrxRc36bTest {
         val rays = BtrxDetect2Rays()
         val arrival = 10_000_000L
         val age = 100
-        val sample = arrival - BtrxDetect2Rays.DETECT2_LATENCY_MS * 1_000L - age * 1_000L
+        val sample = arrival - BtrxDetect2Rays.DETECT2_FALLBACK_LATENCY_MS * 1_000L - age * 1_000L
         rays.notePose(sample - 200_000L, 39.15, -121.13, 90.0)
         val ok = rays.observe(true, BtrxDetect2Rays.ATT_IMU_OK, 0, arrival, age, 10, -40, -40, 4, 4, 5_000L, 9, false)
         assertNotNull(ok)

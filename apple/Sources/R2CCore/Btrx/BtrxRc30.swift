@@ -12,7 +12,7 @@ public enum BtrxPodMuteSync {
     public static let limit = POD_MUTE_LIMIT_LEGACY
 
     public static func muteLimit(buildHash: Int?) -> Int {
-        guard let buildHash, buildHash >= MUTE32_FIRST_BUILD else { return POD_MUTE_LIMIT_LEGACY }
+        guard let buildHash, buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */ else { return POD_MUTE_LIMIT_LEGACY }
         return POD_MUTE_LIMIT_MAX
     }
     public static let maxPerSecond = 4

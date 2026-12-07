@@ -143,9 +143,18 @@ extension BtrxRayFit {
 /// DETECT2 records turned into ellipse observations. Identity still goes through the C engine;
 /// these rays do not.
 public enum BtrxDetect2Rays {
-    public static let DETECT2_LATENCY_MS: Int64 = 600
+    /// No pod-clock offset yet: median STEER delay (250 ms) plus the 1.0 s DETECT2 air-gap wait.
+    public static let DETECT2_FALLBACK_LATENCY_MS: Int64 = 1250
+    /// Uncertainty of that fallback (DETECT2 can trail STEER by up to about 4.3 s).
+    public static let DETECT2_FALLBACK_UNCERTAIN_MS: Int64 = 4500
+    /// TIME_PONG offset uncertainty floor (offsetSource 2).
+    public static let TIME_PONG_UNCERTAIN_FLOOR_MS: Int64 = 400
+    /// Arrival-minimum offset uncertainty floor (offsetSource 1).
+    public static let ARRIVAL_MIN_UNCERTAIN_FLOOR_MS: Int64 = 2_000
     public static let poseMaxGapMs: Int64 = 2_000
     public static let maxYawSpanDeg = 15.0
+    /// `extraSigmaDeg` above this is too uncertain to keep the ray.
+    public static let EXTRA_SIGMA_MAX_DEG = 45.0
     public static let minHits = 2
     /// DETECT2 counts as half a ray toward the >= 3 gate.
     public static let rayCount = 0.5
@@ -181,15 +190,43 @@ public enum BtrxDetect2Rays {
         public var srcId: Int
         public var windowEndMs: UInt32
         public var obs: BtrxRayFit.Obs
+        public var sampleHostUs: Int64
+        public var uncertaintyMs: Int64
+    }
+
+    /// Host time of the DETECT2 sample. `podOffsetUs` is host−pod (`offsetSource` 1 or 2).
+    /// With no offset, arrival minus ``DETECT2_FALLBACK_LATENCY_MS`` minus age.
+    public static func sampleHostUs(arrivalHostUs: Int64, ageMs: Int, windowEndMs: UInt32,
+                                    offsetSource: Int, podOffsetUs: Int64) -> Int64 {
+        if offsetSource == 1 || offsetSource == 2 {
+            return Int64(windowEndMs) * 1_000 + podOffsetUs - Int64(ageMs) * 1_000
+        }
+        return arrivalHostUs - DETECT2_FALLBACK_LATENCY_MS * 1_000 - Int64(ageMs) * 1_000
+    }
+
+    /// TIME_PONG (`offsetSource` 2): at least 400 ms. Arrival-minimum (`1`): at least 2000 ms.
+    /// No offset: ``DETECT2_FALLBACK_UNCERTAIN_MS``.
+    public static func uncertaintyMs(offsetSource: Int, podOffsetErrMs: Int) -> Int64 {
+        let err = Int64(podOffsetErrMs)
+        switch offsetSource {
+        case 2: return max(err, TIME_PONG_UNCERTAIN_FLOOR_MS)
+        case 1: return max(err, ARRIVAL_MIN_UNCERTAIN_FLOOR_MS)
+        default: return DETECT2_FALLBACK_UNCERTAIN_MS
+        }
     }
 
     /// Scan mode, header not gated, IMU ok, not IMU-missing. One observation per source per window.
     /// `excludedSrc` is ignored, superseded, or own-aircraft. A record that fails the pose, patch,
     /// or roll-usable checks is left out (nothing is logged).
+    /// `offsetSource` 0 none, 1 arrival-minimum, 2 TIME_PONG. `podOffsetUs` is host−pod.
     public static func collect(scan: Bool, gated: Bool, imuOk: Bool, imuMissing: Bool, rollX2: Int,
-                               records: [Record], arrivalMs: Int64, poses: [Pose], excludedSrc: Set<Int>) -> [Hit] {
+                               records: [Record], arrivalMs: Int64, poses: [Pose], excludedSrc: Set<Int>,
+                               offsetSource: Int = 0, podOffsetUs: Int64 = 0, podOffsetErrMs: Int = 0,
+                               arrivalHostUs: Int64? = nil) -> [Hit] {
         guard scan, !gated, imuOk, !imuMissing else { return [] }
         let rollDeg = (rollX2 == 127 || rollX2 == -128) ? 0 : Double(rollX2) / 2
+        let arrivalUs = arrivalHostUs ?? arrivalMs * 1_000
+        let uncertain = uncertaintyMs(offsetSource: offsetSource, podOffsetErrMs: podOffsetErrMs)
         var seen = Set<String>()
         var out: [Hit] = []
         for r in records {
@@ -198,32 +235,66 @@ public enum BtrxDetect2Rays {
             guard r.rssiPort != BtrxRayFit.rssiNotHeard, r.rssiStbd != BtrxRayFit.rssiNotHeard else { continue }
             let key = "\(r.srcId):\(r.windowEndMs)"
             guard seen.insert(key).inserted else { continue }
-            guard let pose = pose(at: arrivalMs, ageMs: r.ageMs, spanDs: r.spanDs, poses: poses) else { continue }
+            let sampleUs = sampleHostUs(arrivalHostUs: arrivalUs, ageMs: r.ageMs, windowEndMs: r.windowEndMs,
+                                        offsetSource: offsetSource, podOffsetUs: podOffsetUs)
+            guard let pose = pose(sampleHostUs: sampleUs, uncertaintyMs: uncertain, spanDs: r.spanDs, poses: poses) else { continue }
             guard let ray = BtrxRayFit.steerRay(rssiPort: r.rssiPort, rssiStbd: r.rssiStbd, hitsPort: r.hitsPort,
                                                 hitsStbd: r.hitsStbd, rollDeg: rollDeg, yawDeg: pose.yaw) else { continue }
             let obs = BtrxRayFit.Obs(lat: pose.lat, lon: pose.lon, bearingDeg: ray.centreTrueDeg,
-                                     sigmaDeg: BtrxRayFit.detect2SigmaDeg(ray.halfWidthDeg), rayCount: rayCount, detect2: true)
-            out.append(Hit(srcId: r.srcId, windowEndMs: r.windowEndMs, obs: obs))
+                                     sigmaDeg: BtrxRayFit.detect2SigmaDeg(ray.halfWidthDeg) + pose.extraSigmaDeg,
+                                     rayCount: rayCount, detect2: true)
+            out.append(Hit(srcId: r.srcId, windowEndMs: r.windowEndMs, obs: obs,
+                           sampleHostUs: sampleUs, uncertaintyMs: uncertain))
         }
         return out
     }
 
-    private struct Placed { var lat, lon, yaw: Double }
+    private struct Placed { var lat, lon, yaw, extraSigmaDeg: Double }
 
-    /// Poses at or before the sample, within 2 s. Yaw and position are the span window only.
-    private static func pose(at arrivalMs: Int64, ageMs: Int, spanDs: Int, poses: [Pose]) -> Placed? {
-        let sample = arrivalMs - DETECT2_LATENCY_MS - Int64(ageMs)
+    /// Position and circular-mean yaw come from [sample − span, sample].
+    /// A pose must lie within max(2 s, uncertainty) of the sample. Yaw over the uncertainty
+    /// interval widens sigma, and more than ``EXTRA_SIGMA_MAX_DEG`` drops the ray.
+    /// The span window still drops a yaw swing above ``maxYawSpanDeg``.
+    private static func pose(sampleHostUs: Int64, uncertaintyMs: Int64, spanDs: Int, poses: [Pose]) -> Placed? {
+        let sample = sampleHostUs / 1_000
         let spanMs = Int64(spanDs) * 100
-        let near = poses.filter { $0.tMs >= sample - poseMaxGapMs && $0.tMs <= sample }
-        if near.isEmpty { return nil }
-        let window = near.filter { $0.tMs >= sample - spanMs && $0.tMs <= sample }
+        let gate = max(poseMaxGapMs, uncertaintyMs)
+        if !poses.contains(where: { abs($0.tMs - sample) <= gate }) { return nil }
+        let window = poses.filter { $0.tMs >= sample - spanMs && $0.tMs <= sample }
         let yaws = window.compactMap(\.yawDeg).filter(\.isFinite)
         if yaws.isEmpty || yawSpan(yaws) > maxYawSpanDeg { return nil }
         let placed = window.filter { ($0.lat?.isFinite ?? false) && ($0.lon?.isFinite ?? false) }
         if placed.isEmpty { return nil }
+        let unc = poses.filter { abs($0.tMs - sample) <= uncertaintyMs }
+        let uncYaws = unc.compactMap { p -> (Int64, Double)? in
+            guard let y = p.yawDeg, y.isFinite else { return nil }
+            return (p.tMs, y)
+        }
+        let extra = extraSigmaDeg(uncYaws, uncertaintyMs: uncertaintyMs)
+        if extra > EXTRA_SIGMA_MAX_DEG { return nil }
         let lat = placed.reduce(0.0) { $0 + $1.lat! } / Double(placed.count)
         let lon = placed.reduce(0.0) { $0 + $1.lon! } / Double(placed.count)
-        return Placed(lat: lat, lon: lon, yaw: circularMean(yaws))
+        return Placed(lat: lat, lon: lon, yaw: circularMean(yaws), extraSigmaDeg: extra)
+    }
+
+    /// `max(yaw span over the uncertainty interval / 2, yaw rate × uncertainty seconds)`.
+    static func extraSigmaDeg(_ samples: [(Int64, Double)], uncertaintyMs: Int64) -> Double {
+        let span = yawSpan(samples.map(\.1))
+        let rate = yawRateDegPerS(samples)
+        return max(span / 2, rate * Double(uncertaintyMs) / 1_000)
+    }
+
+    /// Absolute heading change per second from the first sample to the last, unwrapped step by step.
+    private static func yawRateDegPerS(_ samples: [(Int64, Double)]) -> Double {
+        guard samples.count >= 2 else { return 0 }
+        let pts = samples.sorted { $0.0 < $1.0 }
+        var turned = 0.0
+        for i in 1..<pts.count {
+            turned += abs(BtrxRayFit.wrap180(pts[i].1 - pts[i - 1].1))
+        }
+        let dt = Double(pts[pts.count - 1].0 - pts[0].0) / 1_000
+        if dt <= 0 { return 0 }
+        return turned / dt
     }
 
     private static func yawSpan(_ deg: [Double]) -> Double { BtrxRayFit.bearingSpread(deg) }
@@ -235,6 +306,18 @@ public enum BtrxDetect2Rays {
             s += sin(r); c += cos(r)
         }
         return BtrxRayFit.wrap360(atan2(s, c) * 180 / .pi)
+    }
+}
+
+/// App-side ellipse rays keyed only by src_id. A STEER extra has no MAC; a zero MAC or an
+/// invented address is not a key. DETECT2 joins the same book when its hashed src_id matches.
+public enum BtrxEllipseBook {
+    public static func add(_ book: inout [Int: [BtrxRayFit.Obs]], srcId: Int, _ obs: BtrxRayFit.Obs) {
+        guard srcId != 0 else { return }
+        var list = book[srcId] ?? []
+        list.append(obs)
+        if list.count > 64 { list.removeFirst(list.count - 64) }
+        book[srcId] = list
     }
 }
 

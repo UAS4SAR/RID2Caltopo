@@ -204,6 +204,50 @@ class BtrxBearingLayerTest {
         assertEquals(1, e.syncs.size)
     }
 
+    @Test fun pongDebugLineAndUnknownSeq() {
+        val logs = mutableListOf<String>()
+        val e = FakeEngine()
+        val l = BtrxBearingLayer(e, monoUs = { now }, wallMs = { wall }, log = { logs += it })
+        l.start(BtrxBearingSettings(), trace = false, linkUp = true)
+        tickAt(l, now)
+        val (seq, t1) = pings.single()
+        val t1Us = now
+        val stale = ByteArray(16).also {
+            it[0] = seq.toByte()
+            P.putU32(it, 2, t1 + 1)
+            P.putU32(it, 6, 113251)
+            P.putU32(it, 10, 113251)
+        }
+        l.onFrame(frame(P.TIME_PONG, stale), meta(), true, false)
+        assertEquals(0, e.syncs.size)
+        assertTrue(logs.any { it.contains("reason=stale") && it.contains("src_id=-") })
+        now += 246_000L
+        val pong = ByteArray(16).also {
+            it[0] = seq.toByte()
+            P.putU32(it, 2, t1)
+            P.putU32(it, 6, 113251)
+            P.putU32(it, 10, 113251)
+        }
+        l.onFrame(frame(P.TIME_PONG, pong), meta(), true, false)
+        assertEquals(listOf(t1Us, 113251L, 113251L, now), e.syncs.single())
+        val accepted = logs.single { it.startsWith("BBCLOCK src=pong ") && !it.contains("ignored") }
+        assertTrue(accepted.contains("BBCLOCK src=pong"))
+        assertTrue(accepted.contains("t1=$t1Us"))
+        assertTrue(accepted.contains("t2=113251"))
+        assertTrue(accepted.contains("rtt_ms=246"))
+        val unknown = ByteArray(16).also {
+            it[0] = 9
+            P.putU32(it, 2, 1)
+            P.putU32(it, 6, 1)
+            P.putU32(it, 10, 1)
+        }
+        l.onFrame(frame(P.TIME_PONG, unknown), meta(), true, false)
+        assertEquals(1, e.syncs.size)
+        assertTrue(logs.any { it.contains("BBCLOCK src=pong ignored") && it.contains("reason=unknown_seq") && it.contains("ping_seq=9") })
+        assertTrue(BtrxClient.ALWAYS_LOGGED.contains(P.TIME_PONG))
+        assertTrue(BtrxClient.ALWAYS_LOGGED.contains(P.TIME_PING))
+    }
+
     @Test fun steerAndHealthRouting() {
         val e = FakeEngine()
         val l = layer(e)

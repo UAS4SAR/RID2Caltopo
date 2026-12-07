@@ -2577,7 +2577,7 @@ class BtrxDeskPodModel(
         const val SCAN_ACK_TIMEOUT_MS = 10_000L
         /** Op 3 / 4 requests that may wait for FILTER_ACK at once (one per src_id). */
         const val MAX_PENDING_FILTERS = 4
-        /** The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE). */
+        /** Saved ignore list (BTRX_FILTER_MAX) is 32, separate from the RAM mute table. */
         const val FILTER_LIST_MAX = 32
         const val REPAIR_KEPT = "The Drone Pod stays paired as it was."
         const val REPAIR_NOT_PAIRED = "No Drone Pod is paired. Use Pair drone pod."

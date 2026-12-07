@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-36c DETECT2 time, TIME_PONG debug, extras by src_id (December 6, 2026)
+
+- **A.** Android (`versionCode` 455, `versionName` 2.6.1): mute cap stays 32 at HEALTH `build_hash` >= 0x0110 and 8 when the build is older or unknown. The saved ignore list stays 32 (`BTRX_FILTER_MAX`), separate from the RAM mute table. STEER is not given a mute count. iOS twin still to land.
+- **B.** Android: DETECT2 sample time is `window_end + pod offset − age` when `offset_source` is TIME_PONG (uncertainty `max(err, 400)` ms) or the arrival minimum (`max(err, 2000)` ms). With no offset it is arrival − 1250 ms − age (uncertainty 4500 ms). The pose gate is `max(2 s, uncertainty)`. Yaw over that uncertainty interval adds sigma and drops the ray above 45°. The 15° span gate remains. `BBELL` may append ` unc_ms=<n>` after `d2=<n>`. iOS twin still to land.
+- **C.** Android: a STEER extra (src_id, no MAC) and a DETECT2 record with the same hashed src_id share one ellipse book. `TIME_PING` and `TIME_PONG` are always logged at debug. An accepted pong logs `BBCLOCK src=pong t1=<us> t2=<pod_ms> t3=<pod_ms> t4=<us> rtt_ms=<n> offset_ms=<n>`. An ignored pong logs `BBCLOCK src=pong ignored reason=unknown_seq|stale|rtt src_id=- ping_seq=<n>`. `BBv1 S` stays behind lag trace. iOS twin still to land.
+
 ### Unreleased — RC-36b mute cap, saved own-aircraft, DETECT2 rays, backlog POD_KEYS (December 6, 2026)
 
 - **A.** Both (`versionCode` / `CURRENT_PROJECT_VERSION` 454, `versionName` 2.6.1): pod mute cap is 8 through build 0x010F and 32 from build 0x0110. A refused add teaches a lower cap for that pod until the pod or build changes.

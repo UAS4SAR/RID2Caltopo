@@ -966,7 +966,7 @@ object BtrxProtocol {
     /**
      * One extra STEER source record (build 0x0103, PROTOCOL.md "STEER" multi-source): 6 bytes
      * src_id u16, rssi_port i8, rssi_stbd i8, hits nibbles (port low, stbd high), rflags
-     * (bit 0 new, bit 1 linked, bits 2-4 class). No address.
+     * (bit 0 new, bit 1 linked, bits 2-4 class). No address. Ellipse rays join DETECT2 by src_id only.
      */
     data class SteerExtra(
         val srcId: Int, val rssiPort: Int, val rssiStbd: Int, val hitsPort: Int, val hitsStbd: Int,

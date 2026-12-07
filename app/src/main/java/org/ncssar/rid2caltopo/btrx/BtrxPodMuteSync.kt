@@ -17,7 +17,7 @@ object BtrxPodMuteSync {
 
     /** 32 at [MUTE32_FIRST_BUILD] and later. 8 when the build is older or not known yet. */
     fun limitForBuild(buildHash: Int?): Int =
-        if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
+        if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
     const val MAX_FRAMES_PER_SEC = 4
     const val GONE_MS = 120_000L
     const val TAKE_GRACE_MS = 3_000L

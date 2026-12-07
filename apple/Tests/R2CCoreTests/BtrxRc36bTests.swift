@@ -43,13 +43,13 @@ final class BtrxRc36bTests: XCTestCase {
         }
         let good = rec(9)
         let base = BtrxDetect2Rays.collect(scan: true, gated: false, imuOk: true, imuMissing: false, rollX2: 0,
-                                           records: [good], arrivalMs: 10_000 + BtrxDetect2Rays.DETECT2_LATENCY_MS + 100,
+                                           records: [good], arrivalMs: 10_000 + BtrxDetect2Rays.DETECT2_FALLBACK_LATENCY_MS + 100,
                                            poses: [pose], excludedSrc: [])
         XCTAssertEqual(base.count, 1)
         XCTAssertEqual(base[0].obs.rayCount, 0.5)
         func none(_ scan: Bool = true, gated: Bool = false, imu: Bool = true, missing: Bool = false,
                   records: [BtrxDetect2Rays.Record] = [good], poses: [BtrxDetect2Rays.Pose] = [pose],
-                  excluded: Set<Int> = [], arrival: Int64 = 10_000 + 600 + 100) -> Int {
+                  excluded: Set<Int> = [], arrival: Int64 = 10_000 + BtrxDetect2Rays.DETECT2_FALLBACK_LATENCY_MS + 100) -> Int {
             BtrxDetect2Rays.collect(scan: scan, gated: gated, imuOk: imu, imuMissing: missing, rollX2: 0,
                                     records: records, arrivalMs: arrival, poses: poses, excludedSrc: excluded).count
         }

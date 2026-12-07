@@ -313,8 +313,9 @@ public final class BtrxDeskPodModel {
     public static let scanAckTimeoutMs: Int64 = 10_000
     /// Op 3 / 4 requests that may wait for FILTER_ACK at once (one per src_id).
     public static let maxPendingFilters = 4
-    /// The pod's saved ignore list holds 32 addresses (PROTOCOL.md STEER_MUTE).
-    public static let filterListMax = 32
+    /// Saved ignore list (BTRX_FILTER_MAX) is 32, separate from the RAM mute table.
+    public static let BTRX_FILTER_MAX = 32
+    public static let filterListMax = BTRX_FILTER_MAX
     public static let repairKept = "The Drone Pod stays paired as it was."
     public static let repairNotPaired = "No Drone Pod is paired. Use Pair drone pod."
     public static let repairOpening = "Opening the pairing windows on the Desk Pod and the Drone Pod…"
