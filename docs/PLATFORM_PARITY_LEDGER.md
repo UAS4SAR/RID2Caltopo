@@ -14,15 +14,16 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ### Unreleased — RC-37 source reports, build 0x0111 (December 6, 2026)
 
-- **A.** Android (`versionCode` 456, `versionName` 2.6.1): the live path is SRC_REPORT 0x7D, NEW_SIGNAL 0x7E, SIGNAL_ACK 0x79, MUTE_ACK 0x7F, and GATTQ_CFG 0x7A. DETECT 0x70, STEER 0x73, DETECT2 0x78, GATTQ_GET 0x7B, and GATTQ_RES 0x7C are retired. A paired pod older than 0x0111 is "Pod firmware too old" and its reports are not used. iOS protocol and Desk Pod twins are not in this change.
-- **B.** Shared C engine ABI 7 (`apple/Sources/CBtrxBearing`): `btrx_bearing_push_src_report`, a 128-entry signal map, `no_bearing` on age 255, and pitch weight (full to 35°, 0.5 at 55°, gated above). Inbox and pending rings are 512. `parse_steer` remains for offline replay. Apple `CURRENT_PROJECT_VERSION` stays 455.
+- **A.** Android and iOS (`versionCode` / `CURRENT_PROJECT_VERSION` 456, `versionName` 2.6.1): the live path is SRC_REPORT 0x7D, NEW_SIGNAL 0x7E, SIGNAL_ACK 0x79, MUTE_ACK 0x7F, and GATTQ_CFG 0x7A. DETECT 0x70, STEER 0x73, DETECT2 0x78, GATTQ_GET 0x7B, and GATTQ_RES 0x7C are retired. A paired pod older than 0x0111 is "Pod firmware too old" and its reports are not used.
+- **B.** Shared C engine ABI 7 (`apple/Sources/CBtrxBearing`): `btrx_bearing_push_src_report`, a 128-entry signal map, `no_bearing` on age 255, and pitch weight (full to 35°, 0.5 at 55°, gated above). Inbox and pending rings are 512. `parse_steer` remains for offline replay.
 - **C.** The app picks the steering target. STEER_MUTE ops 0–2 wait for MUTE_ACK. Device-info strings stay in memory and are not logged. "Read device info" defaults on; "Include private addresses" defaults off. GATTQ_CFG never sets ALLOW_TARGET.
+- **D.** Android RC-37b (versionCode stays 456): MUTE_ACK parses the first 7 bytes of a longer payload. 0x0111 gattq and cable require 70 bytes; a zero cal tail is not a BNO055. SIGNAL_ACK live split is 51 pairs. Link health before a report is `Pod attitude: no report yet.` Android and iOS match.
 
 ### Unreleased — RC-36c DETECT2 time, TIME_PONG debug, extras by src_id (December 6, 2026)
 
-- **A.** Android (`versionCode` 455, `versionName` 2.6.1): mute cap stays 32 at HEALTH `build_hash` >= 0x0110 and 8 when the build is older or unknown. The saved ignore list stays 32 (`BTRX_FILTER_MAX`), separate from the RAM mute table. STEER is not given a mute count. iOS twin still to land.
-- **B.** Android: DETECT2 sample time is `window_end + pod offset − age` when `offset_source` is TIME_PONG (uncertainty `max(err, 400)` ms) or the arrival minimum (`max(err, 2000)` ms). With no offset it is arrival − 1250 ms − age (uncertainty 4500 ms). The pose gate is `max(2 s, uncertainty)`. Yaw over that uncertainty interval adds sigma and drops the ray above 45°. The 15° span gate remains. `BBELL` may append ` unc_ms=<n>` after `d2=<n>`. iOS twin still to land.
-- **C.** Android: a STEER extra (src_id, no MAC) and a DETECT2 record with the same hashed src_id share one ellipse book. `TIME_PING` and `TIME_PONG` are always logged at debug. An accepted pong logs `BBCLOCK src=pong t1=<us> t2=<pod_ms> t3=<pod_ms> t4=<us> rtt_ms=<n> offset_ms=<n>`. An ignored pong logs `BBCLOCK src=pong ignored reason=unknown_seq|stale|rtt src_id=- ping_seq=<n>`. `BBv1 S` stays behind lag trace. iOS twin still to land.
+- **A.** Android (`versionCode` 455, `versionName` 2.6.1): mute cap stays 32 at HEALTH `build_hash` >= 0x0110 and 8 when the build is older or unknown. The saved ignore list stays 32 (`BTRX_FILTER_MAX`), separate from the RAM mute table. STEER is not given a mute count. Android and iOS match.
+- **B.** Android: DETECT2 sample time is `window_end + pod offset − age` when `offset_source` is TIME_PONG (uncertainty `max(err, 400)` ms) or the arrival minimum (`max(err, 2000)` ms). With no offset it is arrival − 1250 ms − age (uncertainty 4500 ms). The pose gate is `max(2 s, uncertainty)`. Yaw over that uncertainty interval adds sigma and drops the ray above 45°. The 15° span gate remains. `BBELL` may append ` unc_ms=<n>` after `d2=<n>`. Android and iOS match.
+- **C.** Android: a STEER extra (src_id, no MAC) and a DETECT2 record with the same hashed src_id share one ellipse book. `TIME_PING` and `TIME_PONG` are always logged at debug. An accepted pong logs `BBCLOCK src=pong t1=<us> t2=<pod_ms> t3=<pod_ms> t4=<us> rtt_ms=<n> offset_ms=<n>`. An ignored pong logs `BBCLOCK src=pong ignored reason=unknown_seq|stale|rtt src_id=- ping_seq=<n>`. `BBv1 S` stays behind lag trace. Android and iOS match.
 
 ### Unreleased — RC-36b mute cap, saved own-aircraft, DETECT2 rays, backlog POD_KEYS (December 6, 2026)
 
@@ -35,13 +36,13 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 - **A.** Android (`versionCode` 453, `versionName` 2.6.1): every launch starts in Ignore. One Scan/Ignore chip replaces the banner and the segmented control. Reports during Ignore never reach the bearing engine. Scan resets engine sources, the panel queue, and provisional ellipses. User ignores, own aircraft, and pod mutes stay.
 - **B.** Android: the new-signal panel is hidden while a signal is focused (`SCAN · +K new` on the chip). Phone width is under 600 dp (bottom card); tablet is the right-hand card. The close control is ×. Unfocused search ellipses are app-side least squares, stay past 8 s, dim at 60 s, and drop at 10 min.
-- **C.** Android: a pod-accepted mute is not removed for silence. A loud `DJI …` source with DJI telemetry is `prio=own`. A full mute table is debug only (`BBMUTE full`). An empty POD_KEYS table does not block adoption from confirmed HEALTH, and a matching saved hint adopts on the first live frame. Pairing lines are debug. The map heading caption is gone. iOS twin still to land.
+- **C.** Android: a pod-accepted mute is not removed for silence. A loud `DJI …` source with DJI telemetry is `prio=own`. A full mute table is debug only (`BBMUTE full`). An empty POD_KEYS table does not block adoption from confirmed HEALTH, and a matching saved hint adopts on the first live frame. Pairing lines are debug. The map heading caption is gone. Android and iOS match.
 
 ### Unreleased — RC-35 Scan/Ignore, new-signal panel, trend, DJI heading, search ellipses (December 6, 2026)
 
 - **A.** Android (`versionCode` 452, `versionName` 2.6.1): session Scan/Ignore. Ignore suppresses cues and keeps logging. It does not pod-mute and does not remember a source that arrived during Ignore. Scan shows that source on the next report. Row Ignore, rules, and launch/own mutes are unchanged. Banner: `BTRX IGNORING · N broadcasts from M sources`.
 - **B.** Android: the 4 s new-signal toast is a panel that stays until Focus, Ignore, or Dismiss. Dismiss hides the card only. Trend arrows (±3 dB over 3–8 s) are on the list, the panel, and the focus chip. Untrusted IMU uses DJI SEI camera yaw and a trend-first where-next line (`heading_src=dji_sei_cam`, `BBHEAD` about 1 Hz).
-- **C.** Android: filled search ellipses in `BtrxBearingMapOverlay`, including estimates wider than the ±50 m slider and a large provisional ellipse before a fix. iOS twin still to land.
+- **C.** Android: filled search ellipses in `BtrxBearingMapOverlay`, including estimates wider than the ±50 m slider and a large provisional ellipse before a fix. Android and iOS match.
 
 ### Unreleased — RC-34 live cues, mute-table overflow, Samsung quiet line (December 5, 2026)
 

@@ -42,13 +42,17 @@ final class BtrxRc37Tests: XCTestCase {
     }
 
     func testMuteAckExampleIsExactlySeven() throws {
-        let a = try P.parseMuteAck(P.fromHex("01341200420020"))
-        XCTAssertEqual(1, a.op)
-        XCTAssertEqual(0x1234, a.srcId)
-        XCTAssertEqual(0, a.result)
-        XCTAssertEqual(0x0042, a.evicted)
-        XCTAssertEqual(32, a.muteCount)
-        XCTAssertThrowsError(try P.parseMuteAck([UInt8](repeating: 0, count: 8)))
+        func same(_ a: BtrxRc37Wire.MuteAck) {
+            XCTAssertEqual(1, a.op)
+            XCTAssertEqual(0x1234, a.srcId)
+            XCTAssertEqual(0, a.result)
+            XCTAssertEqual(0x0042, a.evicted)
+            XCTAssertEqual(32, a.muteCount)
+        }
+        same(try P.parseMuteAck(P.fromHex("01341200420020")))
+        same(try P.parseMuteAck(P.fromHex("01341200420020AA")))
+        same(try P.parseMuteAck(P.fromHex("01341200420020AABB")))
+        XCTAssertThrowsError(try P.parseMuteAck([UInt8](repeating: 0, count: 6)))
     }
 
     func testSignalAckAndGattq() throws {
@@ -64,12 +68,23 @@ final class BtrxRc37Tests: XCTestCase {
 
     func testSignalAckPairsThatFitThePodChannel() {
         let n = P.maxSignalAckPairs(channel: 1)
-        XCTAssertTrue((45...54).contains(n), "pairs=\(n)")
+        XCTAssertEqual(51, n, "pairs=\(n)")
         let frame = BtrxRc37Wire.signalAckFrame(seq: 1, podId: 1, op: 0, pairs: (0..<n).map { BtrxRc37Wire.SignalPair(srcId: $0 + 1, infoHash: 0) })
         let radio = MeshtasticPhoneAPI.toRadioPacket(to: 1, packetId: 2, portnum: P.privateAppPort, payload: frame, channel: 1)
         XCTAssertLessThanOrEqual(radio.count, BtrxClient.maxToRadioBLE)
         XCTAssertLessThanOrEqual(frame.count, BtrxClient.maxSendFrame)
         print("RC37 max SIGNAL_ACK pairs channel=1: \(n) frame=\(frame.count) toradio=\(radio.count)")
+    }
+
+    func testSignalAckFiftyOnePairsFitBothChannels() {
+        let pairs = (0..<51).map { BtrxRc37Wire.SignalPair(srcId: $0 + 1, infoHash: $0) }
+        let frame = BtrxRc37Wire.signalAckFrame(seq: 1, podId: 1, op: P.sackNeed, pairs: pairs)
+        let ch0 = MeshtasticPhoneAPI.toRadioPacket(to: 1, packetId: 1, portnum: P.privateAppPort, payload: frame, channel: 0, hopLimit: 0)
+        let ch1 = MeshtasticPhoneAPI.toRadioPacket(to: 1, packetId: 1, portnum: P.privateAppPort, payload: frame, channel: 1, hopLimit: 0)
+        XCTAssertLessThanOrEqual(ch0.count, BtrxClient.maxToRadioBLE, "ch0=\(ch0.count)")
+        XCTAssertLessThanOrEqual(ch1.count, BtrxClient.maxToRadioBLE, "ch1=\(ch1.count)")
+        XCTAssertFalse(ch0.first == MeshtasticPhoneAPI.start1 && ch0.dropFirst().first == MeshtasticPhoneAPI.start2)
+        print("RC37 51-pair ToRadio channel0=\(ch0.count) channel1=\(ch1.count)")
     }
 
     func testTargetTieGoesToTheLowerSrcId() {
@@ -188,6 +203,69 @@ final class BtrxRc37Tests: XCTestCase {
         let lines = try XCTUnwrap(BtrxDeskPodText.cableLines(h))
         XCTAssertEqual("Pod cable: 460800 baud (pod B 460800), 0 fallbacks, 0 frames lost/s", lines[0])
         XCTAssertEqual("Pod B scan lost: 12/s", lines[1])
+        XCTAssertNil(h.imuCal)
+    }
+
+    func testHealthSeventyByteZeroTailIsNotBno() throws {
+        var zeros = [UInt8](repeating: 0, count: 70)
+        zeros[63] = 0x03
+        zeros[64] = 3
+        zeros[65] = 12
+        zeros[67] = 1
+        zeros[69] = 0x21
+        let z = try P.parseHealth(zeros)
+        XCTAssertNil(z.imuCal)
+        XCTAssertEqual(0x03, z.gattqState)
+        XCTAssertEqual(3, z.gattqAttempts)
+        XCTAssertEqual(12, z.portScanLostPerS)
+        XCTAssertEqual(1, z.portUartLostPerS)
+        XCTAssertEqual(0x21, z.uartState)
+        let imu = BtrxImuCal()
+        imu.onHealth(z.imuCal, nowMs: 1_000)
+        XCTAssertFalse(imu.sawBno055())
+        let compass = imu.view(nowMs: 1_000).compass
+        XCTAssertNil(compass.calStatus)
+        XCTAssertNil(compass.hdgQ)
+        XCTAssertNil(BtrxImuCal.hdgLine(compass.hdgQ, compass.trusted))
+
+        var kept = [UInt8](repeating: 0, count: 70)
+        kept[60] = 0xFF
+        kept[61] = 0x3D
+        kept[62] = 3
+        kept[63] = 0x01
+        kept[64] = 2
+        let k = try P.parseHealth(kept)
+        XCTAssertEqual(P.HealthImuCal(cal: 0xFF, flags: 0x3D, hdgQ: 3), k.imuCal)
+        XCTAssertEqual(1, k.gattqState)
+        XCTAssertEqual(2, k.gattqAttempts)
+        XCTAssertEqual(0, k.portScanLostPerS)
+        XCTAssertEqual(0, k.portUartLostPerS)
+        XCTAssertEqual(0, k.uartState)
+
+        var sixtyFive = [UInt8](repeating: 0, count: 65)
+        sixtyFive[60] = 0xFF
+        sixtyFive[63] = 0x03
+        sixtyFive[64] = 9
+        let s65 = try P.parseHealth(sixtyFive)
+        XCTAssertEqual(P.HealthImuCal(cal: 0xFF, flags: 0, hdgQ: 0), s65.imuCal)
+        XCTAssertNil(s65.gattqState)
+        XCTAssertNil(s65.gattqAttempts)
+        XCTAssertNil(s65.portScanLostPerS)
+        XCTAssertNil(s65.portUartLostPerS)
+        XCTAssertNil(s65.uartState)
+
+        XCTAssertEqual(P.HealthImuCal(cal: 0, flags: 0, hdgQ: 0), try P.parseHealth([UInt8](repeating: 0, count: 63)).imuCal)
+
+        var sixty = [UInt8](repeating: 0, count: 60)
+        sixty[59] = 0x03
+        let s60 = try P.parseHealth(sixty)
+        XCTAssertEqual(0x03, s60.keyState)
+        XCTAssertNil(s60.imuCal)
+        XCTAssertNil(s60.gattqState)
+        XCTAssertNil(s60.gattqAttempts)
+        XCTAssertNil(s60.portScanLostPerS)
+        XCTAssertNil(s60.portUartLostPerS)
+        XCTAssertNil(s60.uartState)
     }
 
     private func signal(_ id: Int, _ mac0: Int) -> BtrxRc37Wire.NewSignal {

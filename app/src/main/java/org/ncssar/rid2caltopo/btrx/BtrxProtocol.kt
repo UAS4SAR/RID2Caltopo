@@ -575,11 +575,13 @@ object BtrxProtocol {
         /** Offset 59, u8 (build 0x010E). Bit 3 is reserved (it was the retired KEY_RESET wait) and stays in the log as "reserved3". */
         val keyState: Int? = null,
         /**
-         * Offsets 60-62 (build 0x010F, 63-byte HEALTH from a BNO055 starboard board): chip calibration,
-         * IMU_CAL_ACK flags, heading quality. Null on a 60-byte HEALTH: unknown, never 0.
+         * Offsets 60-62: chip calibration, IMU_CAL_ACK flags, heading quality.
+         * A 63-byte HEALTH (0x010F BNO055) always parses them, including zeros.
+         * A 70-byte HEALTH whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is null.
+         * Null on a 60-byte HEALTH: unknown, never 0.
          */
         val imuCal: HealthImuCal? = null,
-        /** Bytes 63-64 (build 0x0111, 65-byte and 70-byte HEALTH). Null on a 63-byte HEALTH. */
+        /** Bytes 63-64 (build 0x0111). Parsed only on a 70-byte HEALTH. 0x0111 never sends 65 bytes. */
         val gattqState: Int? = null,
         val gattqAttempts: Int? = null,
         /**
@@ -617,9 +619,10 @@ object BtrxProtocol {
     const val HEALTH_KEY_LEN = 60
     /** 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail. */
     const val HEALTH_CAL_LEN = 63
-    /** 65-byte HEALTH (build 0x0111): bytes 63-64 are the Device Information query. */
-    const val HEALTH_GATTQ_LEN = 65
-    /** 70-byte HEALTH (build 0x0111): bytes 65-69 are the cable. */
+    /**
+     * 70-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-69 are the cable.
+     * 0x0111 never sends 65 bytes, so a 65-byte payload is not a valid 0x0111 form.
+     */
     const val HEALTH_CABLE_LEN = 70
     const val GATTQ_ON = 0x01
     const val GATTQ_RUNNING = 0x02
@@ -711,9 +714,11 @@ object BtrxProtocol {
             power = if (p.size >= HEALTH_POWER_LEN)
                 HealthPower(u16(p, 46), u16(p, 48), u16(p, 50), u16(p, 52), u16(p, 54), u8(p, 56), u8(p, 57), u8(p, 58)) else null,
             keyState = if (p.size >= HEALTH_KEY_LEN) u8(p, 59) else null,
-            imuCal = if (p.size >= HEALTH_CAL_LEN) HealthImuCal(u8(p, 60), u8(p, 61), u8(p, 62)) else null,
-            gattqState = if (p.size >= HEALTH_GATTQ_LEN) u8(p, 63) else null,
-            gattqAttempts = if (p.size >= HEALTH_GATTQ_LEN) u8(p, 64) else null,
+            imuCal = if (p.size >= HEALTH_CAL_LEN &&
+                !(p.size >= HEALTH_CABLE_LEN && u8(p, 60) == 0 && u8(p, 61) == 0 && u8(p, 62) == 0)
+            ) HealthImuCal(u8(p, 60), u8(p, 61), u8(p, 62)) else null,
+            gattqState = if (p.size >= HEALTH_CABLE_LEN) u8(p, 63) else null,
+            gattqAttempts = if (p.size >= HEALTH_CABLE_LEN) u8(p, 64) else null,
             portScanLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 65).let { if (it == 0xFFFF) null else it } else null,
             portUartLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 67) else null,
             uartState = if (p.size >= HEALTH_CABLE_LEN) u8(p, 69) else null,

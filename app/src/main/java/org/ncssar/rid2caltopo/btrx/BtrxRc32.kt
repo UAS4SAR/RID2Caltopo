@@ -117,14 +117,14 @@ object BtrxAttLog {
         "BBATT note stream=$stream airframe_roll_pitch=absent source=dji-sei-245 " +
             "(tag 4: yaw, gimbal pitch, gimbal roll word, position; tags 6/9/10 constant or optics)"
 
-    /** Link health. [roll] and [pitch] null when no STEER has arrived. */
+    /** Link health. [roll] and [pitch] null when no report has arrived. */
     fun podAttitude(roll: Double?, pitch: Double?, ageS: Long?): String {
-        if (roll == null || pitch == null || ageS == null) return NO_STEER
+        if (roll == null || pitch == null || ageS == null) return NO_REPORT
         return "Pod attitude: roll ${d1(roll)}° pitch ${d1(pitch)}° (age $ageS s). " +
             "The DJI stream carries no aircraft roll or pitch to compare."
     }
 
-    const val NO_STEER = "Pod attitude: no STEER yet."
+    const val NO_REPORT = "Pod attitude: no report yet."
 
     private fun d1(v: Double?): String =
         if (v == null || !v.isFinite()) "-" else String.format(Locale.US, "%.1f", v)

@@ -182,9 +182,9 @@ object BtrxRc37Wire {
         return NewSignal(out, bad)
     }
 
-    /** PROTOCOL.md: payload is 7 bytes. Shorter is malformed. Longer is not the stated size. */
+    /** First 7 bytes: op u8, id u16, result u8, evicted u16, mute_count u8. Shorter is malformed; a longer tail is ignored. */
     fun parseMuteAck(p: ByteArray): MuteAck {
-        if (p.size != MUTE_ACK_LEN) throw BtrxProtocol.PayloadException("MUTE_ACK length ${p.size}")
+        if (p.size < MUTE_ACK_LEN) throw BtrxProtocol.PayloadException("MUTE_ACK length ${p.size}")
         return MuteAck(BtrxProtocol.u8(p, 0), BtrxProtocol.u16(p, 1), BtrxProtocol.u8(p, 3), BtrxProtocol.u16(p, 4), BtrxProtocol.u8(p, 6))
     }
 
@@ -242,16 +242,17 @@ object BtrxRc37Wire {
     }
 
     /**
-     * Largest SIGNAL_ACK pair count whose btrx frame, wrapped in a ToRadio with [channel]
-     * (0 omits the channel field; 1 is a one-byte channel, the pod key path), fits
-     * [BtrxClient.MAX_TO_RADIO_BLE] and the USB protobuf cap. The encoder still accepts 54.
+     * Live SIGNAL_ACK split. The documented cap is 51 pairs: that frame, wrapped as a sparse
+     * ToRadio, fits [BtrxClient.MAX_TO_RADIO_BLE] with channel omitted (0) and on the pod key
+     * channel (1). 52 pairs may exceed the send cap. The encoder still accepts [SIG_MAX].
      */
     fun maxSignalAckPairs(channel: Int = 1): Int {
+        val cap = 51
         var best = 0
-        for (n in 1..SIG_MAX) {
-            val frame = signalAckFrame(1, 1L, OP_HAVE, List(n) { SignalPair(it + 1, 0) })
+        for (n in 1..cap) {
+            val frame = signalAckFrame(1, 1L, OP_NEED, List(n) { SignalPair(it + 1, 0) })
             if (frame.size > BtrxClient.MAX_SEND_FRAME) break
-            val radio = MeshtasticSerial.toRadioPacket(0x01020304L, 0x0A0B0C0DL, BtrxProtocol.PRIVATE_APP_PORT, frame, channel)
+            val radio = MeshtasticSerial.toRadioPacket(1L, 1L, BtrxProtocol.PRIVATE_APP_PORT, frame, channel, hopLimit = 0)
             if (radio.size > BtrxClient.MAX_TO_RADIO_BLE) break
             if (runCatching { MeshtasticSerial.frame(radio) }.isFailure) break
             best = n

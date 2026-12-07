@@ -104,11 +104,13 @@ public enum BtrxAttLog {
         "BBATT note stream=\(stream) airframe_roll_pitch=absent source=dji-sei-245 (tag 4: yaw, gimbal pitch, gimbal roll word, position; tags 6/9/10 constant or optics)"
     }
 
-    /// Shown on the Desk Pod link-health section once a STEER has arrived, else the empty line.
+    /// Link health. Roll and pitch are nil when no report has arrived.
     public static func linkHealth(rollDeg: Double?, pitchDeg: Double?, ageS: Int?) -> String {
-        guard let rollDeg, let pitchDeg, let ageS else { return "Pod attitude: no STEER yet." }
+        guard let rollDeg, let pitchDeg, let ageS else { return noReport }
         return "Pod attitude: roll \(fmt1(rollDeg))° pitch \(fmt1(pitchDeg))° (age \(ageS) s). The DJI stream carries no aircraft roll or pitch to compare."
     }
+
+    public static let noReport = "Pod attitude: no report yet."
 
     private static func fmt1(_ v: Double?) -> String {
         guard let v, v.isFinite else { return "-" }

@@ -177,7 +177,8 @@ final class BtrxRc32Tests: XCTestCase {
         XCTAssertNil(BtrxAttLog.signedGimbalRoll(nil))
         XCTAssertEqual(BtrxAttLog.linkHealth(rollDeg: 1.5, pitchDeg: -2, ageS: 3),
                        "Pod attitude: roll 1.5° pitch -2.0° (age 3 s). The DJI stream carries no aircraft roll or pitch to compare.")
-        XCTAssertEqual(BtrxAttLog.linkHealth(rollDeg: nil, pitchDeg: nil, ageS: nil), "Pod attitude: no STEER yet.")
+        XCTAssertEqual(BtrxAttLog.noReport, BtrxAttLog.linkHealth(rollDeg: nil, pitchDeg: nil, ageS: nil))
+        XCTAssertEqual("Pod attitude: no report yet.", BtrxAttLog.noReport)
     }
 
     func testCompassTrust() {

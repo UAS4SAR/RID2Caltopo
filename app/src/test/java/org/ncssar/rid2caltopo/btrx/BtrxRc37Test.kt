@@ -1,6 +1,7 @@
 package org.ncssar.rid2caltopo.btrx
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,14 +50,18 @@ class BtrxRc37Test {
     }
 
     @Test fun muteAckExampleIsExactlySeven() {
-        val a = P.parseMuteAck(h("01341200420020"))
-        assertEquals(1, a.op)
-        assertEquals(0x1234, a.srcId)
-        assertEquals(0, a.result)
-        assertEquals(0x0042, a.evicted)
-        assertEquals(32, a.muteCount)
+        fun same(a: BtrxRc37Wire.MuteAck) {
+            assertEquals(1, a.op)
+            assertEquals(0x1234, a.srcId)
+            assertEquals(0, a.result)
+            assertEquals(0x0042, a.evicted)
+            assertEquals(32, a.muteCount)
+        }
+        same(P.parseMuteAck(h("01341200420020")))
+        same(P.parseMuteAck(h("01341200420020AA")))
+        same(P.parseMuteAck(h("01341200420020AABB")))
         try {
-            P.parseMuteAck(ByteArray(8)); throw AssertionError("longer ack accepted")
+            P.parseMuteAck(ByteArray(6)); throw AssertionError("short ack accepted")
         } catch (e: P.PayloadException) { }
     }
 
@@ -73,12 +78,23 @@ class BtrxRc37Test {
 
     @Test fun signalAckPairsThatFitThePodChannel() {
         val n = P.maxSignalAckPairs(1)
-        assertTrue("pairs=$n", n in 45..54)
+        assertEquals(51, n)
         val frame = BtrxRc37Wire.signalAckFrame(1, 1L, 0, List(n) { BtrxRc37Wire.SignalPair(it + 1, 0) })
         val radio = MeshtasticSerial.toRadioPacket(1L, 2L, P.PRIVATE_APP_PORT, frame, 1)
         assertTrue(radio.size <= BtrxClient.MAX_TO_RADIO_BLE)
         assertTrue(frame.size <= BtrxClient.MAX_SEND_FRAME)
         println("RC37 max SIGNAL_ACK pairs channel=1: $n frame=${frame.size} toradio=${radio.size}")
+    }
+
+    @Test fun signalAckFiftyOnePairsFitBothChannels() {
+        val pairs = List(51) { BtrxRc37Wire.SignalPair(it + 1, it) }
+        val frame = BtrxRc37Wire.signalAckFrame(1, 1L, P.SACK_NEED, pairs)
+        val ch0 = MeshtasticSerial.toRadioPacket(1L, 1L, P.PRIVATE_APP_PORT, frame, channel = 0, hopLimit = 0)
+        val ch1 = MeshtasticSerial.toRadioPacket(1L, 1L, P.PRIVATE_APP_PORT, frame, channel = 1, hopLimit = 0)
+        assertTrue("ch0=${ch0.size}", ch0.size <= BtrxClient.MAX_TO_RADIO_BLE)
+        assertTrue("ch1=${ch1.size}", ch1.size <= BtrxClient.MAX_TO_RADIO_BLE)
+        assertFalse(ch0[0] == 0x94.toByte() && ch0.getOrNull(1) == 0xC3.toByte())
+        println("RC37 51-pair ToRadio channel0=${ch0.size} channel1=${ch1.size}")
     }
 
     @Test fun targetTieGoesToTheLowerSrcId() {
@@ -195,6 +211,70 @@ class BtrxRc37Test {
         val lines = BtrxDeskPodText.cableLines(h)!!
         assertEquals("Pod cable: 460800 baud (pod B 460800), 0 fallbacks, 0 frames lost/s", lines[0])
         assertEquals("Pod B scan lost: 12/s", lines[1])
+        assertNull(h.imuCal)
+    }
+
+    @Test fun healthSeventyByteZeroTailIsNotBno() {
+        val zeros = ByteArray(70)
+        zeros[63] = 0x03
+        zeros[64] = 3
+        zeros[65] = 12; zeros[66] = 0
+        zeros[67] = 1; zeros[68] = 0
+        zeros[69] = 0x21
+        val z = P.parseHealth(zeros)
+        assertNull(z.imuCal)
+        assertEquals(0x03, z.gattqState)
+        assertEquals(3, z.gattqAttempts)
+        assertEquals(12, z.portScanLostPerS)
+        assertEquals(1, z.portUartLostPerS)
+        assertEquals(0x21, z.uartState)
+        val imu = BtrxImuCal()
+        imu.onHealth(z.imuCal, 1_000)
+        assertFalse(imu.sawBno055())
+        val compass = imu.view(1_000).compass
+        assertNull(compass.calStatus)
+        assertNull(compass.hdgQ)
+        assertNull(BtrxImuCal.hdgLine(compass.hdgQ, compass.trusted))
+
+        val kept = ByteArray(70)
+        kept[60] = 0xFF.toByte()
+        kept[61] = 0x3D
+        kept[62] = 3
+        kept[63] = 0x01
+        kept[64] = 2
+        val k = P.parseHealth(kept)
+        assertEquals(P.HealthImuCal(0xFF, 0x3D, 3), k.imuCal)
+        assertEquals(1, k.gattqState)
+        assertEquals(2, k.gattqAttempts)
+        assertEquals(0, k.portScanLostPerS)
+        assertEquals(0, k.portUartLostPerS)
+        assertEquals(0, k.uartState)
+
+        val sixtyFive = ByteArray(65)
+        sixtyFive[60] = 0xFF.toByte()
+        sixtyFive[63] = 0x03
+        sixtyFive[64] = 9
+        val s65 = P.parseHealth(sixtyFive)
+        assertEquals(P.HealthImuCal(0xFF, 0, 0), s65.imuCal)
+        assertNull(s65.gattqState)
+        assertNull(s65.gattqAttempts)
+        assertNull(s65.portScanLostPerS)
+        assertNull(s65.portUartLostPerS)
+        assertNull(s65.uartState)
+
+        val sixtyThree = ByteArray(63)
+        assertEquals(P.HealthImuCal(0, 0, 0), P.parseHealth(sixtyThree).imuCal)
+
+        val sixty = ByteArray(60)
+        sixty[59] = 0x03
+        val s60 = P.parseHealth(sixty)
+        assertEquals(0x03, s60.keyState)
+        assertNull(s60.imuCal)
+        assertNull(s60.gattqState)
+        assertNull(s60.gattqAttempts)
+        assertNull(s60.portScanLostPerS)
+        assertNull(s60.portUartLostPerS)
+        assertNull(s60.uartState)
     }
 
     private fun signal(id: Int, mac0: Int) = BtrxRc37Wire.NewSignal(

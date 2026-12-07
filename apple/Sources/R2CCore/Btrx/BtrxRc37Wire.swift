@@ -227,9 +227,9 @@ public enum BtrxRc37Wire {
         return NewSignal(entries: out, badTags: bad)
     }
 
-    /// PROTOCOL.md: payload is 7 bytes. A different length is malformed.
+    /// First 7 bytes: op u8, id u16, result u8, evicted u16, mute_count u8. Shorter is malformed; a longer tail is ignored.
     public static func parseMuteAck(_ p: [UInt8]) throws -> MuteAck {
-        if p.count != muteAckLen { throw BtrxProtocol.PayloadError(message: "MUTE_ACK length \(p.count)") }
+        if p.count < muteAckLen { throw BtrxProtocol.PayloadError(message: "MUTE_ACK length \(p.count)") }
         return MuteAck(op: Int(p[0]), srcId: BtrxProtocol.u16(p, 1), result: Int(p[3]), evicted: BtrxProtocol.u16(p, 4), muteCount: Int(p[6]))
     }
 
@@ -296,16 +296,18 @@ public enum BtrxRc37Wire {
         return names.isEmpty ? "none" : names.joined(separator: ",")
     }
 
-    /// Largest SIGNAL_ACK pair count whose btrx frame, wrapped in a ToRadio with `channel`
-    /// (0 omits the channel field; 1 is a one-byte channel), fits the BLE cap. The encoder still accepts 54.
+    /// Live SIGNAL_ACK split. The documented cap is 51 pairs: that frame, wrapped as a sparse
+    /// ToRadio, fits ``BtrxClient/maxToRadioBLE`` with channel omitted (0) and on the pod key
+    /// channel (1). 52 pairs may exceed the send cap. The encoder still accepts ``sigMax``.
     public static func maxSignalAckPairs(channel: Int = 1) -> Int {
+        let cap = 51
         var best = 0
-        for n in 1...sigMax {
+        for n in 1...cap {
             let pairs = (0..<n).map { SignalPair(srcId: $0 + 1, infoHash: 0) }
-            let frame = signalAckFrame(seq: 1, podId: 1, op: opHave, pairs: pairs)
+            let frame = signalAckFrame(seq: 1, podId: 1, op: opNeed, pairs: pairs)
             if frame.count > BtrxClient.maxSendFrame { break }
-            let radio = MeshtasticPhoneAPI.toRadioPacket(to: 0x0102_0304, packetId: 0x0A0B_0C0D,
-                                                         portnum: BtrxProtocol.privateAppPort, payload: frame, channel: channel)
+            let radio = MeshtasticPhoneAPI.toRadioPacket(to: 1, packetId: 1, portnum: BtrxProtocol.privateAppPort,
+                                                         payload: frame, channel: channel, hopLimit: 0)
             if radio.count > BtrxClient.maxToRadioBLE { break }
             if radio.count > MeshtasticPhoneAPI.maxPacket { break }
             best = n

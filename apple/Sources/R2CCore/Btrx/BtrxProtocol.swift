@@ -496,10 +496,12 @@ public enum BtrxProtocol {
         public var power: HealthPower? = nil
         /// Offset 59, u8 (build 0x010E). Bit 3 is reserved (it was the retired KEY_RESET wait) and stays in the log as "reserved3". Nil when the payload is shorter than 60.
         public var keyState: Int? = nil
-        /// Offsets 60-62 (build 0x010F, 63-byte HEALTH from a BNO055 starboard board): chip calibration,
-        /// IMU_CAL_ACK flags, heading quality. Nil on a 60-byte HEALTH: unknown, never 0.
+        /// Offsets 60-62: chip calibration, IMU_CAL_ACK flags, heading quality.
+        /// A 63-byte HEALTH (0x010F BNO055) always parses them, including zeros.
+        /// A 70-byte HEALTH whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is nil.
+        /// Nil on a 60-byte HEALTH: unknown, never 0.
         public var imuCal: HealthImuCal? = nil
-        /// Bytes 63-64 (build 0x0111, 65-byte and 70-byte HEALTH). Nil on a 63-byte HEALTH.
+        /// Bytes 63-64 (build 0x0111). Parsed only on a 70-byte HEALTH. 0x0111 never sends 65 bytes.
         public var gattqState: Int? = nil
         public var gattqAttempts: Int? = nil
         /// Bytes 65-69 (build 0x0111, 70-byte HEALTH). `portScanLostPerS` nil means the pod sent
@@ -552,9 +554,8 @@ public enum BtrxProtocol {
     public static let healthKeyLen = 60
     /// 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail.
     public static let healthCalLen = 63
-    /// 65-byte HEALTH (build 0x0111): bytes 63-64 are the Device Information query.
-    public static let healthGattqLen = 65
-    /// 70-byte HEALTH (build 0x0111): bytes 65-69 are the cable.
+    /// 70-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-69 are the cable.
+    /// 0x0111 never sends 65 bytes, so a 65-byte payload is not a valid 0x0111 form.
     public static let healthCableLen = 70
     public static let gattqOn = 0x01
     public static let gattqRunning = 0x02
@@ -621,6 +622,10 @@ public enum BtrxProtocol {
 
     public static func parseHealth(_ p: [UInt8]) throws -> Health {
         try need(p, healthLen, "HEALTH")
+        // LSM6DSOX sends 70 bytes with bytes 60-62 all 0 (no BNO055 cal). That is not a fault
+        // and must not mark the pod as a BNO055. A 63-byte HEALTH still parses a zero tail.
+        let lsm6ZeroCal = p.count >= healthCableLen && p[60] == 0 && p[61] == 0 && p[62] == 0
+        let cable = p.count >= healthCableLen
         return Health(uptimeS: u32(p, 0), buildHash: u16(p, 4), role: Int(p[6]), source: Int(p[7]), confirmed: Int(p[8]),
                       flags: u16(p, 9), bLinkAgeS: u16(p, 11), imuOk: Int(p[13]), dieTempC: i8(p, 14),
                       advPerSPort: u16(p, 15), advPerSStbd: u16(p, 17), loraRssi: i8(p, 19), loraSnr: i8(p, 20),
@@ -634,12 +639,12 @@ public enum BtrxProtocol {
                         ? HealthPower(vddMv: u16(p, 46), vddMinMv: u16(p, 48), vddhMv: u16(p, 50), vddhMinMv: u16(p, 52), vbatMv: u16(p, 54),
                                       powerFlags: Int(p[56]), bootCause: Int(p[57]), vbusDrops: Int(p[58])) : nil,
                       keyState: p.count >= healthKeyLen ? Int(p[59]) : nil,
-                      imuCal: p.count >= healthCalLen ? HealthImuCal(cal: Int(p[60]), flags: Int(p[61]), hdgQ: Int(p[62])) : nil,
-                      gattqState: p.count >= healthGattqLen ? Int(p[63]) : nil,
-                      gattqAttempts: p.count >= healthGattqLen ? Int(p[64]) : nil,
-                      portScanLostPerS: p.count >= healthCableLen ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
-                      portUartLostPerS: p.count >= healthCableLen ? u16(p, 67) : nil,
-                      uartState: p.count >= healthCableLen ? Int(p[69]) : nil)
+                      imuCal: p.count >= healthCalLen && !lsm6ZeroCal ? HealthImuCal(cal: Int(p[60]), flags: Int(p[61]), hdgQ: Int(p[62])) : nil,
+                      gattqState: cable ? Int(p[63]) : nil,
+                      gattqAttempts: cable ? Int(p[64]) : nil,
+                      portScanLostPerS: cable ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
+                      portUartLostPerS: cable ? u16(p, 67) : nil,
+                      uartState: cable ? Int(p[69]) : nil)
     }
 
     /// True when a 70-byte HEALTH carried port_scan_lost 0xFFFF.

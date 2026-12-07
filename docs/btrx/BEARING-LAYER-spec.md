@@ -1885,7 +1885,7 @@ The first pose from a stream, and each stream change, also logs:
 
 `BBATT note stream=<designator> airframe_roll_pitch=absent source=dji-sei-245 (tag 4: yaw, gimbal pitch, gimbal roll word, position; tags 6/9/10 constant or optics)`
 
-Link health, once a STEER has arrived: `Pod attitude: roll <r>° pitch <p>° (age <n> s). The DJI stream carries no aircraft roll or pitch to compare.` Before that: `Pod attitude: no STEER yet.`
+Link health, once a report has arrived: `Pod attitude: roll <r>° pitch <p>° (age <n> s). The DJI stream carries no aircraft roll or pitch to compare.` Before that: `Pod attitude: no report yet.`
 
 ### Compass trust
 
@@ -2061,3 +2061,5 @@ src_id is not stable at 0x0111. A NEW_SIGNAL that moves an id onto a different a
 STEER_MUTE ops 0, 1, and 2 wait for MUTE_ACK on the same op and src id. No answer in 2 s resends, three times, then the mute is not held. A pod build below 0x0111 is sent no STEER_MUTE, no SIGNAL_ACK, and no GATTQ_CFG. Pairing, HEALTH, IMU calibration, and keys still run. A retired frame from the paired pod is dropped and logged once per type. A retired STEER or DETECT2 while the build is still unknown marks the pod too old. A SRC_REPORT while the build is unknown is accepted.
 
 The Desk Pod screen says "Drone Pod firmware too old (build 0xHHHH). This app needs build 0x0111 or later." The map chip says "Pod firmware too old". After a SRC_REPORT it also says "Drone Pod reports: N waiting, N lost, N missed on the air". A 70-byte HEALTH adds the pod cable line and "Pod B scan lost". "Read device info" and "Include private addresses" are persisted. GATTQ_CFG is sent off at boot of the setting, and on when the setting is on, at most every 10 s, never with ALLOW_TARGET.
+
+RC-37b: MUTE_ACK is 7 bytes or longer (the tail is ignored). Gattq and cable are read only on a 70-byte HEALTH; a 70-byte cal tail of zeros is not a BNO055. SIGNAL_ACK splits at 51 pairs. Before a report the link line is `Pod attitude: no report yet.`

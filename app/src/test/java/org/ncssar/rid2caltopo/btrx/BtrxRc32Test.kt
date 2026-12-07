@@ -144,8 +144,8 @@ class BtrxRc32Test {
             "Pod attitude: roll -1.5° pitch 2.0° (age 3 s). The DJI stream carries no aircraft roll or pitch to compare.",
             BtrxAttLog.podAttitude(-1.5, 2.0, 3L),
         )
-        assertEquals(BtrxAttLog.NO_STEER, BtrxAttLog.podAttitude(null, null, null))
-        assertEquals("Pod attitude: no STEER yet.", BtrxAttLog.NO_STEER)
+        assertEquals(BtrxAttLog.NO_REPORT, BtrxAttLog.podAttitude(null, null, null))
+        assertEquals("Pod attitude: no report yet.", BtrxAttLog.NO_REPORT)
     }
 
     @Test fun compassTrustFieldHysteresisAndStale() {
