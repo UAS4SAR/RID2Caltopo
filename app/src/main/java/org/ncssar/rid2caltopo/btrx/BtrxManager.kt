@@ -696,6 +696,15 @@ object BtrxManager {
     private val _signalsHidden = MutableStateFlow(true)
     /** In-memory for this process. The signals list starts hidden (RC-39). */
     val signalsHidden: StateFlow<Boolean> = _signalsHidden.asStateFlow()
+    private val _dismissedKeys = MutableStateFlow<Set<Long>>(emptySet())
+    /** Session hide of one bearing-layer key. Not persisted, and not applied to other sources. */
+    val dismissedKeys: StateFlow<Set<Long>> = _dismissedKeys.asStateFlow()
+
+    fun dismissSignalKey(key: Long) {
+        _dismissedKeys.value = _dismissedKeys.value + key
+        // Session engine mute: the map raster and drawMode skip SRC_MUTED. Not saved.
+        bearing.setMuted(listOf(key), true)
+    }
     private val _ignores = MutableStateFlow(BtrxRc33.IgnoreState())
     val ignores: StateFlow<BtrxRc33.IgnoreState> = _ignores.asStateFlow()
 

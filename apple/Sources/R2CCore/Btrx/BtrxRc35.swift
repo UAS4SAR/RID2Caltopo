@@ -433,6 +433,18 @@ public enum BtrxRc35 {
         return nil
     }
 
+    public static func ellipseLines(name: String, trend: BtrxTrend, rssi: Int?, reports: Int) -> [String] {
+        let word: String
+        switch trend {
+        case .stronger: word = "stronger"
+        case .weaker: word = "weaker"
+        case .steady: word = "steady"
+        case .unknown: word = "rssi"
+        }
+        let rssiBit = rssi.map { "\($0) dBm" } ?? ""
+        return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), "\(reports) reports"]
+    }
+
     public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool) -> SearchEllipse? {
         let rssi = source.lastRssiDbm.map { "\($0) dBm" } ?? ""
         let word: String

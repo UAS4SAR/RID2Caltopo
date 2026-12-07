@@ -7,6 +7,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Column
 import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
@@ -31,31 +32,51 @@ fun BtrxEnableReportsDialog(onDismiss: () -> Unit) {
 }
 
 /**
- * Tap on a source ellipse or make/model label. Ignore uses the signals-table row ignore.
- * Focus uses the signals-table focus. Cancel hides only.
+ * Tap on a source ellipse or make/model label. The argument is the bearing-layer source key
+ * (decimal). Dismiss hides that key for this session. Ignore (save) adds a saved row.
+ * Cancel closes the sheet.
  */
 @Composable
-fun BtrxSourceActionsSheet(sourceId: String, label: String, onDismiss: () -> Unit) {
+fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
-    val key = sourceId.toLongOrNull()
-    fun source() = snap?.sources?.firstOrNull { src ->
-        src.key == key || src.key.toString() == sourceId || src.srcId.toString() == sourceId
+    val listen by BtrxManager.listenUi.collectAsState()
+    val key = sourceKey.toLongOrNull()
+    val src = snap?.sources?.firstOrNull { it.key == key && !it.superseded }
+    if (src == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(BtrxRc39Display.SOURCE_GONE) },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text(BtrxRc39Display.DISMISS) }
+            },
+        )
+        return
     }
+    val reports = maxOf(src.reportsUsed, src.reportsIn, 1)
+    val lines = BtrxRc35.ellipseLines(
+        src.uiName,
+        listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN,
+        src.lastRssiDbm,
+        reports,
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(label) },
+        title = { Column { lines.forEach { Text(it) } } },
         confirmButton = {
             TextButton(onClick = {
                 val shot = snap
-                val src = source()
-                if (shot != null && src != null) BtrxManager.ignoreSignalRow(src, shot.sources)
+                if (shot != null) BtrxManager.ignoreSignalRow(src, shot.sources)
                 onDismiss()
-            }) { Text(BtrxRc39Display.IGNORE_MUTE) }
+            }) { Text(BtrxRc39Display.IGNORE_SAVE) }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = {
-                    source()?.let { BtrxManager.bearing.setFocus(it.key) }
+                    BtrxManager.dismissSignalKey(src.key)
+                    onDismiss()
+                }) { Text(BtrxRc39Display.DISMISS) }
+                TextButton(onClick = {
+                    BtrxManager.bearing.setFocus(src.key)
                     onDismiss()
                 }) { Text(BtrxRc39Display.FOCUS) }
                 TextButton(onClick = onDismiss) { Text(BtrxRc39Display.CANCEL) }

@@ -207,7 +207,10 @@ final class BtrxRc33Tests: XCTestCase {
         let plan = reloaded.plan([tapped, subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
         XCTAssertTrue(plan.hideKeys.contains(tapped.key))
         XCTAssertFalse(plan.hideKeys.contains(8))
-        XCTAssertEqual(plan.logs, ["BBIGN rule keep focus src=Ss rule=hide_samsung"])
+        XCTAssertEqual(plan.logs, [
+            "BBIGN hidden src=4 logical=9 by=row:src:4+logical:9",
+            "BBIGN rule keep focus src=Ss rule=hide_samsung",
+        ])
         let again = reloaded.plan([subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
         XCTAssertTrue(again.logs.isEmpty)
         let restored = reloaded.restore()

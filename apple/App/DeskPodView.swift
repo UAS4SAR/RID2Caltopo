@@ -918,6 +918,12 @@ struct BtrxBearingPanel: View {
                                              deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                         Spacer(minLength: 4)
                         Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
+                        Button(BtrxRc39Display.ignoreSave) {
+                            let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources)) }
+                            if let subject = subjects.first(where: { $0.key == src.key }) {
+                                BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
+                            }
+                        }.font(.footnote)
                     }
                     .opacity(0.4 + 0.6 * Double(BtrxStaleness.presence(src, nowUs: snap.tUs)))
                 }
@@ -1085,6 +1091,14 @@ final class BtrxRc33Model: ObservableObject {
     static let shared = BtrxRc33Model()
     @Published var statusSheet = false
     @Published var signalsHidden = true
+    /// Session hide of one bearing-layer key. Not persisted, and not applied to other sources.
+    @Published var dismissedKeys = Set<UInt64>()
+
+    func dismissKey(_ key: UInt64, bearing: BtrxBearingLayer) {
+        dismissedKeys.insert(key)
+        // Session engine mute: the map raster and drawMode skip SRC_MUTED. Not saved.
+        bearing.setMuted([key], muted: true)
+    }
     @Published var strip = BtrxFailStrip.State()
     @Published var toast = BtrxNewToast.State()
     @Published var restoreAsk = false
@@ -1284,29 +1298,43 @@ struct BtrxStatusSheet: View {
     }
 }
 
+/// Not observed state: mutating it while the signals list is built does not schedule another frame.
+final class Rc40SignalOrder {
+    var order = BtrxRc39Display.SignalsOrder(keys: [])
+    var refresh = false
+}
+
 /// Map slot composed last among the BTRX overlays: a centered focus line and toast, and the
-/// nearby-signals panel at the leading edge (or the "Signals (N)" pill once the pilot hides it).
+/// nearby-signals panel at the leading edge (or the summary once the pilot hides it).
 struct BtrxFocusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @ObservedObject private var ui = BtrxRc33Model.shared
     @GestureState private var holding = false
-    @State private var frozenSignalKeys: [UInt64] = []
+    @State private var signalHolder = Rc40SignalOrder()
+    @State private var orderEpoch = 0
+    @State private var restoreSaved = false
 
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
         if let snap {
             let src = ui.listen == .scan ? BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) : nil
             let linkedAway = appLinkedAway(snap)
+            let hiddenKeys = Set(snap.sources.filter { cueHidden($0, snap) || linkedAway.contains($0.key) || ui.dismissedKeys.contains($0.key) }.map(\.key))
             let pool = snap.sources.filter { s in
-                !s.ignored && !s.superseded && !cueHidden(s, snap) && !linkedAway.contains(s.key)
+                !s.ignored && !s.superseded && !hiddenKeys.contains(s.key)
                     && snap.tUs >= s.lastHeardUs && snap.tUs - s.lastHeardUs <= BtrxRc33.keepUs
             }
             let ranked = BtrxSignalsOrder.rank(pool, nowUs: snap.tUs)
             let currentIds = ranked.map(\.key)
-            let frozenIds = ui.signalsHidden ? currentIds : BtrxRc39Display.frozenOrder(previous: frozenSignalKeys, current: currentIds)
-            let rows = frozenIds.compactMap { id in ranked.first { $0.key == id } }
-            let ignoredCount = snap.sources.filter { $0.ignored || cueHidden($0, snap) || linkedAway.contains($0.key) }.count
+            let currentSet = Set(currentIds)
+            let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            // Read the frozen order only. A hidden list keeps an empty holder, so the next open merges from rank order.
+            let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys.filter { !ui.dismissedKeys.contains($0) }
+            let rows = kept.compactMap { byKey[$0] }
+            let ignoredCount = BtrxRc39Display.ignoredCount(snap.sources, hiddenKeys: hiddenKeys, nowUs: snap.tUs)
+            let savedCount = BtrxIgnoreStore.shared.rowCount
+            let _ = orderEpoch
             let strongest = ui.listen == .scan ? BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs) : nil
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let sightings = sightings(snap)
@@ -1357,20 +1385,21 @@ struct BtrxFocusChip: View {
                             .frame(maxWidth: column)
                         }
                         if ui.signalsHidden {
-                            Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
-                                frozenSignalKeys = []
-                                ui.signalsHidden = false
-                                center.bearing.logDebug(BtrxRc33.panelShown("summary"))
+                            HStack(spacing: 0) {
+                                Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
+                                    ui.signalsHidden = false
+                                    center.bearing.logDebug(BtrxRc33.panelShown("summary"))
+                                }
+                                if savedCount > 0 {
+                                    Button(BtrxRc39Display.savedAffordance(savedCount)) { restoreSaved = true }
+                                }
                             }
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .foregroundStyle(.white)
                             .background(Color(white: 0.125).opacity(0.92), in: Capsule())
                         } else {
-                            panel(snap, rows: rows, strongest: strongest, maxHeight: geo.size.height * 0.45)
-                                .onChange(of: currentIds) { _, next in
-                                    frozenSignalKeys = BtrxRc39Display.frozenOrder(previous: frozenSignalKeys, current: next)
-                                }
+                            panel(snap, rows: rows, strongest: strongest, current: currentSet, currentIds: currentIds, maxHeight: geo.size.height * 0.45)
                         }
                         if let warning = center.snapshot.ignoreWarning {
                             BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
@@ -1406,9 +1435,17 @@ struct BtrxFocusChip: View {
             }
             .onChange(of: snap.tUs, initial: true) { _, _ in
                 noteSignals(snap, sightings: sightings, nowMs: nowMs)
+                publishSignalOrder(currentIds: currentIds)
             }
-            .onChange(of: ui.signalsHidden) { _, hidden in
-                if hidden { frozenSignalKeys = [] }
+            .onChange(of: ui.signalsHidden) { _, _ in
+                publishSignalOrder(currentIds: currentIds)
+            }
+            .alert(BtrxRc39Display.restoreSavedTitle, isPresented: $restoreSaved) {
+                Button(BtrxRc33.restore) {
+                    let restored = BtrxIgnoreStore.shared.restore()
+                    center.bearing.logDebug(restored.log)
+                }
+                Button(BtrxRc33.cancel, role: .cancel) {}
             }
             .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
                 Button(BtrxRc33.restore) {
@@ -1453,6 +1490,19 @@ struct BtrxFocusChip: View {
                 center.bearing.logDebug(line)
             }
         }
+    }
+
+    /// Persists list order outside the view body. Hidden clears it so the next open starts at rank order.
+    /// Refresh replaces the list with `currentIds`; otherwise existing keys stay put and new keys append.
+    private func publishSignalOrder(currentIds: [UInt64]) {
+        if ui.signalsHidden {
+            signalHolder.order = BtrxRc39Display.SignalsOrder(keys: [])
+            signalHolder.refresh = false
+            return
+        }
+        let merged = signalHolder.refresh ? signalHolder.order.refresh(currentIds) : signalHolder.order.merge(currentIds)
+        signalHolder.refresh = false
+        signalHolder.order = BtrxRc39Display.SignalsOrder(keys: merged.keys.filter { !ui.dismissedKeys.contains($0) })
     }
 
     private func actPanel(_ action: BtrxNewSignalPanel.Action, item: BtrxNewSignalPanel.Item, snap: BtrxBearingSnapshot) {
@@ -1515,7 +1565,7 @@ struct BtrxFocusChip: View {
         .background(Color(white: 0.125).opacity(0.9), in: Capsule())
     }
 
-    private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, maxHeight: CGFloat) -> some View {
+    private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, current: Set<UInt64>, currentIds: [UInt64], maxHeight: CGFloat) -> some View {
         let counts = BtrxShowLaunch.counts(snap.sources, answers: center.bearing.ownAnswers)
         let launchShow = BtrxShowLaunch.eligible(snap.sources, answers: center.bearing.ownAnswers)
         let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
@@ -1525,6 +1575,13 @@ struct BtrxFocusChip: View {
             HStack {
                 Text(BtrxRc33.nearbyTitle(rows.count)).font(.caption.weight(.semibold))
                 Spacer(minLength: 4)
+                Button(BtrxRc39Display.refresh) {
+                    signalHolder.refresh = true
+                    publishSignalOrder(currentIds: currentIds)
+                    orderEpoch += 1
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
                 Button {
                     ui.signalsHidden = true
                     center.bearing.logDebug(BtrxRc33.panelHidden)
@@ -1566,8 +1623,8 @@ struct BtrxFocusChip: View {
                     if let focused {
                         focusCueBlock(focused, snap, untrusted: !BtrxImuTrustFeed.read().decision(podHeadingUsed: false).imuTrusted)
                     }
-                    ForEach(rows) { src in
-                        row(src, snap: snap, strongest: src.key == strongest)
+                    ForEach(rows, id: \.key) { src in
+                        row(src, snap: snap, strongest: src.key == strongest, stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)))
                     }
                 }
             }
@@ -1579,9 +1636,8 @@ struct BtrxFocusChip: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
     }
 
-    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool) -> some View {
+    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool, stale: Bool) -> some View {
         let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
-        let dim = BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs) > BtrxRc34.liveMs
         let trend = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
         let kind = kindLine(src, snap)
         return HStack(spacing: 6) {
@@ -1599,10 +1655,21 @@ struct BtrxFocusChip: View {
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            Button(BtrxRc33.focus) { onFocus(src) }.font(.caption2)
-            Button(BtrxRc33.ignore) { ignore(src, snap) }.font(.caption2)
+            Button(BtrxRc39Display.dismiss) {
+                ui.dismissKey(src.key, bearing: center.bearing)
+                signalHolder.order = BtrxRc39Display.SignalsOrder(keys: signalHolder.order.keys.filter { $0 != src.key })
+                orderEpoch += 1
+            }.font(.caption2)
+            Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
+            Menu {
+                Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }
+                BtrxIgnoreAllExceptButton(center: center, source: src)
+            } label: {
+                Text("⋯")
+            }
+            .font(.caption2)
         }
-        .opacity(dim ? 0.45 : 1)
+        .opacity(stale ? 0.55 : 1)
     }
 
     private func kindLine(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String {

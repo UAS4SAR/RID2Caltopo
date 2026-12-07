@@ -65,6 +65,10 @@ class BtrxBearingMapOverlay(
     @Volatile var display = BtrxBearingDisplay()
     private val labelItems = ArrayList<BtrxLabelLayout.Item>()
     private val labelTexts = HashMap<Long, String>()
+    private val labelHits = BtrxRc39Display.LabelHits()
+
+    /** Source key of the topmost label box at this screen point, or null. */
+    fun labelHitAt(x: Float, y: Float): Long? = labelHits.hit(x, y)
     private var snapshot: BtrxBearingSnapshot? = null
     private var bitmap: Bitmap? = null
     private var fineBitmap: Bitmap? = null
@@ -128,6 +132,7 @@ class BtrxBearingMapOverlay(
 
     override fun draw(c: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow) return
+        labelHits.clear()
         val snap = snapshot ?: return
         val proj = mapView.projection
         bitmap?.let { drawRaster(c, proj, it, snap.north, snap.south, snap.east, snap.west) }
@@ -230,7 +235,7 @@ class BtrxBearingMapOverlay(
             .toSet()
         for ((s, ell) in ellipses) {
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
-            drawSearchEllipse(c, proj, ell, label = focused || s.key in labelKeys, thin = !focused)
+            drawSearchEllipse(c, proj, ell, s.key, label = focused || s.key in labelKeys, thin = !focused)
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
@@ -255,6 +260,7 @@ class BtrxBearingMapOverlay(
         for ((id, p) in placed) {
             val pad = 3f * density
             labelTexts[id]?.let { drawLabel(c, it, p.box.left + pad, p.box.top + labelPaint.textSize + pad / 2) }
+            labelHits.add(id, p.box.left, p.box.top, p.box.right, p.box.bottom)
         }
     }
 
@@ -317,6 +323,7 @@ class BtrxBearingMapOverlay(
         c: Canvas,
         proj: org.osmdroid.views.Projection,
         ell: BtrxRc35.SearchEllipse,
+        key: Long,
         label: Boolean,
         thin: Boolean,
     ) {
@@ -348,8 +355,13 @@ class BtrxBearingMapOverlay(
         for (line in ell.lines) {
             val w = centerPaint.measureText(line)
             val pad = 3f * density
-            c.drawRoundRect(cx - w / 2f - pad, y - centerPaint.textSize, cx + w / 2f + pad, y + pad, pad, pad, centerBg)
+            val left = cx - w / 2f - pad
+            val top = y - centerPaint.textSize
+            val right = cx + w / 2f + pad
+            val bottom = y + pad
+            c.drawRoundRect(left, top, right, bottom, pad, pad, centerBg)
             c.drawText(line, cx, y, centerPaint)
+            labelHits.add(key, left, top, right, bottom)
             y += centerPaint.textSize
         }
     }
@@ -376,6 +388,10 @@ class BtrxBearingMapOverlay(
         if (!tapsEnabled || !isEnabled || snap == null) return false
         // Guard against list-order mistakes: drone, waypoint and clue markers always win.
         if (mapView.overlays.any { it is Marker && it.isEnabled && it.hitTest(e, mapView) }) return false
+        labelHitAt(e.x, e.y)?.let { key ->
+            onSourcesTapped(listOf(key), e.x, e.y)
+            return true
+        }
         val proj = mapView.projection
         // Pinned-source markers first: the inspect card.
         val hitR = (PIN_RADIUS_DP * 2.2f) * density

@@ -17,6 +17,11 @@ public enum BtrxRc39Display {
     public static let ignoreMute = "Ignore / Mute"
     public static let focus = "Focus"
     public static let cancel = "Cancel"
+    public static let refresh = "Refresh"
+    public static let dismiss = "Dismiss"
+    public static let ignoreSave = "Ignore (save)"
+    public static let restoreSavedTitle = "Restore saved ignores?"
+    public static let sourceGone = "Source no longer heard"
 
     public static func chipText(deskConnected: Bool, droneConnected: Bool, reportsIgnored: Bool, fallback: String) -> String {
         deskConnected && droneConnected && reportsIgnored ? chipIgnoring : fallback
@@ -26,8 +31,76 @@ public enum BtrxRc39Display {
         deskConnected && droneConnected && reportsIgnored
     }
 
-    public static func signalsSummary(active: Int, ignored: Int) -> String {
-        "Signals: active \(active), ignored \(ignored)"
+    public static func signalsSummary(active: Int, ignored: Int, saved: Int = 0) -> String {
+        let base = "Signals: active \(active), ignored \(ignored)"
+        return saved > 0 ? base + savedAffordance(saved) : base
+    }
+
+    /// Clickable suffix beside the summary. Empty when there are no saved rows.
+    public static func savedAffordance(_ saved: Int) -> String { " · \(saved) saved" }
+
+    /// Sources the ranker would count except the hidden test: not superseded, heard within
+    /// 120 s, and either ignored or in `hiddenKeys`.
+    public static func ignoredCount(_ sources: [BtrxBearingSource], hiddenKeys: Set<UInt64>, nowUs: Int64) -> Int {
+        sources.reduce(into: 0) { count, s in
+            if s.superseded { return }
+            if nowUs < s.lastHeardUs || nowUs - s.lastHeardUs > BtrxRc33.keepUs { return }
+            if s.ignored || hiddenKeys.contains(s.key) { count += 1 }
+        }
+    }
+
+    /// Frozen signals-list order. `merge` keeps every existing key, including ones that left
+    /// `current`, and appends keys new in `current`. `refresh` replaces the list with `current`.
+    public struct SignalsOrder: Equatable, Sendable {
+        public var keys: [UInt64]
+        public init(keys: [UInt64]) { self.keys = keys }
+
+        public func merge(_ current: [UInt64]) -> SignalsOrder {
+            var seen = Set(keys)
+            return SignalsOrder(keys: keys + current.filter { seen.insert($0).inserted })
+        }
+
+        public func refresh(_ current: [UInt64]) -> SignalsOrder { SignalsOrder(keys: current) }
+    }
+
+    /// Grey a row that left the ranked list, or that is older than the live window.
+    public static func rowStale(key: UInt64, current: Set<UInt64>, ageMs: Int64) -> Bool {
+        !current.contains(key) || ageMs > BtrxRc34.liveMs
+    }
+
+    /// Screen boxes of map labels, in draw order. `hit` returns the last box that contains
+    /// the point (topmost / last drawn).
+    public final class LabelHits: @unchecked Sendable {
+        public struct Box: Equatable, Sendable {
+            public var key: UInt64
+            public var left: Float
+            public var top: Float
+            public var right: Float
+            public var bottom: Float
+            public init(key: UInt64, left: Float, top: Float, right: Float, bottom: Float) {
+                self.key = key; self.left = left; self.top = top; self.right = right; self.bottom = bottom
+            }
+        }
+
+        private let lock = NSLock()
+        private var boxes: [Box] = []
+        public init() {}
+
+        public func clear() { lock.lock(); boxes.removeAll(); lock.unlock() }
+
+        public func add(key: UInt64, left: Float, top: Float, right: Float, bottom: Float) {
+            lock.lock()
+            boxes.append(Box(key: key, left: left, top: top, right: right, bottom: bottom))
+            lock.unlock()
+        }
+
+        public func hit(_ x: Float, _ y: Float) -> UInt64? {
+            lock.lock(); defer { lock.unlock() }
+            for box in boxes.reversed() {
+                if x >= box.left && x <= box.right && y >= box.top && y <= box.bottom { return box.key }
+            }
+            return nil
+        }
     }
 
     /// Keeps `previous` order for ids still in `current`, drops vanished ids, and appends ids

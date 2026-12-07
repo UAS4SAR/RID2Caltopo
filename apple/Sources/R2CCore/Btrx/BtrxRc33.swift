@@ -84,6 +84,7 @@ public enum BtrxRc33 {
     public static func ruleOff(_ id: String) -> String { "BBIGN rule off=\(id)" }
     public static func restoreLog(rows: Int, rules: Int) -> String { "BBIGN restore rows=\(rows) rules=\(rules)" }
     public static func rowLog(src: String, logical: Int, pod: Bool) -> String { "BBIGN row src=\(src) logical=\(logical) pod=\(pod ? 1 : 0)" }
+    public static func hiddenLog(src: Int, logical: Int, by: String) -> String { "BBIGN hidden src=\(src) logical=\(logical) by=\(by)" }
     public static func keepFocus(src: String, rule: String) -> String { "BBIGN rule keep focus src=\(src) rule=\(rule)" }
     public static func holdLog(_ ms: Int64) -> String { "BBREADY hold imu_ok dropout \(ms) ms" }
 
@@ -343,11 +344,23 @@ public struct BtrxIgnoreRow: Codable, Equatable, Sendable {
         BtrxIgnoreRow(src: s.srcId != 0 ? s.srcId : nil, addr: String(format: "%016llx", s.key), logical: s.logicalId != 0 ? s.logicalId : nil)
     }
 
+    /// An address is a key match. Otherwise src is required, and a stored logical id must also
+    /// match. A logical-only row (no src, no address) never matches.
     public func matches(_ s: BtrxIgnoreSubject) -> Bool {
-        if let src, s.srcId == src { return true }
         if let addr, addr.caseInsensitiveCompare(String(format: "%016llx", s.key)) == .orderedSame { return true }
-        if let logical, logical != 0, s.logicalId == logical { return true }
-        return false
+        guard let src, src != 0, s.srcId == src else { return false }
+        if let logical, logical != 0, s.logicalId != logical { return false }
+        return true
+    }
+
+    /// Same token shape as Android's saved row (`src:N` or `src:N+logical:M`). Address-only rows use `addr:`.
+    public var logToken: String {
+        if let src, src != 0 {
+            if let logical, logical != 0 { return "src:\(src)+logical:\(logical)" }
+            return "src:\(src)"
+        }
+        if let addr, !addr.isEmpty { return "addr:\(addr)" }
+        return "logical:\(logical ?? 0)"
     }
 }
 
@@ -362,6 +375,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
     private var rows: [BtrxIgnoreRow]
     private var rules: Set<String>
     private var loggedSkips: Set<String> = []
+    private var loggedHidden: Set<String> = []
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -404,10 +418,20 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         var hide = Set<UInt64>()
         var logs: [String] = []
         var skips = Set<String>()
+        var freshHidden = Set<String>()
+        func noteHidden(_ s: BtrxIgnoreSubject, _ by: String) {
+            let token = "\(s.key)|\(by)"
+            freshHidden.insert(token)
+            if !loggedHidden.contains(token) { logs.append(BtrxRc33.hiddenLog(src: s.srcId, logical: s.logicalId, by: by)) }
+        }
         for s in subjects {
-            let row = rows.contains { $0.matches(s) }
+            let rowHit = rows.first { $0.matches(s) }
             let hit = rules.filter { BtrxIgnoreMatch.matches(rule: $0, subject: s) }.sorted()
-            if row { hide.insert(s.key); continue }
+            if let rowHit {
+                hide.insert(s.key)
+                noteHidden(s, "row:\(rowHit.logToken)")
+                continue
+            }
             if s.key == focusKey && !hit.isEmpty {
                 for rule in hit {
                     let token = "\(s.key)|\(rule)"
@@ -416,9 +440,13 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
                 }
                 continue
             }
-            if !hit.isEmpty { hide.insert(s.key) }
+            if let rule = hit.first {
+                hide.insert(s.key)
+                noteHidden(s, "rule:\(rule)")
+            }
         }
         loggedSkips = skips
+        loggedHidden = freshHidden
         return Plan(hideKeys: hide, logs: logs)
     }
 
@@ -496,6 +524,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         rows = []
         rules = []
         loggedSkips = []
+        loggedHidden = []
         lock.unlock()
         save(rows: [], rules: [])
         return (nRows, nRules, BtrxRc33.restoreLog(rows: nRows, rules: nRules))

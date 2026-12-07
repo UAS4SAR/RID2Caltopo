@@ -143,8 +143,12 @@ object BtrxRc33 {
     }
 
     data class RowIgnore(val srcId: Int, val logicalId: Int) {
-        fun matches(srcId: Int, logicalId: Int): Boolean =
-            (this.srcId != 0 && this.srcId == srcId) || (this.logicalId != 0 && this.logicalId == logicalId)
+        /** Src is required. A stored logical id must also match. Logical-only rows (src 0) never match. */
+        fun matches(srcId: Int, logicalId: Int): Boolean {
+            if (this.srcId == 0 || this.srcId != srcId) return false
+            if (this.logicalId != 0 && this.logicalId != logicalId) return false
+            return true
+        }
 
         fun encode(): String = when {
             srcId != 0 && logicalId != 0 -> "src:$srcId+logical:$logicalId"
@@ -199,45 +203,64 @@ object BtrxRc33 {
         val ruleSrc = LinkedHashSet<Int>()
         val ruleLogical = LinkedHashSet<Int>()
         var skip: Subject? = null
+        val logs = ArrayList<String>()
         for (s in subjects) {
             if (s.superseded) continue
-            val row = state.rowMatches(s.srcId, s.logicalId, s.key)
-            val rule = matchesAny(state.rules, s)
-            if (row) {
+            val savedRow = state.rows.sorted().firstOrNull { decodeRow(it)?.matches(s.srcId, s.logicalId) == true }
+            val rowToken = savedRow ?: if (s.key in state.sessionKeys) "session" else null
+            val ruleId = PRESETS.firstOrNull { it.id in state.rules && matches(it, s) }?.id
+            if (rowToken != null) {
                 hide += s.key
                 if (s.srcId != 0) rowSrc += s.srcId
                 if (s.logicalId != 0) rowLogical += s.logicalId
+                logs += hiddenLog(s.srcId, s.logicalId, "row:$rowToken")
             }
-            if (rule) {
+            if (ruleId != null) {
                 if (s.focused || s.key == focusKey) skip = s
                 else {
                     hide += s.key
                     if (s.srcId != 0) ruleSrc += s.srcId
                     if (s.logicalId != 0) ruleLogical += s.logicalId
+                    logs += hiddenLog(s.srcId, s.logicalId, "rule:$ruleId")
                 }
             }
         }
-        val logs = skip?.let {
-            listOf("BBIGN rule skip src=${it.shortId.ifEmpty { "-" }} logical=${it.logicalId} reason=focus")
-        } ?: emptyList()
+        skip?.let {
+            logs += "BBIGN rule skip src=${it.shortId.ifEmpty { "-" }} logical=${it.logicalId} reason=focus"
+        }
         return HideDecision(hide, rowSrc, rowLogical, ruleSrc, ruleLogical, logs)
     }
 
-    /** Logs the focused-source rule skip once per focus key. */
+    fun hiddenLog(srcId: Int, logicalId: Int, by: String) = "BBIGN hidden src=$srcId logical=$logicalId by=$by"
+
+    /** Logs the focused-source rule skip once per focus key, and each hide once per line. */
     class HideSession {
         private var loggedFocus = 0L
+        private val loggedHide = HashSet<String>()
 
         fun decide(subjects: List<Subject>, state: IgnoreState, focusKey: Long): HideDecision {
             val raw = BtrxRc33.decide(subjects, state, focusKey)
-            val skip = raw.logs.firstOrNull()
-            val logs = if (skip != null && loggedFocus != focusKey) {
-                loggedFocus = focusKey
-                raw.logs
-            } else {
-                if (skip == null) loggedFocus = 0L
-                emptyList()
+            val out = ArrayList<String>()
+            val active = HashSet<String>()
+            var skip: String? = null
+            for (line in raw.logs) {
+                if (line.startsWith("BBIGN hidden ")) {
+                    active += line
+                    if (loggedHide.add(line)) out += line
+                } else if (line.contains("reason=focus")) {
+                    skip = line
+                } else {
+                    out += line
+                }
             }
-            return raw.copy(logs = logs)
+            loggedHide.retainAll(active)
+            if (skip != null && loggedFocus != focusKey) {
+                loggedFocus = focusKey
+                out += skip
+            } else if (skip == null) {
+                loggedFocus = 0L
+            }
+            return raw.copy(logs = out)
         }
     }
 

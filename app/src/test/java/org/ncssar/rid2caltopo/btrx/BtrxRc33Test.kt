@@ -148,15 +148,22 @@ class BtrxRc33Test {
         val decision = BtrxRc33.decide(listOf(focused, other), state, focusKey = 7L)
         assertFalse(7L in decision.hideKeys)
         assertTrue(8L in decision.hideKeys)
-        assertEquals("BBIGN rule skip src=s7 logical=0 reason=focus", decision.logs.single())
+        assertEquals(
+            listOf(
+                "BBIGN hidden src=8 logical=0 by=rule:hide_apple",
+                "BBIGN rule skip src=s7 logical=0 reason=focus",
+            ),
+            decision.logs,
+        )
     }
 
     @Test fun rowIgnorePersistsSrcAndLogicalAndRestoreClearsBoth() {
         val token = BtrxRc33.rowToken(12, 4)
         assertEquals("src:12+logical:4", token)
         val state = BtrxRc33.IgnoreState(rules = setOf(BtrxRc33.RULE_HIDE_SAMSUNG), rows = setOf(token!!))
-        assertTrue(state.rowMatches(12, 0, 0L))
-        assertTrue(state.rowMatches(99, 4, 0L))
+        assertTrue(state.rowMatches(12, 4, 0L))
+        assertFalse(state.rowMatches(12, 0, 0L))
+        assertFalse(state.rowMatches(99, 4, 0L))
         assertFalse(state.rowMatches(1, 2, 0L))
         assertEquals(2, state.restoreCount)
         val saved = BtrxRc33.loadIgnores(BtrxRc33.rulesPref(state.rules), BtrxRc33.rowsPref(state.rows))

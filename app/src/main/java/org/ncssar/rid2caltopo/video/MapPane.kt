@@ -991,8 +991,8 @@ internal fun SplitMapPane(
     var btrxPanel by remember { mutableStateOf<Pair<List<Long>, androidx.compose.ui.unit.IntOffset>?>(null) }
     // Pinned-source inspect card (Nov 16): the tapped source key, null = closed.
     var btrxInspect by remember { mutableStateOf<Long?>(null) }
-    // Ellipse or make/model label tap: source id and label for the actions sheet. Null = closed.
-    var btrxSourceActions by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Ellipse or make/model label tap: the source's bearing-layer key for the actions sheet. Null = closed.
+    var btrxSourceActions by remember { mutableStateOf<String?>(null) }
     var btrxEnableReports by remember { mutableStateOf(false) }
     // Top of the attribution strip (root coordinates): BTRX popups stay above it (Ken, Nov 23).
     var btrxAttributionTopInRoot by remember { mutableStateOf<Float?>(null) }
@@ -1022,15 +1022,12 @@ internal fun SplitMapPane(
             sourcesAt = { lat, lon, r -> org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.sourcesAt(lat, lon, r) },
             onSourcesTapped = { keys, x, y ->
                 btrxInspect = null
-                val only = keys.singleOrNull()?.let { key ->
-                    org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.snapshot.value
-                        ?.sources?.firstOrNull { it.key == key && !it.superseded }
-                }
+                val only = keys.singleOrNull()
                 if (only != null) {
                     // One source under the finger: its ellipse or the make/model label in that shading.
                     btrxPanel = null
-                    val sourceId = if (only.srcId != 0) only.srcId.toString() else only.key.toString()
-                    btrxSourceActions = sourceId to only.uiName
+                    // RC-40: the bearing-layer source key, not srcId, so the sheet shows the tapped source.
+                    btrxSourceActions = only.toString()
                 } else {
                     btrxSourceActions = null
                     btrxPanel = keys to androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
@@ -5105,10 +5102,9 @@ internal fun SplitMapPane(
                     )
                 }
             }
-            btrxSourceActions?.let { (sourceId, label) ->
+            btrxSourceActions?.let { sourceKey ->
                 org.ncssar.rid2caltopo.ui.BtrxSourceActionsSheet(
-                    sourceId = sourceId,
-                    label = label,
+                    sourceKey = sourceKey,
                     onDismiss = { btrxSourceActions = null },
                 )
             }

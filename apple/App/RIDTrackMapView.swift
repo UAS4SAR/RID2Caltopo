@@ -690,8 +690,17 @@ struct RIDTrackMapView: View {
     /// BTRX bearing layer (not observed here: the map follows its snapshot directly).
     @Environment(\.btrxDeskPod) private var btrxCenter
     @State private var btrxPanel: BtrxBearingPanelRequest?
-    /// Ellipse or make/model label tap: Ignore / Mute or Focus. Cancel hides only.
-    @State private var btrxSourceAction: BtrxBearingSource?
+    /// Ellipse or make/model label tap: the bearing-layer source key. Nil = closed.
+    @State private var btrxSourceAction: UInt64?
+    private var btrxActionSource: BtrxBearingSource? {
+        guard let key = btrxSourceAction else { return nil }
+        return btrxCenter?.bearingSnapshot?.sources.first { $0.key == key && !$0.superseded }
+    }
+    private var btrxActionLines: [String] {
+        guard let src = btrxActionSource else { return [] }
+        let reports = max(src.reportsUsed, src.reportsIn, 1)
+        return BtrxRc35.ellipseLines(name: src.uiName, trend: BtrxTrendCache.shared.get(src.key), rssi: src.lastRssiDbm, reports: reports)
+    }
     /// The video PiP over the map, in `Self.mapVideoSpace` (nil = none), so BTRX popups open clear of it (Nov 20).
     @State private var videoPipFrame: CGRect?
     /// Pinned-source inspect card (Nov 16): the tapped source key, nil = closed.
@@ -1630,9 +1639,9 @@ struct RIDTrackMapView: View {
                 btrx: btrxCenter,
                 onSelectBtrx: inset ? nil : { point, keys in
                     btrxInspect = nil
-                    if let key = keys.first, let src = btrxCenter?.bearingSnapshot?.sources.first(where: { $0.key == key }) {
+                    if keys.count == 1, let key = keys.first {
                         btrxPanel = nil
-                        btrxSourceAction = src
+                        btrxSourceAction = key
                     } else {
                         btrxSourceAction = nil
                         btrxPanel = BtrxBearingPanelRequest(point: point, keys: keys)
@@ -1694,25 +1703,39 @@ struct RIDTrackMapView: View {
                 .padding(.horizontal, 8)
             }
             .confirmationDialog(
-                btrxSourceAction?.uiName ?? "",
+                btrxActionLines.first ?? BtrxRc39Display.sourceGone,
                 isPresented: Binding(get: { btrxSourceAction != nil }, set: { if !$0 { btrxSourceAction = nil } }),
                 titleVisibility: .visible
             ) {
-                Button(BtrxRc39Display.ignoreMute) {
-                    guard let src = btrxSourceAction, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
-                    let subjects = snap.sources.map {
-                        BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))
+                if btrxActionSource != nil {
+                    Button(BtrxRc39Display.dismiss) {
+                        if let key = btrxSourceAction, let center = btrxCenter {
+                            BtrxRc33Model.shared.dismissKey(key, bearing: center.bearing)
+                        }
+                        btrxSourceAction = nil
                     }
-                    if let subject = subjects.first(where: { $0.key == src.key }) {
-                        BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
+                    Button(BtrxRc39Display.focus) {
+                        if let src = btrxActionSource { btrxFocusRequest = BtrxFocusRequest(source: src) }
+                        btrxSourceAction = nil
                     }
-                    btrxSourceAction = nil
+                    Button(BtrxRc39Display.ignoreSave) {
+                        guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
+                        let subjects = snap.sources.map {
+                            BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))
+                        }
+                        if let subject = subjects.first(where: { $0.key == src.key }) {
+                            BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
+                        }
+                        btrxSourceAction = nil
+                    }
+                    Button(BtrxRc39Display.cancel, role: .cancel) { btrxSourceAction = nil }
+                } else {
+                    Button(BtrxRc39Display.dismiss, role: .cancel) { btrxSourceAction = nil }
                 }
-                Button(BtrxRc39Display.focus) {
-                    if let src = btrxSourceAction { btrxFocusRequest = BtrxFocusRequest(source: src) }
-                    btrxSourceAction = nil
+            } message: {
+                if btrxActionLines.count > 1 {
+                    Text(btrxActionLines.dropFirst().joined(separator: "\n"))
                 }
-                Button(BtrxRc39Display.cancel, role: .cancel) { btrxSourceAction = nil }
             }
             // Only map-content taps expand a split pane. Settings controls must
             // not also change the layout and destroy their presenting view.
@@ -7712,6 +7735,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let nowUs: () -> Int64
     static let pinRadiusPt: CGFloat = 9
     private var display = BtrxBearingDisplay()
+    private let labelHits = BtrxRc39Display.LabelHits()
     /// Drone name/telemetry label boxes as map rects (main thread sets; draw reads).
     private var obstacles: [MKMapRect] = []
 
@@ -7794,7 +7818,15 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         } ?? false
     }
 
+    /// Source key of the topmost label box at this map-view point, or nil.
+    func labelHit(at location: CGPoint, in map: MKMapView) -> UInt64? {
+        let coord = map.convert(location, toCoordinateFrom: map)
+        let p = point(for: MKMapPoint(coord))
+        return labelHits.hit(Float(p.x), Float(p.y))
+    }
+
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in ctx: CGContext) {
+        labelHits.clear()
         lock.lock(); let snap = snapshot; let img = image; lock.unlock()
         guard let snap else { return }
         lock.lock(); let fineImg = fineImage; let display = self.display; let obstacleRects = obstacles; lock.unlock()
@@ -7814,7 +7846,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         if listen != .ignore, BtrxRc39Display.showStrongestHere, let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
         var items: [BtrxLabelLayout.Item] = []
         var texts: [Int64: String] = [:]
-        var centers: [(CGPoint, [String], Bool)] = []
+        var centers: [(UInt64, CGPoint, [String], Bool)] = []
         var ellipseAreas: [(UInt64, Double, Bool)] = []
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
@@ -7880,7 +7912,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 ctx.setLineWidth((thin ? 1.5 : 2.5) * px)
                 ctx.strokePath()
                 let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
-                centers.append((c, search.lines, search.faint))
+                centers.append((s.key, c, search.lines, search.faint))
             }
             if BtrxRc39Display.showBearingRays, BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
@@ -7945,14 +7977,15 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let placed = BtrxLabelLayout.place(items, obstacles: obstacleBoxes, gap: Float(8 * px), margin: Float(2 * px))
         for (id, p) in placed {
             if let text = texts[id] { drawLabelBox(text, at: CGPoint(x: CGFloat(p.box.left), y: CGFloat(p.box.top)), px: px) }
+            labelHits.add(key: UInt64(bitPattern: id), left: p.box.left, top: p.box.top, right: p.box.right, bottom: p.box.bottom)
         }
-        for (at, lines, faint) in centers {
-            drawCenteredLines(lines, at: at, px: px, faint: faint)
+        for (key, at, lines, faint) in centers {
+            drawCenteredLines(lines, at: at, px: px, faint: faint, key: key, hits: labelHits)
         }
     }
 
-    /// Name and stats at the ellipse centre.
-    private func drawCenteredLines(_ lines: [String], at c: CGPoint, px: CGFloat, faint: Bool) {
+    /// Name and stats at the ellipse centre. The white box is a label hit for `key`.
+    private func drawCenteredLines(_ lines: [String], at c: CGPoint, px: CGFloat, faint: Bool, key: UInt64, hits: BtrxRc39Display.LabelHits) {
         let font = UIFont.systemFont(ofSize: 12 * px, weight: .semibold)
         let small = UIFont.systemFont(ofSize: 10 * px)
         let attrs: (UIFont) -> [NSAttributedString.Key: Any] = { face in
@@ -7964,6 +7997,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let width = (sizes.map(\.width).max() ?? 0) + 8 * px
         let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(lines.count + 1) * 2 * px
         let origin = CGPoint(x: c.x - width / 2, y: c.y - height / 2)
+        hits.add(key: key, left: Float(origin.x), top: Float(origin.y), right: Float(origin.x + width), bottom: Float(origin.y + height))
         UIColor.white.withAlphaComponent(faint ? 0.55 : 0.88).setFill()
         UIBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)), cornerRadius: 3 * px).fill()
         var y = origin.y + 2 * px
@@ -8299,6 +8333,10 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         if popupOpen { onDismissPopup?(); return }
         let location = gesture.location(in: map)
         if annotationHit?(location, map) == true { return }
+        if !inset, let renderer, let key = renderer.labelHit(at: location, in: map) {
+            onSelect?(location, [key])
+            return
+        }
         if !inset, let renderer {
             let here = map.convert(location, toCoordinateFrom: map)
             let edge = map.convert(CGPoint(x: location.x + BtrxBearingMapRenderer.pinRadiusPt * 2.2, y: location.y), toCoordinateFrom: map)

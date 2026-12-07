@@ -12,6 +12,13 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-40 signals list, ignores, and label taps (December 7, 2026)
+
+- **A.** Android (`versionCode` 460, `versionName` 2.6.1) and Apple (`CURRENT_PROJECT_VERSION` 460): the signals list sorts with the existing rank (heard in the last 5 s by RSSI, then older by most recent) and stays in that order until **Refresh**. New sources append. Sources that age out stay in place, greyed, until Refresh. Closing the list and opening it again sorts from scratch. Row actions are **Dismiss** (session hide of that source key only), **Focus**, and overflow **Ignore (save)**. Android keeps **Ignore all except this** in that overflow.
+- **B.** Both: the collapsed summary is `Signals: active N, ignored M`. Ignored counts only sources that are not superseded and were heard within 120 s. When saved ignore rows exist, a separate `· K saved` control asks `Restore saved ignores?` and **Restore** clears the saved rows. Tapping the summary text still opens the list.
+- **C.** Both: a saved ignore row matches only when its src id is non-zero and equal, and when it also stores a logical id that logical id must match. Logical-only rows stay stored and never match. An iOS row with an address still matches that source key. Hiding a source logs `BBIGN hidden src=<srcId> logical=<logicalId> by=row:<token>` or `by=rule:<id>` once per key and reason.
+- **D.** Both: a tap on a map label (offset make/model label or the centered search-ellipse label) opens the source actions sheet for that bearing-layer key. The sheet lines are the ellipse name, trend and RSSI, and report count. **Dismiss**, **Focus**, and **Ignore (save)** match the list. A missing or superseded source shows `Source no longer heard`.
+
 ### Unreleased — RC-39 map declutter (December 7, 2026)
 
 - **A.** Android (`versionCode` 459, `versionName` 2.6.1) and Apple (`CURRENT_PROJECT_VERSION` 459): when the Desk Pod and Drone Pod are connected and reports are ignored, the map chip is `BTRX: Ignoring reports`. Tapping it offers `Enable reports` (the Scan/Ignore control) or `Not now`, which hides the dialog only. The "No reports from the Drone Pod…" sentences and the "no Drone Pod reports" banner are not shown in that state. Other readiness text stays.

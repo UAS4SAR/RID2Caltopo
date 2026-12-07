@@ -23,6 +23,11 @@ object BtrxRc39Display {
     const val IGNORE_MUTE = "Ignore / Mute"
     const val FOCUS = "Focus"
     const val CANCEL = "Cancel"
+    const val REFRESH = "Refresh"
+    const val DISMISS = "Dismiss"
+    const val IGNORE_SAVE = "Ignore (save)"
+    const val RESTORE_SAVED_TITLE = "Restore saved ignores?"
+    const val SOURCE_GONE = "Source no longer heard"
 
     fun chipText(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean, fallback: String): String =
         if (deskConnected && droneConnected && reportsIgnored) CHIP_IGNORING else fallback
@@ -30,7 +35,67 @@ object BtrxRc39Display {
     fun suppressQuietBanner(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean): Boolean =
         deskConnected && droneConnected && reportsIgnored
 
-    fun signalsSummary(active: Int, ignored: Int): String = "Signals: active $active, ignored $ignored"
+    fun signalsSummary(active: Int, ignored: Int): String = signalsSummary(active, ignored, 0)
+
+    fun signalsSummary(active: Int, ignored: Int, saved: Int): String {
+        val base = "Signals: active $active, ignored $ignored"
+        return if (saved > 0) base + savedAffordance(saved) else base
+    }
+
+    /** Clickable suffix beside the summary. Empty when there are no saved rows. */
+    fun savedAffordance(saved: Int): String = " · $saved saved"
+
+    /**
+     * Sources that rankSignals would count except the hidden test: not superseded, heard
+     * within [BtrxRc33.OLD_US], and either ignored or in [hiddenKeys].
+     */
+    fun ignoredCount(sources: List<BtrxBearingSource>, hiddenKeys: Set<Long>, nowUs: Long): Int =
+        sources.count { s ->
+            !s.superseded &&
+                BtrxRc33.heardSeconds(nowUs, s.lastHeardUs) * 1_000_000L <= BtrxRc33.OLD_US &&
+                (s.ignored || s.key in hiddenKeys)
+        }
+
+    /**
+     * Frozen signals-list order. [merge] keeps every existing key, including ones that left
+     * [current], and appends keys new in [current]. [refresh] replaces the list with [current].
+     */
+    data class SignalsOrder(val keys: List<Long>) {
+        fun merge(current: List<Long>): SignalsOrder {
+            val seen = keys.toHashSet()
+            return SignalsOrder(keys + current.filter { it !in seen })
+        }
+
+        fun refresh(current: List<Long>): SignalsOrder = SignalsOrder(current)
+    }
+
+    /** Grey a row that left the ranked list, or that is older than the live window. */
+    fun rowStale(key: Long, current: Set<Long>, ageMs: Long): Boolean =
+        key !in current || ageMs > BtrxRc34.LIVE_MS
+
+    /**
+     * Screen boxes of map labels, in draw order. [hit] returns the last box that contains
+     * the point (topmost / last drawn).
+     */
+    class LabelHits {
+        private val boxes = ArrayList<LabelBox>()
+
+        fun clear() { boxes.clear() }
+
+        fun add(key: Long, left: Float, top: Float, right: Float, bottom: Float) {
+            boxes += LabelBox(key, left, top, right, bottom)
+        }
+
+        fun hit(x: Float, y: Float): Long? {
+            for (i in boxes.indices.reversed()) {
+                val b = boxes[i]
+                if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return b.key
+            }
+            return null
+        }
+    }
+
+    data class LabelBox(val key: Long, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
     /**
      * Keeps [previous] order for ids still in [current], drops vanished ids, and appends ids
