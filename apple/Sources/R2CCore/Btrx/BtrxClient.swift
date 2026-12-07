@@ -219,6 +219,7 @@ public final class BtrxClient: BtrxFrameSender {
         decoder = MeshtasticPhoneAPI.StreamDecoder(onMessage: { [unowned self] in self.onProto($0) }, onNoise: { [unowned self] skipped in
             self.log.info("serial: skipped \(skipped) byte(s) of non-API output")
         })
+        BtrxRc37Wire.inconsistentLog = { [weak self] line in self?.log.debug(line) }
     }
 
     public var isReady: Bool { state == .ready }
@@ -226,6 +227,7 @@ public final class BtrxClient: BtrxFrameSender {
     /// Opens the API session: (serial: wake bytes, then) want_config_id.
     public func start() {
         guard state == .idle else { return }
+        BtrxRc37Wire.resetInconsistentLog()
         configId = max(1, UInt32(rng.next() & 0x7FFF_FFFF))
         state = .configuring
         startedMs = clock()

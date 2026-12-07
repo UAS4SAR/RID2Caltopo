@@ -99,6 +99,10 @@ class BtrxDeskPodModel(
     /** The switch changed (persist it). Must not do slow work: it runs under this lock. */
     private val onActiveScanChanged: (Boolean) -> Unit = {},
 ) {
+    init {
+        BtrxRc37Wire.inconsistentLog = { log.debug(it) }
+    }
+
     enum class LinkKind { NONE, BLUETOOTH, USB }
 
     enum class LinkPhase {
@@ -506,6 +510,7 @@ class BtrxDeskPodModel(
                 if (previous.phase != LinkPhase.READY && had != null && pairedPod != null) {
                     sendScanLocked("link ready")
                     muteSessionResetLocked(BtrxPodMuteSync.REASON_RECONNECT)
+                    resendGattqLocked()
                 }
             } else if (previous.phase == LinkPhase.READY) {
                 scanLinkDownLocked()
@@ -590,6 +595,7 @@ class BtrxDeskPodModel(
             if (link.phase == LinkPhase.READY && pairedPod != null) {
                 sendScanLocked("link ready")
                 muteSessionResetLocked(BtrxPodMuteSync.REASON_RECONNECT)
+                resendGattqLocked()
             }
             takeOutbox()
         }
@@ -945,9 +951,9 @@ class BtrxDeskPodModel(
             P.SRC_REPORT -> onSrcReportLocked(frame, meta)
             P.NEW_SIGNAL -> if (pairedPod != null && !srcReportPodLocked()) { /* identity is handled in the bearing layer */ }
             P.MUTE_ACK -> if (pairedPod != null && srcReportPodLocked()) onMuteAckLocked(frame)
-            P.GATTQ_CFG -> if (pairedPod != null && frame.payload.size >= 5) {
+            P.GATTQ_CFG -> if (pairedPod != null && (frame.payload.size == BtrxRc37Wire.GATTQ_ACK_LEN || frame.payload.size >= BtrxRc37Wire.GATTQ_ACK_WITH_ID)) {
                 val ack = runCatching { P.parseGattqCfgAck(frame.payload) }.getOrNull()
-                if (ack != null) log.debug("GATTQ_CFG ack on=${ack.on} min_rssi=${ack.minRssi} per_min=${ack.perMin} flags=0x%02x ok=${ack.ok}".format(ack.flags))
+                if (ack != null) log.debug("GATTQ_CFG ack on=${ack.on} min_rssi=${ack.minRssi} per_min=${ack.perMin} flags=0x%02x ok=${ack.ok} ${BtrxRc37Wire.protectLog(ack.protectId)}".format(ack.flags))
             }
             P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> noteRetiredLocked(frame)
             P.FILTER_ACK -> if (pairedPod != null) onFilterAck(P.parseFilterAck(frame.payload), frame.flags)
@@ -1294,6 +1300,7 @@ class BtrxDeskPodModel(
             else -> Unit
         }
         if (pairing.step in ACTIVE_STEPS) pairing = pairing.copy(windowSecondsLeft = window.secondsLeft(now))
+        gattqProtect.poll(now)?.let { sendGattqLocked(readDeviceInfo, it) }
         if (scanInFlight && now - scanSentAtMs >= SCAN_ACK_TIMEOUT_MS) {
             if (!scanRetried) {
                 scanRetried = true
@@ -2055,6 +2062,7 @@ class BtrxDeskPodModel(
     private var includePrivateAddresses = false
     private var gattqSentAt = 0L
     private var gattqUptime: Long? = null
+    private val gattqProtect = BtrxGattqProtect()
 
     fun setReadDeviceInfo(on: Boolean) {
         val sends = synchronized(this) {
@@ -2077,22 +2085,39 @@ class BtrxDeskPodModel(
         if (!srcReportPodLocked()) return
         val restarted = gattqUptime != null && h.uptimeS < gattqUptime!!
         gattqUptime = h.uptimeS
+        if (restarted) {
+            resendGattqLocked()
+            return
+        }
         val onBit = h.gattqState?.let { it and P.GATTQ_ON != 0 }
         if (!readDeviceInfo) {
             if (onBit == true && now - gattqSentAt >= 10_000L) sendGattqLocked(false)
             return
         }
-        val need = gattqSentAt == 0L || restarted || onBit == false
+        val need = gattqSentAt == 0L || onBit == false
         if (need && now - gattqSentAt >= 10_000L) sendGattqLocked(true)
     }
 
-    private fun sendGattqLocked(on: Boolean) {
-        val pod = pairedPod ?: return
-        if (link.phase != LinkPhase.READY || sender?.isReady != true) return
+    /** Reconnect or pod restart. The 2 s protect debounce does not hold this send. */
+    private fun resendGattqLocked() {
+        sendGattqLocked(readDeviceInfo, gattqProtect.protectId(steering.currentSrc))
+    }
+
+    private fun noteGattqTargetLocked(now: Long) {
+        val id = gattqProtect.onTarget(steering.currentSrc, now) ?: return
+        sendGattqLocked(readDeviceInfo, id)
+    }
+
+    private fun sendGattqLocked(on: Boolean, protectId: Int = gattqProtect.protectId(steering.currentSrc)): Boolean {
+        val pod = pairedPod ?: return false
+        if (!srcReportPodLocked() || link.phase != LinkPhase.READY || sender?.isReady != true) return false
         val flags = if (on && includePrivateAddresses) P.GATTQ_F_INCLUDE_RPA else 0
-        enqueue(pod.node, channel0 = false) { seq -> P.gattqCfgFrame(seq, pod.podId, on, 0, 0, flags) }
-        gattqSentAt = clock()
-        log.debug("tx GATTQ_CFG on=${if (on) 1 else 0} min_rssi=0 per_min=0 flags=0x%02x".format(flags))
+        enqueue(pod.node, channel0 = false) { seq -> P.gattqCfgFrame(seq, pod.podId, on, 0, 0, flags, protectId) }
+        val now = clock()
+        gattqSentAt = now
+        gattqProtect.commit(protectId, now)
+        log.debug("tx GATTQ_CFG on=${if (on) 1 else 0} min_rssi=0 per_min=0 flags=0x%02x protect=0x%04x".format(flags, protectId))
+        return true
     }
     private var firmwareMarkedOld = false
 
@@ -2140,7 +2165,9 @@ class BtrxDeskPodModel(
         if (pairedPod != null && steering.onSteer(sample, arrivalMs)) {
             log.info("steering: reading time went back to ${sample.windowEndMs}: the Drone Pod restarted; src ids, colors and mutes reset")
             muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+            resendGattqLocked()
         }
+        noteGattqTargetLocked(arrivalMs)
         if (pairedPod != null) {
             notePodMuteSrcLocked(sample, report)
             imuCal.onSteer(sample.imuOk, sample.imuCal)

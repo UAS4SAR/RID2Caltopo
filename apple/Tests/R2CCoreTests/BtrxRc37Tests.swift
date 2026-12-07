@@ -6,7 +6,7 @@ final class BtrxRc37Tests: XCTestCase {
     typealias P = BtrxProtocol
 
     func testSrcReportExample() throws {
-        let s = try P.parseSrcReport(P.fromHex("0740e2010005fad87b00020000003412c3ba08"))
+        let s = try P.parseSrcReport(P.fromHex("0740e2010005fad87b00020000003412c3ba0832"))
         XCTAssertEqual(7, s.rseq)
         XCTAssertEqual(123456, s.tMs)
         XCTAssertEqual(0x05, s.flags)
@@ -19,15 +19,144 @@ final class BtrxRc37Tests: XCTestCase {
         XCTAssertEqual(-61, s.records[0].rssiPort)
         XCTAssertEqual(-70, s.records[0].rssiStbd)
         XCTAssertEqual(8, s.records[0].age)
+        XCTAssertEqual(2, s.records[0].nPort)
+        XCTAssertEqual(3, s.records[0].nStbd)
         XCTAssertEqual(123296, s.records[0].readingMs(s.tMs))
         XCTAssertEqual(123416, s.attitudeMs)
         XCTAssertEqual("ok,yaw", P.srcFlagNames(s.flags))
+        let body = BtrxFrameLog.srcReportBody(s)
+        XCTAssertTrue(body.contains("recs=[1234:-61x2/-70x3@160]"), body)
     }
 
-    func testSrcReportRejectsABadLength() {
-        XCTAssertThrowsError(try P.parseSrcReport([UInt8](repeating: 0, count: 15))) { error in
-            XCTAssertTrue(String(describing: error).contains("SRC_REPORT"))
+    func testSrcReportRejectsABadLength() throws {
+        for bad in [[UInt8](repeating: 0, count: 15), P.fromHex("0740e2010005fad87b00020000003412c3ba08"), [UInt8](repeating: 0, count: 14 + 6 * 34)] {
+            XCTAssertThrowsError(try P.parseSrcReport(bad)) { error in
+                XCTAssertTrue(String(describing: error).contains("SRC_REPORT"))
+            }
         }
+        let empty = try P.parseSrcReport([UInt8](repeating: 0, count: 14))
+        XCTAssertEqual(0, empty.n)
+        let full = try P.parseSrcReport(srcRecords(33))
+        XCTAssertEqual(33, full.n)
+        XCTAssertEqual(212, 14 + 33 * 6)
+        let none = try P.parseSrcReport(P.fromHex("0740e2010005fad8ffff02000000341280ba0010"))
+        XCTAssertNil(none.yawX10)
+        XCTAssertNil(none.records[0].rssiPort)
+        XCTAssertEqual(0, none.records[0].nPort)
+        XCTAssertEqual(-70, none.records[0].rssiStbd)
+        XCTAssertEqual(1, none.records[0].nStbd)
+    }
+
+    func testInconsistentCountIsSanitizedAndLoggedOnce() throws {
+        BtrxRc37Wire.resetInconsistentLog()
+        var lines: [String] = []
+        let previous = BtrxRc37Wire.inconsistentLog
+        BtrxRc37Wire.inconsistentLog = { lines.append($0) }
+        defer {
+            BtrxRc37Wire.inconsistentLog = previous
+            BtrxRc37Wire.resetInconsistentLog()
+        }
+        let raw = P.fromHex("0740e2010005fad87b00020000003412c3ba0830")
+        let once = try P.parseSrcReport(raw)
+        _ = try P.parseSrcReport(raw)
+        XCTAssertNil(once.records[0].rssiPort)
+        XCTAssertEqual(0, once.records[0].nPort)
+        XCTAssertEqual(-70, once.records[0].rssiStbd)
+        XCTAssertEqual(3, once.records[0].nStbd)
+        XCTAssertEqual(["SRC_REPORT id=0x1234 port count 0 with rssi=-61: treated as no reading"], lines)
+    }
+
+    func testGattqCfgIsSixBytesAndTheAckCarriesProtectId() throws {
+        let req = P.encodeGattqCfg(on: true, minRssi: -75, perMin: 3, flags: BtrxRc37Wire.gattqAllowTarget, protectId: 0x1234)
+        XCTAssertEqual(P.fromHex("01b503013412"), req)
+        XCTAssertEqual(6, req.count)
+        let ack = try P.parseGattqCfgAck(P.fromHex("01b50301003412"))
+        XCTAssertEqual(1, ack.on)
+        XCTAssertEqual(-75, ack.minRssi)
+        XCTAssertEqual(3, ack.perMin)
+        XCTAssertEqual(1, ack.flags)
+        XCTAssertEqual(0, ack.ok)
+        XCTAssertEqual(0x1234, ack.protectId)
+        let none = P.encodeGattqCfg(on: true, minRssi: -75, perMin: 3, flags: BtrxRc37Wire.gattqAllowTarget, protectId: BtrxRc37Wire.protectNone)
+        XCTAssertEqual(P.fromHex("01b50301ffff"), none)
+        let noneAck = try P.parseGattqCfgAck(P.fromHex("01b5030100ffff"))
+        XCTAssertEqual(0xFFFF, noneAck.protectId)
+        XCTAssertEqual(0x1234, try P.parseGattqCfgAck(P.fromHex("01b50301003412aa")).protectId)
+        let old = try P.parseGattqCfgAck(P.fromHex("01b0020001"))
+        XCTAssertEqual(1, old.on)
+        XCTAssertEqual(-80, old.minRssi)
+        XCTAssertEqual(2, old.perMin)
+        XCTAssertEqual(1, old.ok)
+        XCTAssertNil(old.protectId)
+        XCTAssertThrowsError(try P.parseGattqCfgAck(P.fromHex("01b503010034")))
+        XCTAssertThrowsError(try P.parseGattqCfgAck([UInt8](repeating: 0, count: 4)))
+    }
+
+    func testProtectIdFollowsTheTargetAndDebounces() throws {
+        let g = BtrxGattqProtect()
+        XCTAssertEqual(BtrxGattqProtect.none, g.protectId(0))
+        XCTAssertNil(g.onTarget(0, nowMs: 0))
+        XCTAssertEqual(0x1234, g.onTarget(0x1234, nowMs: 0))
+        g.commit(0x1234, nowMs: 0)
+        XCTAssertNil(g.onTarget(0x1234, nowMs: 1_000))
+        XCTAssertNil(g.onTarget(0x2222, nowMs: 1_000))
+        XCTAssertNil(g.poll(nowMs: 1_999))
+        XCTAssertEqual(0x2222, g.flush())
+        XCTAssertEqual(0x2222, g.poll(nowMs: 2_000))
+        g.commit(0x2222, nowMs: 2_000)
+        XCTAssertNil(g.poll(nowMs: 3_000))
+        XCTAssertNil(g.onTarget(0x2222, nowMs: 5_000))
+
+        let rig = Rig()
+        rig.model.setReadDeviceInfo(false)
+        let off = try XCTUnwrap(rig.sent.last.map { try P.decodeFrame($0.1) })
+        XCTAssertEqual(1, rig.sent.count)
+        XCTAssertEqual(P.GATTQ_CFG, off.type)
+        XCTAssertEqual(P.fromHex("00000000ffff"), off.payload)
+        rig.sent.removeAll()
+        rig.model.setReadDeviceInfo(true)
+        XCTAssertTrue(rig.sent.isEmpty)
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x1234, tMs: 50_000), targetId: 0x1234), report(0x1234, tMs: 50_000), arrivalMs: rig.now)
+        XCTAssertTrue(rig.sent.isEmpty)
+        rig.now += BtrxGattqProtect.debounceMs
+        rig.model.tick()
+        let on = try XCTUnwrap(rig.sent.last.map { try P.decodeFrame($0.1) })
+        XCTAssertEqual(1, rig.sent.count)
+        XCTAssertEqual(6, on.payload.count)
+        XCTAssertEqual(P.fromHex("010000003412"), on.payload)
+        XCTAssertEqual(0, Int(on.payload[3]) & BtrxRc37Wire.gattqAllowTarget)
+        rig.sent.removeAll()
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x2222, tMs: 60_000), targetId: 0x2222), report(0x2222, tMs: 60_000), arrivalMs: rig.now)
+        XCTAssertTrue(rig.sent.isEmpty)
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x3333, tMs: 40_000), targetId: 0x3333), report(0x3333, tMs: 40_000), arrivalMs: rig.now)
+        let frames = try rig.sent.map { try P.decodeFrame($0.1) }
+        let cfgs = frames.filter { $0.type == P.GATTQ_CFG }
+        XCTAssertEqual(1, cfgs.count)
+        XCTAssertEqual(6, cfgs[0].payload.count)
+        XCTAssertEqual(P.fromHex("010000003333"), cfgs[0].payload)
+        XCTAssertFalse(frames.contains { $0.type == P.GATTQ_CFG && $0.payload.count != 6 })
+        rig.sent.removeAll()
+        rig.now += 5_000
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x3333, tMs: 70_000), targetId: 0x3333), report(0x3333, tMs: 70_000), arrivalMs: rig.now)
+        rig.model.tick()
+        XCTAssertTrue(rig.sent.isEmpty)
+    }
+
+    private func srcRecords(_ n: Int) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: 14 + n * 6)
+        for i in 0..<n {
+            let o = 14 + i * 6
+            p[o + 2] = 0x80
+            p[o + 3] = 0x80
+        }
+        return p
+    }
+
+    private func report(_ id: Int, tMs: Int64) -> BtrxRc37Wire.SrcReport {
+        BtrxRc37Wire.SrcReport(rseq: 1, tMs: tMs, flags: BtrxRc37Wire.fAttOk, rollX2: 0, pitchX2: 0, yawX10: nil,
+                               attAge: 1, muteCount: 0, unsent: 0, lost: 0, records: [
+                                BtrxRc37Wire.SrcRecord(srcId: id, rssiPort: -60, rssiStbd: -62, age: 1, nPort: 2, nStbd: 3),
+                               ])
     }
 
     func testNewSignalShortExample() throws {
@@ -323,8 +452,17 @@ final class BtrxRc37Tests: XCTestCase {
             BtrxRadioMeta(fromNode: node, toNode: 0xFFFF_FFFF, rxRssi: -45, rxSnr: 9.5, arrivalMs: now, backlog: false)
         }
 
+        func healthFrame(uptime: UInt32) -> BtrxProtocol.Frame {
+            var health = [UInt8](repeating: 0, count: 44)
+            P.putU32(&health, 0, uptime)
+            health[4] = 0x11
+            health[5] = 0x01
+            health[6] = UInt8(P.roleStarboard)
+            return try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: 1, podId: podId, payload: health))
+        }
+
         func srcFrame(_ st: BtrxRc37Wire.SrcReport) -> BtrxProtocol.Frame {
-            var p = [UInt8](repeating: 0, count: 14 + st.records.count * 5)
+            var p = [UInt8](repeating: 0, count: 14 + st.records.count * 6)
             p[0] = UInt8(st.rseq & 0xFF)
             P.putU32(&p, 1, UInt32(truncatingIfNeeded: st.tMs))
             p[5] = UInt8(st.flags & 0xFF)
@@ -336,12 +474,13 @@ final class BtrxRc37Tests: XCTestCase {
             p[10] = UInt8(st.attAge & 0xFF)
             p[11] = UInt8(st.muteCount & 0xFF)
             for (i, r) in st.records.enumerated() {
-                let o = 14 + i * 5
+                let o = 14 + i * 6
                 p[o] = UInt8(r.srcId & 0xFF)
                 p[o + 1] = UInt8((r.srcId >> 8) & 0xFF)
                 p[o + 2] = UInt8(bitPattern: Int8(truncatingIfNeeded: r.rssiPort ?? BtrxRc37Wire.rssiNone))
                 p[o + 3] = UInt8(bitPattern: Int8(truncatingIfNeeded: r.rssiStbd ?? BtrxRc37Wire.rssiNone))
                 p[o + 4] = UInt8(r.age & 0xFF)
+                p[o + 5] = UInt8(BtrxRc37Wire.counts(nPort: r.nPort, nStbd: r.nStbd))
             }
             return try! P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq: 2, podId: podId, payload: p))
         }

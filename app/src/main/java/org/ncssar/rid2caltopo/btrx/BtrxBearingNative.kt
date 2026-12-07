@@ -86,7 +86,7 @@ interface BtrxBearingEngine {
 }
 
 object BtrxBearingNative : BtrxBearingEngine {
-    const val ABI_VERSION = 7
+    const val ABI_VERSION = 8
     const val MAX_SOURCES = 32
     const val TRAIL_MAX = 600
     /** Fine layer raster side (btrx_bearing_config_t.fine_grid_cells default). */

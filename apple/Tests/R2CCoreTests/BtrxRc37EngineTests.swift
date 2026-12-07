@@ -3,7 +3,7 @@ import CBtrxBearing
 
 final class BtrxRc37EngineTests: XCTestCase {
     func testParseSrcReportExample() {
-        let payload = hex("0740e2010005fad87b00020000003412c3ba08")
+        let payload = hex("0740e2010005fad87b00020000003412c3ba0832")
         var out = btrx_bearing_src_report_t()
         let st = payload.withUnsafeBytes { raw in
             btrx_bearing_parse_src_report(raw.bindMemory(to: UInt8.self).baseAddress, payload.count, &out)
@@ -21,6 +21,38 @@ final class BtrxRc37EngineTests: XCTestCase {
         XCTAssertEqual(out.rec.0.rssi_port, -61)
         XCTAssertEqual(out.rec.0.rssi_stbd, -70)
         XCTAssertEqual(out.rec.0.age, 8)
+        XCTAssertEqual(out.rec.0.n_port, 2)
+        XCTAssertEqual(out.rec.0.n_stbd, 3)
+    }
+
+    func testAbiIs8() {
+        XCTAssertEqual(btrx_bearing_abi_version(), 8)
+    }
+
+    func testSrcReportLengthsAndInconsistentCount() {
+        var empty = btrx_bearing_src_report_t()
+        let none = [UInt8](repeating: 0, count: 14)
+        XCTAssertEqual(parse(none, &empty), BTRX_BEARING_OK)
+        XCTAssertEqual(empty.n, 0)
+        var full = btrx_bearing_src_report_t()
+        XCTAssertEqual(parse(srcPayload(33), &full), BTRX_BEARING_OK)
+        XCTAssertEqual(full.n, 33)
+        var bad = btrx_bearing_src_report_t()
+        XCTAssertEqual(parse(srcPayload(34), &bad), BTRX_BEARING_E_INVALID)
+        XCTAssertEqual(parse(hex("0740e2010005fad87b00020000003412c3ba08"), &bad), BTRX_BEARING_E_INVALID)
+        XCTAssertEqual(parse([UInt8](repeating: 0, count: 19), &bad), BTRX_BEARING_E_INVALID)
+        var odd = btrx_bearing_src_report_t()
+        let inconsistent = hex("0740e2010005fad87b00020000003412c3ba0830")
+        XCTAssertEqual(parse(inconsistent, &odd), BTRX_BEARING_OK)
+        XCTAssertEqual(odd.rec.0.rssi_port, -128)
+        XCTAssertEqual(odd.rec.0.n_port, 0)
+        XCTAssertEqual(odd.rec.0.rssi_stbd, -70)
+        XCTAssertEqual(odd.rec.0.n_stbd, 3)
+        var yaw = btrx_bearing_src_report_t()
+        XCTAssertEqual(parse(hex("0740e2010005fad8ffff02000000341280ba0010"), &yaw), BTRX_BEARING_OK)
+        XCTAssertEqual(yaw.yaw_x10, 0xFFFF)
+        XCTAssertEqual(yaw.rec.0.rssi_port, -128)
+        XCTAssertEqual(yaw.rec.0.n_port, 0)
     }
 
     func testReadingTimeClampsAtZeroJustAfterBoot() {
@@ -81,7 +113,7 @@ final class BtrxRc37EngineTests: XCTestCase {
     func testUnmappedIdIsReturnedAndNotPushed() {
         let h = makeEngine()
         defer { btrx_bearing_destroy(h) }
-        let payload = hex("0740e2010005fad87b00020000003412c3ba08")
+        let payload = hex("0740e2010005fad87b00020000003412c3ba0832")
         var unmapped = [UInt16](repeating: 0, count: 4)
         var n = Int32(0)
         XCTAssertEqual(push(h, payload, arrival: 124_000_000, target: 0, unmapped: &unmapped, n: &n), BTRX_BEARING_OK)
@@ -135,10 +167,10 @@ final class BtrxRc37EngineTests: XCTestCase {
         XCTAssertEqual(gated, 0, accuracy: 0.01)
     }
 
-    func testFortyRecordsForTenSecondsDoesNotDrop() {
+    func testThirtyThreeRecordsForTenSecondsDoesNotDrop() {
         let h = makeEngine()
         defer { btrx_bearing_destroy(h) }
-        for i in 0..<40 {
+        for i in 0..<33 {
             var mac = [UInt8](repeating: 0, count: 6)
             mac[0] = UInt8(i)
             mac[5] = 0xA0
@@ -147,8 +179,8 @@ final class BtrxRc37EngineTests: XCTestCase {
         var unmapped = [UInt16](repeating: 0, count: 40)
         var n = Int32(0)
         for sec in 0..<10 {
-            var payload = header(tMs: UInt32(sec * 1000 + 5000), flags: 0x01, pitchX2: 0, attAge: 1, n: 40)
-            for i in 0..<40 {
+            var payload = header(tMs: UInt32(sec * 1000 + 5000), flags: 0x01, pitchX2: 0, attAge: 1, n: 33)
+            for i in 0..<33 {
                 payload += record(src: UInt16(i + 1), port: -60, stbd: -62, age: 1)
             }
             let st = push(h, payload, arrival: Int64(sec) * 1_000_000 + 6_000_000, target: 1, unmapped: &unmapped, n: &n)
@@ -159,7 +191,7 @@ final class BtrxRc37EngineTests: XCTestCase {
         var stats = btrx_bearing_stats_t()
         btrx_bearing_stats_copy(h, &stats)
         XCTAssertEqual(stats.ring_dropped, 0)
-        XCTAssertEqual(stats.reports_in, 400)
+        XCTAssertEqual(stats.reports_in, 330)
     }
 
     private func weight(pitchX2: Int8) -> Float {
@@ -261,8 +293,25 @@ final class BtrxRc37EngineTests: XCTestCase {
         return p
     }
 
-    private func record(src: UInt16, port: Int8, stbd: Int8, age: UInt8) -> [UInt8] {
-        [UInt8(src & 0xFF), UInt8(src >> 8), UInt8(bitPattern: port), UInt8(bitPattern: stbd), age]
+    private func record(src: UInt16, port: Int8, stbd: Int8, age: UInt8, counts: UInt8? = nil) -> [UInt8] {
+        let np: UInt8 = port == -128 ? 0 : 1
+        let ns: UInt8 = stbd == -128 ? 0 : 1
+        let c = counts ?? (np | (ns << 4))
+        return [UInt8(src & 0xFF), UInt8(src >> 8), UInt8(bitPattern: port), UInt8(bitPattern: stbd), age, c]
+    }
+
+    private func parse(_ payload: [UInt8], _ out: inout btrx_bearing_src_report_t) -> btrx_bearing_status_t {
+        payload.withUnsafeBytes { raw in
+            btrx_bearing_parse_src_report(raw.bindMemory(to: UInt8.self).baseAddress, payload.count, &out)
+        }
+    }
+
+    private func srcPayload(_ n: Int) -> [UInt8] {
+        var p = header(tMs: 1_000, flags: 0, pitchX2: 0, attAge: 0, n: n)
+        for i in 0..<n {
+            p += record(src: UInt16(i + 1), port: -128, stbd: -128, age: 0, counts: 0)
+        }
+        return p
     }
 
     private func hex(_ s: String) -> [UInt8] {

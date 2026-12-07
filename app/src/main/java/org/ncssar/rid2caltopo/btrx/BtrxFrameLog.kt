@@ -101,8 +101,11 @@ object BtrxFrameLog {
         P.NEW_SIGNAL -> BtrxRc37Wire.parseNewSignal(p).let { BtrxSignalBook().onNewSignal(it, 0L).log.removePrefix("NEW_SIGNAL ") }
         P.SIGNAL_ACK -> signalAckBody(p)
         P.MUTE_ACK -> P.parseMuteAck(p).let { "op=${BtrxMuteAckTrack.opName(it.op)} id=0x%04x result=${it.result} evicted=0x%04x mute=%d".format(it.srcId, it.evicted, it.muteCount) }
-        P.GATTQ_CFG -> if (p.size >= 5) P.parseGattqCfgAck(p).let { "on=${it.on} min_rssi=${it.minRssi} per_min=${it.perMin} flags=0x%02x ok=${it.ok}".format(it.flags) }
-            else "on=${p.getOrNull(0)?.toInt()?.and(0xFF) ?: -1}"
+        P.GATTQ_CFG -> if (p.size == BtrxRc37Wire.GATTQ_ACK_LEN || p.size >= BtrxRc37Wire.GATTQ_ACK_WITH_ID) {
+            P.parseGattqCfgAck(p).let {
+                "on=${it.on} min_rssi=${it.minRssi} per_min=${it.perMin} flags=0x%02x ok=${it.ok} ${BtrxRc37Wire.protectLog(it.protectId)}".format(it.flags)
+            }
+        } else "on=${p.getOrNull(0)?.toInt()?.and(0xFF) ?: -1}"
         P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES -> "retired"
         P.STEER_MUTE -> P.parseSteerMute(p).let { "op=${P.muteOpName(it.op)} src=${it.srcId}" }
         P.IMU_CAL -> P.parseImuCal(p).let {
@@ -136,8 +139,8 @@ object BtrxFrameLog {
         val yaw = st.yawX10?.let { "%.1f".format(Locale.US, it / 10.0) } ?: "-"
         val attAge = if (st.attAge == 255) ">5100" else "${st.attAge * 20}ms"
         val recs = st.records.joinToString(",") { r ->
-            val port = r.rssiPort?.toString() ?: "-"
-            val stbd = r.rssiStbd?.toString() ?: "-"
+            val port = if (r.rssiPort == null) "-" else "${r.rssiPort}x${r.nPort}"
+            val stbd = if (r.rssiStbd == null) "-" else "${r.rssiStbd}x${r.nStbd}"
             val age = if (r.age == 255) ">5100" else "${r.age * 20}"
             "%04x:%s/%s@%s".format(r.srcId, port, stbd, age)
         }

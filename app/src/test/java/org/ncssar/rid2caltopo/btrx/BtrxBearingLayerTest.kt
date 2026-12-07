@@ -476,7 +476,7 @@ class BtrxBearingLayerTest {
     }
 
     private fun srcReport(vararg rssi: Pair<Int, Int>): ByteArray {
-        val p = ByteArray(14 + rssi.size * 5)
+        val p = ByteArray(14 + rssi.size * 6)
         p[0] = 1
         P.putU32(p, 1, 10_000L)
         p[5] = 0x01
@@ -484,12 +484,13 @@ class BtrxBearingLayerTest {
         p[9] = 0xFF.toByte()
         p[10] = 1
         rssi.forEachIndexed { i, (id, db) ->
-            val o = 14 + i * 5
+            val o = 14 + i * 6
             p[o] = (id and 0xFF).toByte()
             p[o + 1] = ((id ushr 8) and 0xFF).toByte()
             p[o + 2] = db.toByte()
             p[o + 3] = db.toByte()
             p[o + 4] = 1
+            p[o + 5] = 0x11
         }
         return p
     }

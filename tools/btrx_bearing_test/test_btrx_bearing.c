@@ -1347,7 +1347,7 @@ static void test_watch_fixes(void) {
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
     CHECK(c.max_sources >= 16 && c.max_sources <= BTRX_BEARING_MAX_SOURCES && BTRX_BEARING_MAX_SOURCES == 32, "16-32 sources (%d)", c.max_sources);
-    CHECK(btrx_bearing_abi_version() == 7, "ABI 7");
+    CHECK(btrx_bearing_abi_version() == 8, "ABI 8");
 
     /* 1. eviction by least evidence, not least recent; colour follows the device */
     btrx_bearing_config_t c3 = c; c3.max_sources = 3; c3.extra_min_sightings = 1;
@@ -2767,7 +2767,7 @@ static int parse_json_string(const char **pp, uint8_t *out, int cap, int *out_n)
 
 static void test_rc28_name(void) {
     printf("RC-28 advertised name\n");
-    CHECK(btrx_bearing_abi_version() == 7, "ABI 7");
+    CHECK(btrx_bearing_abi_version() == 8, "ABI 8");
     CHECK(sizeof(btrx_bearing_advert_t) == 72, "advert size %zu", sizeof(btrx_bearing_advert_t));
     CHECK(offsetof(btrx_bearing_advert_t, name_len) == offsetof(btrx_bearing_advert_t, rssi_stbd) + 1,
             "name_len appended (%zu)", offsetof(btrx_bearing_advert_t, name_len));
@@ -3093,7 +3093,7 @@ static void test_rc30_roll(void) {
     printf("RC-30 roll trust and thresholds\n");
     btrx_bearing_config_t c;
     btrx_bearing_config_default(&c);
-    CHECK(btrx_bearing_abi_version() == 7 && c.abi_version == 7, "ABI 7");
+    CHECK(btrx_bearing_abi_version() == 8 && c.abi_version == 8, "ABI 8");
     NEAR(c.roll_plausible_deg, 45, 0, "roll_plausible_deg 45");
     CHECK(c.roll_trust_window == 30, "roll_trust_window 30");
     NEAR(c.roll_distrust_frac, 0.20, 1e-6, "roll_distrust_frac 0.20");
@@ -3154,6 +3154,87 @@ static void test_rc30_roll(void) {
     btrx_bearing_destroy(h);
 }
 
+static void put_u32le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+/* RC-37c: 6-byte SRC_REPORT records, counts as hits, inconsistent side dropped. */
+static void test_rc37c_src(void) {
+    printf("RC-37c SRC_REPORT counts\n");
+    const uint8_t ex[] = {
+        0x07, 0x40, 0xE2, 0x01, 0x00, 0x05, 0xFA, 0xD8, 0x7B, 0x00, 0x02, 0x00, 0x00, 0x00,
+        0x34, 0x12, 0xC3, 0xBA, 0x08, 0x32
+    };
+    btrx_bearing_src_report_t out;
+    CHECK(btrx_bearing_parse_src_report(ex, sizeof ex, &out) == BTRX_BEARING_OK, "example");
+    CHECK(out.n == 1 && out.rec[0].src_id == 0x1234 && out.rec[0].rssi_port == -61
+            && out.rec[0].rssi_stbd == -70 && out.rec[0].n_port == 2 && out.rec[0].n_stbd == 3
+            && out.rec[0].age == 8, "example fields");
+    uint8_t empty[14];
+    memset(empty, 0, sizeof empty);
+    CHECK(btrx_bearing_parse_src_report(empty, 14, &out) == BTRX_BEARING_OK && out.n == 0, "n=0");
+    uint8_t big[14 + 6 * 33];
+    memset(big, 0, sizeof big);
+    for (int i = 0; i < 33; i++) { big[14 + i * 6 + 2] = 0x80; big[14 + i * 6 + 3] = 0x80; }
+    CHECK(btrx_bearing_parse_src_report(big, sizeof big, &out) == BTRX_BEARING_OK && out.n == 33, "n=33");
+    uint8_t too[14 + 6 * 34];
+    memset(too, 0, sizeof too);
+    CHECK(btrx_bearing_parse_src_report(too, sizeof too, &out) == BTRX_BEARING_E_INVALID, "n=34");
+    CHECK(btrx_bearing_parse_src_report(ex, 19, &out) == BTRX_BEARING_E_INVALID, "old 19-byte example");
+    uint8_t odd[14 + 5];
+    memset(odd, 0, sizeof odd);
+    CHECK(btrx_bearing_parse_src_report(odd, sizeof odd, &out) == BTRX_BEARING_E_INVALID, "14+5");
+    uint8_t bad[] = {
+        0x07, 0x40, 0xE2, 0x01, 0x00, 0x05, 0xFA, 0xD8, 0x7B, 0x00, 0x02, 0x00, 0x00, 0x00,
+        0x34, 0x12, 0xC3, 0xBA, 0x08, 0x30
+    };
+    CHECK(btrx_bearing_parse_src_report(bad, sizeof bad, &out) == BTRX_BEARING_OK
+            && out.rec[0].rssi_port == (int8_t)-128 && out.rec[0].n_port == 0
+            && out.rec[0].rssi_stbd == -70 && out.rec[0].n_stbd == 3, "inconsistent sanitized");
+
+    btrx_bearing_t *h = mk(NULL);
+    uint8_t mac[6] = { 1, 2, 3, 4, 5, 6 };
+    CHECK(btrx_bearing_signal_map(h, 0x1234, mac, 1) == BTRX_BEARING_OK, "map");
+    uint8_t msb[6];
+    for (int i = 0; i < 6; i++) msb[i] = mac[5 - i];
+    uint64_t key = 0;
+    CHECK(btrx_bearing_source_key(h, msb, 1, &key) == BTRX_BEARING_OK, "key");
+    uint8_t p[20];
+    memset(p, 0, sizeof p);
+    p[0] = 1;
+    put_u32le(p + 1, 5000);
+    p[5] = 0x01;
+    p[8] = 0xff; p[9] = 0xff;
+    p[10] = 1;
+    p[14] = 0x34; p[15] = 0x12;
+    p[16] = (uint8_t)-61; p[17] = (uint8_t)-70; p[18] = 1; p[19] = 0x32;
+    int nun = 0;
+    CHECK(btrx_bearing_push_src_report(h, p, sizeof p, 6000000, 6000000, false, 0x1234, NULL, 0, &nun) == BTRX_BEARING_OK
+            && nun == 0, "push counts");
+    for (int i = 0; i < 40; i++) push_yaw(h, 4500000 + (int64_t)i * 33333, 12);
+    push_pos(h, 5480000, 0, 0, 30);
+    btrx_bearing_tick(h, 20000000, NULL);
+    bb_source_t *s = src_of(h, key);
+    CHECK(s && s->win_n > 0 && s->win[0].hp == 2 && s->win[0].hs == 3,
+            "hits 2 and 3 (win %d hp %u hs %u)", s ? s->win_n : -1, s ? s->win[0].hp : 0, s ? s->win[0].hs : 0);
+    btrx_bearing_destroy(h);
+
+    h = mk(NULL);
+    btrx_bearing_signal_map(h, 0x1234, mac, 1);
+    uint8_t one[20];
+    memcpy(one, p, sizeof one);
+    one[17] = (uint8_t)-128;
+    one[19] = 0x01;
+    btrx_bearing_push_src_report(h, one, sizeof one, 6000000, 6000000, false, 0x1234, NULL, 0, &nun);
+    for (int i = 0; i < 40; i++) push_yaw(h, 4500000 + (int64_t)i * 33333, 12);
+    push_pos(h, 5480000, 0, 0, 30);
+    btrx_bearing_tick(h, 20000000, NULL);
+    s = src_of(h, key);
+    CHECK(s && s->win_n > 0 && s->win[0].hp == 1 && s->win[0].hs == 0, "one-side count 1 stored");
+    CHECK(h->stats.gated > 0, "count of 1 on one side stays gated");
+    btrx_bearing_destroy(h);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -3183,6 +3264,7 @@ int main(int argc, char **argv) {
     test_rc27();
     test_rc28_name();
     test_rc30_roll();
+    test_rc37c_src();
     test_threads();
     test_worker_and_abi();
     scenarios();

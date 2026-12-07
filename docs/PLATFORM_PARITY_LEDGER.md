@@ -12,7 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
-### Unreleased — RC-37 source reports, build 0x0111 (December 6, 2026)
+### Unreleased — RC-37c counts and protect_id (December 7, 2026)
+
+- **A.** Android (`versionCode` 457, `versionName` 2.6.1): SRC_REPORT records are 6 bytes, `14 + 6n` with n = 0..33. A count of 0 with a real RSSI is stored as no reading and logged once per src id per side per link. GATTQ_CFG is always 6 bytes; `protect_id` is the steering target or 0xFFFF, resent on change at most once per 2 s, and at once on reconnect or pod restart. `allow_target` stays unset. A 5-byte GATTQ ack is still accepted; 7 or more bytes carry `protect_id`; 6 bytes are rejected. SIGNAL_ACK stays 51 pairs. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.
+- **B.** Shared C engine ABI 8 (`apple/Sources/CBtrxBearing`): `parse_src_report` uses the same 6-byte records and sanitizes a 0-count side. `hits_port` / `hits_stbd` are the nibble counts. A count of 1 on one side only stays gated. `parse_steer` remains for replay.
+
+
 
 - **A.** Android and iOS (`versionCode` / `CURRENT_PROJECT_VERSION` 456, `versionName` 2.6.1): the live path is SRC_REPORT 0x7D, NEW_SIGNAL 0x7E, SIGNAL_ACK 0x79, MUTE_ACK 0x7F, and GATTQ_CFG 0x7A. DETECT 0x70, STEER 0x73, DETECT2 0x78, GATTQ_GET 0x7B, and GATTQ_RES 0x7C are retired. A paired pod older than 0x0111 is "Pod firmware too old" and its reports are not used.
 - **B.** Shared C engine ABI 7 (`apple/Sources/CBtrxBearing`): `btrx_bearing_push_src_report`, a 128-entry signal map, `no_bearing` on age 255, and pitch weight (full to 35°, 0.5 at 55°, gated above). Inbox and pending rings are 512. `parse_steer` remains for offline replay.

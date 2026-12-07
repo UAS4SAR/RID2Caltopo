@@ -469,6 +469,7 @@ public final class BtrxDeskPodModel {
     private var includePrivateAddresses = false
     private var gattqSentAt: Int64 = 0
     private var gattqUptime: UInt32?
+    private let gattqProtect = BtrxGattqProtect()
     private var firmwareMarkedOld = false
     private var mutePlanner = BtrxPodMutePlanner()
     private var ownIgnore = BtrxOwnIgnore()
@@ -573,8 +574,10 @@ public final class BtrxDeskPodModel {
         pausedForUSB = bluetoothPausedForUSB
         if previous.phase == .ready && status.phase != .ready { scanLinkLost() }
         if previous.phase != .ready && status.phase == .ready {
+            let had = pairedPod
             scanLinkReady()
             considerAdoption()
+            if had != nil && pairedPod != nil { resendGattq() }
         }
         let accepted = deskPodAccepted(previous)
         guard let event = deskLinkDrops.onLink(
@@ -624,6 +627,7 @@ public final class BtrxDeskPodModel {
         confirmedHealth.removeAll()
         adoptionSuppressed = false
         power.onSessionStarted()
+        if link.phase == .ready && pairedPod != nil { resendGattq() }
     }
 
     /// The Desk Pod's own standard Meshtastic DeviceMetrics (node_info or TELEMETRY_APP).
@@ -1056,8 +1060,9 @@ public final class BtrxDeskPodModel {
         case BtrxProtocol.MUTE_ACK:
             if pairedPod != nil && srcReportPod() { onMuteAck(frame) }
         case BtrxProtocol.GATTQ_CFG:
-            if pairedPod != nil, frame.payload.count >= 5, let ack = try? BtrxProtocol.parseGattqCfgAck(frame.payload) {
-                log.debug(String(format: "GATTQ_CFG ack on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d", ack.on, ack.minRssi, ack.perMin, ack.flags, ack.ok ?? -1))
+            if pairedPod != nil, frame.payload.count == BtrxRc37Wire.gattqAckLen || frame.payload.count >= BtrxRc37Wire.gattqAckWithId,
+               let ack = try? BtrxProtocol.parseGattqCfgAck(frame.payload) {
+                log.debug(String(format: "GATTQ_CFG ack on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d %@", ack.on, ack.minRssi, ack.perMin, ack.flags, ack.ok ?? -1, BtrxRc37Wire.protectLog(ack.protectId)))
             }
         case BtrxProtocol.DETECT, BtrxProtocol.STEER, BtrxProtocol.DETECT2, BtrxProtocol.GATTQ_GET, BtrxProtocol.GATTQ_RES:
             noteRetired(frame)
@@ -1412,6 +1417,9 @@ public final class BtrxDeskPodModel {
         }
         if bulkActive { pumpBulk() }
         compassTrust.tick(nowMs: now)
+        if let id = gattqProtect.poll(nowMs: now) {
+            _ = sendGattq(on: readDeviceInfo, protectId: id)
+        }
         if let r = imuCal.tick(nowMs: now) { sendImuCal(r) }
         if let line = imuCal.takeTimeoutNotice() { log.warn("imu cal: \(line)") }
         buttonConfirm.tick(nowMs: now)
@@ -2208,21 +2216,41 @@ public final class BtrxDeskPodModel {
         guard srcReportPod() else { return }
         let restarted = gattqUptime != nil && h.uptimeS < gattqUptime!
         gattqUptime = h.uptimeS
-        let onBit = h.gattqState.map { $0 & BtrxProtocol.gattqOn != 0 }
-        if !readDeviceInfo {
-            if onBit == true && now - gattqSentAt >= 10_000 { sendGattq(on: false) }
+        if restarted {
+            resendGattq()
             return
         }
-        let need = gattqSentAt == 0 || restarted || onBit == false
-        if need && now - gattqSentAt >= 10_000 { sendGattq(on: true) }
+        let onBit = h.gattqState.map { $0 & BtrxProtocol.gattqOn != 0 }
+        if !readDeviceInfo {
+            if onBit == true && now - gattqSentAt >= 10_000 { _ = sendGattq(on: false) }
+            return
+        }
+        let need = gattqSentAt == 0 || onBit == false
+        if need && now - gattqSentAt >= 10_000 { _ = sendGattq(on: true) }
     }
 
-    private func sendGattq(on: Bool) {
-        guard let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return }
+    /// Reconnect or pod restart. The 2 s protect debounce does not hold this send.
+    private func resendGattq() {
+        let id = gattqProtect.flush() ?? gattqProtect.protectId(steering.currentSrc)
+        _ = sendGattq(on: readDeviceInfo, protectId: id)
+    }
+
+    private func noteGattqTarget(now: Int64) {
+        guard let id = gattqProtect.onTarget(steering.currentSrc, nowMs: now) else { return }
+        _ = sendGattq(on: readDeviceInfo, protectId: id)
+    }
+
+    @discardableResult
+    private func sendGattq(on: Bool, protectId: Int? = nil) -> Bool {
+        guard srcReportPod(), let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return false }
+        let id = protectId ?? gattqProtect.protectId(steering.currentSrc)
         let flags = on && includePrivateAddresses ? BtrxProtocol.gattqFIncludeRpa : 0
-        s.sendFrame(to: pod.node, frame: BtrxProtocol.gattqCfgFrame(seq: s.nextSeq(), podId: pod.podId, on: on, minRssi: 0, perMin: 0, flags: flags), channel: channel(for: pod.node))
-        gattqSentAt = clock()
-        log.debug(String(format: "tx GATTQ_CFG on=%d min_rssi=0 per_min=0 flags=0x%02x", on ? 1 : 0, flags))
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.gattqCfgFrame(seq: s.nextSeq(), podId: pod.podId, on: on, minRssi: 0, perMin: 0, flags: flags, protectId: id), channel: channel(for: pod.node))
+        let now = clock()
+        gattqSentAt = now
+        gattqProtect.commit(id, nowMs: now)
+        log.debug(String(format: "tx GATTQ_CFG on=%d min_rssi=0 per_min=0 flags=0x%02x protect=0x%04x", on ? 1 : 0, flags, id))
+        return true
     }
 
     private func srcReportPod() -> Bool {
@@ -2258,10 +2286,16 @@ public final class BtrxDeskPodModel {
     }
 
     private func applySteer(_ sample: BtrxSteerSample, _ report: BtrxRc37Wire.SrcReport, _ arrivalMs: Int64) {
-        if pairedPod != nil && steering.onSteer(sample, nowMs: arrivalMs) {
+        let restarted = pairedPod != nil && steering.onSteer(sample, nowMs: arrivalMs)
+        if restarted {
             log.info("steering: reading time went back to \(sample.windowEndMs): the Drone Pod restarted; src ids, colors and mutes reset")
             muteAcks.resetHeld()
             noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+            // Adopt the target onSteer just took, then send it. A held previous id is not the one to protect.
+            _ = gattqProtect.onTarget(steering.currentSrc, nowMs: arrivalMs)
+            resendGattq()
+        } else {
+            noteGattqTarget(now: arrivalMs)
         }
         if pairedPod != nil {
             notePodMuteSrc(sample, report)

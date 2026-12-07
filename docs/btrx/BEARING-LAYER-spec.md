@@ -2063,3 +2063,13 @@ STEER_MUTE ops 0, 1, and 2 wait for MUTE_ACK on the same op and src id. No answe
 The Desk Pod screen says "Drone Pod firmware too old (build 0xHHHH). This app needs build 0x0111 or later." The map chip says "Pod firmware too old". After a SRC_REPORT it also says "Drone Pod reports: N waiting, N lost, N missed on the air". A 70-byte HEALTH adds the pod cable line and "Pod B scan lost". "Read device info" and "Include private addresses" are persisted. GATTQ_CFG is sent off at boot of the setting, and on when the setting is on, at most every 10 s, never with ALLOW_TARGET.
 
 RC-37b: MUTE_ACK is 7 bytes or longer (the tail is ignored). Gattq and cable are read only on a 70-byte HEALTH; a 70-byte cal tail of zeros is not a BNO055. SIGNAL_ACK splits at 51 pairs. Before a report the link line is `Pod attitude: no report yet.`
+
+## RC-37c
+
+Android `versionCode` 457. `versionName` stays 2.6.1. The shared C engine is ABI 8. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.
+
+SRC_REPORT records are 6 bytes. The payload is `14 + 6n`, n = 0 to 33. Any other length, including the old `14 + 5n`, is dropped. Each record adds `counts`: the low nibble is the port reading count and the high nibble is starboard, each already capped at 15. A count of 0 with an RSSI other than −128 is not a reading. That side is stored as RSSI none and count 0, and the app logs once per src id per side per link: `SRC_REPORT id=0x%04x port count 0 with rssi=%d: treated as no reading` (or `stbd`). The debug record field is `recs=[1234:-61x2/-70x3@160]`.
+
+`btrx_bearing_push_src_report` copies those nibbles into `hits_port` and `hits_stbd`. The mean is weighted by the counts. A count of 1 on one side only stays below the two-hit gate. `parse_steer` remains for replay.
+
+GATTQ_CFG is always 6 bytes. `protect_id` is the current steering target src id, or 0xFFFF when there is none. The app never sends a 4-byte cfg. `allow_target` stays unset. A target change resends the whole cfg, at most once per 2 s; a change inside that window is sent when it elapses, or at once on reconnect or pod restart. Turning the setting off also sends 6 bytes. A 5-byte ack is still accepted (`protect_id` absent). A 7-byte ack carries `protect_id`; a longer ack uses the first 7 bytes. A 6-byte ack is malformed. SIGNAL_ACK still splits at 51 pairs.

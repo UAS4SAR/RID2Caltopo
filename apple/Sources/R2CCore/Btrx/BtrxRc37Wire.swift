@@ -4,8 +4,8 @@ import Foundation
 /// the whole frame. Little-endian. Same layouts as Android `BtrxRc37Wire`.
 public enum BtrxRc37Wire {
     public static let srcHdr = 14
-    public static let srcRec = 5
-    public static let srcMax = 40
+    public static let srcRec = 6
+    public static let srcMax = 33
     public static let ageNone = 255
     public static let yawNone = 0xFFFF
     public static let rssiNone = -128
@@ -15,8 +15,12 @@ public enum BtrxRc37Wire {
     public static let elenShort = 11
     public static let sigMax = 54
     public static let muteAckLen = 7
-    public static let gattqLen = 4
+    public static let gattqLen = 6
+    /// Older ack: no protect_id.
     public static let gattqAckLen = 5
+    public static let gattqAckWithId = 7
+    /// protect_id 0xFFFF: the pod must not treat any src_id as protected.
+    public static let protectNone = 0xFFFF
 
     public static let fAttOk = 0x01
     public static let fImuCal = 0x02
@@ -43,8 +47,15 @@ public enum BtrxRc37Wire {
         public let rssiPort: Int?
         public let rssiStbd: Int?
         public let age: Int
-        public init(srcId: Int, rssiPort: Int?, rssiStbd: Int?, age: Int) {
+        /// Nibble counts, 0...15. 0 exactly when that side has no reading. 15 means 15 or more.
+        public let nPort: Int
+        public let nStbd: Int
+        /// `nPort` / `nStbd` default to 1 on a heard side so an in-memory record stays a reading.
+        /// Pass 0 to keep a count of 0 (the parser then treats that side as no reading).
+        public init(srcId: Int, rssiPort: Int?, rssiStbd: Int?, age: Int, nPort: Int? = nil, nStbd: Int? = nil) {
             self.srcId = srcId; self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.age = age
+            self.nPort = nPort ?? (rssiPort == nil ? 0 : 1)
+            self.nStbd = nStbd ?? (rssiStbd == nil ? 0 : 1)
         }
         public func readingMs(_ tMs: Int64) -> Int64 { tMs - Int64(age) * 20 }
         public var ageMs: Int { age * 20 }
@@ -126,12 +137,60 @@ public enum BtrxRc37Wire {
 
     public struct GattqCfg: Equatable, Sendable {
         public let on: Int, minRssi: Int, perMin: Int, flags: Int, ok: Int?
-        public init(on: Int, minRssi: Int, perMin: Int, flags: Int, ok: Int?) {
+        /// Nil on a 5-byte ack (legacy, none). The 7-byte ack carries the id, including 0xFFFF.
+        public let protectId: Int?
+        public init(on: Int, minRssi: Int, perMin: Int, flags: Int, ok: Int?, protectId: Int? = nil) {
             self.on = on; self.minRssi = minRssi; self.perMin = perMin; self.flags = flags; self.ok = ok
+            self.protectId = protectId
         }
     }
 
-    private static func rssi(_ v: Int) -> Int? { v == rssiNone ? nil : v }
+    /// Low nibble port, high nibble starboard. Each is already capped at 15.
+    public static func counts(nPort: Int, nStbd: Int) -> Int {
+        (nPort & 0x0F) | ((nStbd & 0x0F) << 4)
+    }
+
+    /// Debug line for a count of 0 beside a real RSSI. The app installs ``inconsistentLog``;
+    /// each src id and side is logged once until ``resetInconsistentLog`` (a new link).
+    nonisolated(unsafe) public static var inconsistentLog: ((String) -> Void)?
+    nonisolated(unsafe) private static var inconsistentSeen = Set<Int>()
+    private static let inconsistentLock = NSLock()
+
+    public static func resetInconsistentLog() {
+        inconsistentLock.lock()
+        inconsistentSeen.removeAll()
+        inconsistentLock.unlock()
+    }
+
+    public static func protectLog(_ id: Int?) -> String {
+        switch id {
+        case nil: return "protect=none"
+        case protectNone: return "protect=0xFFFF"
+        default: return String(format: "protect=0x%04x", id ?? 0)
+        }
+    }
+
+    /// A count of 0 with a real RSSI is not a reading. RSSI −128 stays none; its count is kept.
+    private static func sanitizeSide(srcId: Int, rssi raw: Int, count: Int, side: String) -> (Int?, Int) {
+        if count == 0 && raw != rssiNone {
+            noteInconsistent(srcId: srcId, side: side, rssi: raw)
+            return (nil, 0)
+        }
+        if raw == rssiNone { return (nil, count) }
+        return (raw, count)
+    }
+
+    private static func noteInconsistent(srcId: Int, side: String, rssi: Int) {
+        let bit = side == "stbd" ? 1 : 0
+        let key = ((srcId & 0xFFFF) << 1) | bit
+        inconsistentLock.lock()
+        let fresh = inconsistentSeen.insert(key).inserted
+        let sink = inconsistentLog
+        inconsistentLock.unlock()
+        if fresh {
+            sink?(String(format: "SRC_REPORT id=0x%04x %@ count 0 with rssi=%d: treated as no reading", srcId, side, rssi))
+        }
+    }
 
     public static func parseSrcReport(_ p: [UInt8]) throws -> SrcReport {
         if p.count < srcHdr || (p.count - srcHdr) % srcRec != 0 { throw BtrxProtocol.PayloadError(message: "SRC_REPORT length") }
@@ -140,8 +199,11 @@ public enum BtrxRc37Wire {
         let yaw = BtrxProtocol.u16(p, 8)
         let recs = (0..<n).map { i -> SrcRecord in
             let o = srcHdr + i * srcRec
-            return SrcRecord(srcId: BtrxProtocol.u16(p, o), rssiPort: rssi(BtrxProtocol.i8(p, o + 2)),
-                             rssiStbd: rssi(BtrxProtocol.i8(p, o + 3)), age: Int(p[o + 4]))
+            let srcId = BtrxProtocol.u16(p, o)
+            let counts = Int(p[o + 5])
+            let port = sanitizeSide(srcId: srcId, rssi: BtrxProtocol.i8(p, o + 2), count: counts & 0x0F, side: "port")
+            let stbd = sanitizeSide(srcId: srcId, rssi: BtrxProtocol.i8(p, o + 3), count: (counts >> 4) & 0x0F, side: "stbd")
+            return SrcRecord(srcId: srcId, rssiPort: port.0, rssiStbd: stbd.0, age: Int(p[o + 4]), nPort: port.1, nStbd: stbd.1)
         }
         return SrcReport(rseq: Int(p[0]), tMs: Int64(BtrxProtocol.u32(p, 1)), flags: Int(p[5]),
                          rollX2: BtrxProtocol.i8(p, 6), pitchX2: BtrxProtocol.i8(p, 7),
@@ -254,18 +316,25 @@ public enum BtrxRc37Wire {
         return BtrxProtocol.encodeFrame(BtrxProtocol.SIGNAL_ACK, seq: seq, podId: podId, payload: payload)
     }
 
-    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] {
-        [on ? 1 : 0, UInt8(bitPattern: Int8(truncatingIfNeeded: minRssi)), UInt8(truncatingIfNeeded: perMin), UInt8(flags & 0xFF)]
+    /// Always 6 bytes. A 4-byte cfg would clear protect_id; this app never sends one. 0xFFFF means none.
+    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int, protectId: Int = protectNone) -> [UInt8] {
+        let id = protectId & 0xFFFF
+        return [on ? 1 : 0, UInt8(bitPattern: Int8(truncatingIfNeeded: minRssi)), UInt8(truncatingIfNeeded: perMin),
+                UInt8(flags & 0xFF), UInt8(id & 0xFF), UInt8((id >> 8) & 0xFF)]
     }
 
-    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] {
+    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int, protectId: Int = protectNone) -> [UInt8] {
         BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq: seq, podId: podId,
-                                 payload: encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags))
+                                 payload: encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags, protectId: protectId))
     }
 
+    /// 5 bytes: legacy, protect_id nil. 7 or more: protect_id at offset 5, tail ignored. 6, or shorter than 5, is malformed.
     public static func parseGattqCfgAck(_ p: [UInt8]) throws -> GattqCfg {
-        if p.count != gattqAckLen { throw BtrxProtocol.PayloadError(message: "GATTQ_CFG ack length \(p.count)") }
-        return GattqCfg(on: Int(p[0]), minRssi: BtrxProtocol.i8(p, 1), perMin: Int(p[2]), flags: Int(p[3]), ok: Int(p[4]))
+        if p.count != gattqAckLen && p.count < gattqAckWithId {
+            throw BtrxProtocol.PayloadError(message: "GATTQ_CFG ack length \(p.count)")
+        }
+        let protect: Int? = p.count >= gattqAckWithId ? BtrxProtocol.u16(p, 5) : nil
+        return GattqCfg(on: Int(p[0]), minRssi: BtrxProtocol.i8(p, 1), perMin: Int(p[2]), flags: Int(p[3]), ok: Int(p[4]), protectId: protect)
     }
 
     /// FNV-1a of addr type and the 6 address bytes, folded, never 0. The pod's hash id.

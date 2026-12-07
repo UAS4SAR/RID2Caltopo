@@ -97,9 +97,9 @@ public enum BtrxFrameLog {
             let a = try P.parseMuteAck(p)
             return String(format: "op=%@ id=0x%04x result=%d evicted=0x%04x mute=%d", BtrxMuteAckTrack.opName(a.op), a.srcId, a.result, a.evicted, a.muteCount)
         case P.GATTQ_CFG:
-            if p.count >= 5 {
+            if p.count == BtrxRc37Wire.gattqAckLen || p.count >= BtrxRc37Wire.gattqAckWithId {
                 let a = try P.parseGattqCfgAck(p)
-                return String(format: "on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d", a.on, a.minRssi, a.perMin, a.flags, a.ok ?? -1)
+                return String(format: "on=%d min_rssi=%d per_min=%d flags=0x%02x ok=%d %@", a.on, a.minRssi, a.perMin, a.flags, a.ok ?? -1, BtrxRc37Wire.protectLog(a.protectId))
             }
             return "on=\(p.first.map { Int($0) } ?? -1)"
         case P.DETECT, P.STEER, P.DETECT2, P.GATTQ_GET, P.GATTQ_RES:
@@ -140,8 +140,8 @@ public enum BtrxFrameLog {
         let yaw = st.yawX10.map { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double($0) / 10.0) } ?? "-"
         let attAge = st.attAge == 255 ? ">5100" : "\(st.attAge * 20)ms"
         let recs = st.records.map { r -> String in
-            let port = r.rssiPort.map(String.init) ?? "-"
-            let stbd = r.rssiStbd.map(String.init) ?? "-"
+            let port = r.rssiPort.map { "\($0)x\(r.nPort)" } ?? "-"
+            let stbd = r.rssiStbd.map { "\($0)x\(r.nStbd)" } ?? "-"
             let age = r.age == 255 ? ">5100" : "\(r.age * 20)"
             return String(format: "%04x:%@/%@@%@", r.srcId, port, stbd, age)
         }.joined(separator: ",")

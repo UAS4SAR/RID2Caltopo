@@ -872,7 +872,7 @@ class BtrxDeskPodModelTest {
 
     /** One-record SRC_REPORT. Port -61, starboard -70, so the section-41 hint is LEFT. */
     private fun steerFrame(podId: Long = pairedPodId, src: Int = 0xBEEF): P.Frame {
-        val p = ByteArray(19)
+        val p = ByteArray(20)
         p[0] = (++podSeq and 0xFF).toByte()
         P.putU32(p, 1, 1_000_000L + podSeq)
         p[5] = 0x05
@@ -880,6 +880,7 @@ class BtrxDeskPodModelTest {
         p[10] = 255.toByte()
         p[14] = src.toByte(); p[15] = (src ushr 8).toByte()
         p[16] = (-61).toByte(); p[17] = (-70).toByte(); p[18] = 1
+        p[19] = 0x11
         return P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = podSeq, podId = podId, payload = p))
     }
 

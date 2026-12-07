@@ -12,8 +12,8 @@ import java.nio.charset.StandardCharsets
  */
 object BtrxRc37Wire {
     const val SRC_HDR = 14
-    const val SRC_REC = 5
-    const val SRC_MAX = 40
+    const val SRC_REC = 6
+    const val SRC_MAX = 33
     const val AGE_NONE = 255
     const val YAW_NONE = 0xFFFF
     const val RSSI_NONE = -128
@@ -23,8 +23,10 @@ object BtrxRc37Wire {
     const val ELEN_SHORT = 11
     const val SIG_MAX = 54
     const val MUTE_ACK_LEN = 7
-    const val GATTQ_LEN = 4
+    const val GATTQ_LEN = 6
     const val GATTQ_ACK_LEN = 5
+    const val GATTQ_ACK_WITH_ID = 7
+    const val PROTECT_NONE = 0xFFFF
 
     const val F_ATT_OK = 0x01
     const val F_IMU_CAL = 0x02
@@ -46,7 +48,11 @@ object BtrxRc37Wire {
     const val GATTQ_ALLOW_TARGET = 0x01
     const val GATTQ_INCLUDE_RPA = 0x02
 
-    class SrcRecord(val srcId: Int, val rssiPort: Int?, val rssiStbd: Int?, val age: Int) {
+    class SrcRecord(
+        val srcId: Int, val rssiPort: Int?, val rssiStbd: Int?, val age: Int,
+        val nPort: Int = if (rssiPort != null) 1 else 0,
+        val nStbd: Int = if (rssiStbd != null) 1 else 0,
+    ) {
         fun readingMs(tMs: Long): Long = tMs - age.toLong() * 20L
         val ageMs: Int get() = age * 20
     }
@@ -85,9 +91,49 @@ object BtrxRc37Wire {
 
     class SignalPair(val srcId: Int, val infoHash: Int)
 
-    class GattqCfg(val on: Int, val minRssi: Int, val perMin: Int, val flags: Int, val ok: Int?)
+    class GattqCfg(
+        val on: Int, val minRssi: Int, val perMin: Int, val flags: Int, val ok: Int?,
+        val protectId: Int? = null,
+    )
 
-    private fun rssi(v: Int): Int? = if (v == RSSI_NONE) null else v
+    /** Low nibble port, high nibble starboard. Each is already capped at 15. */
+    fun counts(nPort: Int, nStbd: Int): Int = (nPort and 0x0F) or ((nStbd and 0x0F) shl 4)
+
+    /**
+     * Debug line for a count of 0 beside a real RSSI. The app installs [inconsistentLog];
+     * each src id and side is logged once until [resetInconsistentLog] (a new link).
+     */
+    var inconsistentLog: ((String) -> Unit)? = null
+
+    private val inconsistentSeen = HashSet<Long>()
+
+    fun resetInconsistentLog() {
+        synchronized(inconsistentSeen) { inconsistentSeen.clear() }
+    }
+
+    private fun noteInconsistent(srcId: Int, side: String, rssi: Int) {
+        val bit = if (side == "stbd") 1L else 0L
+        val key = (srcId.toLong() and 0xFFFFL) shl 1 or bit
+        val fresh = synchronized(inconsistentSeen) { inconsistentSeen.add(key) }
+        if (!fresh) return
+        inconsistentLog?.invoke("SRC_REPORT id=0x%04x %s count 0 with rssi=%d: treated as no reading".format(srcId, side, rssi))
+    }
+
+    /** A count of 0 with a real RSSI is not a reading. RSSI −128 stays none; its count is kept. */
+    private fun sanitizeSide(srcId: Int, rssi: Int, count: Int, side: String): Pair<Int?, Int> {
+        if (count == 0 && rssi != RSSI_NONE) {
+            noteInconsistent(srcId, side, rssi)
+            return null to 0
+        }
+        if (rssi == RSSI_NONE) return null to count
+        return rssi to count
+    }
+
+    fun protectLog(id: Int?): String = when (id) {
+        null -> "protect=none"
+        PROTECT_NONE -> "protect=0xFFFF"
+        else -> "protect=0x%04x".format(id)
+    }
 
     fun parseSrcReport(p: ByteArray): SrcReport {
         if (p.size < SRC_HDR || (p.size - SRC_HDR) % SRC_REC != 0) throw BtrxProtocol.PayloadException("SRC_REPORT length")
@@ -96,7 +142,11 @@ object BtrxRc37Wire {
         val yaw = BtrxProtocol.u16(p, 8)
         val recs = (0 until n).map { i ->
             val o = SRC_HDR + i * SRC_REC
-            SrcRecord(BtrxProtocol.u16(p, o), rssi(BtrxProtocol.i8(p, o + 2)), rssi(BtrxProtocol.i8(p, o + 3)), BtrxProtocol.u8(p, o + 4))
+            val srcId = BtrxProtocol.u16(p, o)
+            val counts = BtrxProtocol.u8(p, o + 5)
+            val port = sanitizeSide(srcId, BtrxProtocol.i8(p, o + 2), counts and 0x0F, "port")
+            val stbd = sanitizeSide(srcId, BtrxProtocol.i8(p, o + 3), counts ushr 4, "stbd")
+            SrcRecord(srcId, port.first, stbd.first, BtrxProtocol.u8(p, o + 4), port.second, stbd.second)
         }
         return SrcReport(
             BtrxProtocol.u8(p, 0), BtrxProtocol.u32(p, 1), BtrxProtocol.u8(p, 5),
@@ -206,15 +256,27 @@ object BtrxRc37Wire {
     fun signalAckFrame(seq: Int, podId: Long, op: Int, pairs: List<SignalPair>): ByteArray =
         BtrxProtocol.encodeFrame(BtrxProtocol.SIGNAL_ACK, seq = seq, podId = podId, payload = encodeSignalAck(op, pairs))
 
-    fun encodeGattqCfg(on: Boolean, minRssi: Int, perMin: Int, flags: Int): ByteArray =
-        byteArrayOf(if (on) 1 else 0, minRssi.toByte(), perMin.toByte(), (flags and 0xFF).toByte())
+    /** Always 6 bytes. A 4-byte cfg would clear protect_id; this app never sends one. 0xFFFF = none. */
+    fun encodeGattqCfg(on: Boolean, minRssi: Int, perMin: Int, flags: Int, protectId: Int): ByteArray =
+        byteArrayOf(
+            if (on) 1 else 0, minRssi.toByte(), perMin.toByte(), (flags and 0xFF).toByte(),
+            (protectId and 0xFF).toByte(), ((protectId ushr 8) and 0xFF).toByte(),
+        )
 
-    fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int): ByteArray =
-        BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq = seq, podId = podId, payload = encodeGattqCfg(on, minRssi, perMin, flags))
+    fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int, protectId: Int): ByteArray =
+        BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq = seq, podId = podId, payload = encodeGattqCfg(on, minRssi, perMin, flags, protectId))
 
+    /**
+     * 5 bytes: legacy ack, [GattqCfg.protectId] null. 7 or more: protect_id at offset 5, tail ignored.
+     * 6 bytes, or shorter than 5, is malformed.
+     */
     fun parseGattqCfgAck(p: ByteArray): GattqCfg {
-        if (p.size != GATTQ_ACK_LEN) throw BtrxProtocol.PayloadException("GATTQ_CFG ack length ${p.size}")
-        return GattqCfg(BtrxProtocol.u8(p, 0), BtrxProtocol.i8(p, 1), BtrxProtocol.u8(p, 2), BtrxProtocol.u8(p, 3), BtrxProtocol.u8(p, 4))
+        if (p.size != GATTQ_ACK_LEN && p.size < GATTQ_ACK_WITH_ID) throw BtrxProtocol.PayloadException("GATTQ_CFG ack length ${p.size}")
+        val protect = if (p.size >= GATTQ_ACK_WITH_ID) BtrxProtocol.u16(p, 5) else null
+        return GattqCfg(
+            BtrxProtocol.u8(p, 0), BtrxProtocol.i8(p, 1), BtrxProtocol.u8(p, 2), BtrxProtocol.u8(p, 3),
+            BtrxProtocol.u8(p, 4), protect,
+        )
     }
 
     /** FNV-1a of addr type and the 6 address bytes, folded, never 0. The pod's hash id. */

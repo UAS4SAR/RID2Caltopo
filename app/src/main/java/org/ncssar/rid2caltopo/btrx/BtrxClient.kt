@@ -28,6 +28,10 @@ class BtrxClient(
     val framing: Framing = Framing.SERIAL,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : BtrxFrameSender {
+    init {
+        BtrxRc37Wire.inconsistentLog = { log.debug(it) }
+    }
+
     enum class Framing { SERIAL, PACKET }
 
     interface Logger {
@@ -151,6 +155,7 @@ class BtrxClient(
     @Synchronized
     fun start() {
         if (state != State.IDLE) return
+        BtrxRc37Wire.resetInconsistentLog()
         configId = (random.nextInt() and 0x7FFFFFFF).toLong().coerceAtLeast(1)
         state = State.CONFIGURING
         startedMs = clock()

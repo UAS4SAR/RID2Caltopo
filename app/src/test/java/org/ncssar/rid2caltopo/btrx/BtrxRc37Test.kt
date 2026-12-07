@@ -12,7 +12,7 @@ class BtrxRc37Test {
     private fun h(s: String) = P.fromHex(s)
 
     @Test fun srcReportExample() {
-        val s = P.parseSrcReport(h("0740e2010005fad87b00020000003412c3ba08"))
+        val s = P.parseSrcReport(h("0740e2010005fad87b00020000003412c3ba0832"))
         assertEquals(7, s.rseq)
         assertEquals(123456L, s.tMs)
         assertEquals(0x05, s.flags)
@@ -25,18 +25,141 @@ class BtrxRc37Test {
         assertEquals(-61, s.records[0].rssiPort)
         assertEquals(-70, s.records[0].rssiStbd)
         assertEquals(8, s.records[0].age)
+        assertEquals(2, s.records[0].nPort)
+        assertEquals(3, s.records[0].nStbd)
         assertEquals(123296L, s.records[0].readingMs(s.tMs))
         assertEquals(123416L, s.attitudeMs)
         assertEquals("ok,yaw", P.srcFlagNames(s.flags))
     }
 
     @Test fun srcReportRejectsABadLength() {
-        try {
-            P.parseSrcReport(ByteArray(15)); throw AssertionError("accepted")
-        } catch (e: P.PayloadException) {
-            assertTrue(e.message!!.contains("SRC_REPORT"))
+        for (bad in listOf(ByteArray(15), h("0740e2010005fad87b00020000003412c3ba08"), ByteArray(14 + 6 * 34))) {
+            try {
+                P.parseSrcReport(bad); throw AssertionError("accepted ${bad.size}")
+            } catch (e: P.PayloadException) {
+                assertTrue(e.message!!.contains("SRC_REPORT"))
+            }
         }
+        val empty = P.parseSrcReport(ByteArray(14))
+        assertEquals(0, empty.n)
+        val full = P.parseSrcReport(srcRecords(33))
+        assertEquals(33, full.n)
+        val yaw = h("0740e2010005fad8ffff02000000341280ba0010")
+        val none = P.parseSrcReport(yaw)
+        assertNull(none.yawX10)
+        assertNull(none.records[0].rssiPort)
+        assertEquals(0, none.records[0].nPort)
+        assertEquals(-70, none.records[0].rssiStbd)
+        assertEquals(1, none.records[0].nStbd)
     }
+
+    @Test fun inconsistentCountIsSanitizedAndLoggedOnce() {
+        val lines = mutableListOf<String>()
+        BtrxRc37Wire.resetInconsistentLog()
+        BtrxRc37Wire.inconsistentLog = { lines += it }
+        val raw = h("0740e2010005fad87b00020000003412c3ba0830")
+        val once = P.parseSrcReport(raw)
+        P.parseSrcReport(raw)
+        assertNull(once.records[0].rssiPort)
+        assertEquals(0, once.records[0].nPort)
+        assertEquals(-70, once.records[0].rssiStbd)
+        assertEquals(3, once.records[0].nStbd)
+        assertEquals(listOf("SRC_REPORT id=0x1234 port count 0 with rssi=-61: treated as no reading"), lines)
+        BtrxRc37Wire.inconsistentLog = null
+    }
+
+    @Test fun gattqCfgIsSixBytesAndTheAckCarriesProtectId() {
+        val req = P.encodeGattqCfg(true, -75, 3, BtrxRc37Wire.GATTQ_ALLOW_TARGET, 0x1234)
+        assertEquals("01b503013412", P.hex(req))
+        assertEquals(6, req.size)
+        val ack = P.parseGattqCfgAck(h("01b50301003412"))
+        assertEquals(1, ack.on)
+        assertEquals(-75, ack.minRssi)
+        assertEquals(3, ack.perMin)
+        assertEquals(1, ack.flags)
+        assertEquals(0, ack.ok)
+        assertEquals(0x1234, ack.protectId)
+        val none = P.encodeGattqCfg(true, -75, 3, BtrxRc37Wire.GATTQ_ALLOW_TARGET, BtrxRc37Wire.PROTECT_NONE)
+        assertEquals("01b50301ffff", P.hex(none))
+        val noneAck = P.parseGattqCfgAck(h("01b5030100ffff"))
+        assertEquals(0xFFFF, noneAck.protectId)
+        val longer = P.parseGattqCfgAck(h("01b50301003412aa"))
+        assertEquals(0x1234, longer.protectId)
+        val old = P.parseGattqCfgAck(h("01b0020001"))
+        assertEquals(1, old.on)
+        assertEquals(-80, old.minRssi)
+        assertEquals(2, old.perMin)
+        assertEquals(1, old.ok)
+        assertNull(old.protectId)
+        try {
+            P.parseGattqCfgAck(h("01b503010034")); throw AssertionError("6-byte ack accepted")
+        } catch (e: P.PayloadException) { }
+        try {
+            P.parseGattqCfgAck(ByteArray(4)); throw AssertionError("short ack accepted")
+        } catch (e: P.PayloadException) { }
+    }
+
+    @Test fun protectIdFollowsTheTargetAndDebounces() {
+        val g = BtrxGattqProtect()
+        assertEquals(BtrxGattqProtect.NONE, g.protectId(0))
+        assertNull(g.onTarget(0, 0))
+        assertEquals(0x1234, g.onTarget(0x1234, 0))
+        g.commit(0x1234, 0)
+        assertNull(g.onTarget(0x1234, 1_000))
+        assertNull(g.onTarget(0x2222, 1_000))
+        assertNull(g.poll(1_999))
+        assertEquals(0x2222, g.flush())
+        assertEquals(0x2222, g.poll(2_000))
+        g.commit(0x2222, 2_000)
+        assertNull(g.poll(3_000))
+        assertNull(g.onTarget(0x2222, 5_000))
+
+        val rig = rig()
+        rig.model.setReadDeviceInfo(false)
+        val off = P.decodeFrame(rig.sent.single().second)
+        assertEquals(P.GATTQ_CFG, off.type)
+        assertEquals("00000000ffff", P.hex(off.payload))
+        rig.sent.clear()
+        rig.model.setReadDeviceInfo(true)
+        assertTrue(rig.sent.isEmpty())
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x1234, 50_000), 0x1234), report(0x1234, 50_000), rig.now)
+        assertTrue(rig.sent.isEmpty())
+        rig.now += BtrxGattqProtect.DEBOUNCE_MS
+        rig.model.tick()
+        val on = P.decodeFrame(rig.sent.single().second)
+        assertEquals(6, on.payload.size)
+        assertEquals("010000003412", P.hex(on.payload))
+        assertEquals(0, on.payload[3].toInt() and BtrxRc37Wire.GATTQ_ALLOW_TARGET)
+        rig.sent.clear()
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x2222, 60_000), 0x2222), report(0x2222, 60_000), rig.now)
+        assertTrue(rig.sent.isEmpty())
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x3333, 40_000), 0x3333), report(0x3333, 40_000), rig.now)
+        val cfgs = rig.sent.map { P.decodeFrame(it.second) }.filter { it.type == P.GATTQ_CFG }
+        assertEquals(1, cfgs.size)
+        assertEquals(6, cfgs[0].payload.size)
+        assertEquals("010000003333", P.hex(cfgs[0].payload))
+        assertTrue(rig.sent.none { P.decodeFrame(it.second).let { f -> f.type == P.GATTQ_CFG && f.payload.size != 6 } })
+        rig.sent.clear()
+        rig.now += 5_000
+        rig.model.onSrcSample(BtrxSteerSample.fromReport(report(0x3333, 70_000), 0x3333), report(0x3333, 70_000), rig.now)
+        rig.model.tick()
+        assertTrue(rig.sent.isEmpty())
+    }
+
+    private fun srcRecords(n: Int): ByteArray {
+        val p = ByteArray(14 + n * 6)
+        for (i in 0 until n) {
+            val o = 14 + i * 6
+            p[o + 2] = BtrxRc37Wire.RSSI_NONE.toByte()
+            p[o + 3] = BtrxRc37Wire.RSSI_NONE.toByte()
+        }
+        return p
+    }
+
+    private fun report(id: Int, tMs: Long) = BtrxRc37Wire.SrcReport(
+        1, tMs, BtrxRc37Wire.F_ATT_OK, 0, 0, null, 1, 0, 0, 0,
+        listOf(BtrxRc37Wire.SrcRecord(id, -60, -62, 1, 2, 3)),
+    )
 
     @Test fun newSignalShortExample() {
         val n = P.parseNewSignal(h("0b3412015544332211c00000"))
@@ -321,7 +444,7 @@ class BtrxRc37Test {
         fun meta() = BtrxClient.RadioMeta(node, 0xFFFFFFFFL, -45, 9.5f, now, false)
 
         fun srcFrame(st: BtrxRc37Wire.SrcReport): P.Frame {
-            val p = ByteArray(14 + st.records.size * 5)
+            val p = ByteArray(14 + st.records.size * BtrxRc37Wire.SRC_REC)
             p[0] = st.rseq.toByte()
             P.putU32(p, 1, st.tMs)
             p[5] = st.flags.toByte()
@@ -333,12 +456,13 @@ class BtrxRc37Test {
             p[10] = st.attAge.toByte()
             p[11] = st.muteCount.toByte()
             st.records.forEachIndexed { i, r ->
-                val o = 14 + i * 5
+                val o = 14 + i * BtrxRc37Wire.SRC_REC
                 p[o] = (r.srcId and 0xFF).toByte()
                 p[o + 1] = ((r.srcId ushr 8) and 0xFF).toByte()
                 p[o + 2] = (r.rssiPort ?: BtrxRc37Wire.RSSI_NONE).toByte()
                 p[o + 3] = (r.rssiStbd ?: BtrxRc37Wire.RSSI_NONE).toByte()
                 p[o + 4] = r.age.toByte()
+                p[o + 5] = BtrxRc37Wire.counts(r.nPort, r.nStbd).toByte()
             }
             return P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = 2, podId = podId, payload = p))
         }

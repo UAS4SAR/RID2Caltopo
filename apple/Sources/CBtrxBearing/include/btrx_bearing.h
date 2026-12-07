@@ -15,9 +15,10 @@
 extern "C" {
 #endif
 
-/* ABI 7 (RC-37): SRC_REPORT push, signal map, no_bearing, pitch weighting.
+/* ABI 8 (RC-37c): SRC_REPORT records are 6 bytes, at most 33, with per-side counts.
+ * ABI 7 (RC-37): SRC_REPORT push, signal map, no_bearing, pitch weighting.
  * ABI 6 (RC-30): stats gain roll_implausible and roll_distrusted; roll-trust config. */
-#define BTRX_BEARING_ABI_VERSION 7u
+#define BTRX_BEARING_ABI_VERSION 8u
 /* Nov 23 staleness shared by Android and the iPad (test-fixtures/btrx/staleness.tsv). */
 #define BTRX_BEARING_STALE_FADE_START_S 25
 #define BTRX_BEARING_STALE_HIDE_S 60
@@ -312,13 +313,16 @@ btrx_bearing_status_t btrx_bearing_parse_steer(const btrx_bearing_t *h,
 /* window_end_ms + t_off_ms as int64. Returns false when t_off is UNKNOWN. */
 bool btrx_bearing_yaw_sample_ms(uint32_t window_end_ms, int16_t t_off_ms, int64_t *out);
 
-/* ABI 7. SRC_REPORT (0x7D), build 0x0111. Pure: any thread, no handle state.
- * n = 0..40 records. A length that is not 14 + 5n, or n > 40, is E_INVALID. */
-#define BTRX_BEARING_SRC_MAX 40
+/* ABI 8. SRC_REPORT (0x7D), build 0x0111. Pure: any thread, no handle state.
+ * n = 0..33 records of 6 bytes. A length that is not 14 + 6n, or n > 33, is E_INVALID.
+ * A side whose count nibble is 0 and whose RSSI is not -128 is stored as not heard
+ * (rssi -128, count 0). push_src_report copies the nibbles into hits_port / hits_stbd. */
+#define BTRX_BEARING_SRC_MAX 33
 typedef struct {
     uint16_t src_id;
     int8_t rssi_port, rssi_stbd;     /* -128 = no reading */
     uint8_t age;                     /* 20 ms units; 255 = >= 5.1 s */
+    uint8_t n_port, n_stbd;          /* ABI 8: count nibbles, 0..15. 0 = that side not heard */
 } btrx_bearing_src_record_t;
 typedef struct {
     uint8_t rseq;

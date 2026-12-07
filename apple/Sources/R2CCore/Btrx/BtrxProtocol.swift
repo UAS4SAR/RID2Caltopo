@@ -773,8 +773,12 @@ public enum BtrxProtocol {
     public static func parseMuteAck(_ p: [UInt8]) throws -> BtrxRc37Wire.MuteAck { try BtrxRc37Wire.parseMuteAck(p) }
     public static func encodeSignalAck(op: Int, pairs: [BtrxRc37Wire.SignalPair]) throws -> [UInt8] { try BtrxRc37Wire.encodeSignalAck(op: op, pairs: pairs) }
     public static func signalAckFrame(seq: Int, podId: UInt32, op: Int, pairs: [BtrxRc37Wire.SignalPair]) -> [UInt8] { BtrxRc37Wire.signalAckFrame(seq: seq, podId: podId, op: op, pairs: pairs) }
-    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] { BtrxRc37Wire.encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags) }
-    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int) -> [UInt8] { BtrxRc37Wire.gattqCfgFrame(seq: seq, podId: podId, on: on, minRssi: minRssi, perMin: perMin, flags: flags) }
+    public static func encodeGattqCfg(on: Bool, minRssi: Int, perMin: Int, flags: Int, protectId: Int = BtrxRc37Wire.protectNone) -> [UInt8] {
+        BtrxRc37Wire.encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags, protectId: protectId)
+    }
+    public static func gattqCfgFrame(seq: Int, podId: UInt32, on: Bool, minRssi: Int, perMin: Int, flags: Int, protectId: Int = BtrxRc37Wire.protectNone) -> [UInt8] {
+        BtrxRc37Wire.gattqCfgFrame(seq: seq, podId: podId, on: on, minRssi: minRssi, perMin: perMin, flags: flags, protectId: protectId)
+    }
     public static func parseGattqCfgAck(_ p: [UInt8]) throws -> BtrxRc37Wire.GattqCfg { try BtrxRc37Wire.parseGattqCfgAck(p) }
     public static func podSrcId(macLsbFirst: [UInt8], addrType: Int) -> Int { BtrxRc37Wire.podSrcId(macLsbFirst: macLsbFirst, addrType: addrType) }
     public static func maxSignalAckPairs(channel: Int = 1) -> Int { BtrxRc37Wire.maxSignalAckPairs(channel: channel) }

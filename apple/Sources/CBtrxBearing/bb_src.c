@@ -1,4 +1,4 @@
-/* SRC_REPORT (0x7D) and the src_id -> address map. ABI 7. Apps no longer push STEER live;
+/* SRC_REPORT (0x7D) and the src_id -> address map. ABI 8. Apps no longer push STEER live;
  * btrx_bearing_parse_steer stays for offline replay. */
 #include "bb_internal.h"
 #include <string.h>
@@ -27,10 +27,20 @@ static int16_t clamp_i16(int64_t v) {
     return (int16_t)v;
 }
 
+/* Count 0 with a real RSSI is not a reading. The once-per-id log stays in the app parser. */
+static void take_side(int8_t *rssi, uint8_t *count, unsigned nibble) {
+    if (nibble == 0 && *rssi != (int8_t)BTRX_BEARING_RSSI_NOT_HEARD) {
+        *rssi = (int8_t)BTRX_BEARING_RSSI_NOT_HEARD;
+        *count = 0;
+        return;
+    }
+    *count = (uint8_t)nibble;
+}
+
 btrx_bearing_status_t btrx_bearing_parse_src_report(const uint8_t *p, size_t len,
         btrx_bearing_src_report_t *out) {
-    if (!p || !out || len < 14 || ((len - 14) % 5) != 0) return BTRX_BEARING_E_INVALID;
-    int n = (int)(len - 14) / 5;
+    if (!p || !out || len < 14 || ((len - 14) % 6) != 0) return BTRX_BEARING_E_INVALID;
+    int n = (int)(len - 14) / 6;
     if (n > BTRX_BEARING_SRC_MAX) return BTRX_BEARING_E_INVALID;
     memset(out, 0, sizeof *out);
     out->rseq = p[0];
@@ -45,11 +55,13 @@ btrx_bearing_status_t btrx_bearing_parse_src_report(const uint8_t *p, size_t len
     out->lost = p[13];
     out->n = (uint8_t)n;
     for (int i = 0; i < n; i++) {
-        const uint8_t *r = p + 14 + (size_t)i * 5;
+        const uint8_t *r = p + 14 + (size_t)i * 6;
         out->rec[i].src_id = u16le(r);
         out->rec[i].rssi_port = (int8_t)r[2];
         out->rec[i].rssi_stbd = (int8_t)r[3];
         out->rec[i].age = r[4];
+        take_side(&out->rec[i].rssi_port, &out->rec[i].n_port, r[5] & 0x0Fu);
+        take_side(&out->rec[i].rssi_stbd, &out->rec[i].n_stbd, r[5] >> 4);
     }
     return BTRX_BEARING_OK;
 }
@@ -143,8 +155,8 @@ static void fill_report(btrx_bearing_report_t *r, const btrx_bearing_src_report_
     e->rssi_port = rec->rssi_port;
     e->rssi_stbd = rec->rssi_stbd;
     e->peak_rssi = (int8_t)-128;
-    e->hits_port = rec->rssi_port == (int8_t)-128 ? 0 : 1;
-    e->hits_stbd = rec->rssi_stbd == (int8_t)-128 ? 0 : 1;
+    e->hits_port = rec->n_port;
+    e->hits_stbd = rec->n_stbd;
     e->age_ms = 0xFFFF;
     e->rank = rec->src_id == target ? 0 : 1;
     e->company_id = 0;

@@ -826,9 +826,10 @@ object BtrxProtocol {
     fun parseMuteAck(p: ByteArray) = BtrxRc37Wire.parseMuteAck(p)
     fun encodeSignalAck(op: Int, pairs: List<BtrxRc37Wire.SignalPair>) = BtrxRc37Wire.encodeSignalAck(op, pairs)
     fun signalAckFrame(seq: Int, podId: Long, op: Int, pairs: List<BtrxRc37Wire.SignalPair>) = BtrxRc37Wire.signalAckFrame(seq, podId, op, pairs)
-    fun encodeGattqCfg(on: Boolean, minRssi: Int, perMin: Int, flags: Int) = BtrxRc37Wire.encodeGattqCfg(on, minRssi, perMin, flags)
-    fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int) =
-        BtrxRc37Wire.gattqCfgFrame(seq, podId, on, minRssi, perMin, flags)
+    fun encodeGattqCfg(on: Boolean, minRssi: Int, perMin: Int, flags: Int, protectId: Int) =
+        BtrxRc37Wire.encodeGattqCfg(on, minRssi, perMin, flags, protectId)
+    fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int, protectId: Int) =
+        BtrxRc37Wire.gattqCfgFrame(seq, podId, on, minRssi, perMin, flags, protectId)
     fun parseGattqCfgAck(p: ByteArray) = BtrxRc37Wire.parseGattqCfgAck(p)
     fun podSrcId(macLsbFirst: ByteArray, addrType: Int) = BtrxRc37Wire.podSrcId(macLsbFirst, addrType)
     fun maxSignalAckPairs(channel: Int = 1) = BtrxRc37Wire.maxSignalAckPairs(channel)

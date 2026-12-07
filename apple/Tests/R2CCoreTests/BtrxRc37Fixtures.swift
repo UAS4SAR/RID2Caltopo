@@ -5,8 +5,10 @@ import XCTest
 enum BtrxRc37Fixtures {
     static func srcReport(rseq: Int = 1, tMs: Int64, srcId: Int, port: Int, stbd: Int,
                           flags: Int = BtrxProtocol.srcFAttOk, rollX2: Int = 0, pitchX2: Int = 0,
-                          attAge: Int = 0, mute: Int = 0, age: Int = 0) -> [UInt8] {
-        var p = [UInt8](repeating: 0, count: 19)
+                          attAge: Int = 0, mute: Int = 0, age: Int = 0, nPort: Int? = nil, nStbd: Int? = nil) -> [UInt8] {
+        let np = nPort ?? (port == BtrxRc37Wire.rssiNone ? 0 : 1)
+        let ns = nStbd ?? (stbd == BtrxRc37Wire.rssiNone ? 0 : 1)
+        var p = [UInt8](repeating: 0, count: 20)
         p[0] = UInt8(rseq & 0xFF)
         BtrxProtocol.putU32(&p, 1, UInt32(truncatingIfNeeded: tMs))
         p[5] = UInt8(flags & 0xFF)
@@ -20,6 +22,7 @@ enum BtrxRc37Fixtures {
         p[16] = UInt8(bitPattern: Int8(truncatingIfNeeded: port))
         p[17] = UInt8(bitPattern: Int8(truncatingIfNeeded: stbd))
         p[18] = UInt8(age & 0xFF)
+        p[19] = UInt8(BtrxRc37Wire.counts(nPort: np, nStbd: ns))
         return p
     }
 
