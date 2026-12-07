@@ -693,8 +693,8 @@ object BtrxManager {
         ignoreSignalRow(source, sources)
     }
 
-    private val _signalsHidden = MutableStateFlow(false)
-    /** In-memory for this process. The signals list starts visible. */
+    private val _signalsHidden = MutableStateFlow(true)
+    /** In-memory for this process. The signals list starts hidden (RC-39). */
     val signalsHidden: StateFlow<Boolean> = _signalsHidden.asStateFlow()
     private val _ignores = MutableStateFlow(BtrxRc33.IgnoreState())
     val ignores: StateFlow<BtrxRc33.IgnoreState> = _ignores.asStateFlow()
@@ -835,8 +835,17 @@ object BtrxManager {
         val (adjusted, holdLine) = synchronized(imuHold) { imuHold.apply(input) }
         if (holdLine != null) logger.debug(holdLine)
         bearing.statusMountCalibrated = adjusted.mountCalibrated
-        val report = BtrxReadiness.evaluate(adjusted)
-        val (strip, stripLogs) = synchronized(failStrip) { failStrip.update(report.fails, input.nowMs) }
+        val (desk, drone, reportsIgnored) = BtrxRc39Display.fromSnapshot(
+            _snapshot.value,
+            listen.ui.value.mode == BtrxRc35.ListenMode.IGNORE,
+        )
+        val report = BtrxReadiness.evaluate(
+            adjusted.copy(deskConnected = desk, droneConnected = drone, reportsIgnored = reportsIgnored),
+        )
+        val stripFails = report.fails.filter {
+            BtrxRc39Display.omitQuietBanner(it.text, desk, drone, reportsIgnored) != null
+        }
+        val (strip, stripLogs) = synchronized(failStrip) { failStrip.update(stripFails, input.nowMs) }
         stripLogs.forEach { logger.debug(it) }
         _failStrip.value = strip
         BtrxFieldLog.debugAll(logger, report.logTransitions(loggedReadiness))
@@ -868,6 +877,10 @@ object BtrxManager {
         val pod = _snapshot.value
         val reason = if (snap == null) null else {
             val health = pod.dronePodHealth
+            val (desk, drone, reportsIgnored) = BtrxRc39Display.fromSnapshot(
+                pod,
+                listen.ui.value.mode == BtrxRc35.ListenMode.IGNORE,
+            )
             BtrxQuietReason.fromSnapshots(
                 snap.sources, snap.focusKey,
                 android.os.SystemClock.elapsedRealtimeNanos() / 1000L, System.currentTimeMillis(),
@@ -875,6 +888,9 @@ object BtrxManager {
                 health?.let { it.health.advPerSPort + it.health.advPerSStbd },
                 health?.arrivalMs,
                 bearing.ignoredByAll.value.isNotEmpty(),
+                deskConnected = desk,
+                droneConnected = drone,
+                reportsIgnored = reportsIgnored,
             )
         }
         // Log when the kind of reason changes, not each second its time does.

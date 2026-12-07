@@ -839,7 +839,8 @@ fun StreamsScreen(
             )
         }
     }
-    if (showNotamPanel) {
+    val btrxRunning by org.ncssar.rid2caltopo.btrx.BtrxManager.bearingOn.collectAsState()
+    if (showNotamPanel && (org.ncssar.rid2caltopo.btrx.BtrxRc39Display.showNotamWhileBtrx || !btrxRunning)) {
         NotamPanel(
             state = notamUiState,
             airspaceState = airspaceUiState,

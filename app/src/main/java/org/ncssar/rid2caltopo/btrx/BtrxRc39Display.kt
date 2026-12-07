@@ -1,0 +1,62 @@
+package org.ncssar.rid2caltopo.btrx
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * RC-39 map declutter. Flags start off. "Dismiss" on the dialogs hides only.
+ * Proximity alerts are a separate feature.
+ */
+object BtrxRc39Display {
+    var showAlertStack by mutableStateOf(false)
+    var showBearingRays by mutableStateOf(false)
+    var showStrongestHere by mutableStateOf(false)
+    var showNotamWhileBtrx by mutableStateOf(false)
+
+    const val CHIP_IGNORING = "BTRX: Ignoring reports"
+    const val REPORTS_IGNORED_TITLE = "Reports are ignored"
+    const val REPORTS_IGNORED_BODY =
+        "The Desk Pod and Drone Pod are connected. New reports stay off the map until you enable them."
+    const val ENABLE_REPORTS = "Enable reports"
+    const val NOT_NOW = "Not now"
+    const val IGNORE_MUTE = "Ignore / Mute"
+    const val FOCUS = "Focus"
+    const val CANCEL = "Cancel"
+
+    fun chipText(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean, fallback: String): String =
+        if (deskConnected && droneConnected && reportsIgnored) CHIP_IGNORING else fallback
+
+    fun suppressQuietBanner(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean): Boolean =
+        deskConnected && droneConnected && reportsIgnored
+
+    fun signalsSummary(active: Int, ignored: Int): String = "Signals: active $active, ignored $ignored"
+
+    /**
+     * Keeps [previous] order for ids still in [current], drops vanished ids, and appends ids
+     * new in [current] at the end in [current] order. An empty [previous] is a reopen: [current] order.
+     */
+    fun frozenOrder(previous: List<Long>, current: List<Long>): List<Long> {
+        if (previous.isEmpty()) return current.toList()
+        val live = current.toHashSet()
+        val kept = previous.filter { it in live }
+        val seen = kept.toHashSet()
+        return kept + current.filter { it !in seen }
+    }
+
+    /** Desk link READY, a paired Drone Pod, and the caller's Scan/Ignore flag. */
+    fun fromSnapshot(s: BtrxDeskPodModel.Snapshot, reportsIgnored: Boolean): Triple<Boolean, Boolean, Boolean> {
+        val desk = s.link.phase == BtrxDeskPodModel.LinkPhase.READY && !s.bluetoothPausedForUsb
+        val drone = s.pairedPod != null
+        return Triple(desk, drone, reportsIgnored)
+    }
+
+    /** Null when this banner sentence is hidden in the ignoring state. Other sentences stay. */
+    fun omitQuietBanner(text: String?, deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean): String? {
+        if (text.isNullOrEmpty()) return null
+        if (!suppressQuietBanner(deskConnected, droneConnected, reportsIgnored)) return text
+        if (text.startsWith("No reports from the Drone Pod")) return null
+        if (text.contains("no Drone Pod reports") || text.contains("No Drone Pod reports")) return null
+        return text
+    }
+}

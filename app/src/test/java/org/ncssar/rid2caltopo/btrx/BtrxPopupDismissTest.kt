@@ -50,7 +50,7 @@ class BtrxPopupDismissTest {
     private val mapPane = File("src/main/java/org/ncssar/rid2caltopo/video/MapPane.kt").readText()
 
     @Test fun mapWiresBackTapAndAttributionHandling() {
-        assertTrue(mapPane.contains("BackHandler(enabled = btrxPanel != null || btrxInspect != null)"))
+        assertTrue(mapPane.contains("BackHandler(enabled = btrxPanel != null || btrxInspect != null || btrxSourceActions != null)"))
         assertTrue(mapPane.contains("BtrxPopupBack.register"))
         assertEquals(2, Regex("keepAboveInRoot = btrxAttributionTopInRoot").findAll(mapPane).count())
         assertTrue(mapPane.contains("btrxAttributionTopInRoot = it.positionInRoot().y"))

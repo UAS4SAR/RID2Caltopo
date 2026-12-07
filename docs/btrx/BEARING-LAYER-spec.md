@@ -2074,6 +2074,12 @@ SRC_REPORT records are 6 bytes. The payload is `14 + 6n`, n = 0 to 33. Any other
 
 GATTQ_CFG is always 6 bytes. `protect_id` is the current steering target src id, or 0xFFFF when there is none. The app never sends a 4-byte cfg. `allow_target` stays unset. A target change resends the whole cfg, at most once per 2 s; a change inside that window is sent when it elapses, or at once on reconnect or pod restart. Turning the setting off also sends 6 bytes. A 5-byte ack is still accepted (`protect_id` absent). A 7-byte ack carries `protect_id`; a longer ack uses the first 7 bytes. A 6-byte ack is malformed. SIGNAL_ACK still splits at 51 pairs.
 
+## RC-39
+
+Android `versionCode` 459. `versionName` stays 2.6.1. Apple `CURRENT_PROJECT_VERSION` is 459. The shared C engine is unchanged.
+
+`BtrxRc39Display` starts with the alert stack, bearing rays, "strongest here", and NOTAM-while-BTRX flags off. Ellipses and make/model labels stay. When the Desk Pod and Drone Pod are connected and Scan/Ignore is Ignore, the chip is `BTRX: Ignoring reports` and the no-report banners are not shown. The signals list starts hidden behind `Signals: active N, ignored M`. Open-list order does not change until the list is closed and opened again.
+
 ## RC-38
 
 Android `versionCode` 458. `versionName` stays 2.6.1. The shared C engine is unchanged. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.

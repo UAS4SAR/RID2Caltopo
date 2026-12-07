@@ -85,8 +85,6 @@ import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxQuietReason
 import org.ncssar.rid2caltopo.btrx.BtrxReadiness
 import org.ncssar.rid2caltopo.btrx.BtrxScan
-import org.ncssar.rid2caltopo.btrx.BtrxSignalsOrder
-
 /**
  * Developer Tools > BTRX > "Bearing map layer" (docs/btrx/BEARING-LAYER-spec.md sections
  * 2.4, 3.4, 5.2, 7): where telemetry is shown (no switch, Nov 23), fade time and shape and
@@ -624,7 +622,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         val cardSrc = s?.let { snap ->
             listen.cardKey?.let { key -> snap.sources.firstOrNull { it.key == key && !it.superseded } }
         }
-        if (s != null && cardSrc != null) {
+        if (s != null && cardSrc != null && org.ncssar.rid2caltopo.btrx.BtrxRc39Display.showAlertStack) {
             val panelMod = if (phone) {
                 Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth().heightIn(max = 120.dp)
             } else {
@@ -639,14 +637,19 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             )
         } else if (s != null && hidden) {
             val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-            val n = BtrxRc33.rankSignals(s.sources, s.tUs, btrxRc33HiddenKeys(s, ignores) + listenHidden).size
+            val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
+            val active = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys).size
             Surface(
                 Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp).clickable {
-                    BtrxManager.setSignalsHidden(false, "pill")
+                    BtrxManager.setSignalsHidden(false, "summary")
                 },
                 shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
             ) {
-                Text(BtrxRc33.signalsPill(n), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    org.ncssar.rid2caltopo.btrx.BtrxRc39Display.signalsSummary(active, hiddenKeys.size),
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         warning?.let {
@@ -841,6 +844,10 @@ private fun btrxFocusLine(
     if (listen.mode == BtrxRc35.ListenMode.IGNORE) return null
     val src = BtrxBearingView.focusedSource(s.sources, s.focusKey) ?: return null
     val health = pod.dronePodHealth
+    val (desk, drone, reportsIgnored) = org.ncssar.rid2caltopo.btrx.BtrxRc39Display.fromSnapshot(
+        pod,
+        listen.mode == BtrxRc35.ListenMode.IGNORE,
+    )
     val reason = BtrxQuietReason.fromSnapshots(
         s.sources, s.focusKey,
         android.os.SystemClock.elapsedRealtimeNanos() / 1000L, System.currentTimeMillis(),
@@ -848,9 +855,13 @@ private fun btrxFocusLine(
         health?.let { it.health.advPerSPort + it.health.advPerSStbd },
         health?.arrivalMs,
         BtrxManager.bearing.ignoredByAll.value.isNotEmpty(),
+        deskConnected = desk,
+        droneConnected = drone,
+        reportsIgnored = reportsIgnored,
     )
     val classic = BtrxRc34.focusLine(
-        src, s.sources, BtrxManager.bearing.latestYawTrueDeg, s.tUs, BtrxRc34.priorityQuiet(reason),
+        src, s.sources, BtrxManager.bearing.latestYawTrueDeg, s.tUs,
+        BtrxRc34.priorityQuiet(reason, desk, drone, reportsIgnored),
     )
     return BtrxRc35.whereNext(classic, listen.imuTrusted, listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN, src.lastRssiDbm)
 }
@@ -881,14 +892,17 @@ private fun BtrxSignalsPanel(
 ) {
     val answers by BtrxManager.bearing.ownAnswers.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
-    val order = remember { BtrxSignalsOrder() }
-    var holding by remember { mutableStateOf(false) }
+    var frozenKeys by remember { mutableStateOf<List<Long>>(emptyList()) }
     var hideMenu by remember { mutableStateOf(false) }
     var restoreAsk by remember { mutableStateOf(false) }
     val listen by BtrxManager.listenUi.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
-    val listed = order.arrange(s.sources, s.tUs, holding, hiddenKeys)
+    val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys)
+    val orderIds = org.ncssar.rid2caltopo.btrx.BtrxRc39Display.frozenOrder(frozenKeys, ranked.map { it.key })
+    if (orderIds != frozenKeys) frozenKeys = orderIds
+    val byKey = ranked.associateBy { it.key }
+    val listed = orderIds.mapNotNull { byKey[it] }
     val strongest = if (listen.mode == BtrxRc35.ListenMode.IGNORE) null else BtrxRc33.strongestKey(listed, s.tUs)
     val launchCounts = BtrxShowLaunch.counts(s.sources, answers)
     val launchMuted = launchCounts.first
@@ -928,16 +942,7 @@ private fun BtrxSignalsPanel(
                 }
             }
             Column(
-                Modifier.weight(1f, fill = false)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            holding = true
-                            do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
-                            holding = false
-                        }
-                    }
-                    .verticalScroll(rememberScrollState()),
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             ) {
                 focused?.let { src ->
                     btrxFocusLine(s, pod, listen)?.let { where ->
@@ -1028,15 +1033,24 @@ private fun BtrxSignalsPanel(
 fun BtrxMapStatusChip(modifier: Modifier = Modifier) {
     val status by BtrxManager.mapStatus.collectAsState()
     val readiness by BtrxManager.readiness.collectAsState()
+    val pod by BtrxManager.snapshot.collectAsState()
+    val listen by BtrxManager.listenUi.collectAsState()
     val s = BtrxReadiness.chip(status, readiness) ?: return
+    val (desk, drone, reportsIgnored) = org.ncssar.rid2caltopo.btrx.BtrxRc39Display.fromSnapshot(
+        pod,
+        listen.mode == BtrxRc35.ListenMode.IGNORE,
+    )
+    val text = org.ncssar.rid2caltopo.btrx.BtrxRc39Display.chipText(desk, drone, reportsIgnored, s.text)
+    var enableReports by remember { mutableStateOf(false) }
     androidx.compose.material3.AssistChip(
         onClick = {
-            BtrxManager.logDebug("BBUI tap id=btrx_chip state=${s.text}")
-            BtrxManager.openStatusSheet()
+            BtrxManager.logDebug("BBUI tap id=btrx_chip state=$text")
+            if (text == org.ncssar.rid2caltopo.btrx.BtrxRc39Display.CHIP_IGNORING) enableReports = true
+            else BtrxManager.openStatusSheet()
         },
         label = {
             Text(
-                s.text,
+                text,
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
@@ -1050,6 +1064,7 @@ fun BtrxMapStatusChip(modifier: Modifier = Modifier) {
         ),
         modifier = modifier,
     )
+    if (enableReports) BtrxEnableReportsDialog(onDismiss = { enableReports = false })
 }
 
 /**

@@ -16,6 +16,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
+import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDisplay
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDrawMode
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
@@ -133,7 +134,7 @@ class BtrxBearingMapOverlay(
         val fine = snap.fine
         fineBitmap?.let { if (fine != null) drawRaster(c, proj, it, fine.north, fine.south, fine.east, fine.west) }
         val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
-        drawTrail(c, proj, snap)
+        if (BtrxRc39Display.showStrongestHere) drawTrail(c, proj, snap)
         val d = display
         val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
         val ignoring = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE
@@ -151,7 +152,7 @@ class BtrxBearingMapOverlay(
             val presence = BtrxStaleness.presence(s, snap.tUs)
             haloPaint.alpha = (0xCC * presence).toInt()
             val color = 0xFF000000.toInt() or s.rgb
-            s.latestRay?.let { ray ->
+            s.latestRay?.takeIf { BtrxRc39Display.showBearingRays }?.let { ray ->
                 val age = nowUs - ray.tUs
                 val style = BtrxRc34.rayStyle(BtrxRc34.ageMs(snap.tUs, ray.tUs))
                 if (style != BtrxRc34.RayStyle.DROPPED && age >= 0) {
@@ -234,7 +235,7 @@ class BtrxBearingMapOverlay(
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
         // "Strongest here": loudest source heard in the last 5 s, not a stale focus.
-        if (!ignoring) BtrxRc34.strongestSource(snap.sources, snap.tUs)?.let { f ->
+        if (!ignoring && BtrxRc39Display.showStrongestHere) BtrxRc34.strongestSource(snap.sources, snap.tUs)?.let { f ->
             if (f.key in follow) return@let
             if (BtrxBearingView.drawMode(f, snap) == BtrxBearingDrawMode.LAST_HEARD) return@let
             val lat = f.strongestLat ?: return@let

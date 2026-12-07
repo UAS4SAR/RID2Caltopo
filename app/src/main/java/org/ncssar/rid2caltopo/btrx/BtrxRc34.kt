@@ -348,9 +348,16 @@ object BtrxRc34 {
      * Radio-link and "others are ignored" quiet reasons win over the short RC-34 sentence.
      * The longer "others still heard" sentence does not: the focus line uses the short form.
      */
-    fun priorityQuiet(reason: String?): String? {
+    fun priorityQuiet(
+        reason: String?,
+        deskConnected: Boolean = false,
+        droneConnected: Boolean = false,
+        reportsIgnored: Boolean = false,
+    ): String? {
         if (reason == null) return null
-        if (reason.startsWith("No reports from the Drone Pod")) return reason
+        if (reason.startsWith("No reports from the Drone Pod")) {
+            return BtrxRc39Display.omitQuietBanner(reason, deskConnected, droneConnected, reportsIgnored)
+        }
         if (reason.startsWith("Quiet for ")) return reason
         if (reason.startsWith("Only this one is quiet") && reason.contains("the Drone Pod still hears")) return reason
         return null

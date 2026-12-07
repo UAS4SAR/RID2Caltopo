@@ -1084,7 +1084,7 @@ struct BtrxPinnedInspectCard: View {
 final class BtrxRc33Model: ObservableObject {
     static let shared = BtrxRc33Model()
     @Published var statusSheet = false
-    @Published var signalsHidden = false
+    @Published var signalsHidden = true
     @Published var strip = BtrxFailStrip.State()
     @Published var toast = BtrxNewToast.State()
     @Published var restoreAsk = false
@@ -1147,7 +1147,10 @@ struct BtrxFailStripView: View {
     @ObservedObject private var ui = BtrxRc33Model.shared
 
     var body: some View {
-        let fails = center.snapshot.readiness.fails.map { (id: $0.id, text: $0.text) }
+        let conn = BtrxRc39Display.fromSnapshot(center.snapshot, reportsIgnored: ui.listen == .ignore)
+        let fails = center.snapshot.readiness.fails.filter {
+            BtrxRc39Display.omitQuietBanner($0.text, deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored) != nil
+        }.map { (id: $0.id, text: $0.text) }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let shown = BtrxFailStrip.display(state: ui.strip, fails: fails, nowMs: now)
         Group {
@@ -1288,13 +1291,22 @@ struct BtrxFocusChip: View {
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @ObservedObject private var ui = BtrxRc33Model.shared
     @GestureState private var holding = false
+    @State private var frozenSignalKeys: [UInt64] = []
 
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
         if let snap {
             let src = ui.listen == .scan ? BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) : nil
             let linkedAway = appLinkedAway(snap)
-            let rows = ui.order.arrange(snap.sources, nowUs: snap.tUs, holding: holding) { cueHidden($0, snap) || linkedAway.contains($0.key) }
+            let pool = snap.sources.filter { s in
+                !s.ignored && !s.superseded && !cueHidden(s, snap) && !linkedAway.contains(s.key)
+                    && snap.tUs >= s.lastHeardUs && snap.tUs - s.lastHeardUs <= BtrxRc33.keepUs
+            }
+            let ranked = BtrxSignalsOrder.rank(pool, nowUs: snap.tUs)
+            let currentIds = ranked.map(\.key)
+            let frozenIds = ui.signalsHidden ? currentIds : BtrxRc39Display.frozenOrder(previous: frozenSignalKeys, current: currentIds)
+            let rows = frozenIds.compactMap { id in ranked.first { $0.key == id } }
+            let ignoredCount = snap.sources.filter { $0.ignored || cueHidden($0, snap) || linkedAway.contains($0.key) }.count
             let strongest = ui.listen == .scan ? BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs) : nil
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let sightings = sightings(snap)
@@ -1345,16 +1357,20 @@ struct BtrxFocusChip: View {
                             .frame(maxWidth: column)
                         }
                         if ui.signalsHidden {
-                            Button(BtrxRc33.signalsPillTitle(rows.count)) {
+                            Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
+                                frozenSignalKeys = []
                                 ui.signalsHidden = false
-                                center.bearing.logDebug(BtrxRc33.panelShown("pill"))
+                                center.bearing.logDebug(BtrxRc33.panelShown("summary"))
                             }
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .foregroundStyle(.white)
                             .background(Color(white: 0.125).opacity(0.92), in: Capsule())
-                        } else if ui.listen == .scan {
+                        } else {
                             panel(snap, rows: rows, strongest: strongest, maxHeight: geo.size.height * 0.45)
+                                .onChange(of: currentIds) { _, next in
+                                    frozenSignalKeys = BtrxRc39Display.frozenOrder(previous: frozenSignalKeys, current: next)
+                                }
                         }
                         if let warning = center.snapshot.ignoreWarning {
                             BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
@@ -1364,7 +1380,7 @@ struct BtrxFocusChip: View {
                         }
                     }
                     .padding(.leading, 8).padding(.top, 4)
-                    if wide, ui.listen == .scan, let item = ui.panel.visible {
+                    if BtrxRc39Display.showAlertStack, wide, ui.listen == .scan, let item = ui.panel.visible {
                         newSignalPanel(item, snap: snap, heading: heading, column: 280)
                             .frame(width: 280, alignment: .leading)
                             .padding(.top, 8)
@@ -1373,7 +1389,7 @@ struct BtrxFocusChip: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if !wide, ui.listen == .scan, let item = ui.panel.visible {
+                    if BtrxRc39Display.showAlertStack, !wide, ui.listen == .scan, let item = ui.panel.visible {
                         newSignalPanel(item, snap: snap, heading: heading, column: geo.size.width - 24)
                             .padding(.horizontal, 12)
                             .padding(.bottom, 56)
@@ -1390,6 +1406,9 @@ struct BtrxFocusChip: View {
             }
             .onChange(of: snap.tUs, initial: true) { _, _ in
                 noteSignals(snap, sightings: sightings, nowMs: nowMs)
+            }
+            .onChange(of: ui.signalsHidden) { _, hidden in
+                if hidden { frozenSignalKeys = [] }
             }
             .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
                 Button(BtrxRc33.restore) {
@@ -1594,12 +1613,14 @@ struct BtrxFocusChip: View {
         let pod = center.snapshot
         let health = pod.dronePodHealth
         let nowMs = pod.nowMs
+        let conn = BtrxRc39Display.fromSnapshot(pod, reportsIgnored: ui.listen == .ignore)
         return BtrxWhereNext.line(src, droneLat: src.latestRay?.apexLat, droneLon: src.latestRay?.apexLon,
                                   yawDeg: center.bearing.latestYawTrueDeg, nowUs: snap.tUs, sources: snap.sources,
                                   nowMs: nowMs, lastPodFrameMs: pod.lastPairedHeardMs > 0 ? pod.lastPairedHeardMs : nil,
                                   othersIgnored: !center.bearing.ignoredByAll.isEmpty,
                                   healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
-                                  healthAgeMs: health.map { max(Int64(0), nowMs - $0.arrivalMs) }, podKnown: true)
+                                  healthAgeMs: health.map { max(Int64(0), nowMs - $0.arrivalMs) }, podKnown: true,
+                                  deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored)
     }
 
     private func focusCueBlock(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot, untrusted: Bool) -> some View {

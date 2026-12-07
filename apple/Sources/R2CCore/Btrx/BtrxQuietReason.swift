@@ -33,12 +33,16 @@ public enum BtrxQuietReason {
     ///   - healthAgeMs: age of that HEALTH
     ///   - newSince: sources first heard after the watched source's last report
     public static func reason(nowMs: Int64, watchedLastMs: Int64, lastPodFrameMs: Int64?, lastOtherHeardMs: Int64?,
-                              othersIgnored: Bool, healthAdvSum: Int?, healthAgeMs: Int64?, newSince: Int) -> String? {
+                              othersIgnored: Bool, healthAdvSum: Int?, healthAgeMs: Int64?, newSince: Int,
+                              deskConnected: Bool = false, droneConnected: Bool = false, reportsIgnored: Bool = false) -> String? {
         let quiet = nowMs - watchedLastMs
         if quiet < quietMs { return nil }
         let q = clockMs(quiet)
         let podGap = lastPodFrameMs == nil ? quiet : nowMs - lastPodFrameMs!
-        if podGap >= quietMs { return "No reports from the Drone Pod for \(clockMs(podGap)) (radio link)" }
+        if podGap >= quietMs {
+            let text = "No reports from the Drone Pod for \(clockMs(podGap)) (radio link)"
+            return BtrxRc39Display.omitQuietBanner(text, deskConnected: deskConnected, droneConnected: droneConnected, reportsIgnored: reportsIgnored)
+        }
         let otherGap = lastOtherHeardMs == nil ? Int64.max : nowMs - lastOtherHeardMs!
         if otherGap <= quietMs {
             let base = "Only this one is quiet (\(q)); others still heard: it may have changed address or stopped"
@@ -55,7 +59,8 @@ public enum BtrxQuietReason {
     /// Watched source from a snapshot, times converted onto the wall clock.
     public static func fromSnapshots(_ sources: [BtrxBearingSource], focusKey: UInt64, nowMonoUs: Int64, nowWallMs: Int64,
                                      lastPodFrameWallMs: Int64, healthAdvSum: Int?, healthAtWallMs: Int64?,
-                                     othersIgnored: Bool) -> String? {
+                                     othersIgnored: Bool, deskConnected: Bool = false, droneConnected: Bool = false,
+                                     reportsIgnored: Bool = false) -> String? {
         guard let src = BtrxBearingView.focusedSource(sources, focusKey: focusKey) else { return nil }
         func wall(_ us: Int64) -> Int64 { nowWallMs - (nowMonoUs - us) / 1000 }
         let others = sources.filter { $0.key != src.key }
@@ -64,6 +69,7 @@ public enum BtrxQuietReason {
                       lastOtherHeardMs: others.map(\.lastHeardUs).max().map(wall),
                       othersIgnored: othersIgnored, healthAdvSum: healthAdvSum,
                       healthAgeMs: healthAtWallMs.map { max(0, nowWallMs - $0) },
-                      newSince: others.filter { $0.firstHeardUs > src.lastHeardUs }.count)
+                      newSince: others.filter { $0.firstHeardUs > src.lastHeardUs }.count,
+                      deskConnected: deskConnected, droneConnected: droneConnected, reportsIgnored: reportsIgnored)
     }
 }

@@ -579,11 +579,13 @@ public enum BtrxWhereNext {
     public static func line(_ source: BtrxBearingSource, droneLat: Double?, droneLon: Double?, yawDeg: Double?, nowUs: Int64,
                             sources: [BtrxBearingSource] = [], nowMs: Int64 = 0, lastPodFrameMs: Int64? = nil,
                             othersIgnored: Bool = false, healthAdvSum: Int? = nil, healthAgeMs: Int64? = nil,
-                            podKnown: Bool = false) -> String {
+                            podKnown: Bool = false, deskConnected: Bool = false, droneConnected: Bool = false,
+                            reportsIgnored: Bool = false) -> String {
         BtrxRc34.focusLine(source, sources: sources.isEmpty ? [source] : sources, yawDeg: yawDeg, nowUs: nowUs,
                            droneLat: droneLat, droneLon: droneLon, nowMs: nowMs, lastPodFrameMs: lastPodFrameMs,
                            othersIgnored: othersIgnored, healthAdvSum: healthAdvSum, healthAgeMs: healthAgeMs,
-                           podKnown: podKnown)
+                           podKnown: podKnown, deskConnected: deskConnected, droneConnected: droneConnected,
+                           reportsIgnored: reportsIgnored)
     }
 
     public static func geodesic(fromLat: Double, fromLon: Double, toLat: Double, toLon: Double) -> (bearing: Int, meters: Int) {

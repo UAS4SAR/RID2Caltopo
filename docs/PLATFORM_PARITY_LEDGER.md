@@ -12,6 +12,12 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — RC-39 map declutter (December 7, 2026)
+
+- **A.** Android (`versionCode` 459, `versionName` 2.6.1) and Apple (`CURRENT_PROJECT_VERSION` 459): when the Desk Pod and Drone Pod are connected and reports are ignored, the map chip is `BTRX: Ignoring reports`. Tapping it offers `Enable reports` (the Scan/Ignore control) or `Not now`, which hides the dialog only. The "No reports from the Drone Pod…" sentences and the "no Drone Pod reports" banner are not shown in that state. Other readiness text stays.
+- **B.** Both: bearing rays, the "strongest here" marker, the right-side BTRX alert stack, and NOTAM panels while BTRX is running start off (`BtrxRc39Display` flags). Source ellipses and make/model labels stay. Tapping a label or ellipse offers `Ignore / Mute` and `Focus`. `Cancel` hides only.
+- **C.** Both: the signals list starts hidden behind `Signals: active N, ignored M`. While the list is open, row order is frozen: vanished rows drop, new rows append, and a reopen sorts again.
+
 ### Unreleased — RC-38 stale firmware and Scan/Ignore reach (December 7, 2026)
 
 - **A.** Android (`versionCode` 458, `versionName` 2.6.1): paired Drone Pod build evidence is `BtrxPodBuild` (`UNKNOWN`, `OLD`, `OK`). It goes stale after 150 s and clears when the Desk Pod link leaves READY, on unpair, repair, or a different pod. A stale or missing build does not fail readiness `firmware` and does not keep the "too old" latches. SRC_REPORT and NEW_SIGNAL are processed even after an older HEALTH. Apple `CURRENT_PROJECT_VERSION` is unchanged in this pass.

@@ -1699,6 +1699,9 @@ public final class BtrxDeskPodModel {
         input.droneHealthAgeS = lastHealth.flatMap { pairedPod == nil ? nil : Double(max(Int64(0), now - $0.arrivalMs)) / 1000 }
         input.healthImuOk = health.map { $0.imuOk != 0 }
         input.healthImuMissing = health.map { ($0.flags & BtrxProtocol.FLAG_IMU_MISSING) != 0 } ?? false
+        input.deskConnected = link.phase == .ready && !pausedForUSB
+        input.droneConnected = pairedPod != nil
+        input.reportsIgnored = BtrxListenSession.shared.mode == .ignore
         let explicitUncalibrated = BtrxFlagFreshness.newest([mountAck, mountHealth]) == false
         let held = BtrxImuDropoutHold.apply(input, state: imuHold, explicitUncalibrated: explicitUncalibrated)
         imuHold = held.state

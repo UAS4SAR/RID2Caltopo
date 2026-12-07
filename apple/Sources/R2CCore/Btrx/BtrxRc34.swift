@@ -135,14 +135,16 @@ public enum BtrxRc34 {
     public static func focusLine(_ source: BtrxBearingSource, sources: [BtrxBearingSource], yawDeg: Double?, nowUs: Int64,
                                  droneLat: Double?, droneLon: Double?, nowMs: Int64 = 0, lastPodFrameMs: Int64? = nil,
                                  othersIgnored: Bool = false, healthAdvSum: Int? = nil, healthAgeMs: Int64? = nil,
-                                 podKnown: Bool = false) -> String {
+                                 podKnown: Bool = false, deskConnected: Bool = false, droneConnected: Bool = false,
+                                 reportsIgnored: Bool = false) -> String {
         let heard = ageMs(nowUs: nowUs, thenUs: source.lastHeardUs)
         if dropped(ageMs: heard) {
             if podKnown, let reason = BtrxQuietReason.reason(
                 nowMs: nowMs, watchedLastMs: nowMs - heard, lastPodFrameMs: lastPodFrameMs,
                 lastOtherHeardMs: otherLastMs(source, sources: sources, nowMs: nowMs, nowUs: nowUs),
                 othersIgnored: othersIgnored, healthAdvSum: healthAdvSum, healthAgeMs: healthAgeMs,
-                newSince: 0), quietReasonWins(reason) {
+                newSince: 0, deskConnected: deskConnected, droneConnected: droneConnected, reportsIgnored: reportsIgnored),
+               quietReasonWins(reason) {
                 return reason
             }
             return quietLine(source, sources: sources, nowUs: nowUs, ageMs: heard)
@@ -161,6 +163,19 @@ public enum BtrxRc34 {
 
     /// Radio-link, "the others are ignored", and the ignored-but-the-pod-still-hears case.
     /// The longer "others still heard" sentence stays on the list; the focus line uses ``quietLine``.
+    /// Radio-link sentence is omitted in the RC-39 ignoring state. Other winning sentences stay.
+    public static func priorityQuiet(_ reason: String?, deskConnected: Bool = false, droneConnected: Bool = false,
+                                     reportsIgnored: Bool = false) -> String? {
+        guard let reason else { return nil }
+        if reason.hasPrefix("No reports from the Drone Pod") {
+            return BtrxRc39Display.omitQuietBanner(reason, deskConnected: deskConnected, droneConnected: droneConnected,
+                                                   reportsIgnored: reportsIgnored)
+        }
+        if reason.hasPrefix("Quiet for ") { return reason }
+        if reason.hasPrefix("Only this one is quiet") && reason.contains("the Drone Pod still hears") { return reason }
+        return nil
+    }
+
     static func quietReasonWins(_ reason: String) -> Bool {
         if reason.hasPrefix("No reports from the Drone Pod") { return true }
         if reason.hasPrefix("Quiet for ") { return true }

@@ -848,12 +848,14 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         let reason: String?
         if let snap {
             let health = pod.dronePodHealth
+            let conn = BtrxRc39Display.fromSnapshot(pod, reportsIgnored: BtrxListenSession.shared.mode == .ignore)
             reason = BtrxQuietReason.fromSnapshots(
                 snap.sources, focusKey: snap.focusKey,
                 nowMonoUs: bearing.nowUs(), nowWallMs: Int64(Date().timeIntervalSince1970 * 1000),
                 lastPodFrameWallMs: pod.lastPairedHeardMs,
                 healthAdvSum: health.map { $0.health.advPerSPort + $0.health.advPerSStbd },
-                healthAtWallMs: health?.arrivalMs, othersIgnored: !bearing.ignoredByAll.isEmpty)
+                healthAtWallMs: health?.arrivalMs, othersIgnored: !bearing.ignoredByAll.isEmpty,
+                deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored)
         } else {
             reason = nil
         }

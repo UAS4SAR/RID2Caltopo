@@ -205,6 +205,10 @@ public enum BtrxReadiness {
         public var healthImuOk: Bool? = nil
         /// HEALTH flags IMU-missing. Separate from ``healthImuOk``.
         public var healthImuMissing = false
+        /// RC-39: both pods connected and Scan/Ignore is Ignore. Banner text only; checks stay.
+        public var deskConnected = false
+        public var droneConnected = false
+        public var reportsIgnored = false
 
         public init() {}
 
@@ -421,8 +425,11 @@ public enum BtrxReadiness {
         } else if ready, input.airborne, let live = advisories.first(where: { $0.id == "imu_compass_live" }) {
             badge = "BTRX: \(live.short)"
         }
-        let bannerItems = fails.isEmpty ? advisories : fails
-        let body = bannerItems.isEmpty ? nil : bannerItems.map(\.text).joined(separator: "\n")
+        let bannerItems = (fails.isEmpty ? advisories : fails).compactMap {
+            BtrxRc39Display.omitQuietBanner($0.text, deskConnected: input.deskConnected, droneConnected: input.droneConnected,
+                                           reportsIgnored: input.reportsIgnored)
+        }
+        let body = bannerItems.isEmpty ? nil : bannerItems.joined(separator: "\n")
         let title: String? = fails.isEmpty ? (advisories.isEmpty ? nil : advisoryTitle) : notReadyTitle
         var lines: [String] = []
         let prev = Dictionary(uniqueKeysWithValues: (previous?.checks ?? []).map { ($0.id, $0) })

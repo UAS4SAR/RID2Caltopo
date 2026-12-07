@@ -174,6 +174,10 @@ object BtrxReadiness {
          * Unknown never fails [ID_FIRMWARE]. Old fails it. Ok passes it.
          */
         val podBuild: BtrxPodBuild.Status? = null,
+        /** RC-39: both pods connected and Scan/Ignore is Ignore. Banner text only; checks stay. */
+        val deskConnected: Boolean = false,
+        val droneConnected: Boolean = false,
+        val reportsIgnored: Boolean = false,
     ) {
         val steerFresh: Boolean get() = steerAgeS != null && steerAgeS <= STEER_FRESH_S
     }
@@ -381,11 +385,10 @@ object BtrxReadiness {
             advisories.isNotEmpty() -> ADVISORY_TITLE
             else -> null
         }
-        val body = when {
-            fails.isNotEmpty() -> fails.joinToString("\n") { it.text }
-            advisories.isNotEmpty() -> advisories.joinToString("\n") { it.text }
-            else -> null
+        val bannerLines = (if (fails.isNotEmpty()) fails else advisories).mapNotNull {
+            BtrxRc39Display.omitQuietBanner(it.text, input.deskConnected, input.droneConnected, input.reportsIgnored)
         }
+        val body = bannerLines.joinToString("\n").ifEmpty { null }
         return Report(ready, fails, advisories, badge, title, body, checks, beforeFlight(input, outcomes))
     }
 

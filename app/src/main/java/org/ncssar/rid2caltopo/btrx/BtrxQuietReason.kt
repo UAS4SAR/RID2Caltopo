@@ -43,12 +43,18 @@ object BtrxQuietReason {
         healthAdvSum: Int?,
         healthAgeMs: Long?,
         newSince: Int,
+        deskConnected: Boolean = false,
+        droneConnected: Boolean = false,
+        reportsIgnored: Boolean = false,
     ): String? {
         val quiet = nowMs - watchedLastMs
         if (quiet < QUIET_MS) return null
         val q = clockMs(quiet)
         val podGap = if (lastPodFrameMs == null) quiet else nowMs - lastPodFrameMs
-        if (podGap >= QUIET_MS) return "No reports from the Drone Pod for ${clockMs(podGap)} (radio link)"
+        if (podGap >= QUIET_MS) {
+            val text = "No reports from the Drone Pod for ${clockMs(podGap)} (radio link)"
+            return BtrxRc39Display.omitQuietBanner(text, deskConnected, droneConnected, reportsIgnored)
+        }
         val otherGap = if (lastOtherHeardMs == null) Long.MAX_VALUE else nowMs - lastOtherHeardMs
         if (otherGap <= QUIET_MS) {
             val base = "Only this one is quiet ($q); others still heard: it may have changed address or stopped"
@@ -72,6 +78,9 @@ object BtrxQuietReason {
         healthAdvSum: Int?,
         healthAtWallMs: Long?,
         othersIgnored: Boolean,
+        deskConnected: Boolean = false,
+        droneConnected: Boolean = false,
+        reportsIgnored: Boolean = false,
     ): String? {
         val src = BtrxBearingView.focusedSource(sources, focusKey) ?: return null
         fun wall(us: Long) = nowWallMs - (nowMonoUs - us) / 1000L
@@ -85,6 +94,9 @@ object BtrxQuietReason {
             healthAdvSum = healthAdvSum,
             healthAgeMs = healthAtWallMs?.let { (nowWallMs - it).coerceAtLeast(0L) },
             newSince = others.count { it.firstHeardUs > src.lastHeardUs },
+            deskConnected = deskConnected,
+            droneConnected = droneConnected,
+            reportsIgnored = reportsIgnored,
         )
     }
 }

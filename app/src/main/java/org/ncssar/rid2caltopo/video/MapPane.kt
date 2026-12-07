@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -202,6 +203,7 @@ import org.ncssar.rid2caltopo.notam.NotamCenter
 import org.ncssar.rid2caltopo.landrestrictions.LandRestrictionCenter
 import org.ncssar.rid2caltopo.landrestrictions.LandRestrictionMapOverlayAdapter
 import org.ncssar.rid2caltopo.notam.NotamMapOverlayAdapter
+import org.ncssar.rid2caltopo.notam.NotamMapOverlayState
 import org.ncssar.rid2caltopo.video.mapcache.CaltopoIconCacheService
 import org.ncssar.rid2caltopo.video.mapcache.BadTilePolicy
 import org.ncssar.rid2caltopo.video.mapcache.MapCacheDebug
@@ -977,33 +979,64 @@ internal fun SplitMapPane(
     // Ken, Nov 25: the layer and its "no reports" notice stay off until the Desk Pod link is READY.
     val btrxBearingOn = org.ncssar.rid2caltopo.btrx.BtrxTelemetryRoute.mapShows(
         btrxEngineOn, btrxTelemetryWindow, btrxMapStatus?.active == true)
+    // Same desk / drone / Ignore signals as the status sheet's Ignore/Scan row (RC-38).
+    val btrxPod by org.ncssar.rid2caltopo.btrx.BtrxManager.snapshot.collectAsState()
+    val btrxListen by org.ncssar.rid2caltopo.btrx.BtrxManager.listenUi.collectAsState()
+    val btrxDeskConnected = btrxPod.link.phase == org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase.READY &&
+        !btrxPod.bluetoothPausedForUsb
+    val btrxDroneConnected = btrxPod.pairedPod != null && btrxPod.podReporting
+    val btrxReportsIgnored = btrxListen.mode == org.ncssar.rid2caltopo.btrx.BtrxRc35.ListenMode.IGNORE
+    // NOTAM polygons, lines, and markers stay up unless this map is showing BTRX and RC-39 hides them.
+    val btrxDrawNotams = !btrxBearingOn || org.ncssar.rid2caltopo.btrx.BtrxRc39Display.showNotamWhileBtrx
     var btrxPanel by remember { mutableStateOf<Pair<List<Long>, androidx.compose.ui.unit.IntOffset>?>(null) }
     // Pinned-source inspect card (Nov 16): the tapped source key, null = closed.
     var btrxInspect by remember { mutableStateOf<Long?>(null) }
+    // Ellipse or make/model label tap: source id and label for the actions sheet. Null = closed.
+    var btrxSourceActions by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var btrxEnableReports by remember { mutableStateOf(false) }
     // Top of the attribution strip (root coordinates): BTRX popups stay above it (Ken, Nov 23).
     var btrxAttributionTopInRoot by remember { mutableStateOf<Float?>(null) }
     val closeBtrxPopups: () -> Boolean = {
-        val open = btrxPanel != null || btrxInspect != null
+        val open = btrxPanel != null || btrxInspect != null || btrxSourceActions != null
         btrxPanel = null
         btrxInspect = null
+        btrxSourceActions = null
         open
     }
     // Back closes an open BTRX popup instead of offering Quit (Ken, Nov 23 field test).
-    androidx.activity.compose.BackHandler(enabled = btrxPanel != null || btrxInspect != null) { closeBtrxPopups() }
+    androidx.activity.compose.BackHandler(enabled = btrxPanel != null || btrxInspect != null || btrxSourceActions != null) { closeBtrxPopups() }
     DisposableEffect(Unit) {
         val registration = org.ncssar.rid2caltopo.ui.BtrxPopupBack.register { closeBtrxPopups() }
         onDispose { registration.close() }
     }
     // While a popup is open a map tap only closes it: no new panel, no marker or checkbox changes.
     val btrxPopupDismissOverlay = remember {
-        BtrxPopupDismissOverlay(popupOpen = { btrxPanel != null || btrxInspect != null }, dismiss = { closeBtrxPopups() })
+        BtrxPopupDismissOverlay(
+            popupOpen = { btrxPanel != null || btrxInspect != null || btrxSourceActions != null },
+            dismiss = { closeBtrxPopups() },
+        )
     }
     val btrxOverlay = remember {
         BtrxBearingMapOverlay(
             density = context.resources.displayMetrics.density,
             sourcesAt = { lat, lon, r -> org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.sourcesAt(lat, lon, r) },
-            onSourcesTapped = { keys, x, y -> btrxInspect = null; btrxPanel = keys to androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt()) },
-            onPinnedTapped = { key -> btrxPanel = null; btrxInspect = key },
+            onSourcesTapped = { keys, x, y ->
+                btrxInspect = null
+                val only = keys.singleOrNull()?.let { key ->
+                    org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.snapshot.value
+                        ?.sources?.firstOrNull { it.key == key && !it.superseded }
+                }
+                if (only != null) {
+                    // One source under the finger: its ellipse or the make/model label in that shading.
+                    btrxPanel = null
+                    val sourceId = if (only.srcId != 0) only.srcId.toString() else only.key.toString()
+                    btrxSourceActions = sourceId to only.uiName
+                } else {
+                    btrxSourceActions = null
+                    btrxPanel = keys to androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
+                }
+            },
+            onPinnedTapped = { key -> btrxPanel = null; btrxSourceActions = null; btrxInspect = key },
         )
     }
     // "Focus this source": the layer dims the others at its next tick; the map zooms to the source now.
@@ -1034,6 +1067,7 @@ internal fun SplitMapPane(
             btrxOverlay.show(null, null)
             btrxPanel = null
             btrxInspect = null
+            btrxSourceActions = null
             currentMapView?.invalidate()
             return@LaunchedEffect
         }
@@ -1351,17 +1385,19 @@ internal fun SplitMapPane(
                 surfaceBriefing = null
             }) { Text("Show high point") } } })
     }
-    MapPaneNotamDialogs(
-        selectedNotam = selectedNotam,
-        onSelectedNotamChange = { selectedNotam = it },
-        selectedNotamGroup = selectedNotamGroup,
-        onSelectedNotamGroupChange = { selectedNotamGroup = it },
-        onShowOnMap = { notice ->
-            selectedNotam = null
-            selectedNotamGroup = null
-            viewModel.showNotamOnMap(notice)
-        }
-    )
+    if (btrxDrawNotams) {
+        MapPaneNotamDialogs(
+            selectedNotam = selectedNotam,
+            onSelectedNotamChange = { selectedNotam = it },
+            selectedNotamGroup = selectedNotamGroup,
+            onSelectedNotamGroupChange = { selectedNotamGroup = it },
+            onShowOnMap = { notice ->
+                selectedNotam = null
+                selectedNotamGroup = null
+                viewModel.showNotamOnMap(notice)
+            }
+        )
+    }
     selectedArtifact?.let { artifact ->
         AlertDialog(
             onDismissRequest = { selectedArtifact = null },
@@ -3830,6 +3866,7 @@ internal fun SplitMapPane(
                         override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
                             btrxPanel = null
                             btrxInspect = null
+                            btrxSourceActions = null
                             InfoWindow.closeAllInfoWindowsOn(mapView)
                             if (!isInsetMode) {
                                 onSingleTapFocus?.invoke()
@@ -3923,7 +3960,11 @@ internal fun SplitMapPane(
                     managedOverlays.add(polygonBoundary)
                 }
 
-                val notamOverlayState = NotamMapOverlayAdapter.build(notamUiState, CaltopoMap.GetMyLocation())
+                val notamOverlayState = if (btrxDrawNotams) {
+                    NotamMapOverlayAdapter.build(notamUiState, CaltopoMap.GetMyLocation())
+                } else {
+                    NotamMapOverlayState()
+                }
                 val airspaceOverlays = AirspaceMapOverlayAdapter.build(airspaceUiState)
                 val landRestrictionOverlays = LandRestrictionMapOverlayAdapter.build(
                     landRestrictionUiState,
@@ -5014,10 +5055,33 @@ internal fun SplitMapPane(
         // Why the bearing layer draws nothing (no drone pose, no reports, ...); hidden while it
         // draws, and hidden until the Desk Pod link is READY (btrxBearingOn already requires that).
         if (btrxBearingOn && !isInsetMode) btrxBearingStatus?.line?.let { line ->
-            org.ncssar.rid2caltopo.ui.BtrxBearingStatusChip(
-                line = line,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 56.dp, end = 56.dp),
+            val chipLabel = org.ncssar.rid2caltopo.btrx.BtrxRc39Display.chipText(
+                btrxDeskConnected, btrxDroneConnected, btrxReportsIgnored, line,
             )
+            val quietReports = btrxQuietReportLine(line) &&
+                org.ncssar.rid2caltopo.btrx.BtrxRc39Display.suppressQuietBanner(
+                    btrxDeskConnected, btrxDroneConnected, btrxReportsIgnored,
+                )
+            val chipMod = Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 56.dp, end = 56.dp)
+            if (chipLabel == "BTRX: Ignoring reports") {
+                Text(
+                    chipLabel,
+                    modifier = chipMod
+                        .background(Color(0xE6202020), RoundedCornerShape(8.dp))
+                        .clickable { btrxEnableReports = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (!quietReports) {
+                org.ncssar.rid2caltopo.ui.BtrxBearingStatusChip(line = line, modifier = chipMod)
+            }
+        }
+        if (btrxEnableReports) {
+            org.ncssar.rid2caltopo.ui.BtrxEnableReportsDialog(onDismiss = { btrxEnableReports = false })
         }
 
         // Popups stay on the map and clear of the stream PiP (Ken, Nov 20 A5 test).
@@ -5040,6 +5104,13 @@ internal fun SplitMapPane(
                         onDismiss = { btrxInspect = null },
                     )
                 }
+            }
+            btrxSourceActions?.let { (sourceId, label) ->
+                org.ncssar.rid2caltopo.ui.BtrxSourceActionsSheet(
+                    sourceId = sourceId,
+                    label = label,
+                    onDismiss = { btrxSourceActions = null },
+                )
             }
             org.ncssar.rid2caltopo.ui.BtrxOwnAircraftSuggestion(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp, start = 56.dp, end = 56.dp),
@@ -5829,6 +5900,13 @@ internal fun SplitMapPane(
             )
         }
     }
+}
+
+/** Quiet "no Drone Pod reports" copy. Hidden while RC-39 says those banners are the Ignore mode, not a dead pod. */
+private fun btrxQuietReportLine(line: String): Boolean {
+    val text = line.lowercase()
+    return "no drone pod report" in text || "no reports from the drone" in text ||
+        ("no reports" in text && "drone pod" in text)
 }
 
 private fun BoundingBox.containsLocation(location: Location): Boolean {

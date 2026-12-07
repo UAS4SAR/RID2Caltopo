@@ -690,6 +690,8 @@ struct RIDTrackMapView: View {
     /// BTRX bearing layer (not observed here: the map follows its snapshot directly).
     @Environment(\.btrxDeskPod) private var btrxCenter
     @State private var btrxPanel: BtrxBearingPanelRequest?
+    /// Ellipse or make/model label tap: Ignore / Mute or Focus. Cancel hides only.
+    @State private var btrxSourceAction: BtrxBearingSource?
     /// The video PiP over the map, in `Self.mapVideoSpace` (nil = none), so BTRX popups open clear of it (Nov 20).
     @State private var videoPipFrame: CGRect?
     /// Pinned-source inspect card (Nov 16): the tapped source key, nil = closed.
@@ -997,7 +999,10 @@ struct RIDTrackMapView: View {
                 onClose: { showPendingClueUploads = false }
             )
         }
-        .sheet(isPresented: $showNotams) { AppleNotamPanel(center: notams, location: locationProvider.lastLocation) }
+        .sheet(isPresented: Binding(
+            get: { showNotams && (BtrxRc39Display.showNotamWhileBtrx || btrxCenter?.bearingOn != true) },
+            set: { showNotams = $0 }
+        )) { AppleNotamPanel(center: notams, location: locationProvider.lastLocation) }
         .sheet(isPresented: $showAirspace) {
             AppleAirspacePanel(
                 center: airspace,
@@ -1623,7 +1628,16 @@ struct RIDTrackMapView: View {
                     }
                 },
                 btrx: btrxCenter,
-                onSelectBtrx: inset ? nil : { point, keys in btrxInspect = nil; btrxPanel = BtrxBearingPanelRequest(point: point, keys: keys) },
+                onSelectBtrx: inset ? nil : { point, keys in
+                    btrxInspect = nil
+                    if let key = keys.first, let src = btrxCenter?.bearingSnapshot?.sources.first(where: { $0.key == key }) {
+                        btrxPanel = nil
+                        btrxSourceAction = src
+                    } else {
+                        btrxSourceAction = nil
+                        btrxPanel = BtrxBearingPanelRequest(point: point, keys: keys)
+                    }
+                },
                 btrxPopupOpen: !inset && (btrxPanel != nil || btrxInspect != nil),
                 onDismissBtrxPopup: inset ? nil : { btrxPanel = nil; btrxInspect = nil },
                 onDeskPodDoubleTap: inset ? nil : { showDeskPodFromMap = true },
@@ -1678,6 +1692,27 @@ struct RIDTrackMapView: View {
                 }
                 .padding(.top, 48)
                 .padding(.horizontal, 8)
+            }
+            .confirmationDialog(
+                btrxSourceAction?.uiName ?? "",
+                isPresented: Binding(get: { btrxSourceAction != nil }, set: { if !$0 { btrxSourceAction = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(BtrxRc39Display.ignoreMute) {
+                    guard let src = btrxSourceAction, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
+                    let subjects = snap.sources.map {
+                        BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))
+                    }
+                    if let subject = subjects.first(where: { $0.key == src.key }) {
+                        BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
+                    }
+                    btrxSourceAction = nil
+                }
+                Button(BtrxRc39Display.focus) {
+                    if let src = btrxSourceAction { btrxFocusRequest = BtrxFocusRequest(source: src) }
+                    btrxSourceAction = nil
+                }
+                Button(BtrxRc39Display.cancel, role: .cancel) { btrxSourceAction = nil }
             }
             // Only map-content taps expand a split pane. Settings controls must
             // not also change the layout and destroy their presenting view.
@@ -2538,7 +2573,9 @@ struct RIDTrackMapView: View {
         if let btrxCenter { BtrxMapStatusChip(center: btrxCenter) }
         AppleProximityStatusChip(center: proximityAlerts, onSettings: onProximitySettings)
         operationalStatusChip(conciseAirspaceOrNotamChipLabel, tone: usesAirspaceRestrictionStatus ? airspaceTone : notamTone) {
-            if usesAirspaceRestrictionStatus { showAirspace = true } else { showNotams = true }
+            if usesAirspaceRestrictionStatus { showAirspace = true }
+            else if btrxCenter?.bearingOn == true && !BtrxRc39Display.showNotamWhileBtrx { return }
+            else { showNotams = true }
         }
         operationalStatusChip(OperationalStatusChipText.land(severity: landRestrictions.state.severity, detailedLabel: landRestrictions.state.chipLabel), tone: landRestrictionTone) {
             showLandRestrictions = true
@@ -7774,7 +7811,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             return BtrxLabelLayout.Box(left: Float(b.minX), top: Float(b.minY), right: Float(b.maxX), bottom: Float(b.maxY))
         }
         let listen = BtrxListenSession.shared.mode
-        if listen != .ignore, let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
+        if listen != .ignore, BtrxRc39Display.showStrongestHere, let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
         var items: [BtrxLabelLayout.Item] = []
         var texts: [Int64: String] = [:]
         var centers: [(CGPoint, [String], Bool)] = []
@@ -7845,7 +7882,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
                 centers.append((c, search.lines, search.faint))
             }
-            if BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
+            if BtrxRc39Display.showBearingRays, BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
                 if BtrxRc34.rayVisible(ageUs: age) {
                     let a = BtrxRc34.rayAlpha(ageUs: age) * (dim ? 0.35 : 1)
@@ -8335,9 +8372,11 @@ struct BtrxReadinessMapBanner: View {
     var body: some View {
         let report = center.snapshot.readiness
         let ids = Set(report.bannerIds)
+        let conn = BtrxRc39Display.fromSnapshot(center.snapshot, reportsIgnored: BtrxListenSession.shared.mode == .ignore)
+        let bodyText = BtrxRc39Display.omitQuietBanner(report.bannerBody, deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored)
         Group {
-            if center.mapStatus != nil, !dismiss.hidden(ids), let body = report.bannerBody {
-                banner(report, body: body, ids: ids)
+            if center.mapStatus != nil, !dismiss.hidden(ids), let body = bodyText {
+                banner(report, body: body, ids: ids, desk: conn.desk, drone: conn.drone, ignored: conn.ignored)
             }
         }
         .onChange(of: report.bannerIds, initial: true) { _, next in
@@ -8345,8 +8384,10 @@ struct BtrxReadinessMapBanner: View {
         }
     }
 
-    private func banner(_ report: BtrxReadiness.Report, body: String, ids: Set<String>) -> some View {
-        let rows = report.fails.isEmpty ? report.advisories : report.fails
+    private func banner(_ report: BtrxReadiness.Report, body: String, ids: Set<String>, desk: Bool, drone: Bool, ignored: Bool) -> some View {
+        let rows = (report.fails.isEmpty ? report.advisories : report.fails).filter {
+            BtrxRc39Display.omitQuietBanner($0.text, deskConnected: desk, droneConnected: drone, reportsIgnored: ignored) != nil
+        }
         let shown = rows.prefix(3).map(\.text).joined(separator: "\n")
         let extra = max(0, rows.count - 3)
         return HStack(alignment: .top, spacing: 8) {
@@ -8415,18 +8456,30 @@ struct BtrxMapStatusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
     @ObservedObject private var ui = BtrxRc33Model.shared
     @State private var showDeskPod = false
+    @State private var enableReports = false
     var body: some View {
+        let conn = BtrxRc39Display.fromSnapshot(center.snapshot, reportsIgnored: ui.listen == .ignore)
         Group {
             if let status = BtrxReadiness.chip(existing: center.mapStatus, report: center.snapshot.readiness) {
+                let text = BtrxRc39Display.chipText(deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored, fallback: status.text)
                 Button {
-                    center.bearing.logDebug(BtrxRc33.chipTap(status.text))
-                    ui.statusSheet = true
+                    center.bearing.logDebug(BtrxRc33.chipTap(text))
+                    if text == BtrxRc39Display.chipIgnoring { enableReports = true }
+                    else { ui.statusSheet = true }
                 } label: {
-                    AppleOperationalStatusChipLabel(title: status.text, tone: status.active && !status.warning ? .normal : .caution)
+                    AppleOperationalStatusChipLabel(title: text, tone: status.active && !status.warning ? .normal : .caution)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(status.text)
+                .accessibilityLabel(text)
             }
+        }
+        .alert(BtrxRc39Display.reportsIgnoredTitle, isPresented: $enableReports) {
+            Button(BtrxRc39Display.enableReports) {
+                if let log = ui.setListen(.scan) { center.bearing.logDebug(log) }
+            }
+            Button(BtrxRc39Display.notNow, role: .cancel) {}
+        } message: {
+            Text(BtrxRc39Display.reportsIgnoredBody)
         }
         .sheet(isPresented: $ui.statusSheet) {
             BtrxStatusSheet(center: center) {
