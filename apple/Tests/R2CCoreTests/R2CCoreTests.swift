@@ -3315,14 +3315,19 @@ private func proximityDrone(
 }
 
 @Test func operationalAircraftStreamHeaderMatchesMapEntriesAndOrder() {
+    let aol = String(repeating: figureSpace, count: 2) + "\u{2014}" + String(figureSpace)
+    let body = fixedWidthStatusLabel("ATO:125' AGL:90' AOL:\(aol) RNG:420' TRK:273°")
     #expect(OperationalAircraftDisplay.streamHeader(
         designator: "1SAR7Mn4pr",
         atoFeet: 125.2,
         aglFeet: 90.4,
         aglStale: false,
         rangeFeet: 420,
-        headingDegrees: 273.2
-    ) == "1SAR7Mn4pr  ATO:125' AGL:90' AOL:Unk RNG:420' TRK:273°")
+        headingDegrees: 273.2,
+        droneKey: "stream-header",
+        now: Date(timeIntervalSince1970: 0),
+        hold: DroneHeaderHold()
+    ) == "1SAR7Mn4pr  \(body)")
 }
 
 @Test func operationalAltitudeUsesAtoAndTerrainDeltaLikeAndroid() throws {

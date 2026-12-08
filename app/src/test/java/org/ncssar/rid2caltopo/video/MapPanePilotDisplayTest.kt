@@ -22,22 +22,25 @@ class MapPanePilotDisplayTest {
     @Test fun mapAndVideoHonorRefreshDeadlineAndStaleOverride() {
         val window = org.ncssar.rid2caltopo.video.surface.AolRefreshWindow()
         window.display("launch", org.ncssar.rid2caltopo.video.surface.AolState(feet = -9.0), true, 0)
+        val hold = DroneHeaderHold()
         fun labels(now: Long, stale: Boolean): Pair<String, String> {
             val aol = window.display("launch", null, true, now)
             val state = DroneDisplayState(headingDeg = 90.0, aglFt = 50.0, atoFt = 50.0,
                 rangeFt = 100.0, aol = aol, positionStale = stale)
             return droneStatusLabelText(50.0, 50.0, false, 100.0, 90.0,
-                positionStale = stale, aol = aol) to streamTelemetryHeaderText(state)
+                positionStale = stale, aol = aol) to streamTelemetryHeaderText(
+                state, droneKey = "launch", nowMsec = now, hold = hold)
         }
         val held = labels(100, false)
         assertEquals("ATO:50' AGL:50' AOL:-9' RNG:100' HDG:90°", held.first)
-        assertEquals(held.first.replace("HDG:", "TRK:"), held.second)
+        val header = fixedWidthStatusLabel("ATO:50' AGL:50' AOL:-9' RNG:100' TRK:90°")
+        assertEquals(header, held.second)
         val stale = labels(200, true)
         assertEquals("ATO:POS? AGL:POS? AOL:POS? RNG:POS? HDG:POS?", stale.first)
-        assertEquals(stale.first.replace("HDG:", "TRK:"), stale.second)
+        assertEquals(header, stale.second)
         val expired = labels(1600, false)
         assertEquals("ATO:50' AGL:50' AOL:-- RNG:100' HDG:90°", expired.first)
-        assertEquals(expired.first.replace("HDG:", "TRK:"), expired.second)
+        assertEquals(header, expired.second)
     }
 
     @Test
@@ -118,23 +121,26 @@ class MapPanePilotDisplayTest {
 
     @Test
     fun streamTelemetryHeader_matchesMapEntriesAndOrder() {
+        val dash = droneHeaderMissingToken("AOL")
         assertEquals(
-            "ATO:125' AGL:90' AOL:Unk RNG:420' TRK:273°",
+            fixedWidthStatusLabel("ATO:125' AGL:90' AOL:$dash RNG:420' TRK:273°"),
             streamTelemetryHeaderText(
                 DroneDisplayState(
                     headingDeg = 273.2,
                     aglFt = 90.4,
                     atoFt = 125.2,
                     rangeFt = 420.0,
-                )
+                ),
+                hold = DroneHeaderHold(),
             )
         )
     }
 
     @Test
     fun streamTelemetryHeader_prefersFreshCameraAzimuthWithoutCallingItAircraftHeading() {
+        val dash = droneHeaderMissingToken("AOL")
         assertEquals(
-            "ATO:125' AGL:90' AOL:Unk RNG:420' CAM:91°",
+            fixedWidthStatusLabel("ATO:125' AGL:90' AOL:$dash RNG:420' CAM:91°"),
             streamTelemetryHeaderText(
                 displayState = DroneDisplayState(
                     headingDeg = 273.2,
@@ -143,6 +149,7 @@ class MapPanePilotDisplayTest {
                     rangeFt = 420.0,
                 ),
                 cameraAzimuthDeg = 90.6,
+                hold = DroneHeaderHold(),
             )
         )
     }

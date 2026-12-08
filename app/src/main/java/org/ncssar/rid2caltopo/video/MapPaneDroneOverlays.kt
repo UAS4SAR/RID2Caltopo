@@ -528,6 +528,94 @@ internal fun droneStatusLabelText(
     return "ATO:$ato AGL:$agl AOL:$surface RNG:$range $headingLabel:$heading"
 }
 
+/** How long a drone header keeps the last good value after that field goes missing or invalid. */
+internal const val DRONE_HEADER_HOLD_MSEC = 5_000L
+
+private val DRONE_HEADER_STATUS_WORDS = setOf("pos?", "unk", "--", "cal", "?", "\u2014")
+
+/** A header value is good only when it is a real measurement. Status words and "?" are not. */
+private fun isGoodDroneHeaderValue(value: String): Boolean {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty() || trimmed.contains('?') || trimmed.lowercase() in DRONE_HEADER_STATUS_WORDS) return false
+    var index = 0
+    if (trimmed[index] == '-') index++
+    return index < trimmed.length && trimmed[index].isDigit()
+}
+
+private fun splitStatusFields(text: String): List<String> {
+    val fields = mutableListOf<MutableList<String>>()
+    for (token in text.split(' ')) {
+        if (token.isEmpty()) continue
+        if (token.contains(':') || fields.isEmpty()) fields.add(mutableListOf(token)) else fields.last().add(token)
+    }
+    return fields.map { it.joinToString(" ") }
+}
+
+/** Same width as a full 3-digit value plus its suffix, so a steady "—" does not move the next field. RNG is last and stays "—". */
+internal fun droneHeaderMissingToken(field: String): String {
+    val slots = STATUS_LABEL_SLOTS["$field:"] ?: return "\u2014"
+    return FIGURE_SPACE.toString().repeat(slots - 1) + "\u2014" + FIGURE_SPACE
+}
+
+/**
+ * Per-drone header hold. Invalid tokens (POS?, Unk, --, CAL, "?") keep the last good value
+ * until [holdMsec] has passed, then a steady em dash in the same slot.
+ */
+internal class DroneHeaderHold(private val holdMsec: Long = DRONE_HEADER_HOLD_MSEC) {
+    private data class Slot(val text: String, val missingSinceMsec: Long?)
+    private val slots = HashMap<String, MutableMap<String, Slot>>()
+
+    fun present(droneKey: String, raw: String, nowMsec: Long): String = synchronized(this) {
+        splitStatusFields(raw).joinToString(" ") { field ->
+            val colon = field.indexOf(':')
+            if (colon <= 0) field else {
+                val name = field.substring(0, colon)
+                "$name:${shown(droneKey, name, field.substring(colon + 1), nowMsec)}"
+            }
+        }
+    }
+
+    private fun shown(droneKey: String, field: String, rawValue: String, nowMsec: Long): String {
+        val byField = slots.getOrPut(droneKey) { HashMap() }
+        if (isGoodDroneHeaderValue(rawValue)) {
+            byField[field] = Slot(rawValue, null)
+            return rawValue
+        }
+        val held = byField[field] ?: return droneHeaderMissingToken(field)
+        val since = held.missingSinceMsec ?: nowMsec
+        if (held.missingSinceMsec == null) byField[field] = held.copy(missingSinceMsec = nowMsec)
+        return if (nowMsec - since > holdMsec) droneHeaderMissingToken(field) else held.text
+    }
+}
+
+internal object DroneHeaderHolds {
+    val shared = DroneHeaderHold()
+}
+
+/**
+ * Drone header drawn as ATO AGL AOL <HDG|TRK|CAM> RNG. [fixedWidthStatusLabel] already places RNG
+ * last; this does not add another order. Missing values hold for [DRONE_HEADER_HOLD_MSEC], then "—".
+ */
+internal fun droneHeaderStatusText(
+    droneKey: String,
+    atoFeet: Double?,
+    aglFeet: Double?,
+    aglStale: Boolean,
+    rangeFeet: Double?,
+    headingDeg: Double?,
+    headingLabel: String = "HDG",
+    positionStale: Boolean = false,
+    headingStale: Boolean = positionStale,
+    atoStatus: MeasurementStatus = MeasurementStatus.Available,
+    aglStatus: MeasurementStatus = if (aglStale) MeasurementStatus.Unknown else MeasurementStatus.Available,
+    aol: org.ncssar.rid2caltopo.video.surface.AolState? = null,
+    nowMsec: Long = System.currentTimeMillis(),
+    hold: DroneHeaderHold = DroneHeaderHolds.shared,
+): String = fixedWidthStatusLabel(hold.present(droneKey, droneStatusLabelText(
+    atoFeet, aglFeet, aglStale, rangeFeet, headingDeg, headingLabel,
+    positionStale, headingStale, atoStatus, aglStatus, aol,
+), nowMsec))
+
 internal fun droneDetailLines(
     locationText: String,
     coordinateFormatLabel: String,

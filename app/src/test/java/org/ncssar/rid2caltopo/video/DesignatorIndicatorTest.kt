@@ -27,8 +27,10 @@ class DesignatorIndicatorTest {
     @Test
     fun freshCameraBearingSurvivesStaleAircraftPosition() {
         val display = DroneDisplayState(positionStale=true, headingDeg=null, aglFt=20.0, atoFt=20.0)
-        org.junit.Assert.assertEquals("ATO:POS? AGL:POS? AOL:POS? RNG:POS? CAM:91°",
-            streamTelemetryHeaderText(display, 91.0))
+        val missing = listOf("ATO", "AGL", "AOL", "RNG").joinToString(" ") { "${it}:${droneHeaderMissingToken(it)}" }
+        org.junit.Assert.assertEquals(
+            fixedWidthStatusLabel("$missing CAM:91°"),
+            streamTelemetryHeaderText(display, 91.0, hold = DroneHeaderHold()))
     }
 
     @Test
@@ -106,28 +108,33 @@ class DesignatorIndicatorTest {
                 display = null
             )
         )
+        val missing = listOf("ATO", "AGL", "AOL", "RNG", "TRK").joinToString(" ") { "${it}:${droneHeaderMissingToken(it)}" }
         assertEquals(
-            "ATO:Unk AGL:Unk AOL:Unk RNG:Unk TRK:Unk",
+            fixedWidthStatusLabel(missing),
             telemetryChipTextFor(
                 designatorState = DesignatorState.Green(
                     DroneSpecState(CtDroneSpec("testRemoteId"))
                 ),
-                display = null
+                display = null,
+                hold = DroneHeaderHold(),
             )
         )
     }
 
     @Test
     fun compactLiveTelemetry_matchesMapEntriesAndOrder() {
+        val aol = droneHeaderMissingToken("AOL")
+        val trk = droneHeaderMissingToken("TRK")
         assertEquals(
-            "ATO:7' AGL:0' AOL:Unk RNG:26' TRK:Unk",
+            fixedWidthStatusLabel("ATO:7' AGL:0' AOL:$aol RNG:26' TRK:$trk"),
             formatCompactTelemetry(
                 DroneDisplayState(
                     headingDeg = null,
                     aglFt = 0.0,
                     atoFt = 7.0,
                     rangeFt = 26.0,
-                )
+                ),
+                hold = DroneHeaderHold(),
             )
         )
     }

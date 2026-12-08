@@ -119,16 +119,21 @@ public enum OperationalAircraftDisplay {
         aol: OperationalAOLState? = nil,
         atoStatus: OperationalMeasurementStatus = .available,
         aglStatus: OperationalMeasurementStatus? = nil,
-        telemetryStale: Bool = false
+        telemetryStale: Bool = false,
+        droneKey: String = "",
+        now: Date = Date(),
+        hold: DroneHeaderHold = .shared
     ) -> String {
-        "\(designator)  " + statusLabel(
+        "\(designator)  " + headerStatus(
+            droneKey: droneKey,
             atoFeet: atoFeet,
             aglFeet: aglFeet,
             aglStale: aglStale,
             rangeFeet: rangeFeet,
             headingDegrees: headingDegrees,
             headingLabel: "TRK",
-            aol: aol,atoStatus:atoStatus,aglStatus:aglStatus,telemetryStale:telemetryStale
+            aol: aol, atoStatus: atoStatus, aglStatus: aglStatus, telemetryStale: telemetryStale,
+            now: now, hold: hold
         )
     }
 
@@ -161,6 +166,32 @@ public enum OperationalAircraftDisplay {
             suffix: "°"
         )
         return "ATO:\(ato) AGL:\(agl) AOL:\(surface) RNG:\(range) \(headingLabel):\(heading)"
+    }
+
+    /// Drone header drawn as ATO AGL AOL <HDG|TRK|CAM> RNG. `fixedWidthStatusLabel` already places
+    /// RNG last; this does not add another order. Missing values hold for five seconds, then "—".
+    public static func headerStatus(
+        droneKey: String,
+        atoFeet: Double?,
+        aglFeet: Double?,
+        aglStale: Bool,
+        rangeFeet: Double?,
+        headingDegrees: Double?,
+        headingLabel: String = "HDG",
+        positionStale: Bool = false,
+        aol: OperationalAOLState? = nil,
+        atoStatus: OperationalMeasurementStatus = .available,
+        aglStatus: OperationalMeasurementStatus? = nil,
+        telemetryStale: Bool = false,
+        now: Date = Date(),
+        hold: DroneHeaderHold = .shared
+    ) -> String {
+        let raw = statusLabel(
+            atoFeet: atoFeet, aglFeet: aglFeet, aglStale: aglStale, rangeFeet: rangeFeet,
+            headingDegrees: headingDegrees, headingLabel: headingLabel, positionStale: positionStale,
+            aol: aol, atoStatus: atoStatus, aglStatus: aglStatus, telemetryStale: telemetryStale
+        )
+        return fixedWidthStatusLabel(hold.present(droneKey: droneKey, raw: raw, now: now))
     }
 
     public static func layoutLabels(
@@ -312,6 +343,72 @@ public func fixedWidthStatusLabel(_ text: String) -> String {
     }
     let ordered = fields.filter { !$0[0].hasPrefix("RNG:") } + fields.filter { $0[0].hasPrefix("RNG:") }
     return ordered.map { field in ([padStatusToken(field[0])] + field.dropFirst()).joined(separator: " ") }.joined(separator: " ")
+}
+
+/// Per-drone header hold. Invalid tokens (POS?, Unk, --, CAL, "?") keep the last good value
+/// for five seconds, then a steady em dash in the same slot.
+public final class DroneHeaderHold: @unchecked Sendable {
+    public static let shared = DroneHeaderHold()
+    public static let holdSeconds: TimeInterval = 5
+    private struct Slot { var text: String; var missingSince: Date? }
+    private let holdSeconds: TimeInterval
+    private var slots: [String: [String: Slot]] = [:]
+    private let lock = NSLock()
+
+    public init(holdSeconds: TimeInterval = DroneHeaderHold.holdSeconds) {
+        self.holdSeconds = holdSeconds
+    }
+
+    public func present(droneKey: String, raw: String, now: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return splitStatusFields(raw).map { field in
+            guard let colon = field.firstIndex(of: ":"), colon != field.startIndex else { return field }
+            let name = String(field[..<colon])
+            let value = String(field[field.index(after: colon)...])
+            return "\(name):\(shown(droneKey: droneKey, field: name, rawValue: value, now: now))"
+        }.joined(separator: " ")
+    }
+
+    private func shown(droneKey: String, field: String, rawValue: String, now: Date) -> String {
+        var byField = slots[droneKey] ?? [:]
+        defer { slots[droneKey] = byField }
+        if isGoodDroneHeaderValue(rawValue) {
+            byField[field] = Slot(text: rawValue, missingSince: nil)
+            return rawValue
+        }
+        guard let held = byField[field] else { return droneHeaderMissingToken(field) }
+        let since = held.missingSince ?? now
+        if held.missingSince == nil { byField[field] = Slot(text: held.text, missingSince: now) }
+        return now.timeIntervalSince(since) > holdSeconds ? droneHeaderMissingToken(field) : held.text
+    }
+}
+
+private let droneHeaderStatusWords: Set<String> = ["pos?", "unk", "--", "cal", "?", "\u{2014}"]
+
+private func isGoodDroneHeaderValue(_ value: String) -> Bool {
+    let trimmed = value.trimmingCharacters(in: .whitespaces)
+    if trimmed.isEmpty || trimmed.contains("?") || droneHeaderStatusWords.contains(trimmed.lowercased()) { return false }
+    var rest = trimmed[...]
+    if rest.first == "-" { rest = rest.dropFirst() }
+    guard let first = rest.first else { return false }
+    return first.isNumber
+}
+
+private func splitStatusFields(_ text: String) -> [String] {
+    var fields: [[String]] = []
+    for token in text.split(separator: " ", omittingEmptySubsequences: true) {
+        let token = String(token)
+        if token.contains(":") || fields.isEmpty { fields.append([token]) } else { fields[fields.count - 1].append(token) }
+    }
+    return fields.map { $0.joined(separator: " ") }
+}
+
+/// Same width as a full 3-digit value plus its suffix. RNG is last and stays "—".
+private func droneHeaderMissingToken(_ field: String) -> String {
+    let slots = statusLabelSlots["\(field):"] ?? 0
+    if slots == 0 { return "\u{2014}" }
+    return String(repeating: figureSpace, count: slots - 1) + "\u{2014}" + String(figureSpace)
 }
 
 private func padStatusToken(_ token: String) -> String {

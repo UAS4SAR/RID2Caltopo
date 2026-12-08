@@ -27,7 +27,7 @@ final class FixedWidthStatusLabelTests: XCTestCase {
         let t = fixedWidthStatusLabel("ATO:5' AOL:-5'")
         XCTAssertEqual(OperationalAircraftDisplay.negativeAOLRange(in: t).map { String(t[$0]) }, "AOL:\u{2007}-5'")
         let map = try String(contentsOf: Self.root.appendingPathComponent("apple/App/RIDTrackMapView.swift"), encoding: .utf8)
-        XCTAssertTrue(map.contains("fixedWidthStatusLabel(OperationalAircraftDisplay.statusLabel("))
+        XCTAssertTrue(map.contains("OperationalAircraftDisplay.headerStatus("))
         XCTAssertTrue(map.contains("statusLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .bold)"))
     }
 }

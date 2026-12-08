@@ -515,6 +515,29 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         return on ? BtrxRc33.ruleOn(id) : BtrxRc33.ruleOff(id)
     }
 
+    /// Saved rows only. Hide… rules stay, and this does not touch session ignores.
+    public struct ClearedSavedRows: Equatable, Sendable {
+        public var count: Int
+        public var srcIds: [Int]
+        public init(count: Int, srcIds: [Int]) { self.count = count; self.srcIds = srcIds }
+    }
+
+    @discardableResult
+    public func clearSavedRows() -> ClearedSavedRows {
+        lock.lock()
+        let n = rows.count
+        var ids: [Int] = []
+        for row in rows {
+            if let src = row.src, (1...0xFFFF).contains(src), !ids.contains(src) { ids.append(src) }
+        }
+        rows = []
+        loggedHidden = []
+        let kept = rules
+        lock.unlock()
+        save(rows: [], rules: kept)
+        return ClearedSavedRows(count: n, srcIds: ids)
+    }
+
     /// Clears row ignores and turns every rule off. `rows` and `rules` are the counts removed.
     @discardableResult
     public func restore() -> (rows: Int, rules: Int, log: String) {

@@ -796,7 +796,8 @@ private struct AppleStreamTile: View {
                     AppleLiveVideoIndicator(model: model, displayDesignator: primaryLabel, tint: telemetryPairingState.color)
                     if let telemetryText {
                         let metrics = telemetryText.range(of: "ATO:").map { String(telemetryText[$0.lowerBound...]) } ?? telemetryText
-                        let line = stableVideoTelemetryText(metrics) + (zoom > 1.01 ? "  \(zoomLabel)" : "")
+                        // headerStatus already uses fixed digit slots. Padding again shifts the em dash.
+                        let line = metrics + (zoom > 1.01 ? "  \(zoomLabel)" : "")
                         if line.contains("CAL") {
                             Button { onCalibrationRequested?() } label: { Text(line) }
                                 .buttonStyle(.plain)

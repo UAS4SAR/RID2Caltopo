@@ -189,6 +189,13 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
             m.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
             m.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))
+            BtrxScanIgnoreClear.install { [weak self] rows, ids in
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    self.model.clearSavedIgnoresForScan(rowSrcIds: ids, savedRows: rows)
+                    self.publish()
+                }
+            }
         }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)

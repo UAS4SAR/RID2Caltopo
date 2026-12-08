@@ -1002,46 +1002,50 @@ private fun BtrxSignalsPanel(
                     var rowMenu by remember { mutableStateOf(false) }
                     val dim = BtrxRc39Display.rowStale(src.key, currentSet, BtrxRc34.ageMs(s.tUs, src.lastHeardUs))
                     val rc35Trend = listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN
-                    Row(Modifier.alpha(if (dim) 0.55f else 1f), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
-                        Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                BtrxTrendMark(rc35Trend)
-                                Text(src.uiName, Modifier.weight(1f, fill = false), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                if (src.key == strongest) {
-                                    Text(
-                                        BtrxRc33.STRONGEST,
-                                        Modifier.padding(start = 4.dp).background(Color(0xFF1565C0), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    Column(Modifier.fillMaxWidth().alpha(if (dim) 0.55f else 1f)) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Box(Modifier.padding(top = 3.dp).size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
+                            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    BtrxTrendMark(rc35Trend)
+                                    Text(src.uiName, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    if (src.key == strongest) {
+                                        Text(
+                                            BtrxRc33.STRONGEST,
+                                            Modifier.padding(start = 4.dp).background(Color(0xFF1565C0), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+                                            style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    btrxDeviceKind(src, s.sources),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                Text(
+                                    BtrxRc33.rssiText(src.lastRssiDbm) + " · " + BtrxRc33.heardAgo(BtrxRc33.heardSeconds(s.tUs, src.lastHeardUs)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                BtrxManager.dismissSignalKey(src.key)
+                                orderHolder.order = BtrxRc39Display.SignalsOrder(orderHolder.order.keys.filter { it != src.key })
+                                tick++
+                            }) { Text(BtrxRc39Display.DISMISS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                            TextButton(onClick = { BtrxManager.bearing.setFocus(src.key) }) { Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
+                            Box {
+                                TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
+                                DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(BtrxRc39Display.IGNORE_SAVE) },
+                                        onClick = { rowMenu = false; BtrxManager.ignoreSignalRow(src, s.sources) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(BtrxBearingText.IGNORE_ALL_EXCEPT) },
+                                        onClick = { rowMenu = false; ignoreAll = src },
                                     )
                                 }
-                            }
-                            Text(
-                                btrxDeviceKind(src, s.sources),
-                                style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                BtrxRc33.rssiText(src.lastRssiDbm) + " · " + BtrxRc33.heardAgo(BtrxRc33.heardSeconds(s.tUs, src.lastHeardUs)),
-                                style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(onClick = {
-                            BtrxManager.dismissSignalKey(src.key)
-                            orderHolder.order = BtrxRc39Display.SignalsOrder(orderHolder.order.keys.filter { it != src.key })
-                            tick++
-                        }) { Text(BtrxRc39Display.DISMISS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
-                        TextButton(onClick = { BtrxManager.bearing.setFocus(src.key) }) { Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
-                        Box {
-                            TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
-                            DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(BtrxRc39Display.IGNORE_SAVE) },
-                                    onClick = { rowMenu = false; BtrxManager.ignoreSignalRow(src, s.sources) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(BtrxBearingText.IGNORE_ALL_EXCEPT) },
-                                    onClick = { rowMenu = false; ignoreAll = src },
-                                )
                             }
                         }
                     }

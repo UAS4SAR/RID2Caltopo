@@ -1145,11 +1145,14 @@ final class BtrxRc33Model: ObservableObject {
     }
 
     func setListen(_ mode: BtrxListenMode) -> String? {
+        let previous = listen
         let noted = BtrxListenGate.setMode(gate, to: mode)
         gate = noted.state
         listen = mode
         BtrxListenSession.shared.setUserMode(mode)
         if mode == .scan { panel = BtrxNewSignalPanel.clearForScan(panel) }
+        // Real Ignore -> Scan only. Same-mode calls return no log and do not clear.
+        BtrxScanIgnoreClear.take(from: previous, to: mode, changed: !noted.logs.isEmpty, store: .shared)
         return noted.logs.first
     }
 }
@@ -1640,35 +1643,41 @@ struct BtrxFocusChip: View {
         let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
         let trend = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
         let kind = kindLine(src, snap)
-        return HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-            BtrxTrendMark(trend: trend)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(src.uiName).font(.caption.weight(.semibold)).lineLimit(1)
-                    if strongest { Text(BtrxRc33.strongest).font(.caption2).foregroundStyle(.secondary) }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12).padding(.top, 3)
+                BtrxTrendMark(trend: trend)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(src.uiName).font(.caption.weight(.semibold))
+                        if strongest { Text(BtrxRc33.strongest).font(.caption2).foregroundStyle(.secondary) }
+                    }
+                    if kind != BtrxRc34.kindUnknown {
+                        Text(kind).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Text("\(BtrxRc33.rssi(src.lastRssiDbm)) · \(BtrxRc33.heard(age))")
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
-                if kind != BtrxRc34.kindUnknown {
-                    Text(kind).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Button(BtrxRc39Display.dismiss) {
+                    ui.dismissKey(src.key, bearing: center.bearing)
+                    signalHolder.order = BtrxRc39Display.SignalsOrder(keys: signalHolder.order.keys.filter { $0 != src.key })
+                    orderEpoch += 1
+                }.font(.caption2)
+                Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
+                Menu {
+                    Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }
+                    BtrxIgnoreAllExceptButton(center: center, source: src)
+                } label: {
+                    Text("⋯")
                 }
-                Text("\(BtrxRc33.rssi(src.lastRssiDbm)) · \(BtrxRc33.heard(age))")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                .font(.caption2)
             }
-            Spacer(minLength: 4)
-            Button(BtrxRc39Display.dismiss) {
-                ui.dismissKey(src.key, bearing: center.bearing)
-                signalHolder.order = BtrxRc39Display.SignalsOrder(keys: signalHolder.order.keys.filter { $0 != src.key })
-                orderEpoch += 1
-            }.font(.caption2)
-            Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
-            Menu {
-                Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }
-                BtrxIgnoreAllExceptButton(center: center, source: src)
-            } label: {
-                Text("⋯")
-            }
-            .font(.caption2)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(stale ? 0.55 : 1)
     }
 

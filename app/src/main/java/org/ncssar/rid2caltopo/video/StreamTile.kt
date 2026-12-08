@@ -120,8 +120,12 @@ internal fun shouldShowStreamClueCaptureButton(
 internal fun streamTelemetryHeaderText(
     displayState: DroneDisplayState?,
     cameraAzimuthDeg: Double? = null,
+    droneKey: String = "",
+    nowMsec: Long = System.currentTimeMillis(),
+    hold: DroneHeaderHold = DroneHeaderHolds.shared,
 ): String =
-    droneStatusLabelText(
+    droneHeaderStatusText(
+        droneKey = droneKey,
         aol = displayState?.aol,
         positionStale = displayState?.positionStale == true,
         atoStatus = displayState?.atoStatus ?: org.ncssar.rid2caltopo.video.surface.MeasurementStatus.Unknown,
@@ -133,6 +137,8 @@ internal fun streamTelemetryHeaderText(
         headingDeg = cameraAzimuthDeg ?: displayState?.headingDeg,
         headingLabel = if (cameraAzimuthDeg != null) "CAM" else "TRK",
         headingStale = cameraAzimuthDeg == null && displayState?.positionStale == true,
+        nowMsec = nowMsec,
+        hold = hold,
     )
 
 internal fun isNearStreamCenter(

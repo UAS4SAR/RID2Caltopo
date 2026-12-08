@@ -667,10 +667,28 @@ object BtrxManager {
 
     fun setListenMode(mode: BtrxRc35.ListenMode) {
         val logs = listen.setMode(mode, System.currentTimeMillis())
+        val enteredScan = logs.isNotEmpty() && mode == BtrxRc35.ListenMode.SCAN
         val reset = listen.consumeScanReset()
         BtrxRc35.publishMapCue(listen.ui.value)
         logs.forEach { logDebug(it) }
         if (reset) worker.execute { bearing.resetForScan() }
+        // Only a real Ignore -> Scan change. Same-mode, reconnect, and refresh do not call this.
+        if (enteredScan) clearSavedIgnoresForScan()
+    }
+
+    /**
+     * Scan start: drop saved rows (the "· N saved" list) and ask the pod to drop its saved
+     * ignores. Hide… rules and session keys stay. Rows are cleared even when the pod clear
+     * cannot be sent.
+     */
+    private fun clearSavedIgnoresForScan() {
+        val current = _ignores.value
+        val srcIds = current.rows.mapNotNull { token ->
+            BtrxRc33.decodeRow(token)?.srcId?.takeIf { it in 1..0xFFFF }
+        }
+        _ignores.value = current.copy(rows = emptySet())
+        worker.execute { persistIgnores() }
+        model.clearSavedIgnoresForScan(srcIds, current.rows.size)
     }
 
     fun dismissNewSignal() {

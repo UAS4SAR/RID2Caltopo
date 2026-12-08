@@ -97,7 +97,9 @@ fun DesignatorIndicator(
         if (localPlayback) {
             Text("Captured Video", color = foreground, style = style, maxLines = 1)
         } else {
-            val telemetry = stableVideoTelemetryText(telemetryChipTextFor(state, displayState, cameraAzimuth))
+            val chip = telemetryChipTextFor(state, displayState, cameraAzimuth, droneKey = streamDesignator)
+            // The drone header is already in fixed slots. Padding it again shifts the em dash.
+            val telemetry = if (chip.startsWith("ATO:")) chip else stableVideoTelemetryText(chip)
             Text(telemetry, color = foreground, style = style, maxLines = 1,
                 modifier = Modifier.clickable(enabled = interactionEnabled) {
                     if (telemetry.contains("CAL")) onCalibrationRequested() else onTelemetryChipClick()
@@ -152,8 +154,11 @@ internal fun telemetryChipTextFor(
     designatorState: DesignatorState,
     display: DroneDisplayState?,
     cameraAzimuthDeg: Double? = null,
+    droneKey: String = "",
+    nowMsec: Long = System.currentTimeMillis(),
+    hold: DroneHeaderHold = DroneHeaderHolds.shared,
 ): String = when (designatorState) {
-    is DesignatorState.Green -> formatCompactTelemetry(display, cameraAzimuthDeg)
+    is DesignatorState.Green -> formatCompactTelemetry(display, cameraAzimuthDeg, droneKey, nowMsec, hold)
     is DesignatorState.Yellow -> if (designatorState.embeddedTelemetry) "Embedded Telemetry" else "Pair Telemetry"
     DesignatorState.Red -> "No Telemetry"
 }
@@ -172,10 +177,12 @@ internal fun formatLiveState(
 internal fun formatCompactTelemetry(
     display: DroneDisplayState?,
     cameraAzimuthDeg: Double? = null,
+    droneKey: String = "",
+    nowMsec: Long = System.currentTimeMillis(),
+    hold: DroneHeaderHold = DroneHeaderHolds.shared,
 ): String {
-    // This is the header rendered above focused and split-screen live video. Reuse the map
-    // formatter so every operator view has the same entries, order, units, and missing tokens.
-    return streamTelemetryHeaderText(display, cameraAzimuthDeg)
+    // Header above focused and split-screen live video. Same five fields and hold as the map header.
+    return streamTelemetryHeaderText(display, cameraAzimuthDeg, droneKey, nowMsec, hold)
 }
 
 private fun formatStreamErrorDetail(streamErrorDetail: String?): String? {

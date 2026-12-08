@@ -423,6 +423,12 @@ class BtrxDeskPodModel(
     private var bulkRestoring = false
     private var bulkActive = false
     private var podListStored: Int? = null
+    /** Ignore -> Scan: op 4 ids not sent yet, then ids waiting for FILTER_ACK. Not retried after a drop. */
+    private val scanClearQueue = ArrayList<Int>()
+    private val scanClearSent = HashSet<Int>()
+    private var scanClearConfirmed = 0
+    private var scanClearFailed = 0
+    private var scanClearActive = false
     /** The Desk Pod's own latest live HEALTH this session: uptime_s and arrival (logged when the link drops). */
     private var deskUptimeS: Long? = null
     private var deskHealthAtMs = 0L
@@ -623,6 +629,7 @@ class BtrxDeskPodModel(
             if (pairing.step in ACTIVE_STEPS) fail(pairing.step, "The link to the Desk Pod was lost ($reason).")
             if (pendingFilters.isNotEmpty()) filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost."
             if (ignoresWaitingLocked()) setIgnoreWarning(BtrxIgnoreWarning.linkLost(), BtrxIgnoreWarning.KIND_LINK, 0)
+            abortScanClearLocked(linkLost = true)
             pendingFilters.clear()
             bulkStopLocked(forget = false, why = "the link to the Desk Pod was lost")
             imuCal.linkLost(reason)
@@ -1334,8 +1341,11 @@ class BtrxDeskPodModel(
             }
         }
         pendingFilters.removeAll(expired)
-        expired.forEach { e -> bulkSent.remove(e.srcId)?.let { op -> if (op == P.MUTE_IGNORE) bulkRefused++ } }
-        if (bulkActive) pumpBulkLocked()
+        expired.forEach { e ->
+            bulkSent.remove(e.srcId)?.let { op -> if (op == P.MUTE_IGNORE) bulkRefused++ }
+            if (scanClearSent.remove(e.srcId)) scanClearFailed++
+        }
+        if (bulkActive || scanClearActive) pumpBulkLocked()
         flushMuteResetLocked()
         if (scanLinkReadyLocked()) emitMuteStepLocked(podMutes.drainDue(now))
         buttonConfirm.tick(now)
@@ -1708,6 +1718,90 @@ class BtrxDeskPodModel(
         deliver(sends)
     }
 
+    /**
+     * Ignore -> Scan: STEER_MUTE op 4 for every saved-ignore id and every saved-row src id,
+     * paced like "Restore ignored". Hide… rules are not this list. A link drop does not retry.
+     */
+    fun clearSavedIgnoresForScan(rowSrcIds: Collection<Int>, savedRows: Int) {
+        val sends = synchronized(this) {
+            val ids = ArrayList<Int>()
+            savedIgnores.forEach { if (it in 1..0xFFFF) ids += it }
+            rowSrcIds.forEach { if (it in 1..0xFFFF && it !in ids) ids += it }
+            log.debug("BBUI scan start: clearing ${ids.size} saved ignore(s) on the Drone Pod, $savedRows saved row(s)")
+            if (ids.isEmpty()) {
+                if (!scanClearActive) log.debug("BBUI scan start: done: 0 confirmed, 0 failed")
+                return@synchronized takeOutbox()
+            }
+            val why = scanClearBlockReasonLocked()
+            if (why != null) {
+                log.debug("BBUI scan start: pod clear not sent: $why")
+                return@synchronized takeOutbox()
+            }
+            bulkQueue.removeAll { it.first == P.MUTE_IGNORE && it.second in ids }
+            if (!scanClearActive) {
+                scanClearConfirmed = 0
+                scanClearFailed = 0
+            }
+            for (id in ids) {
+                if (id in scanClearSent || scanClearQueue.contains(id)) continue
+                if (pendingFilters.any { it.srcId == id && it.op == P.MUTE_UNIGNORE }) {
+                    scanClearSent += id
+                    continue
+                }
+                scanClearQueue += id
+            }
+            scanClearActive = true
+            pumpBulkLocked()
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    private fun scanClearBlockReasonLocked(): String? = when {
+        pairedPod == null -> "No Drone Pod is paired."
+        !srcReportPodLocked() -> "This app sends STEER_MUTE only to build 0x0111 or later."
+        !savedIgnoreSupportedLocked() -> "The Drone Pod's firmware does not save ignored sources (needs build 0x0106). Use Own aircraft on this device."
+        sender?.isReady != true || link.phase != LinkPhase.READY -> "The Desk Pod is not connected."
+        else -> null
+    }
+
+    private fun pumpScanClearLocked() {
+        var i = 0
+        while (i < scanClearQueue.size && pendingFilters.size < MAX_PENDING_FILTERS) {
+            val id = scanClearQueue[i]
+            if (pendingFilters.any { it.srcId == id }) { i++; continue }
+            scanClearQueue.removeAt(i)
+            if (filterActionLocked(P.MUTE_UNIGNORE, id)) scanClearSent += id
+            else {
+                scanClearFailed += scanClearQueue.size + 1
+                log.debug("BBUI scan start: pod clear not sent: $filterMessage")
+                scanClearQueue.clear()
+                break
+            }
+        }
+        finishScanClearLocked()
+    }
+
+    private fun finishScanClearLocked() {
+        if (!scanClearActive || scanClearQueue.isNotEmpty() || scanClearSent.isNotEmpty()) return
+        scanClearActive = false
+        log.debug("BBUI scan start: done: $scanClearConfirmed confirmed, $scanClearFailed failed")
+    }
+
+    /** Link drop: the existing warning, and no retry on the next attach. */
+    private fun abortScanClearLocked(linkLost: Boolean) {
+        val n = scanClearQueue.size + scanClearSent.size
+        scanClearQueue.clear()
+        scanClearSent.clear()
+        if (n == 0) return
+        if (linkLost) {
+            filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost."
+            setIgnoreWarning(BtrxIgnoreWarning.linkLost(), BtrxIgnoreWarning.KIND_LINK, 0)
+            log.debug("BBUI scan start: link lost, $n not confirmed")
+        }
+        scanClearActive = false
+    }
+
     private fun podListFullLocked(): Boolean =
         (podListStored ?: savedIgnores.size) + pendingFilters.count { it.op == P.MUTE_IGNORE } >= FILTER_LIST_MAX
 
@@ -1735,6 +1829,7 @@ class BtrxDeskPodModel(
             }
         }
         finishBulkLocked(force = false)
+        pumpScanClearLocked()
     }
 
     private fun finishBulkLocked(force: Boolean) {
@@ -1810,11 +1905,14 @@ class BtrxDeskPodModel(
                 filterMessage = "The Drone Pod had nothing saved under $id; removed from this list."
             }
         }
-        bulkSent.remove(pend.srcId)?.let { op ->
-            if (op == P.MUTE_IGNORE) { if (ack.ok == 1) bulkSaved += pend.srcId else bulkRefused++ }
+        val scanAck = scanClearSent.remove(pend.srcId) && pend.op == P.MUTE_UNIGNORE
+        if (scanAck) { if (ack.ok == 1) scanClearConfirmed++ else scanClearFailed++ }
+        val bulkAck = bulkSent.remove(pend.srcId)
+        if (bulkAck != null) {
+            if (bulkAck == P.MUTE_IGNORE) { if (ack.ok == 1) bulkSaved += pend.srcId else bulkRefused++ }
             else { if (bulkSaved.remove(pend.srcId)) bulkRemoved++ }
-            pumpBulkLocked()
         }
+        if (bulkAck != null || scanAck) pumpBulkLocked()
     }
 
     /** The user dismissed the ignore warning. It stays gone until another failure. */

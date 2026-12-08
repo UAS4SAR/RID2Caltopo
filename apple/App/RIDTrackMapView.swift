@@ -2211,7 +2211,8 @@ struct RIDTrackMapView: View {
             aglStale: altitude?.aglStale == true,
             rangeFeet: altitude?.rangeFeet,
             headingDegrees: heading,
-            aol: altitude?.aol,atoStatus:altitude?.atoStatus ?? .unknown,aglStatus:altitude?.aglStatus ?? .unknown,telemetryStale:altitude?.positionStale == true
+            aol: altitude?.aol,atoStatus:altitude?.atoStatus ?? .unknown,aglStatus:altitude?.aglStatus ?? .unknown,telemetryStale:altitude?.positionStale == true,
+            droneKey: aircraftID
         )
     }
 
@@ -5723,7 +5724,8 @@ private struct OperationalMKMapView: UIViewRepresentable {
                 // Fixed digit slots (Ken, Nov 23: the label jittered as ATO/AGL digits came and went).
                 return (
                     track.aircraftID,
-                    fixedWidthStatusLabel(OperationalAircraftDisplay.statusLabel(
+                    OperationalAircraftDisplay.headerStatus(
+                        droneKey: track.aircraftID,
                         atoFeet: altitude?.atoFeet,
                         aglFeet: altitude?.aglFeet,
                         aglStale: altitude?.aglStale == true,
@@ -5733,7 +5735,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                         },
                         positionStale: (positionIconAlphaByAircraftID[track.aircraftID] ?? 1) < 1,
                         aol: altitude?.aol,atoStatus:altitude?.atoStatus ?? .unknown,aglStatus:altitude?.aglStatus ?? .unknown,telemetryStale:altitude?.positionStale == true
-                    ))
+                    )
                 )
             })
             let labelLayouts: [String: MapAircraftLabelLayout]
