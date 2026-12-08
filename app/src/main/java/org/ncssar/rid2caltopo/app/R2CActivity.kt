@@ -134,6 +134,7 @@ import org.ncssar.rid2caltopo.ui.theme.RID2CaltopoTheme
 import org.ncssar.rid2caltopo.video.AndroidMapOfflinePrepCoordinator
 import org.ncssar.rid2caltopo.video.StreamsScreen
 import org.ncssar.rid2caltopo.video.ManagedVideoStreamPresence
+import org.ncssar.rid2caltopo.data.RecordingSaveProgress
 import org.ncssar.rid2caltopo.video.ManagedVideoSessionRecordingCatalog
 import org.ncssar.rid2caltopo.video.ManagedVideoThumbnailStore
 import org.ncssar.rid2caltopo.video.ffmpeg.FfmpegBridge
@@ -534,6 +535,23 @@ private fun ConfirmAppExitDialog(
 /** Shown after Close is confirmed while a recording is still being saved. */
 @Composable
 private fun SavingVideoBeforeQuitDialog(onCloseNow: () -> Unit) {
+    var tick by remember { mutableStateOf(0) }
+    val appearedAt = remember { SystemClock.elapsedRealtime() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            tick += 1
+        }
+    }
+    val progress = RecordingSaveProgress.current
+    // [tick] is read so this dialog recomposes about once a second while the save continues.
+    val elapsedMs = SystemClock.elapsedRealtime() - appearedAt + if (tick < 0) 0L else 0L
+    val body = RecordingQuitPolicy.savingPanelText(
+        step = progress?.step,
+        bytesDone = progress?.bytesDone,
+        bytesTotal = progress?.bytesTotal,
+        elapsedMs = elapsedMs,
+    )
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(
@@ -541,7 +559,7 @@ private fun SavingVideoBeforeQuitDialog(onCloseNow: () -> Unit) {
             dismissOnClickOutside = false,
         ),
         title = { Text(RecordingQuitPolicy.SAVING_TITLE) },
-        text = { Text(RecordingQuitPolicy.SAVING_MESSAGE) },
+        text = { Text(body) },
         confirmButton = {
             TextButton(onClick = onCloseNow) {
                 Text(RecordingQuitPolicy.CLOSE_NOW)

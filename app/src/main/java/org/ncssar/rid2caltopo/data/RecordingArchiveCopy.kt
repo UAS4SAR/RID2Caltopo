@@ -51,6 +51,7 @@ internal object RecordingArchiveCopy {
         preferredName: String,
         availableName: (String) -> String,
         beforeWrite: (Long) -> Unit = {},
+        onProgress: (bytesDone: Long, bytesTotal: Long) -> Unit = { _, _ -> },
     ): Result {
         val sourceLength = source.length()
         val placement = placement(folder.length(preferredName), sourceLength)
@@ -63,9 +64,20 @@ internal object RecordingArchiveCopy {
         check(folder.create(partial)) { "Unable to create recording file '$partial'" }
         var finished = false
         try {
+            onProgress(0L, sourceLength)
             FileInputStream(source).use { input ->
                 (folder.openOutput(partial) ?: throw IllegalStateException("Unable to open output stream for '$partial'"))
-                    .use { output -> input.copyTo(output) }
+                    .use { output ->
+                        val buffer = ByteArray(1024 * 1024)
+                        var done = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            done += read
+                            onProgress(done, sourceLength)
+                        }
+                    }
             }
             val written = folder.length(partial)
             check(written == sourceLength) {

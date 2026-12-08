@@ -31,6 +31,7 @@ object MediaMTXRecordingSync {
         // A read-only or failing archive keeps recordings in durable tablet storage; they are
         // copied to the archive folder once it can be written again.
         if (!org.ncssar.rid2caltopo.app.ArchiveWritability.writable) return durable
+        RecordingSaveProgress.update(RecordingSaveProgress.Step.CHECKING_STORAGE)
         val ready = try {
             org.ncssar.rid2caltopo.storage.OperationalStorage.tryRequireRecorderReady(context)
         } catch (error: Exception) {
@@ -135,11 +136,48 @@ object MediaMTXRecordingSync {
     fun syncOrphanedRecordings(context: Context, orphans: List<OrphanedRecording>) {
         orphans.forEach { orphan ->
             try {
-                val stagingRoot = getRecordingStagingDir(context)
-                val source = File(stagingRoot, orphan.streamPath)
-                check(source.canonicalFile.toPath().startsWith(stagingRoot.canonicalFile.toPath())) { "Invalid recording stream path" }
-                syncStreamPath(context, source, orphan.streamPath, onlyFragments = orphan.fragments)
-                CaltopoClient.CTDebug(TAG, "Synced orphaned recording path=${orphan.streamPath} fragments=${orphan.fragments.size}")
+                // Already-archived check uses the snapshot's fragment names and does not
+                // prepare recorder storage. Remux runs only when that check cannot prove
+                // the archive copy is complete.
+                val fragments = orphan.fragments.filter { it.isFile && isMediaFragment(it) }.sortedBy { it.name }
+                if (fragments.isEmpty()) {
+                    CaltopoClient.CTDebug(TAG, "Orphaned recording already gone path=${orphan.streamPath}")
+                    return@forEach
+                }
+                val archiveName = archiveRecordingFileName(orphan.streamPath, fragments.first())
+                val archive = archiveCopy(context, orphan.streamPath, archiveName)
+                val trackerBytes = RecordingLaunchRecovery.trackerBytes(catalogRoots(context), archiveName)
+                val recordedBytes = RecordingFinishedSizes.lookup(finishedSizesFile(context), archiveName)
+                val decision = RecordingLaunchRecovery.decide(
+                    archiveBytes = archive?.length,
+                    trackerBytes = trackerBytes,
+                    recordedBytes = recordedBytes,
+                    archiveName = archiveName,
+                    fragmentCount = fragments.size,
+                )
+                RecordingLaunchRecovery.dispatch(
+                    decision,
+                    remux = {
+                        val stagingRoot = getRecordingStagingDir(context)
+                        val source = File(stagingRoot, orphan.streamPath)
+                        check(source.canonicalFile.toPath().startsWith(stagingRoot.canonicalFile.toPath())) { "Invalid recording stream path" }
+                        syncStreamPath(context, source, orphan.streamPath, onlyFragments = orphan.fragments)
+                        CaltopoClient.CTDebug(TAG, "Synced orphaned recording path=${orphan.streamPath} fragments=${orphan.fragments.size}")
+                    },
+                    skip = { line ->
+                        val skipped = decision as RecordingLaunchRecovery.Decision.Skip
+                        CaltopoClient.CTInfo(TAG, line)
+                        RecordingFinishedSizes.remember(finishedSizesFile(context), skipped.name, skipped.bytes)
+                        fragments.forEach { fragment ->
+                            if (!org.ncssar.rid2caltopo.storage.OperationalStorage.removeIfManaged(fragment)) {
+                                CaltopoClient.CTWarn(TAG, "Unable to delete staged fragment ${fragment.absolutePath}")
+                            }
+                        }
+                        if (archive != null) {
+                            restoreTrackerFromArchiveIfCheap(context, orphan.streamPath, archive.document, skipped.bytes, trackerBytes)
+                        }
+                    },
+                )
             } catch (e: Exception) {
                 CaltopoClient.CTError(TAG, "syncOrphanedRecordings() raised for path=${orphan.streamPath}", e)
             }
@@ -155,9 +193,11 @@ object MediaMTXRecordingSync {
         val root = recordingStagingDirWithoutPreparing(context)
         val now = System.currentTimeMillis()
         val settled = settledRecordings(snapshotOrphanedRecordings(root), now)
-        if (settled.isEmpty()) return
-        CaltopoClient.CTDebug(TAG, "Copying ${settled.sumOf { it.fragments.size }} recording fragment(s) kept in tablet storage")
-        syncOrphanedRecordings(context, settled)
+        if (settled.isNotEmpty()) {
+            CaltopoClient.CTDebug(TAG, "Copying ${settled.sumOf { it.fragments.size }} recording fragment(s) kept in tablet storage")
+            syncOrphanedRecordings(context, settled)
+        }
+        deleteStalePartialCopies(context)
     }
 
     internal const val SETTLED_MS = 30_000L
@@ -216,6 +256,7 @@ object MediaMTXRecordingSync {
                 owner
             }
         try {
+            RecordingSaveProgress.update(RecordingSaveProgress.Step.PREPARING)
             // Preserve the closed file's final tail/header before a catalog operation
             // can wait for bulk readiness, including when the app is shutting down.
             if (CaltopoClient.GetArchiveUri() != null) {
@@ -254,6 +295,7 @@ object MediaMTXRecordingSync {
                         "Track archive unavailable; retaining recording for tracker access only path=$streamPath",
                     )
                 }
+                RecordingSaveProgress.update(RecordingSaveProgress.Step.SAVING_TRACKER)
                 check(ManagedVideoSessionRecordingCatalog.retain(
                     context = context,
                     mergedFile = mergedFile,
@@ -483,7 +525,7 @@ object MediaMTXRecordingSync {
         if (CaltopoClient.GetArchiveUri() == null) org.ncssar.rid2caltopo.storage.TemporaryStorage.directory(context, "recording-remux")
         else File(context.filesDir, "mediamtx-recordings-merged")
 
-    private fun archiveRecordingFileName(streamPath: String, firstFragment: File): String {
+    internal fun archiveRecordingFileName(streamPath: String, firstFragment: File): String {
         val designator = archiveDesignator(streamPath)
         val timestamp = recordingTimestamp(firstFragment).ifBlank { fallbackTimestamp() }
         return "${designator}_${timestamp}.mp4"
@@ -585,7 +627,13 @@ object MediaMTXRecordingSync {
             preferredName = preferredName,
             availableName = { availableTargetName(targetDir, it) },
             beforeWrite = { bytes -> appContext?.let { org.ncssar.rid2caltopo.app.FlightStorage.prepareWrite(it, bytes) } },
+            onProgress = { done, total ->
+                RecordingSaveProgress.update(RecordingSaveProgress.Step.COPYING, done, total)
+            },
         )
+        if (appContext != null) {
+            RecordingFinishedSizes.remember(finishedSizesFile(appContext), result.name, sourceFile.length())
+        }
         when (result.placement) {
             RecordingArchiveCopy.Placement.ALREADY_COMPLETE ->
                 CaltopoClient.CTInfo(TAG, "Recording already in the archive file=${result.name} bytes=${sourceFile.length()}")
@@ -651,6 +699,190 @@ object MediaMTXRecordingSync {
             "ts" -> "video/mp2t"
             else -> "application/octet-stream"
         }
+
+    private data class FoundArchive(val length: Long, val document: DocumentFile)
+
+    private fun finishedSizesFile(context: Context): File =
+        File(context.filesDir, RecordingFinishedSizes.FILE_NAME)
+
+    /** Catalog copies, including the operational-work projection before its alias is linked. */
+    private fun catalogRoots(context: Context): List<File> {
+        val roots = ArrayList<File>()
+        roots += File(context.filesDir, "managed-video-session-recordings")
+        cacheRoots(context).forEach { cache ->
+            File(cache, "operational-work").listFiles()?.forEach { hashDir ->
+                if (hashDir.isDirectory) roots += File(hashDir, "recordings")
+            }
+        }
+        return roots
+    }
+
+    /** Hidden partials live in the catalog and the remux work dir, not in the MediaMTX staging tree. */
+    private fun partialRoots(context: Context): List<File> {
+        val roots = ArrayList(catalogRoots(context))
+        roots += File(context.filesDir, "mediamtx-recordings-merged")
+        cacheRoots(context).forEach { cache ->
+            File(cache, "operational-work").listFiles()?.forEach { hashDir ->
+                if (hashDir.isDirectory) roots += File(hashDir, "recording-work")
+            }
+        }
+        return roots
+    }
+
+    private fun cacheRoots(context: Context): List<File> {
+        val roots = ArrayList<File>()
+        roots += context.cacheDir
+        for (dir in context.externalCacheDirs) if (dir != null) roots += dir
+        return roots.distinctBy { it.absolutePath }
+    }
+
+    /**
+     * Drops stale hidden partial copies after launch recovery. A running finalization
+     * lease keeps every candidate. Staged MediaMTX fragments are not in [partialRoots].
+     */
+    @JvmStatic
+    fun deleteStalePartialCopies(context: Context) {
+        if (RecordingFinalizationActivity.shared.isAnyActive()) return
+        try {
+            val now = System.currentTimeMillis()
+            val verified = HashMap<String, Boolean>()
+            fun archiveVerified(name: String): Boolean =
+                verified.getOrPut(name) { finishedArchiveVerified(context, name) }
+            RecordingLaunchRecovery.deleteStalePartialFiles(
+                roots = partialRoots(context),
+                nowMs = now,
+                leaseActive = false,
+                archiveVerified = ::archiveVerified,
+            ).forEach { line -> CaltopoClient.CTInfo(TAG, line) }
+            deleteStaleArchivePartials(context, now, ::archiveVerified)
+        } catch (error: Exception) {
+            CaltopoClient.CTError(TAG, "Stale partial cleanup failed", error)
+        }
+    }
+
+    /**
+     * Read-only lookup of today's archive file for [streamPath]. Does not create
+     * folders and does not prepare recorder storage.
+     */
+    private fun archiveCopy(context: Context, streamPath: String, name: String): FoundArchive? {
+        return try {
+            if (CaltopoClient.GetArchiveUri() == null) return null
+            val day = CaltopoClient.GetArchiveDir()
+                ?.findFile(org.ncssar.rid2caltopo.app.todayArchiveDirectoryName())
+                ?: return null
+            var dir = day
+            for (segment in streamPath.split('/').map { it.trim() }.filter { it.isNotEmpty() }) {
+                dir = dir.findFile(segment) ?: return null
+                if (!dir.isDirectory) return null
+            }
+            val document = dir.findFile(name)?.takeIf { it.isFile } ?: return null
+            val length = document.length()
+            if (length <= 0L) null else FoundArchive(length, document)
+        } catch (error: Exception) {
+            CaltopoClient.CTWarn(TAG, "Archive lookup failed; recovering recording normally: ${error.message}")
+            null
+        }
+    }
+
+    private fun finishedArchiveVerified(context: Context, archiveName: String): Boolean {
+        val length = archiveLengthByName(context, archiveName) ?: return false
+        val tracker = RecordingLaunchRecovery.trackerBytes(catalogRoots(context), archiveName)
+        val recorded = RecordingFinishedSizes.lookup(finishedSizesFile(context), archiveName)
+        return RecordingLaunchRecovery.verifiedBytes(length, tracker, recorded) != null
+    }
+
+    /** Today's track folder, two levels deep, matching the stream-path directories recordings use. */
+    private fun archiveLengthByName(context: Context, name: String): Long? {
+        if (CaltopoClient.GetArchiveUri() == null) return null
+        val day = CaltopoClient.GetArchiveDir()
+            ?.findFile(org.ncssar.rid2caltopo.app.todayArchiveDirectoryName())
+            ?: return null
+        day.findFile(name)?.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { return it }
+        for (child in day.listFiles()) {
+            if (!child.isDirectory) continue
+            child.findFile(name)?.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { return it }
+            for (nested in child.listFiles()) {
+                if (!nested.isDirectory) continue
+                nested.findFile(name)?.takeIf { it.isFile }?.length()?.takeIf { it > 0L }?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun deleteStaleArchivePartials(
+        context: Context,
+        nowMs: Long,
+        archiveVerified: (String) -> Boolean,
+    ) {
+        if (CaltopoClient.GetArchiveUri() == null) return
+        val day = CaltopoClient.GetArchiveDir()
+            ?.findFile(org.ncssar.rid2caltopo.app.todayArchiveDirectoryName())
+            ?: return
+        val directories = ArrayList<DocumentFile>()
+        directories += day
+        for (child in day.listFiles()) {
+            if (!child.isDirectory) continue
+            directories += child
+            for (nested in child.listFiles()) if (nested.isDirectory) directories += nested
+        }
+        for (dir in directories) {
+            for (file in dir.listFiles()) {
+                val name = file.name ?: continue
+                if (!file.isFile || !RecordingLaunchRecovery.isHiddenPartial(name)) continue
+                val counterpartName = RecordingLaunchRecovery.counterpartName(name)
+                val counterpart = dir.findFile(counterpartName)
+                val counterpartNonEmpty = counterpart != null && counterpart.isFile && counterpart.length() > 0L
+                val archiveName = RecordingLaunchRecovery.archiveNameForPartial(name)
+                val archived = !counterpartNonEmpty && archiveName != null && archiveVerified(archiveName)
+                val reason = RecordingLaunchRecovery.deletionReason(
+                    name = name,
+                    lastModifiedMs = file.lastModified(),
+                    nowMs = nowMs,
+                    leaseActive = RecordingFinalizationActivity.shared.isAnyActive(),
+                    counterpartNonEmpty = counterpartNonEmpty,
+                    archiveVerified = archived,
+                ) ?: continue
+                val bytes = file.length()
+                if (file.delete()) {
+                    CaltopoClient.CTInfo(TAG, "Deleted stale partial file=$name bytes=$bytes reason=$reason")
+                }
+            }
+        }
+    }
+
+    private fun restoreTrackerFromArchiveIfCheap(
+        context: Context,
+        streamPath: String,
+        archive: DocumentFile,
+        archiveBytes: Long,
+        trackerBytes: Long?,
+    ) {
+        val restoreBytes = RecordingLaunchRecovery.trackerRestoreBytes(archiveBytes, trackerBytes) ?: return
+        val root = File(context.filesDir, "managed-video-session-recordings")
+        if (!root.isDirectory && !root.mkdirs()) return
+        if (root.usableSpace - restoreBytes < 256L * 1024L * 1024L) return
+        val archiveName = archive.name ?: return
+        val destination = File(root, archiveName)
+        if (destination.isFile && destination.length() >= restoreBytes) return
+        val temporary = File(root, ".$archiveName.partial")
+        RecordingSaveProgress.update(RecordingSaveProgress.Step.SAVING_TRACKER)
+        try {
+            context.contentResolver.openInputStream(archive.uri).use { input ->
+                checkNotNull(input) { "Archive recording could not be opened" }
+                temporary.outputStream().use { output -> input.copyTo(output) }
+            }
+            check(temporary.length() == restoreBytes) { "Restored tracker copy is incomplete" }
+            if (destination.exists() && !destination.delete()) {
+                temporary.delete()
+                return
+            }
+            check(temporary.renameTo(destination)) { "Unable to place the restored tracker copy" }
+            CaltopoClient.CTInfo(TAG, "Restored tracker copy from the archive file=$archiveName bytes=$restoreBytes path=$streamPath")
+        } catch (error: Exception) {
+            temporary.delete()
+            CaltopoClient.CTWarn(TAG, "Left the tracker copy; archive restore was not cheap or failed: ${error.message}")
+        }
+    }
 
     private data class TrackLayout(
         val trackIndices: List<Int>,

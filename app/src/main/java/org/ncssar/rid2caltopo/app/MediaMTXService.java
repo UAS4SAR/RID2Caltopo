@@ -187,6 +187,8 @@ public class MediaMTXService extends Service {
             try (org.ncssar.rid2caltopo.data.RecordingFinalizationActivity.Lease ignored =
                          org.ncssar.rid2caltopo.data.RecordingFinalizationActivity.shared.begin("quit")) {
                 int pid = MediaMTXNative.currentPid();
+                org.ncssar.rid2caltopo.data.RecordingSaveProgress.update(
+                        org.ncssar.rid2caltopo.data.RecordingSaveProgress.Step.STOPPING_SERVER);
                 MediaMTXNative.stop();
                 waitForNativeServerStop(pid);
                 guardedStorageJob("Recording sync before quit", () -> MediaMTXRecordingSync.syncAll(appContext, null)).run();
@@ -246,6 +248,8 @@ public class MediaMTXService extends Service {
                     MediaMTXRecordingSync.syncSettledStagedRecordings(appContext);
                 } finally {
                     recovering.close();
+                    // The startup lease blocks partial deletion; run it only after that lease is gone.
+                    MediaMTXRecordingSync.deleteStalePartialCopies(appContext);
                 }
             }));
         } catch (RuntimeException error) {
@@ -728,8 +732,10 @@ public class MediaMTXService extends Service {
             }
             if (!orphans.isEmpty()) {
                 CTDebug(TAG, "Syncing " + orphans.size() + " orphaned recording path(s) after server start");
-                recordingSyncExecutor.execute(guardedStorageJob("Orphaned recording sync", () ->
-                        MediaMTXRecordingSync.syncOrphanedRecordings(appContext, orphans)));
+                recordingSyncExecutor.execute(guardedStorageJob("Orphaned recording sync", () -> {
+                    MediaMTXRecordingSync.syncOrphanedRecordings(appContext, orphans);
+                    MediaMTXRecordingSync.deleteStalePartialCopies(appContext);
+                }));
             }
         } catch (InterruptedIOException e) {
             if (!isServiceDestroying()) {
