@@ -1016,6 +1016,7 @@ class BtrxBearingLayer(
     }
 
     private val drawLog = BtrxDrawLogThrottle()
+    private val countLog = BtrxRc41.CountThrottle()
     private val loggedAppLinks = HashSet<String>()
 
     /** Debug, once per distinct confirmed app-side Samsung link line. */
@@ -1033,6 +1034,18 @@ class BtrxBearingLayer(
             if (!BtrxBearingDrawLog.included(s, snap.focusKey, snap.tUs, listenSuppressed)) continue
             val line = BtrxBearingDrawLog.line(s, s.uiName, s.key == snap.focusKey && snap.focusKey != 0L, yaw, snap.stats.rollDistrusted, snap.tUs)
             if (drawLog.allow(s.key, line, now)) log(line)
+        }
+        logCounts(snap, now)
+    }
+
+    /** Worker. Focused source, and sources whose ellipse label is shown. At most once per 5 s. */
+    private fun logCounts(snap: BtrxBearingSnapshot, nowMs: Long) {
+        val labels = BtrxRc41.labeledSourceKeys(snap)
+        for (s in snap.sources) {
+            val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
+            if (!BtrxRc41.countLogged(focused, s.key in labels)) continue
+            if (!countLog.allow(s.key, nowMs)) continue
+            log(BtrxRc41.countLine(s.srcId, s.reportsIn, s.reportsUsed, s.reportsInWindow, BtrxRc41.heardAgeS(snap.tUs, s.lastHeardUs)))
         }
     }
 

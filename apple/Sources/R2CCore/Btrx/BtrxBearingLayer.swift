@@ -961,6 +961,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         lastHdgLogMs = nil
         lastBbheadLogMs = nil
         drawThrottle = BtrxDrawLogThrottle()
+        countLog = BtrxRc41.CountThrottle()
     }
 
     private func refreshAirborneLocked(nowMs: Int64) {
@@ -1388,6 +1389,22 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                                                yawDeg: yaw, rollDistrusted: snap.stats.rollDistrusted, nowUs: snap.tUs)
             if drawThrottle.allow(source: s.srcId, line: line, nowMs: now) { log(line) }
         }
+        logCounts(snap, nowMs: now)
+    }
+
+    /// Worker. Focused source, and sources whose ellipse label is shown. At most once per 5 s.
+    private func logCounts(_ snap: BtrxBearingSnapshot, nowMs: Int64) {
+        let listen = BtrxListenSession.shared.mode
+        for s in snap.sources {
+            let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
+            if !BtrxRc41.countLogged(focused: focused, labelShown: BtrxRc41.showsEllipseReports(s, snap: snap, listen: listen)) {
+                continue
+            }
+            if !countLog.allow(key: s.key, nowMs: nowMs) { continue }
+            log(BtrxRc41.countLine(srcId: s.srcId, reportsIn: s.reportsIn, reportsUsed: s.reportsUsed,
+                                   reportsInWindow: s.reportsInWindow,
+                                   heardAgeS: BtrxRc41.heardAgeS(nowUs: snap.tUs, lastHeardUs: s.lastHeardUs)))
+        }
     }
 
     // MARK: UI
@@ -1788,6 +1805,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var lastHdgLogMs: Int64?
     private var lastBbheadLogMs: Int64?
     private var drawThrottle = BtrxDrawLogThrottle()
+    private var countLog = BtrxRc41.CountThrottle()
     private var airborneTracker = BtrxAirborne()
     private var posWallMs: Int64?
     private var podAglM: Double?

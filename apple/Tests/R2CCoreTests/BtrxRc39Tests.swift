@@ -68,11 +68,14 @@ final class BtrxRc39Tests: XCTestCase {
         XCTAssertEqual([UInt64(3), 1, 2], BtrxRc39Display.frozenOrder(previous: [], current: [3, 1, 2]))
     }
 
-    func testDefaults_all_display_flags_off() {
+    func testDefaults_declutter_flags_off_focus_trail_on() {
         XCTAssertFalse(BtrxRc39Display.showAlertStack)
         XCTAssertFalse(BtrxRc39Display.showBearingRays)
         XCTAssertFalse(BtrxRc39Display.showStrongestHere)
         XCTAssertFalse(BtrxRc39Display.showNotamWhileBtrx)
+        XCTAssertTrue(BtrxRc39Display.showFocusTrail)
+        XCTAssertTrue(BtrxRc39Display.focusTrailDrawn(focusKey: 7, trailCount: 2))
+        XCTAssertFalse(BtrxRc39Display.strongestHereDrawn())
     }
 
     private func linkInput(steer: Double?, reportsIgnored: Bool) -> BtrxReadiness.Input {

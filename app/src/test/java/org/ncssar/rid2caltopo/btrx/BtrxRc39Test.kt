@@ -73,11 +73,14 @@ class BtrxRc39Test {
         assertEquals(listOf(3L, 1L, 2L), BtrxRc39Display.frozenOrder(emptyList(), listOf(3L, 1L, 2L)))
     }
 
-    @Test fun defaults_all_display_flags_off() {
+    @Test fun defaults_declutter_flags_off_focus_trail_on() {
         assertFalse(BtrxRc39Display.showAlertStack)
         assertFalse(BtrxRc39Display.showBearingRays)
         assertFalse(BtrxRc39Display.showStrongestHere)
         assertFalse(BtrxRc39Display.showNotamWhileBtrx)
+        assertTrue(BtrxRc39Display.showFocusTrail)
+        assertTrue(BtrxRc39Display.focusTrailDrawn(7L, 2))
+        assertFalse(BtrxRc39Display.strongestHereDrawn())
     }
 
     private fun linkInput(steerAgeS: Float?, reportsIgnored: Boolean) = BtrxReadiness.Input(

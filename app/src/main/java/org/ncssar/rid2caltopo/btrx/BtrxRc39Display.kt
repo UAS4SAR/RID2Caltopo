@@ -5,14 +5,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
- * RC-39 map declutter. Flags start off. "Dismiss" on the dialogs hides only.
- * Proximity alerts are a separate feature.
+ * RC-39 map declutter. Declutter flags start off. The focused-source strength trail stays on.
+ * "Dismiss" on the dialogs hides only. Proximity alerts are a separate feature.
  */
 object BtrxRc39Display {
     var showAlertStack by mutableStateOf(false)
     var showBearingRays by mutableStateOf(false)
     var showStrongestHere by mutableStateOf(false)
     var showNotamWhileBtrx by mutableStateOf(false)
+    /** Strength-trail dots for the focused source. The strongest-here star stays on [showStrongestHere]. */
+    var showFocusTrail by mutableStateOf(true)
+
+    /** Trail dots: the flag is on, a source is focused, and the snapshot trail is not empty. */
+    fun focusTrailDrawn(focusKey: Long, trailCount: Int): Boolean =
+        showFocusTrail && focusKey != 0L && trailCount > 0
+
+    /** The strongest-here star and label. Independent of [showFocusTrail]. */
+    fun strongestHereDrawn(): Boolean = showStrongestHere
 
     const val CHIP_IGNORING = "BTRX: Ignoring reports"
     const val REPORTS_IGNORED_TITLE = "Reports are ignored"

@@ -1,12 +1,22 @@
 import Foundation
 
-/// RC-39 map declutter. Flags start off. "Dismiss" on the dialogs hides only.
-/// Proximity alerts are a separate feature.
+/// RC-39 map declutter. Declutter flags start off. The focused-source strength trail stays on.
+/// "Dismiss" on the dialogs hides only. Proximity alerts are a separate feature.
 public enum BtrxRc39Display {
     nonisolated(unsafe) public static var showAlertStack = false
     nonisolated(unsafe) public static var showBearingRays = false
     nonisolated(unsafe) public static var showStrongestHere = false
     nonisolated(unsafe) public static var showNotamWhileBtrx = false
+    /// Strength-trail dots for the focused source. The strongest-here star stays on `showStrongestHere`.
+    nonisolated(unsafe) public static var showFocusTrail = true
+
+    /// Trail dots: the flag is on, a source is focused, and the snapshot trail is not empty.
+    public static func focusTrailDrawn(focusKey: UInt64, trailCount: Int) -> Bool {
+        showFocusTrail && focusKey != 0 && trailCount > 0
+    }
+
+    /// The strongest-here star and label. Independent of `showFocusTrail`.
+    public static func strongestHereDrawn() -> Bool { showStrongestHere }
 
     public static let chipIgnoring = "BTRX: Ignoring reports"
     public static let reportsIgnoredTitle = "Reports are ignored"

@@ -699,7 +699,9 @@ struct RIDTrackMapView: View {
     private var btrxActionLines: [String] {
         guard let src = btrxActionSource else { return [] }
         let reports = max(src.reportsUsed, src.reportsIn, 1)
-        return BtrxRc35.ellipseLines(name: src.uiName, trend: BtrxTrendCache.shared.get(src.key), rssi: src.lastRssiDbm, reports: reports)
+        let nowUs = btrxCenter?.bearingSnapshot?.tUs ?? src.lastHeardUs
+        return BtrxRc35.ellipseLines(name: src.uiName, trend: BtrxTrendCache.shared.get(src.key), rssi: src.lastRssiDbm,
+                                     reports: reports, nowUs: nowUs, lastHeardUs: src.lastHeardUs)
     }
     /// The video PiP over the map, in `Self.mapVideoSpace` (nil = none), so BTRX popups open clear of it (Nov 20).
     @State private var videoPipFrame: CGRect?
@@ -7843,7 +7845,9 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             return BtrxLabelLayout.Box(left: Float(b.minX), top: Float(b.minY), right: Float(b.maxX), bottom: Float(b.maxY))
         }
         let listen = BtrxListenSession.shared.mode
-        if listen != .ignore, BtrxRc39Display.showStrongestHere, let box = drawTrail(snap, px: px, in: ctx) { obstacleBoxes.append(box) }
+        if listen != .ignore, BtrxRc39Display.showFocusTrail, snap.focusKey != 0, let box = drawTrail(snap, px: px, in: ctx) {
+            obstacleBoxes.append(box)
+        }
         var items: [BtrxLabelLayout.Item] = []
         var texts: [Int64: String] = [:]
         var centers: [(UInt64, CGPoint, [String], Bool)] = []
@@ -8072,6 +8076,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
             }
         }
+        guard BtrxRc39Display.showStrongestHere else { return nil }
         guard let key = BtrxRc34.strongestKey(snap.sources, nowUs: snap.tUs),
               let f = snap.sources.first(where: { $0.key == key }),
               BtrxBearingView.drawMode(f, snap) != .lastHeard,

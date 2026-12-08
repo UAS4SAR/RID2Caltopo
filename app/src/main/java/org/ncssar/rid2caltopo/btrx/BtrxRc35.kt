@@ -440,7 +440,25 @@ object BtrxRc35 {
         return Math.toDegrees(p2) to Math.toDegrees(l2)
     }
 
-    fun ellipseLines(name: String, trend: Trend, rssi: Int?, reports: Int): List<String> {
+    /**
+     * "N reports", plus " · last heard m:ss ago" once [lastHeardUs] is more than
+     * [BtrxQuietReason.QUIET_S] old. The phrase matches [BtrxBearingView.panelHeard].
+     */
+    fun reportsLine(reports: Int, nowUs: Long, lastHeardUs: Long): String {
+        val base = "$reports reports"
+        val ageS = BtrxStaleness.ageS(nowUs, lastHeardUs)
+        if (ageS <= BtrxQuietReason.QUIET_S) return base
+        return "$base · last heard ${BtrxQuietReason.clockSeconds(ageS)} ago"
+    }
+
+    fun ellipseLines(
+        name: String,
+        trend: Trend,
+        rssi: Int?,
+        reports: Int,
+        nowUs: Long? = null,
+        lastHeardUs: Long? = null,
+    ): List<String> {
         val word = when (trend) {
             Trend.STRONGER -> "stronger"
             Trend.WEAKER -> "weaker"
@@ -448,7 +466,8 @@ object BtrxRc35 {
             Trend.UNKNOWN -> "rssi"
         }
         val rssiBit = rssi?.let { "$it dBm" }.orEmpty()
-        return listOf(name, "$word $rssiBit".trim(), "$reports reports")
+        val reportsText = if (nowUs != null && lastHeardUs != null) reportsLine(reports, nowUs, lastHeardUs) else "$reports reports"
+        return listOf(name, "$word $rssiBit".trim(), reportsText)
     }
 
     /**
@@ -468,7 +487,7 @@ object BtrxRc35 {
         if (!focused && age > ELLIPSE_DROP_MS) return null
         val faint = !focused && age > ELLIPSE_DIM_MS
         val reports = maxOf(source.reportsUsed, source.reportsIn, 1)
-        val lines = ellipseLines(source.uiName, trend, source.lastRssiDbm, reports)
+        val lines = ellipseLines(source.uiName, trend, source.lastRssiDbm, reports, nowUs, source.lastHeardUs)
         val estimate = source.estimate
         if (estimate != null) {
             return SearchEllipse(

@@ -139,7 +139,7 @@ class BtrxBearingMapOverlay(
         val fine = snap.fine
         fineBitmap?.let { if (fine != null) drawRaster(c, proj, it, fine.north, fine.south, fine.east, fine.west) }
         val nowUs = SystemClock.elapsedRealtimeNanos() / 1000L
-        if (BtrxRc39Display.showStrongestHere) drawTrail(c, proj, snap)
+        if (BtrxRc39Display.showFocusTrail && snap.focusKey != 0L) drawTrail(c, proj, snap)
         val d = display
         val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
         val ignoring = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE

@@ -53,11 +53,14 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
         return
     }
     val reports = maxOf(src.reportsUsed, src.reportsIn, 1)
+    val nowUs = snap?.tUs ?: src.lastHeardUs
     val lines = BtrxRc35.ellipseLines(
         src.uiName,
         listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN,
         src.lastRssiDbm,
         reports,
+        nowUs,
+        src.lastHeardUs,
     )
     AlertDialog(
         onDismissRequest = onDismiss,

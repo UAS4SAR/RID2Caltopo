@@ -433,7 +433,17 @@ public enum BtrxRc35 {
         return nil
     }
 
-    public static func ellipseLines(name: String, trend: BtrxTrend, rssi: Int?, reports: Int) -> [String] {
+    /// "N reports", plus " · last heard m:ss ago" once `lastHeardUs` is more than
+    /// `BtrxQuietReason.quietS` old. The phrase matches `BtrxBearingView.panelHeard`.
+    public static func reportsLine(_ reports: Int, nowUs: Int64, lastHeardUs: Int64) -> String {
+        let base = "\(reports) reports"
+        let ageS = BtrxStaleness.ageS(nowUs: nowUs, thenUs: lastHeardUs)
+        if ageS <= BtrxQuietReason.quietS { return base }
+        return "\(base) · last heard \(BtrxQuietReason.clockSeconds(ageS)) ago"
+    }
+
+    public static func ellipseLines(name: String, trend: BtrxTrend, rssi: Int?, reports: Int,
+                                    nowUs: Int64? = nil, lastHeardUs: Int64? = nil) -> [String] {
         let word: String
         switch trend {
         case .stronger: word = "stronger"
@@ -442,7 +452,13 @@ public enum BtrxRc35 {
         case .unknown: word = "rssi"
         }
         let rssiBit = rssi.map { "\($0) dBm" } ?? ""
-        return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), "\(reports) reports"]
+        let reportsText: String
+        if let nowUs, let lastHeardUs {
+            reportsText = reportsLine(reports, nowUs: nowUs, lastHeardUs: lastHeardUs)
+        } else {
+            reportsText = "\(reports) reports"
+        }
+        return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), reportsText]
     }
 
     public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool) -> SearchEllipse? {
@@ -454,7 +470,8 @@ public enum BtrxRc35 {
         case .steady: word = "steady"
         case .unknown: word = "rssi"
         }
-        let lines = [source.uiName, "\(word) \(rssi)".trimmingCharacters(in: .whitespaces), "\(max(source.reportsIn, source.reportsUsed)) reports"]
+        let lines = [source.uiName, "\(word) \(rssi)".trimmingCharacters(in: .whitespaces),
+                     reportsLine(max(source.reportsIn, source.reportsUsed), nowUs: nowUs, lastHeardUs: source.lastHeardUs)]
         var request = EllipseRequest(show: show, focused: focused, ageUs: max(Int64(0), nowUs - source.lastHeardUs),
                                      reports: max(source.reportsIn, source.reportsUsed, 1), rgb: source.rgb, lines: lines)
         if let e = source.estimate {
