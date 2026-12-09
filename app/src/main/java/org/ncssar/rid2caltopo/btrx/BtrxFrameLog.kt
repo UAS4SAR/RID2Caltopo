@@ -89,7 +89,8 @@ object BtrxFrameLog {
                     " imu_cal=${P.calQuad(c.cal)} imu_cal_flags=${P.imuCalFlagNames(c.flags)} hdg_q=${P.hdgQName(c.hdgQ)}"
                 } ?: "") +
                 (it.gattqState?.let { g -> " gattq=${gattqLog(g, it.gattqAttempts ?: 0)}" } ?: "") +
-                (it.uartState?.let { u -> " ${cableLog(it.portScanLostPerS, it.portUartLostPerS ?: 0, u)}" } ?: "") +
+                (if (it.portUartLostPerS != null || it.uartState != null)
+                    " ${cableLog(it.portScanLostPerS, it.portUartLostPerS ?: 0, it.uartState)}" else "") +
                 faultSuffix(it.role, it.flags)
         }
         P.CONFIRM_REQ -> P.parseConfirmReq(p).let {
@@ -162,12 +163,12 @@ object BtrxFrameLog {
         return "$on,$running attempts=$attempts"
     }
 
-    fun cableLog(scanLost: Int?, uartLost: Int, uart: Int): String {
+    fun cableLog(scanLost: Int?, uartLost: Int, uart: Int?): String {
         val scan = scanLost?.let { "$it/s" } ?: "stale"
-        val fast = if (uart and P.UART_POD_A_FAST != 0) "460800" else "115200"
-        val podB = if (uart and P.UART_PORT_STAT_FRESH == 0) "no-data" else if (uart and P.UART_POD_B_FAST != 0) "podB460800" else "podB115200"
+        val head = "portScanLost=$scan cableLost=$uartLost/s"
+        if (uart == null) return head
         val fb = (uart and P.UART_FALLBACK_MASK) ushr 1
-        val fresh = if (uart and P.UART_PORT_STAT_FRESH != 0) "fresh" else "stale"
-        return "portScanLost=$scan cableLost=$uartLost/s uart=$fast,$podB,fallbacks=$fb,$fresh"
+        val fresh = if (uart and P.UART_PORT_STAT_FRESH == 0) "no-data,stale" else "fresh"
+        return "$head fallbacks=$fb,$fresh"
     }
 }

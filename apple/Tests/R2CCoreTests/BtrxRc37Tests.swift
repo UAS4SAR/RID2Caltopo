@@ -330,9 +330,67 @@ final class BtrxRc37Tests: XCTestCase {
         XCTAssertEqual(12, h.portScanLostPerS)
         XCTAssertEqual(0, h.portUartLostPerS)
         let lines = try XCTUnwrap(BtrxDeskPodText.cableLines(h))
-        XCTAssertEqual("Pod cable: 460800 baud (pod B 460800), 0 fallbacks, 0 frames lost/s", lines[0])
+        XCTAssertEqual("Pod cable: 0 fallbacks, 0 frames lost/s", lines[0])
         XCTAssertEqual("Pod B scan lost: 12/s", lines[1])
+        XCTAssertEqual("portScanLost=12/s cableLost=0/s fallbacks=0,fresh", BtrxFrameLog.cableLog(h.portScanLostPerS, 0, h.uartState))
         XCTAssertNil(h.imuCal)
+
+        var stale = p
+        stale[67] = 5
+        stale[69] = 0x04
+        let hs = try P.parseHealth(stale)
+        XCTAssertEqual("Pod cable: no data, 2 fallbacks, 5 frames lost/s", try XCTUnwrap(BtrxDeskPodText.cableLines(hs))[0])
+        XCTAssertEqual("portScanLost=12/s cableLost=5/s fallbacks=2,no-data,stale", BtrxFrameLog.cableLog(hs.portScanLostPerS, 5, hs.uartState))
+    }
+
+    func testHealthAcceptsSixtyNineBytesAndShorter() throws {
+        var p69 = [UInt8](repeating: 0, count: 69)
+        p69[63] = 0x03
+        p69[64] = 4
+        p69[65] = 7
+        p69[67] = 0x34
+        p69[68] = 0x12
+        let h = try P.parseHealth(p69)
+        XCTAssertEqual(0x03, h.gattqState)
+        XCTAssertEqual(4, h.gattqAttempts)
+        XCTAssertEqual(7, h.portScanLostPerS)
+        XCTAssertEqual(0x1234, h.portUartLostPerS)
+        XCTAssertNil(h.uartState)
+        XCTAssertNil(h.imuCal)
+        XCTAssertFalse(P.healthPortScanStale(p69))
+        let lines = try XCTUnwrap(BtrxDeskPodText.cableLines(h))
+        XCTAssertEqual("Pod cable: 4660 frames lost/s", lines[0])
+        XCTAssertEqual("Pod B scan lost: 7/s", lines[1])
+        let cable = BtrxFrameLog.cableLog(h.portScanLostPerS, h.portUartLostPerS ?? 0, h.uartState)
+        XCTAssertEqual("portScanLost=7/s cableLost=4660/s", cable)
+        XCTAssertFalse(cable.contains("baud"))
+        XCTAssertFalse(cable.contains("uart="))
+        XCTAssertFalse(cable.contains("unknown"))
+        XCTAssertTrue(try BtrxFrameLog.describe(P.HEALTH, p69).contains(cable))
+
+        var stale = [UInt8](repeating: 0, count: 69)
+        stale[65] = 0xFF
+        stale[66] = 0xFF
+        stale[67] = 2
+        let hs = try P.parseHealth(stale)
+        XCTAssertNil(hs.portScanLostPerS)
+        XCTAssertEqual(2, hs.portUartLostPerS)
+        XCTAssertNil(hs.uartState)
+        XCTAssertTrue(P.healthPortScanStale(stale))
+        XCTAssertEqual("Pod B scan lost: no data", try XCTUnwrap(BtrxDeskPodText.cableLines(hs))[1])
+
+        var shorter = [UInt8](repeating: 0, count: 68)
+        shorter[63] = 0x03
+        shorter[67] = 9
+        let s = try P.parseHealth(shorter)
+        XCTAssertEqual(P.HealthImuCal(cal: 0, flags: 0, hdgQ: 0), s.imuCal)
+        XCTAssertNil(s.gattqState)
+        XCTAssertNil(s.gattqAttempts)
+        XCTAssertNil(s.portScanLostPerS)
+        XCTAssertNil(s.portUartLostPerS)
+        XCTAssertNil(s.uartState)
+        XCTAssertNil(BtrxDeskPodText.cableLines(s))
+        XCTAssertFalse(try BtrxFrameLog.describe(P.HEALTH, shorter).contains("cableLost"))
     }
 
     func testHealthSeventyByteZeroTailIsNotBno() throws {

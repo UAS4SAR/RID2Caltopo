@@ -47,33 +47,39 @@ public struct BtrxSteerSample: Equatable, Sendable {
 
     /// The sample for `targetId` in this report. `targetId` 0, or an id that is not in the
     /// report, is "no target". Attitude freshness uses that record's reading time.
-    public static func fromReport(_ report: BtrxRc37Wire.SrcReport, targetId: Int) -> BtrxSteerSample {
+    /// `hold` remembers the last ATT_OK sample across reports. Omit it for a one-off sample.
+    public static func fromReport(_ report: BtrxRc37Wire.SrcReport, targetId: Int,
+                                  hold: BtrxAttitudeHold? = nil, arrivalMs: Int64? = nil) -> BtrxSteerSample {
+        let book = hold ?? BtrxAttitudeHold()
         let rec = report.records.first { targetId != 0 && $0.srcId == targetId }
         let reading = rec?.readingMs(report.tMs) ?? report.tMs
-        let fresh = report.attOk && report.attAge != 255 && abs(report.attitudeMs - reading) <= 1000
-        let roll = report.attOk ? report.rollX2 : 0
-        let pitch = report.attOk ? report.pitchX2 : 0
+        let fix = book.apply(report: report, arrivalMs: arrivalMs ?? report.tMs, readingMs: reading)
         if rec == nil {
-            return none(seq: report.rseq, readingMs: reading, muted: report.muteCount > 0, imuOk: fresh,
-                        imuCal: report.imuCal, rollX2: report.rollX2, pitchX2: report.pitchX2, portSilent: report.portSilent)
+            return none(seq: report.rseq, readingMs: reading, muted: report.muteCount > 0, imuOk: fix.trusted,
+                        imuCal: report.imuCal, rollX2: fix.rollX2, pitchX2: fix.pitchX2, portSilent: report.portSilent)
         }
         return target(seq: report.rseq, readingMs: reading, srcId: rec!.srcId, rssiPort: rec!.rssiPort, rssiStbd: rec!.rssiStbd,
-                      rollX2: roll, pitchX2: pitch, imuOk: fresh, imuCal: report.imuCal,
+                      rollX2: fix.rollX2, pitchX2: fix.pitchX2, imuOk: fix.trusted, imuCal: report.imuCal,
                       muted: report.muteCount > 0, portSilent: report.portSilent)
     }
 
+    /// The app-picked target. `imuOk` means the attitude is trusted: ATT_OK and within 1 s of
+    /// the reading, or a held sample still inside 3 s. Gated when that trusted attitude's
+    /// |roll| is past 45° or |pitch| past 55°. Roll and pitch stay on the sample when `imuOk`
+    /// is false. That is the untrusted-roll signal: ``BtrxSteering/deltaDb(_:rollCorrection:)``
+    /// skips the correction, and the sample is not gated.
     public static func target(seq: Int, readingMs: Int64, srcId: Int, rssiPort: Int?, rssiStbd: Int?,
                               rollX2: Int, pitchX2: Int, imuOk: Bool, imuCal: Bool, muted: Bool, portSilent: Bool,
                               devClass: Int = 0, companyId: Int = 0) -> BtrxSteerSample {
         let port = rssiPort ?? BtrxProtocol.RSSI_NOT_HEARD
         let stbd = rssiStbd ?? BtrxProtocol.RSSI_NOT_HEARD
         let peak = [rssiPort, rssiStbd].compactMap { $0 }.max() ?? BtrxProtocol.RSSI_NOT_HEARD
-        let roll = imuOk ? Double(rollX2) / 2.0 : 0
-        let pitch = imuOk ? Double(pitchX2) / 2.0 : 0
+        let roll = Double(rollX2) / 2.0
+        let pitch = Double(pitchX2) / 2.0
         let gated = imuOk && (abs(roll) > 45 || abs(pitch) > 55)
         return BtrxSteerSample(seq: seq, windowEndMs: readingMs, srcId: srcId, rssiPort: port, rssiStbd: stbd, peakRssi: peak,
                                hitsPort: rssiPort != nil ? 1 : 0, hitsStbd: rssiStbd != nil ? 1 : 0,
-                               rollX2: imuOk ? rollX2 : 0, pitchX2: imuOk ? pitchX2 : 0,
+                               rollX2: rollX2, pitchX2: pitchX2,
                                target: true, gated: gated, imuOk: imuOk, imuCal: imuCal, muted: muted,
                                portBoardSilent: portSilent, devClass: devClass, companyId: companyId)
     }

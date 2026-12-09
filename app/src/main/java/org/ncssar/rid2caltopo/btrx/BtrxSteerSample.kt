@@ -37,27 +37,40 @@ data class BtrxSteerSample(
             )
 
         /**
-         * The app-picked target. [imuOk] is ATT_OK with a fresh attitude (|attitude − reading| ≤ 1 s).
-         * Gated when that attitude's |roll| is past 45° or |pitch| past 55°. Hits are 1 per heard side
-         * (SRC_REPORT carries means only).
-         */
-        /**
          * The sample for [targetId] in this report. [targetId] 0, or an id that is not in the
          * report, is "no target". Attitude freshness uses that record's reading time.
+         * [hold] remembers the last ATT_OK sample across reports. Omit it for a one-off sample.
          */
-        fun fromReport(report: BtrxRc37Wire.SrcReport, targetId: Int): BtrxSteerSample {
+        fun fromReport(
+            report: BtrxRc37Wire.SrcReport,
+            targetId: Int,
+            hold: BtrxAttitudeHold? = null,
+            arrivalMs: Long = report.tMs,
+        ): BtrxSteerSample {
+            val book = hold ?: BtrxAttitudeHold()
             val rec = report.records.firstOrNull { targetId != 0 && it.srcId == targetId }
             val reading = rec?.readingMs(report.tMs) ?: report.tMs
-            val fresh = report.attOk && report.attAge != 255 && kotlin.math.abs(report.attitudeMs - reading) <= 1000
-            val roll = if (report.attOk) report.rollX2 else 0
-            val pitch = if (report.attOk) report.pitchX2 else 0
-            if (rec == null) return none(report.rseq, reading, report.muteCount > 0, fresh, report.imuCal, report.rollX2, report.pitchX2, report.portSilent)
+            val fix = book.apply(report, arrivalMs, reading)
+            if (rec == null) {
+                return none(
+                    report.rseq, reading, report.muteCount > 0, fix.trusted, report.imuCal,
+                    fix.rollX2, fix.pitchX2, report.portSilent,
+                )
+            }
             return target(
-                report.rseq, reading, rec.srcId, rec.rssiPort, rec.rssiStbd, roll, pitch,
-                fresh, report.imuCal, report.muteCount > 0, report.portSilent,
+                report.rseq, reading, rec.srcId, rec.rssiPort, rec.rssiStbd, fix.rollX2, fix.pitchX2,
+                fix.trusted, report.imuCal, report.muteCount > 0, report.portSilent,
             )
         }
 
+        /**
+         * The app-picked target. [imuOk] means the attitude is trusted: ATT_OK and within 1 s of
+         * the reading, or a held sample still inside 3 s. Gated when that trusted attitude's
+         * |roll| is past 45° or |pitch| past 55°. Hits are 1 per heard side (SRC_REPORT carries
+         * means only). Roll and pitch stay on the sample when [imuOk] is false. That is the
+         * untrusted-roll signal: [BtrxSteering.deltaDb] skips the correction, and the sample is
+         * not gated.
+         */
         fun target(
             seq: Int, readingMs: Long, srcId: Int, rssiPort: Int?, rssiStbd: Int?,
             rollX2: Int, pitchX2: Int, imuOk: Boolean, imuCal: Boolean, muted: Boolean, portSilent: Boolean,
@@ -66,15 +79,15 @@ data class BtrxSteerSample(
             val port = rssiPort ?: BtrxProtocol.RSSI_NOT_HEARD
             val stbd = rssiStbd ?: BtrxProtocol.RSSI_NOT_HEARD
             val peak = listOfNotNull(rssiPort, rssiStbd).maxOrNull() ?: BtrxProtocol.RSSI_NOT_HEARD
-            val roll = if (imuOk) rollX2 / 2.0 else 0.0
-            val pitch = if (imuOk) pitchX2 / 2.0 else 0.0
+            val roll = rollX2 / 2.0
+            val pitch = pitchX2 / 2.0
             val gated = imuOk && (kotlin.math.abs(roll) > 45.0 || kotlin.math.abs(pitch) > 55.0)
             return BtrxSteerSample(
                 seq, readingMs, srcId, port, stbd, peak,
                 hitsPort = if (rssiPort != null) 1 else 0,
                 hitsStbd = if (rssiStbd != null) 1 else 0,
-                rollX2 = if (imuOk) rollX2 else 0,
-                pitchX2 = if (imuOk) pitchX2 else 0,
+                rollX2 = rollX2,
+                pitchX2 = pitchX2,
                 target = true, gated = gated, imuOk = imuOk, imuCal = imuCal,
                 muted = muted, portBoardSilent = portSilent, devClass = devClass, companyId = companyId,
             )

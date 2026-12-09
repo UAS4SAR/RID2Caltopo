@@ -494,6 +494,8 @@ public final class BtrxDeskPodModel {
     private let steering = BtrxSteering()
     /// Used only when the bearing layer is not the owner of the steering target.
     private let steerTarget = BtrxSrcTarget()
+    /// Last ATT_OK attitude, used when this model builds the steering sample itself.
+    private let attitudeHold = BtrxAttitudeHold()
     /// The bearing layer picks the target and feeds it through ``onSrcSample``.
     public var enginePicksTarget = false
     /// STEER_MUTE op 3 went out for own aircraft. The bearing layer records the src id.
@@ -2531,6 +2533,7 @@ public final class BtrxDeskPodModel {
         if let last = lastSrcTMs, st.tMs < last {
             lastSrcRseq = nil
             steerTarget.reset()
+            attitudeHold.reset()
             muteAcks.resetHeld()
             noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
         }
@@ -2542,7 +2545,9 @@ public final class BtrxDeskPodModel {
             }
             lastSrcRseq = st.rseq
         }
-        if !enginePicksTarget { applySteer(BtrxSteerSample.fromReport(st, targetId: localTargetId(st)), st, meta.arrivalMs) }
+        if !enginePicksTarget {
+            applySteer(BtrxSteerSample.fromReport(st, targetId: localTargetId(st), hold: attitudeHold, arrivalMs: meta.arrivalMs), st, meta.arrivalMs)
+        }
         if srcReportPod() && muteAcks.noteMuteCount(st.muteCount, nowMs: meta.arrivalMs) {
             log.debug(BtrxMuteAckTrack.clearedLine(podCount: st.muteCount, held: muteAcks.heldIds().count))
             muteAcks.resetHeld()

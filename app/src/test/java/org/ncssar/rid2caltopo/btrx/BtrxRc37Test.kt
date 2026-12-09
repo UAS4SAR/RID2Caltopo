@@ -332,9 +332,70 @@ class BtrxRc37Test {
         assertEquals(12, h.portScanLostPerS)
         assertEquals(0, h.portUartLostPerS)
         val lines = BtrxDeskPodText.cableLines(h)!!
-        assertEquals("Pod cable: 460800 baud (pod B 460800), 0 fallbacks, 0 frames lost/s", lines[0])
+        assertEquals("Pod cable: 0 fallbacks, 0 frames lost/s", lines[0])
         assertEquals("Pod B scan lost: 12/s", lines[1])
+        assertEquals("portScanLost=12/s cableLost=0/s fallbacks=0,fresh", BtrxFrameLog.cableLog(h.portScanLostPerS, 0, h.uartState))
         assertNull(h.imuCal)
+
+        val stale = p.copyOf()
+        stale[67] = 5
+        stale[69] = 0x04
+        val hs = P.parseHealth(stale)
+        assertEquals("Pod cable: no data, 2 fallbacks, 5 frames lost/s", BtrxDeskPodText.cableLines(hs)!![0])
+        assertEquals(
+            "portScanLost=12/s cableLost=5/s fallbacks=2,no-data,stale",
+            BtrxFrameLog.cableLog(hs.portScanLostPerS, 5, hs.uartState),
+        )
+    }
+
+    @Test fun healthAcceptsSixtyNineBytesAndShorter() {
+        val p69 = ByteArray(69)
+        p69[63] = 0x03
+        p69[64] = 4
+        p69[65] = 7
+        p69[67] = 0x34
+        p69[68] = 0x12
+        val h = P.parseHealth(p69)
+        assertEquals(0x03, h.gattqState)
+        assertEquals(4, h.gattqAttempts)
+        assertEquals(7, h.portScanLostPerS)
+        assertEquals(0x1234, h.portUartLostPerS)
+        assertNull(h.uartState)
+        assertNull(h.imuCal)
+        assertFalse(P.healthPortScanStale(p69))
+        val lines = BtrxDeskPodText.cableLines(h)!!
+        assertEquals("Pod cable: 4660 frames lost/s", lines[0])
+        assertEquals("Pod B scan lost: 7/s", lines[1])
+        val cable = BtrxFrameLog.cableLog(h.portScanLostPerS, h.portUartLostPerS!!, h.uartState)
+        assertEquals("portScanLost=7/s cableLost=4660/s", cable)
+        assertFalse(cable.contains("baud"))
+        assertFalse(cable.contains("uart="))
+        assertFalse(cable.contains("unknown"))
+        assertTrue(BtrxFrameLog.describe(P.HEALTH, p69).contains(cable))
+
+        val stale = ByteArray(69)
+        stale[65] = 0xFF.toByte()
+        stale[66] = 0xFF.toByte()
+        stale[67] = 2
+        val hs = P.parseHealth(stale)
+        assertNull(hs.portScanLostPerS)
+        assertEquals(2, hs.portUartLostPerS)
+        assertNull(hs.uartState)
+        assertTrue(P.healthPortScanStale(stale))
+        assertEquals("Pod B scan lost: no data", BtrxDeskPodText.cableLines(hs)!![1])
+
+        val shorter = ByteArray(68)
+        shorter[63] = 0x03
+        shorter[67] = 9
+        val s = P.parseHealth(shorter)
+        assertEquals(P.HealthImuCal(0, 0, 0), s.imuCal)
+        assertNull(s.gattqState)
+        assertNull(s.gattqAttempts)
+        assertNull(s.portScanLostPerS)
+        assertNull(s.portUartLostPerS)
+        assertNull(s.uartState)
+        assertNull(BtrxDeskPodText.cableLines(s))
+        assertFalse(BtrxFrameLog.describe(P.HEALTH, shorter).contains("cableLost"))
     }
 
     @Test fun healthSeventyByteZeroTailIsNotBno() {

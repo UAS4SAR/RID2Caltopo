@@ -216,6 +216,8 @@ final class BtrxRc33Tests: XCTestCase {
         let restored = reloaded.restore()
         XCTAssertEqual(restored.log, "BBIGN restore rows=\(restored.rows) rules=\(restored.rules)")
         XCTAssertEqual(restored.rules, 1)
+        XCTAssertEqual(1, BtrxRc33.restoreIgnoredCount(ruleCount: restored.rules, rowCount: restored.rows))
+        XCTAssertEqual(0, BtrxRc33.restoreIgnoredCount(ruleCount: 0, rowCount: restored.rows))
         XCTAssertEqual(BtrxIgnoreStore(defaults: defaults).rowCount, 0)
         XCTAssertEqual(BtrxRc33.podMuteLimit, BtrxPodMuteSync.limit)
         defaults.removePersistentDomain(forName: name)

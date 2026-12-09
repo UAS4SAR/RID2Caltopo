@@ -30,7 +30,6 @@ public enum BtrxRc39Display {
     public static let refresh = "Refresh"
     public static let dismiss = "Dismiss"
     public static let ignoreSave = "Ignore (save)"
-    public static let restoreSavedTitle = "Restore saved ignores?"
     public static let sourceGone = "Source no longer heard"
 
     public static func chipText(deskConnected: Bool, droneConnected: Bool, reportsIgnored: Bool, fallback: String) -> String {
@@ -41,13 +40,10 @@ public enum BtrxRc39Display {
         deskConnected && droneConnected && reportsIgnored
     }
 
-    public static func signalsSummary(active: Int, ignored: Int, saved: Int = 0) -> String {
-        let base = "Signals: active \(active), ignored \(ignored)"
-        return saved > 0 ? base + savedAffordance(saved) : base
+    /// "Signals: active N, ignored M". Saved rows are not part of this line.
+    public static func signalsSummary(active: Int, ignored: Int) -> String {
+        "Signals: active \(active), ignored \(ignored)"
     }
-
-    /// Clickable suffix beside the summary. Empty when there are no saved rows.
-    public static func savedAffordance(_ saved: Int) -> String { " · \(saved) saved" }
 
     /// Sources the ranker would count except the hidden test: not superseded, heard within
     /// 120 s, and either ignored or in `hiddenKeys`.

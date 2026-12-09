@@ -39,8 +39,8 @@ class BtrxScanIgnoreClearTest {
         assertTrue(cleared.rows.isEmpty())
         assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), cleared.rules)
         assertEquals(setOf(99L), cleared.sessionKeys)
-        assertEquals("Signals: active 3, ignored 1", BtrxRc39Display.signalsSummary(3, 1, cleared.rows.size))
-        assertFalse(BtrxRc39Display.signalsSummary(3, 1, cleared.rows.size).contains("saved"))
+        assertEquals("Signals: active 3, ignored 1", BtrxRc39Display.signalsSummary(3, 1))
+        assertFalse(BtrxRc39Display.signalsSummary(3, 1).contains("saved"))
 
         val during = src(100, 0)
         BtrxManager.ignoreSignalRow(during, listOf(during))
@@ -63,7 +63,7 @@ class BtrxScanIgnoreClearTest {
         assertTrue(again.rows.isEmpty())
         assertEquals(setOf(99L, 100L), again.sessionKeys)
         assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), again.rules)
-        assertFalse(BtrxRc39Display.signalsSummary(1, 0, again.rows.size).contains("saved"))
+        assertFalse(BtrxRc39Display.signalsSummary(1, 0).contains("saved"))
     }
 
     private var now = 100_000L

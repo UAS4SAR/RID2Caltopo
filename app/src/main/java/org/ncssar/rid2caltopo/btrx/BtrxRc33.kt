@@ -172,7 +172,8 @@ object BtrxRc33 {
         if (srcId == 0 && logicalId == 0) null else RowIgnore(srcId, logicalId).encode()
 
     data class IgnoreState(val rules: Set<String> = emptySet(), val rows: Set<String> = emptySet(), val sessionKeys: Set<Long> = emptySet()) {
-        val restoreCount: Int get() = rows.size + rules.size
+        /** Hide… preset rules. "Restore ignored (n)" uses this and stays hidden at zero. Saved rows are not included. */
+        val restoreCount: Int get() = rules.size
         fun rowMatches(srcId: Int, logicalId: Int, key: Long): Boolean {
             if (key in sessionKeys) return true
             return rows.any { decodeRow(it)?.matches(srcId, logicalId) == true }

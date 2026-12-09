@@ -85,7 +85,8 @@ public enum BtrxFrameLog {
                     " imu_cal=\(P.calQuad(c.cal)) imu_cal_flags=\(P.imuCalFlagNames(c.flags)) hdg_q=\(P.hdgQName(c.hdgQ))"
                 } ?? "")
                 + (h.gattqState.map { " gattq=\(gattqLog($0, h.gattqAttempts ?? 0))" } ?? "")
-                + (h.uartState.map { " \(cableLog(h.portScanLostPerS, h.portUartLostPerS ?? 0, $0))" } ?? "")
+                + ((h.portUartLostPerS != nil || h.uartState != nil)
+                    ? " \(cableLog(h.portScanLostPerS, h.portUartLostPerS ?? 0, h.uartState))" : "")
                 + faultSuffix(h.role, h.flags)
         case P.SRC_REPORT:
             return srcReportBody(try P.parseSrcReport(p))
@@ -164,13 +165,13 @@ public enum BtrxFrameLog {
         return "\(on),\(running) attempts=\(attempts)"
     }
 
-    public static func cableLog(_ scanLost: Int?, _ uartLost: Int, _ uart: Int) -> String {
+    public static func cableLog(_ scanLost: Int?, _ uartLost: Int, _ uart: Int?) -> String {
         let scan = scanLost.map { "\($0)/s" } ?? "stale"
-        let fast = uart & BtrxProtocol.uartPodAFast != 0 ? "460800" : "115200"
-        let podB = uart & BtrxProtocol.uartPortStatFresh == 0 ? "no-data" : (uart & BtrxProtocol.uartPodBFast != 0 ? "podB460800" : "podB115200")
+        let head = "portScanLost=\(scan) cableLost=\(uartLost)/s"
+        guard let uart else { return head }
         let fb = (uart & BtrxProtocol.uartFallbackMask) >> 1
-        let fresh = uart & BtrxProtocol.uartPortStatFresh != 0 ? "fresh" : "stale"
-        return "portScanLost=\(scan) cableLost=\(uartLost)/s uart=\(fast),\(podB),fallbacks=\(fb),\(fresh)"
+        let fresh = uart & BtrxProtocol.uartPortStatFresh == 0 ? "no-data,stale" : "fresh"
+        return "\(head) fallbacks=\(fb),\(fresh)"
     }
 
     public static func powerFields(_ w: BtrxProtocol.HealthPower) -> String {

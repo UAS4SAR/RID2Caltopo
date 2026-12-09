@@ -460,6 +460,8 @@ class BtrxDeskPodModel(
     private val steering = BtrxSteering()
     /** Used only when the bearing layer is not the owner of the steering target. */
     private val steerTarget = BtrxSrcTarget()
+    /** Last ATT_OK attitude, used when this model builds the steering sample itself. */
+    private val attitudeHold = BtrxAttitudeHold()
     /**
      * The bearing layer picks the target (focus, hysteresis, mutes) and feeds it through
      * [onSrcSample]. While this is set, a SRC_REPORT does not pick a target of its own.
@@ -2351,6 +2353,7 @@ class BtrxDeskPodModel(
         if (lastSrcTMs != null && st.tMs < lastSrcTMs!!) {
             lastSrcRseq = null
             steerTarget.reset()
+            attitudeHold.reset()
             muteAcks.resetHeld()
             muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
         }
@@ -2363,7 +2366,9 @@ class BtrxDeskPodModel(
             }
             lastSrcRseq = st.rseq
         }
-        if (!enginePicksTarget) applySteerLocked(BtrxSteerSample.fromReport(st, localTargetId(st)), st, meta.arrivalMs)
+        if (!enginePicksTarget) {
+            applySteerLocked(BtrxSteerSample.fromReport(st, localTargetId(st), attitudeHold, meta.arrivalMs), st, meta.arrivalMs)
+        }
         if (srcReportPodLocked() && muteAcks.noteMuteCount(st.muteCount, meta.arrivalMs)) {
             log.debug(BtrxMuteAckTrack.clearedLine(st.muteCount, muteAcks.heldIds().size))
             muteAcks.resetHeld()

@@ -1215,7 +1215,7 @@ struct BtrxStatusSheet: View {
         let counts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
         let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
         let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
-        let restoreN = BtrxIgnoreStore.shared.rowCount + BtrxIgnoreStore.shared.ruleCount
+        let restoreN = BtrxRc33.restoreIgnoredCount(ruleCount: BtrxIgnoreStore.shared.ruleCount, rowCount: BtrxIgnoreStore.shared.rowCount)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1316,7 +1316,6 @@ struct BtrxFocusChip: View {
     @GestureState private var holding = false
     @State private var signalHolder = Rc40SignalOrder()
     @State private var orderEpoch = 0
-    @State private var restoreSaved = false
 
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
@@ -1336,7 +1335,6 @@ struct BtrxFocusChip: View {
             let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys.filter { !ui.dismissedKeys.contains($0) }
             let rows = kept.compactMap { byKey[$0] }
             let ignoredCount = BtrxRc39Display.ignoredCount(snap.sources, hiddenKeys: hiddenKeys, nowUs: snap.tUs)
-            let savedCount = BtrxIgnoreStore.shared.rowCount
             let _ = orderEpoch
             let strongest = ui.listen == .scan ? BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs) : nil
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1388,14 +1386,9 @@ struct BtrxFocusChip: View {
                             .frame(maxWidth: column)
                         }
                         if ui.signalsHidden {
-                            HStack(spacing: 0) {
-                                Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
-                                    ui.signalsHidden = false
-                                    center.bearing.logDebug(BtrxRc33.panelShown("summary"))
-                                }
-                                if savedCount > 0 {
-                                    Button(BtrxRc39Display.savedAffordance(savedCount)) { restoreSaved = true }
-                                }
+                            Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
+                                ui.signalsHidden = false
+                                center.bearing.logDebug(BtrxRc33.panelShown("summary"))
                             }
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -1442,13 +1435,6 @@ struct BtrxFocusChip: View {
             }
             .onChange(of: ui.signalsHidden) { _, _ in
                 publishSignalOrder(currentIds: currentIds)
-            }
-            .alert(BtrxRc39Display.restoreSavedTitle, isPresented: $restoreSaved) {
-                Button(BtrxRc33.restore) {
-                    let restored = BtrxIgnoreStore.shared.restore()
-                    center.bearing.logDebug(restored.log)
-                }
-                Button(BtrxRc33.cancel, role: .cancel) {}
             }
             .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
                 Button(BtrxRc33.restore) {
@@ -1572,7 +1558,7 @@ struct BtrxFocusChip: View {
         let counts = BtrxShowLaunch.counts(snap.sources, answers: center.bearing.ownAnswers)
         let launchShow = BtrxShowLaunch.eligible(snap.sources, answers: center.bearing.ownAnswers)
         let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
-        let restoreN = BtrxIgnoreStore.shared.rowCount + BtrxIgnoreStore.shared.ruleCount
+        let restoreN = BtrxRc33.restoreIgnoredCount(ruleCount: BtrxIgnoreStore.shared.ruleCount, rowCount: BtrxIgnoreStore.shared.rowCount)
         let focused = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {

@@ -52,10 +52,10 @@ class BtrxRc40Test {
         )
     }
 
-    @Test fun summary_text_with_saved() {
-        assertEquals("Signals: active 3, ignored 2 · 4 saved", BtrxRc39Display.signalsSummary(3, 2, 4))
+    @Test fun summary_omits_saved_suffix() {
         assertEquals("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(3, 2))
-        assertEquals("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(3, 2, 0))
+        assertEquals("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(0, 0))
+        assertFalse(BtrxRc39Display.signalsSummary(3, 2).contains("saved"))
     }
 
     @Test fun row_match_requires_src() {

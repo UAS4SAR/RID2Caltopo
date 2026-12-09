@@ -83,6 +83,13 @@ public enum BtrxRc33 {
     public static func ruleOn(_ id: String) -> String { "BBIGN rule on=\(id)" }
     public static func ruleOff(_ id: String) -> String { "BBIGN rule off=\(id)" }
     public static func restoreLog(rows: Int, rules: Int) -> String { "BBIGN restore rows=\(rows) rules=\(rules)" }
+
+    /// "Restore ignored (n)" on the signals list and the status sheet. `n` is Hide… preset rules.
+    /// The link stays off when this is zero. Saved rows are not included.
+    public static func restoreIgnoredCount(ruleCount: Int, rowCount: Int) -> Int {
+        _ = rowCount
+        return ruleCount
+    }
     public static func rowLog(src: String, logical: Int, pod: Bool) -> String { "BBIGN row src=\(src) logical=\(logical) pod=\(pod ? 1 : 0)" }
     public static func hiddenLog(src: Int, logical: Int, by: String) -> String { "BBIGN hidden src=\(src) logical=\(logical) by=\(by)" }
     public static func keepFocus(src: String, rule: String) -> String { "BBIGN rule keep focus src=\(src) rule=\(rule)" }

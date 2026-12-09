@@ -577,16 +577,16 @@ object BtrxProtocol {
         /**
          * Offsets 60-62: chip calibration, IMU_CAL_ACK flags, heading quality.
          * A 63-byte HEALTH (0x010F BNO055) always parses them, including zeros.
-         * A 70-byte HEALTH whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is null.
+         * A HEALTH of 69 bytes or more whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is null.
          * Null on a 60-byte HEALTH: unknown, never 0.
          */
         val imuCal: HealthImuCal? = null,
-        /** Bytes 63-64 (build 0x0111). Parsed only on a 70-byte HEALTH. 0x0111 never sends 65 bytes. */
+        /** Bytes 63-64 (build 0x0111). Parsed on 69 bytes or more. A shorter payload is not a cable form. */
         val gattqState: Int? = null,
         val gattqAttempts: Int? = null,
         /**
-         * Bytes 65-69 (build 0x0111, 70-byte HEALTH). [portScanLostPerS] null means the pod sent
-         * 0xFFFF (no PORT_STAT for 3 s). [uartState] is the raw byte.
+         * Bytes 65-68 (build 0x0111), parsed on 69 bytes or more. Byte 69 ([uartState]) is optional.
+         * [portScanLostPerS] null means the pod sent 0xFFFF (no PORT_STAT for 3 s).
          */
         val portScanLostPerS: Int? = null,
         val portUartLostPerS: Int? = null,
@@ -620,10 +620,12 @@ object BtrxProtocol {
     /** 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail. */
     const val HEALTH_CAL_LEN = 63
     /**
-     * 70-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-69 are the cable.
-     * 0x0111 never sends 65 bytes, so a 65-byte payload is not a valid 0x0111 form.
+     * 69-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-68 are the cable counters.
+     * Byte 69 ([uartState]) is optional ([HEALTH_UART_LEN]). A shorter payload is not a cable
+     * form and is not an error. 0x0111 never sends 65 bytes.
      */
-    const val HEALTH_CABLE_LEN = 70
+    const val HEALTH_CABLE_LEN = 69
+    const val HEALTH_UART_LEN = 70
     const val GATTQ_ON = 0x01
     const val GATTQ_RUNNING = 0x02
     const val UART_POD_A_FAST = 0x01
@@ -721,11 +723,11 @@ object BtrxProtocol {
             gattqAttempts = if (p.size >= HEALTH_CABLE_LEN) u8(p, 64) else null,
             portScanLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 65).let { if (it == 0xFFFF) null else it } else null,
             portUartLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 67) else null,
-            uartState = if (p.size >= HEALTH_CABLE_LEN) u8(p, 69) else null,
+            uartState = if (p.size >= HEALTH_UART_LEN) u8(p, 69) else null,
         )
     }
 
-    /** True when a 70-byte HEALTH carried port_scan_lost 0xFFFF (the field is null, the cable bytes are present). */
+    /** True when a 69-byte or longer HEALTH carried port_scan_lost 0xFFFF (the field is null, the cable bytes are present). */
     fun healthPortScanStale(p: ByteArray): Boolean = p.size >= HEALTH_CABLE_LEN && u16(p, 65) == 0xFFFF
 
     // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).

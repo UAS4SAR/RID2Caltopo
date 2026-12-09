@@ -300,6 +300,8 @@ class BtrxBearingLayer(
         val roll: Double, val pitch: Double, val atMs: Long, val sat: Boolean, val gated: Boolean,
     )
     @Volatile private var podAtt: PodAtt? = null
+    /** Last ATT_OK roll and pitch. Shared with the steering sample built from the same report. */
+    private val attitudeHold = BtrxAttitudeHold()
 
     // Snapshot copy buffers (worker only) and the lock that keeps sourcesAt's indexes and
     // the published Kotlin snapshot the same snapshot.
@@ -347,6 +349,8 @@ class BtrxBearingLayer(
         engine.setLaunchAutoMute(h, launchAutoMute)
         handleLock.write { handle = h }
         rgbaBuffer = null
+        attitudeHold.reset()
+        podAtt = null
         lastPodSession = -1L
         lastRenderedSeq = -1L
         pingT1Ms.fill(-1L)
@@ -366,6 +370,8 @@ class BtrxBearingLayer(
         val h = handle
         if (h == 0L) return
         handleLock.write { handle = 0L }
+        attitudeHold.reset()
+        podAtt = null
         deviceInfo.clear()
         engine.destroy(h)
         synchronized(snapLock) { _snapshot.value = null }
@@ -527,6 +533,7 @@ class BtrxBearingLayer(
             lastRseq = null
             signals.clear()
             srcTarget.reset()
+            attitudeHold.reset()
             ownOp3.clear()
             appIgnored.clear()
             withHandle(Unit) { engine.signalUnmapAll(it) }
@@ -541,13 +548,16 @@ class BtrxBearingLayer(
             lastRseq = parsed.rseq
         }
         if (parsed.stbdGap) log("SRC_REPORT stbd_gap: starboard readings thin")
-        podAtt = PodAtt(
-            if (parsed.attOk) parsed.rollX2 / 2.0 else 0.0,
-            if (parsed.attOk) parsed.pitchX2 / 2.0 else 0.0,
-            meta.arrivalMs,
-            parsed.rollX2 == 127 || parsed.rollX2 == -128,
-            false,
-        )
+        if (!meta.backlog) {
+            val shown = attitudeHold.apply(parsed, meta.arrivalMs, parsed.tMs)
+            podAtt = PodAtt(
+                shown.rollX2 / 2.0,
+                shown.pitchX2 / 2.0,
+                shown.arrivalMs,
+                shown.rollX2 == 127 || shown.rollX2 == -128,
+                false,
+            )
+        }
         if (ignoringReports) {
             for (r in parsed.records) {
                 dropSrc(r.srcId)
@@ -568,7 +578,12 @@ class BtrxBearingLayer(
                 }
             }
         }
-        if (!meta.backlog) onSrcSample?.invoke(BtrxSteerSample.fromReport(parsed, target), parsed, meta.arrivalMs)
+        if (!meta.backlog) {
+            onSrcSample?.invoke(
+                BtrxSteerSample.fromReport(parsed, target, attitudeHold, meta.arrivalMs),
+                parsed, meta.arrivalMs,
+            )
+        }
     }
 
     private fun djiName(srcId: Int): String? {

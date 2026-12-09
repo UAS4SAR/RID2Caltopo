@@ -35,7 +35,6 @@ object BtrxRc39Display {
     const val REFRESH = "Refresh"
     const val DISMISS = "Dismiss"
     const val IGNORE_SAVE = "Ignore (save)"
-    const val RESTORE_SAVED_TITLE = "Restore saved ignores?"
     const val SOURCE_GONE = "Source no longer heard"
 
     fun chipText(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean, fallback: String): String =
@@ -44,15 +43,8 @@ object BtrxRc39Display {
     fun suppressQuietBanner(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean): Boolean =
         deskConnected && droneConnected && reportsIgnored
 
-    fun signalsSummary(active: Int, ignored: Int): String = signalsSummary(active, ignored, 0)
-
-    fun signalsSummary(active: Int, ignored: Int, saved: Int): String {
-        val base = "Signals: active $active, ignored $ignored"
-        return if (saved > 0) base + savedAffordance(saved) else base
-    }
-
-    /** Clickable suffix beside the summary. Empty when there are no saved rows. */
-    fun savedAffordance(saved: Int): String = " · $saved saved"
+    /** "Signals: active N, ignored M". Saved rows are not part of this line. */
+    fun signalsSummary(active: Int, ignored: Int): String = "Signals: active $active, ignored $ignored"
 
     /**
      * Sources that rankSignals would count except the hidden test: not superseded, heard

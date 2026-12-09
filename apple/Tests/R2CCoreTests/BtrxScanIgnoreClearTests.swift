@@ -30,7 +30,7 @@ final class BtrxScanIgnoreClearTests: XCTestCase {
         XCTAssertEqual(store.rowCount, 0)
         XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
         XCTAssertEqual(requested.values.count, 1)
-        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, ignored: 1, saved: store.rowCount).contains("saved"))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, ignored: 1).contains("saved"))
 
         let during = subject(key: 11, src: 0x10)
         _ = store.ignoreRow(during, among: [during])

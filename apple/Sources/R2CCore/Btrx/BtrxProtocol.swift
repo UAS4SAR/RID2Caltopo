@@ -498,14 +498,14 @@ public enum BtrxProtocol {
         public var keyState: Int? = nil
         /// Offsets 60-62: chip calibration, IMU_CAL_ACK flags, heading quality.
         /// A 63-byte HEALTH (0x010F BNO055) always parses them, including zeros.
-        /// A 70-byte HEALTH whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is nil.
+        /// A HEALTH of 69 bytes or more whose bytes 60-62 are all 0 is an LSM6DSOX with no BNO055 cal, so this is nil.
         /// Nil on a 60-byte HEALTH: unknown, never 0.
         public var imuCal: HealthImuCal? = nil
-        /// Bytes 63-64 (build 0x0111). Parsed only on a 70-byte HEALTH. 0x0111 never sends 65 bytes.
+        /// Bytes 63-64 (build 0x0111). Parsed on 69 bytes or more. A shorter payload is not a cable form.
         public var gattqState: Int? = nil
         public var gattqAttempts: Int? = nil
-        /// Bytes 65-69 (build 0x0111, 70-byte HEALTH). `portScanLostPerS` nil means the pod sent
-        /// 0xFFFF (no PORT_STAT for 3 s). `uartState` is the raw byte.
+        /// Bytes 65-68 (build 0x0111), parsed on 69 bytes or more. Byte 69 (`uartState`) is optional.
+        /// `portScanLostPerS` nil means the pod sent 0xFFFF (no PORT_STAT for 3 s).
         public var portScanLostPerS: Int? = nil
         public var portUartLostPerS: Int? = nil
         public var uartState: Int? = nil
@@ -554,9 +554,11 @@ public enum BtrxProtocol {
     public static let healthKeyLen = 60
     /// 63-byte HEALTH (build 0x010F): bytes 60-62 are the IMU calibration tail.
     public static let healthCalLen = 63
-    /// 70-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-69 are the cable.
-    /// 0x0111 never sends 65 bytes, so a 65-byte payload is not a valid 0x0111 form.
-    public static let healthCableLen = 70
+    /// 69-byte HEALTH (build 0x0111): bytes 63-64 are gattq and 65-68 are the cable counters.
+    /// Byte 69 (`uartState`) is optional (`healthUartLen`). A shorter payload is not a cable
+    /// form and is not an error. 0x0111 never sends 65 bytes.
+    public static let healthCableLen = 69
+    public static let healthUartLen = 70
     public static let gattqOn = 0x01
     public static let gattqRunning = 0x02
     public static let uartPodAFast = 0x01
@@ -622,7 +624,7 @@ public enum BtrxProtocol {
 
     public static func parseHealth(_ p: [UInt8]) throws -> Health {
         try need(p, healthLen, "HEALTH")
-        // LSM6DSOX sends 70 bytes with bytes 60-62 all 0 (no BNO055 cal). That is not a fault
+        // LSM6DSOX sends 69 bytes or more with bytes 60-62 all 0 (no BNO055 cal). That is not a fault
         // and must not mark the pod as a BNO055. A 63-byte HEALTH still parses a zero tail.
         let lsm6ZeroCal = p.count >= healthCableLen && p[60] == 0 && p[61] == 0 && p[62] == 0
         let cable = p.count >= healthCableLen
@@ -644,10 +646,10 @@ public enum BtrxProtocol {
                       gattqAttempts: cable ? Int(p[64]) : nil,
                       portScanLostPerS: cable ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
                       portUartLostPerS: cable ? u16(p, 67) : nil,
-                      uartState: cable ? Int(p[69]) : nil)
+                      uartState: p.count >= healthUartLen ? Int(p[69]) : nil)
     }
 
-    /// True when a 70-byte HEALTH carried port_scan_lost 0xFFFF.
+    /// True when a 69-byte or longer HEALTH carried port_scan_lost 0xFFFF.
     public static func healthPortScanStale(_ p: [UInt8]) -> Bool { p.count >= healthCableLen && u16(p, 65) == 0xFFFF }
 
     // KEY_ACK status (build 0x010E). Status 0 is installed (sent only after the key is saved).

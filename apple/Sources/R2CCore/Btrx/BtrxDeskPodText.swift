@@ -363,20 +363,22 @@ public enum BtrxDeskPodText {
     }
 
     /// Drone Pod HEALTH offset 44 (build 0x010A; absent on 0x0109). Same as Android.
-    /// Pod B cable from a 70-byte HEALTH. Nil when those bytes are absent.
+    /// Pod B cable from a 69-byte or longer HEALTH. Nil when those bytes are absent.
     public static func cableLines(_ h: BtrxProtocol.Health) -> [String]? {
-        guard let uart = h.uartState else { return nil }
-        func baud(_ fast: Bool) -> String { fast ? "460800 baud" : "115200 baud" }
-        let podA = baud(uart & BtrxProtocol.uartPodAFast != 0)
-        let podB: String = {
-            if uart & BtrxProtocol.uartPortStatFresh == 0 { return "no data" }
-            if uart & BtrxProtocol.uartPodBFast != 0 { return "460800" }
-            return "115200"
-        }()
-        let fb = (uart & BtrxProtocol.uartFallbackMask) >> 1
-        let lost = h.portUartLostPerS ?? 0
+        let uart = h.uartState
+        let lost = h.portUartLostPerS
+        if uart == nil && lost == nil { return nil }
+        let lostN = lost ?? 0
+        let line: String
+        if let uart {
+            let fb = (uart & BtrxProtocol.uartFallbackMask) >> 1
+            let fresh = uart & BtrxProtocol.uartPortStatFresh == 0 ? "no data, " : ""
+            line = "Pod cable: \(fresh)\(fb) fallbacks, \(lostN) frames lost/s"
+        } else {
+            line = "Pod cable: \(lostN) frames lost/s"
+        }
         let scan = h.portScanLostPerS == nil ? "Pod B scan lost: no data" : "Pod B scan lost: \(h.portScanLostPerS!)/s"
-        return ["Pod cable: \(podA) (pod B \(podB)), \(fb) fallbacks, \(lost) frames lost/s", scan]
+        return [line, scan]
     }
 
     public static func scanLostLine(_ perS: Int) -> String { "Drone Pod scan reports lost: \(perS) per second" }

@@ -43,10 +43,10 @@ final class BtrxRc40Tests: XCTestCase {
         XCTAssertEqual(2, BtrxRc39Display.ignoredCount([live, ignored, hidden, old, superseded], hiddenKeys: [3], nowUs: now))
     }
 
-    func testSummary_text_with_saved() {
-        XCTAssertEqual("Signals: active 3, ignored 2 · 4 saved", BtrxRc39Display.signalsSummary(active: 3, ignored: 2, saved: 4))
+    func testSummary_omits_saved_suffix() {
         XCTAssertEqual("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(active: 3, ignored: 2))
-        XCTAssertEqual("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(active: 3, ignored: 2, saved: 0))
+        XCTAssertEqual("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(active: 0, ignored: 0))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, ignored: 2).contains("saved"))
     }
 
     func testRow_match_requires_src() {

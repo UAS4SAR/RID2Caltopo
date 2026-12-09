@@ -593,7 +593,6 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val ignores by BtrxManager.ignores.collectAsState()
     val dismissed by BtrxManager.dismissedKeys.collectAsState()
-    var restoreSaved by remember { mutableStateOf(false) }
     val s = snap
     val warning = pod.ignoreWarning
     val scanWarning = pod.scanWarning
@@ -652,33 +651,12 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                 Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp),
                 shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        BtrxRc39Display.signalsSummary(active, ignored),
-                        Modifier.clickable { BtrxManager.setSignalsHidden(false, "summary") }.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (ignores.rows.isNotEmpty()) {
-                        Text(
-                            BtrxRc39Display.savedAffordance(ignores.rows.size),
-                            Modifier.clickable { restoreSaved = true }.padding(end = 12.dp, top = 8.dp, bottom = 8.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
+                Text(
+                    BtrxRc39Display.signalsSummary(active, ignored),
+                    Modifier.clickable { BtrxManager.setSignalsHidden(false, "summary") }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
-        }
-        if (restoreSaved) {
-            AlertDialog(
-                onDismissRequest = { restoreSaved = false },
-                title = { Text(BtrxRc39Display.RESTORE_SAVED_TITLE) },
-                confirmButton = {
-                    TextButton(onClick = { restoreSaved = false; BtrxManager.restoreRc33Ignores() }) { Text(BtrxRc33.RESTORE) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { restoreSaved = false }) { Text(BtrxRc39Display.CANCEL) }
-                },
-            )
         }
         warning?.let {
             BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }, modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp))

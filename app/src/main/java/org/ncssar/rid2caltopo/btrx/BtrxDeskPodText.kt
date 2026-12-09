@@ -171,23 +171,21 @@ object BtrxDeskPodText {
         if (warn.isNotEmpty()) add("Desk Pod power warning: " + warn.joinToString("; "))
     }
 
-    /** Pod B cable from a 70-byte HEALTH. Null when those bytes are absent. */
+    /** Pod B cable from a 69-byte or longer HEALTH. Null when those bytes are absent. */
     fun cableLines(h: P.Health): List<String>? {
-        val uart = h.uartState ?: return null
-        fun baud(fast: Boolean) = if (fast) "460800 baud" else "115200 baud"
-        val podA = baud(uart and P.UART_POD_A_FAST != 0)
-        val podB = when {
-            uart and P.UART_PORT_STAT_FRESH == 0 -> "no data"
-            uart and P.UART_POD_B_FAST != 0 -> "460800"
-            else -> "115200"
+        val uart = h.uartState
+        val lost = h.portUartLostPerS
+        if (uart == null && lost == null) return null
+        val lostN = lost ?: 0
+        val line = if (uart == null) {
+            "Pod cable: $lostN frames lost/s"
+        } else {
+            val fb = (uart and P.UART_FALLBACK_MASK) ushr 1
+            val fresh = if (uart and P.UART_PORT_STAT_FRESH == 0) "no data, " else ""
+            "Pod cable: $fresh$fb fallbacks, $lostN frames lost/s"
         }
-        val fb = (uart and P.UART_FALLBACK_MASK) ushr 1
-        val lost = h.portUartLostPerS ?: 0
         val scan = if (h.portScanLostPerS == null) "Pod B scan lost: no data" else "Pod B scan lost: ${h.portScanLostPerS}/s"
-        return listOf(
-            "Pod cable: $podA (pod B $podB), $fb fallbacks, $lost frames lost/s",
-            scan,
-        )
+        return listOf(line, scan)
     }
 
     /** A debug log line when the Desk Pod's supply state changes (flags, drops, boot cause), else null. */

@@ -610,6 +610,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             reportLost = 0
             reportMissed = 0
             srcTarget.reset()
+            attitudeHold.reset()
             signals.clear()
             ownOp3.removeAll()
             appIgnored.removeAll()
@@ -631,11 +632,12 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             lastRseq = st.rseq
         }
         if !meta.backlog {
+            let shown = attitudeHold.apply(report: st, arrivalMs: meta.arrivalMs, readingMs: st.tMs)
             stateLock.lock()
             lastSteerUs = nowUs
-            attRollX2 = st.rollX2
-            attPitchX2 = st.pitchX2
-            attSteerMs = meta.arrivalMs
+            attRollX2 = shown.rollX2
+            attPitchX2 = shown.pitchX2
+            attSteerMs = shown.arrivalMs
             stateLock.unlock()
         }
         if restarted { onPodRestart?() }
@@ -648,7 +650,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
         let target = pickTarget(st)
         if !meta.backlog {
-            let sample = BtrxSteerSample.fromReport(st, targetId: target)
+            let sample = BtrxSteerSample.fromReport(st, targetId: target, hold: attitudeHold, arrivalMs: meta.arrivalMs)
             stateLock.lock()
             attGated = sample.gated
             stateLock.unlock()
@@ -958,6 +960,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         attNotedStreams = []
         attNotedDesignator = nil
         lastAttLogMs = nil
+        attitudeHold.reset()
         lastHdgLogMs = nil
         lastBbheadLogMs = nil
         drawThrottle = BtrxDrawLogThrottle()
@@ -1810,6 +1813,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var posWallMs: Int64?
     private var podAglM: Double?
     private var podAglWallMs: Int64?
+    /// Last ATT_OK roll and pitch. Shared with the steering sample built from the same report.
+    private let attitudeHold = BtrxAttitudeHold()
     private var attRollX2: Int?
     private var attPitchX2: Int?
     private var attGated = false
