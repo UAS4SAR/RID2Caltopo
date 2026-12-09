@@ -888,6 +888,12 @@ class BtrxBearingLayer(
     /** Seconds since the last aircraft yaw (DJI SEI camera yaw − 90). Null when none has arrived. */
     fun yawAgeS(nowUs: Long = monoUs()): Float? = ageS(lastYawUs, nowUs)
 
+    /**
+     * Seconds since [onYaw] last accepted an SEI yaw and stored it in the host clock.
+     * Null when no yaw has been accepted. Same age as [yawAgeS].
+     */
+    fun headingAgeS(nowUs: Long = monoUs()): Float? = ageS(lastYawUs, nowUs)
+
     /** Worker, about once a second: the map status line from the stats and the pose feeds. */
     private fun updateStatus(now: Long) {
         val stats = if (withHandle(-1) { h -> engine.copyStats(h, statsBuf) } == 0) decodeStats(statsBuf, 0) else _snapshot.value?.stats
@@ -1113,6 +1119,8 @@ class BtrxBearingLayer(
                 minorM = ell.minorM,
                 kind = if (ell.provisional) "prov" else "est",
                 nowMs = nowMs,
+                lat = ell.lat,
+                lon = ell.lon,
             )
             if (line != null) log(line)
         }
@@ -1183,13 +1191,18 @@ class BtrxBearingLayer(
             val o = BtrxBearingNative.META_SOURCES + BtrxBearingNative.META_PER_SOURCE * i
             fun v(j: Int) = m[o + j]
             val id = String(shortIds, 8 * i, 8, Charsets.US_ASCII).trimEnd('\u0000')
-            val est = if (v(13) != 0.0) BtrxBearingEstimate(
-                v(15), v(16), v(17).toFloat(), v(18).toFloat(), v(19).toFloat(), v(14) != 0.0, v(20), v(21), v(22).toFloat(),
-            ) else null
             val ray = if (v(23) != 0.0) BtrxBearingRay(
                 v(24), v(25), v(26).toFloat(), v(27).toFloat(), v(28).toFloat(), v(29).toFloat().takeIf { it.isFinite() }, v(30).toLong(),
                 ambiguous = v(33) != 0.0, rangeM = v(34).toFloat().takeIf { it.isFinite() && it > 0f },
             ) else null
+            val est = if (v(13) != 0.0) {
+                // One floor per source: overlay, ±m, BBDRAW maj2s/min2s, and BBELL all read these axes.
+                val range = ray?.let { BtrxEllipseFloor.rangeM(it.apexLat, it.apexLon, v(15), v(16)) }
+                val (major1s, minor1s) = BtrxEllipseFloor.floored1s(v(17), v(18), range)
+                BtrxBearingEstimate(
+                    v(15), v(16), major1s.toFloat(), minor1s.toFloat(), v(19).toFloat(), v(14) != 0.0, v(20), v(21), v(22).toFloat(),
+                )
+            } else null
             fun rssi(j: Int) = v(j).toInt().takeIf { it > -128 }
             BtrxBearingSource(
                 index = i, key = keys[i], shortId = id, provisional = v(0) != 0.0, devClass = v(1).toInt(),

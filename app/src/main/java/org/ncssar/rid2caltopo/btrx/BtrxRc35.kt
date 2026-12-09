@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * window, is Unknown.
  *
  * Search ellipse: an engine estimate (est present) is drawn at 2σ even when it is wider than
- * the ±50 m display gate. With no estimate, a provisional ellipse is least squares on rays
+ * the ±50 m display gate. Both 2σ semi-axes are raised to the heading-error floor
+ * ([BtrxEllipseFloor]) when the latest ray apex has a finite great-circle range to the fix.
+ * With no estimate, a provisional ellipse is least squares on rays
  * from different aircraft positions: at least 3 rays, baselines at least 50 m, and at least
  * 20° of bearing spread. It is large on a short arc and smaller once the aircraft has gone
  * around the source. Unfocused ellipses stay past 8 s, dim after 60 s without reports, and
@@ -525,8 +528,8 @@ object BtrxRc35 {
         lines: List<String>,
     ): SearchEllipse? {
         if (rayCount(rays) + 1e-9 < ELLIPSE_MIN_RAYS) return null
-        val last = rays.maxOf { it.tMs }
-        val age = (nowMs - last).coerceAtLeast(0L)
+        val apex = rays.reduce { a, b -> if (b.tMs >= a.tMs) b else a }
+        val age = (nowMs - apex.tMs).coerceAtLeast(0L)
         if (!focused && age > ELLIPSE_DROP_MS) return null
         val baseline = maxBaselineM(rays)
         if (baseline < ELLIPSE_MIN_BASE_M) return null
@@ -535,8 +538,11 @@ object BtrxRc35 {
         val fix = intersectRays(rays) ?: return null
         val tightness = (spread / ELLIPSE_MIN_SPREAD_DEG) * (baseline / ELLIPSE_MIN_BASE_M)
         val inflate = sigmaInflate(rays)
-        val major = ((480.0 / tightness) * inflate).coerceIn(30.0, 700.0)
-        val minor = major * (ELLIPSE_MIN_SPREAD_DEG / spread).coerceIn(0.2, 1.0)
+        val rawMajor = ((480.0 / tightness) * inflate).coerceIn(30.0, 700.0)
+        val rawMinor = rawMajor * (ELLIPSE_MIN_SPREAD_DEG / spread).coerceIn(0.2, 1.0)
+        // Latest ray apex to the fix. A missing finite range applies no heading floor.
+        val range = BtrxEllipseFloor.rangeM(apex.lat, apex.lon, fix.first, fix.second)
+        val (major, minor) = BtrxEllipseFloor.floored2s(rawMajor, rawMinor, range)
         val faint = !focused && age > ELLIPSE_DIM_MS
         return SearchEllipse(
             lat = fix.first,
@@ -701,8 +707,21 @@ object BtrxRc35 {
 
         fun rays(srcId: Int): List<RayObs> = synchronized(lock) { rays[srcId]?.toList().orEmpty() }
 
-        /** On change, at most once per 5 s per source. */
-        fun bell(srcId: Int, n: Int, spreadDeg: Double, majorM: Double, minorM: Double, kind: String, nowMs: Long): String? {
+        /**
+         * On change, at most once per 5 s per source.
+         * [lat] and [lon] are the search-ellipse center actually drawn.
+         */
+        fun bell(
+            srcId: Int,
+            n: Int,
+            spreadDeg: Double,
+            majorM: Double,
+            minorM: Double,
+            kind: String,
+            nowMs: Long,
+            lat: Double,
+            lon: Double,
+        ): String? {
             val sig = "$n ${spreadDeg.toInt()} ${majorM.toInt()} ${minorM.toInt()} $kind"
             synchronized(lock) {
                 val prev = lastLogMs[srcId]
@@ -714,7 +733,8 @@ object BtrxRc35 {
             val d2 = synchronized(lock) { rays[srcId]?.count { it.detect2 } ?: 0 }
             val unc = synchronized(lock) { uncMs[srcId] }
             val tail = if (unc != null) " unc_ms=$unc" else ""
-            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2$tail"
+            val center = " ctr=${"%.6f".format(Locale.US, lat)} ${"%.6f".format(Locale.US, lon)}"
+            return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2$center$tail"
         }
     }
 
@@ -1031,5 +1051,52 @@ object BtrxRc35 {
                 labelLon = if (ray == null && estimate == null) row.lon else null,
             )
         }
+    }
+}
+
+/**
+ * Heading-error floor shared by the drawn search ellipse, its ±m label, BBDRAW, and BBELL.
+ * Both 2σ semi-axes rise to at least [floorM] of the great-circle range from the latest ray
+ * apex to the fix. No ray, or a non-finite range, leaves the axes alone. 1σ axes are half of that.
+ */
+object BtrxEllipseFloor {
+    /** assumed, not measured; conservative until a measured estimate exists */
+    const val HEADING_SIGMA_DEG = 8.0
+
+    private const val EARTH_RADIUS_M = 6_371_008.8
+
+    /** 2σ semi-axis floor in metres at [rangeM] from the ray apex. */
+    fun floorM(rangeM: Double): Double =
+        rangeM * tan(Math.toRadians(HEADING_SIGMA_DEG))
+
+    /**
+     * Great-circle metres from the ray apex to the fix.
+     * Null when an input or the distance is not finite.
+     */
+    fun rangeM(apexLat: Double, apexLon: Double, fixLat: Double, fixLon: Double): Double? {
+        if (!apexLat.isFinite() || !apexLon.isFinite() || !fixLat.isFinite() || !fixLon.isFinite()) return null
+        val lat1 = Math.toRadians(apexLat)
+        val lat2 = Math.toRadians(fixLat)
+        val dLat = lat2 - lat1
+        val dLon = Math.toRadians(fixLon - apexLon)
+        val h = sin(dLat / 2) * sin(dLat / 2) + cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
+        val distance = EARTH_RADIUS_M * 2 * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
+        return distance.takeIf { it.isFinite() }
+    }
+
+    /** 2σ semi-axes. Major stays >= minor. A null or non-finite [rangeM] applies no floor. */
+    fun floored2s(majorM: Double, minorM: Double, rangeM: Double?): Pair<Double, Double> {
+        if (rangeM == null || !rangeM.isFinite()) return majorM to minorM
+        val floor = floorM(rangeM)
+        var major = max(majorM, floor)
+        val minor = max(minorM, floor)
+        if (major < minor) major = minor
+        return major to minor
+    }
+
+    /** 1σ semi-axes. Each is half the floored 2σ axis. */
+    fun floored1s(major1sM: Double, minor1sM: Double, rangeM: Double?): Pair<Double, Double> {
+        val (major2s, minor2s) = floored2s(2.0 * major1sM, 2.0 * minor1sM, rangeM)
+        return major2s / 2.0 to minor2s / 2.0
     }
 }

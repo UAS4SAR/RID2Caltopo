@@ -663,6 +663,7 @@ public enum BtrxBearingDrawLog {
                             rollDistrusted: Bool, nowUs: Int64) -> String {
         let posix = Locale(identifier: "en_US_POSIX")
         func fmt1(_ v: Double) -> String { String(format: "%.1f", locale: posix, v) }
+        func fmt6(_ v: Double) -> String { String(format: "%.6f", locale: posix, v) }
         let ray = source.latestRay
         let rayField: String
         if let ray {
@@ -679,7 +680,9 @@ public enum BtrxBearingDrawLog {
         let rssi = source.lastRssiDbm.map(String.init) ?? "-"
         let roll = rollDistrusted ? "distrusted" : "trusted"
         let cue = BtrxDirectionCue.cueField(source, yawDeg: yawDeg, nowUs: nowUs, focused: focused)
-        return "BBDRAW src=\(source.srcId) label=\(label) focus=\(focused ? 1 : 0) hdg=\(hdg) ray=\(rayField) est=\(est != nil ? 1 : 0) maj2s=\(maj) min2s=\(minor) axis=\(axis) eff=\(fmt1(Double(source.effectiveReports))) rssi=\(rssi) roll=\(roll) \(cue)"
+        let apex = ray.map { "\(fmt6($0.apexLat)) \(fmt6($0.apexLon))" } ?? "- -"
+        let rayt = ray.map { String($0.tUs) } ?? "-"
+        return "BBDRAW src=\(source.srcId) label=\(label) focus=\(focused ? 1 : 0) hdg=\(hdg) ray=\(rayField) apex=\(apex) rayt=\(rayt) est=\(est != nil ? 1 : 0) maj2s=\(maj) min2s=\(minor) axis=\(axis) eff=\(fmt1(Double(source.effectiveReports))) rssi=\(rssi) roll=\(roll) \(cue)"
     }
 
     /// `listen` `.ignore` drops the source from the map. `forLog` keeps the scan path so BBDRAW still records while cues are hidden.

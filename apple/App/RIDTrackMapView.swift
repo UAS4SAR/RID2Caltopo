@@ -1710,12 +1710,6 @@ struct RIDTrackMapView: View {
                 titleVisibility: .visible
             ) {
                 if btrxActionSource != nil {
-                    Button(BtrxRc39Display.dismiss) {
-                        if let key = btrxSourceAction, let center = btrxCenter {
-                            BtrxRc33Model.shared.dismissKey(key, bearing: center.bearing)
-                        }
-                        btrxSourceAction = nil
-                    }
                     Button(BtrxRc39Display.focus) {
                         if let src = btrxActionSource { btrxFocusRequest = BtrxFocusRequest(source: src) }
                         btrxSourceAction = nil

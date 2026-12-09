@@ -1005,6 +1005,49 @@ public enum BtrxRc35Replay {
     }
 }
 
+/// Heading-error floor for both semi-axes of the 2-sigma search ellipse.
+public enum BtrxEllipseFloor {
+    /// Assumed, not measured; conservative until a measured estimate exists.
+    public static let HEADING_SIGMA_DEG = 8.0
+
+    /// `rangeM` metres times tan of ``HEADING_SIGMA_DEG``.
+    public static func floorM(_ rangeM: Double) -> Double {
+        rangeM * tan(HEADING_SIGMA_DEG * .pi / 180)
+    }
+
+    /// Great-circle metres from a ray apex to the fix. Nil when any coordinate is non-finite.
+    public static func rangeM(apexLat: Double, apexLon: Double, fixLat: Double, fixLon: Double) -> Double? {
+        guard apexLat.isFinite, apexLon.isFinite, fixLat.isFinite, fixLon.isFinite else { return nil }
+        let earth = 6_371_008.8
+        let p1 = apexLat * .pi / 180
+        let p2 = fixLat * .pi / 180
+        let dp = (fixLat - apexLat) * .pi / 180
+        let dl = (fixLon - apexLon) * .pi / 180
+        let h = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+        let d = 2 * earth * asin(min(1, sqrt(max(0, h))))
+        return d.isFinite ? d : nil
+    }
+
+    /// Raises both 2-sigma semi-axes to at least ``floorM``. Major stays >= minor.
+    /// A nil, negative, or non-finite range applies no floor.
+    public static func apply(majorM: Double, minorM: Double, rangeM: Double?) -> (majorM: Double, minorM: Double) {
+        guard let rangeM, rangeM.isFinite, rangeM >= 0 else { return (majorM, minorM) }
+        let floor = floorM(rangeM)
+        guard floor.isFinite else { return (majorM, minorM) }
+        let major = max(majorM, floor)
+        let minor = max(minorM, floor)
+        if major < minor { return (minor, minor) }
+        return (major, minor)
+    }
+
+    /// 1-sigma axes: half of the floored 2-sigma axes (`floor / 2` when the floor binds).
+    public static func apply1s(major1sM: Double, minor1sM: Double, rangeM: Double?) -> (major1sM: Double, minor1sM: Double) {
+        guard let rangeM, rangeM.isFinite, rangeM >= 0 else { return (major1sM, minor1sM) }
+        let two = apply(majorM: major1sM * 2, minorM: minor1sM * 2, rangeM: rangeM)
+        return (two.majorM / 2, two.minorM / 2)
+    }
+}
+
 /// App-side ellipse from rays the engine already published. The C engine is unchanged.
 /// A fit needs at least 3 rays, 50 m between aircraft positions, and 20° of bearing spread.
 public enum BtrxRayFit {
@@ -1096,6 +1139,22 @@ public enum BtrxRayFit {
                        d2: obs.filter(\.detect2).count)
     }
 
+    /// Fitted ellipse after the heading-error floor. `apexLat`/`apexLon` are the latest ray apex.
+    /// Range is the great-circle distance from that apex to the fix. No apex, or a non-finite range, leaves the axes unchanged.
+    public static func provisionalEllipse(_ fit: Ellipse, apexLat: Double?, apexLon: Double?) -> Ellipse {
+        let range: Double?
+        if let apexLat, let apexLon {
+            range = BtrxEllipseFloor.rangeM(apexLat: apexLat, apexLon: apexLon, fixLat: fit.lat, fixLon: fit.lon)
+        } else {
+            range = nil
+        }
+        let axes = BtrxEllipseFloor.apply(majorM: fit.majorM, minorM: fit.minorM, rangeM: range)
+        var out = fit
+        out.majorM = axes.majorM
+        out.minorM = axes.minorM
+        return out
+    }
+
     public static func bearingSpread(_ deg: [Double]) -> Double {
         let a = deg.map { d -> Double in
             let m = d.truncatingRemainder(dividingBy: 360)
@@ -1108,9 +1167,11 @@ public enum BtrxRayFit {
         return 360 - maxGap
     }
 
-    public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int = 0) -> String {
-        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@ d2=%d",
-               src, rays, spread, major, minor, kind, d2)
+    /// Center is the search-ellipse lat/lon actually drawn. Unlabeled and space-separated after `ctr=`, after `d2` and before any `unc_ms`.
+    public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int = 0, lat: Double, lon: Double) -> String {
+        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@ d2=%d ctr=%.6f %.6f",
+               locale: Locale(identifier: "en_US_POSIX"),
+               src, rays, spread, major, minor, kind, d2, lat, lon)
     }
 }
 

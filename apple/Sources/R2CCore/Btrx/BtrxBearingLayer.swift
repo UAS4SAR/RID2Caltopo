@@ -711,7 +711,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         log(result.log)
         for id in result.remapped {
             d2Obs.removeValue(forKey: id)
+            stateLock.lock()
             rayObs.removeValue(forKey: id)
+            stateLock.unlock()
             deviceInfo.drop(srcId: id)
             signalWatch.removeValue(forKey: id)
             log(String(format: "BBSIG id=0x%04x remapped: old address gone, per-id state cleared", id))
@@ -1055,6 +1057,22 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     private static func ageS(_ t: Int64, _ now: Int64) -> Float? { t == 0 ? nil : Float(max(0, now - t)) / 1e6 }
 
+    /// Seconds since ``onYaw`` last accepted an SEI yaw and stored it on the host clock.
+    /// Nil when no yaw has been accepted. Same age as the status line's yaw age.
+    public func headingAgeS(nowUs: Int64? = nil) -> Float? {
+        stateLock.lock()
+        let t = lastYawUs
+        stateLock.unlock()
+        return Self.ageS(t, nowUs ?? monoUs())
+    }
+
+    /// STEER ellipse-book rays for `srcId`, oldest first. Empty when that source has none.
+    public func ellipseRays(srcId: Int) -> [BtrxRayFit.Obs] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return rayObs[srcId] ?? []
+    }
+
     /// About 1 Hz, debug. Cue yaw stays DJI SEI (`onYaw`). Logs `imu=trusted` or `imu=untrusted`.
     /// `podHeadingUsed` stays false: no app path steers from the pod compass.
     private func logHeadingSource() {
@@ -1245,10 +1263,20 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     String(decoding: b.prefix(while: { $0 != 0 }), as: UTF8.self)
                 }
                 let e = src.estimate
-                let est = e.valid ? BtrxBearingEstimate(lat: e.lat_deg, lon: e.lon_deg, axisMajor1sM: e.axis_major_1s_m,
-                    axisMinor1sM: e.axis_minor_1s_m, axisMajorDeg: e.axis_major_deg, ambiguous: e.ambiguous,
-                    secondLat: e.second_lat_deg, secondLon: e.second_lon_deg, secondMass: e.second_mass) : nil
                 let r = src.latest_ray
+                let est: BtrxBearingEstimate?
+                if e.valid {
+                    let range = r.valid ? BtrxEllipseFloor.rangeM(apexLat: r.apex_lat_deg, apexLon: r.apex_lon_deg,
+                                                                  fixLat: e.lat_deg, fixLon: e.lon_deg) : nil
+                    let axes = BtrxEllipseFloor.apply1s(major1sM: Double(e.axis_major_1s_m),
+                                                        minor1sM: Double(e.axis_minor_1s_m), rangeM: range)
+                    est = BtrxBearingEstimate(lat: e.lat_deg, lon: e.lon_deg,
+                        axisMajor1sM: Float(axes.major1sM), axisMinor1sM: Float(axes.minor1sM),
+                        axisMajorDeg: e.axis_major_deg, ambiguous: e.ambiguous,
+                        secondLat: e.second_lat_deg, secondLon: e.second_lon_deg, secondMass: e.second_mass)
+                } else {
+                    est = nil
+                }
                 let ray = r.valid ? BtrxBearingRay(apexLat: r.apex_lat_deg, apexLon: r.apex_lon_deg, centreTrueDeg: r.centre_true_deg,
                     halfWidthDeg: r.half_width_deg, lengthM: r.length_m, mirrorTrueDeg: r.mirror_true_deg.isFinite ? r.mirror_true_deg : nil,
                     tUs: r.t_us, ambiguous: r.ambiguous, rangeM: r.range_m.isFinite ? r.range_m : nil) : nil
@@ -1599,7 +1627,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private func applyListenReset() {
         guard BtrxListenSession.shared.takeScanReset() else { return }
         reset()
+        stateLock.lock()
         rayObs.removeAll()
+        stateLock.unlock()
         rayObsAddr.removeAll()
         rayStamp.removeAll()
         stateLock.lock(); d2Obs.removeAll(); d2Seen.removeAll(); d2UncMs.removeAll(); stateLock.unlock()
@@ -1627,7 +1657,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                     rayStamp[stamp] = ray.tUs
                     let obs = BtrxRayFit.Obs(lat: ray.apexLat, lon: ray.apexLon, bearingDeg: Double(ray.centreTrueDeg))
                     if s.srcId != 0 {
+                        stateLock.lock()
                         BtrxEllipseBook.add(&rayObs, srcId: s.srcId, obs)
+                        stateLock.unlock()
                     } else {
                         var list = rayObsAddr[s.key] ?? []
                         list.append(obs)
@@ -1653,7 +1685,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             let drawKey: UInt64
             if s.srcId != 0 {
                 guard displayKey[s.srcId] == s.key, loggedSrc.insert(s.srcId).inserted else { continue }
+                stateLock.lock()
                 steer = rayObs[s.srcId] ?? []
+                stateLock.unlock()
                 extra = own ? [] : (detect2[s.srcId] ?? [])
                 drawKey = s.key
             } else {
@@ -1667,20 +1701,22 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             if let e = s.estimate {
                 logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,
                            major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est",
-                           d2: extra.count, uncMs: unc, nowMs: nowMs)
+                           d2: extra.count, lat: e.lat, lon: e.lon, uncMs: unc, nowMs: nowMs)
             } else if let fitted {
-                fits[drawKey] = BtrxEllipseCache.Fit(lat: fitted.lat, lon: fitted.lon, majorM: fitted.majorM,
-                                                     minorM: fitted.minorM, axisDeg: fitted.axisDeg)
-                logEllipse(src: s.srcId, rays: fitted.rays, spread: fitted.spreadDeg, major: fitted.majorM,
-                           minor: fitted.minorM, kind: "prov", d2: fitted.d2, uncMs: unc, nowMs: nowMs)
+                let drawn = BtrxRayFit.provisionalEllipse(fitted, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon)
+                fits[drawKey] = BtrxEllipseCache.Fit(lat: drawn.lat, lon: drawn.lon, majorM: drawn.majorM,
+                                                     minorM: drawn.minorM, axisDeg: drawn.axisDeg)
+                logEllipse(src: s.srcId, rays: drawn.rays, spread: drawn.spreadDeg, major: drawn.majorM,
+                           minor: drawn.minorM, kind: "prov", d2: drawn.d2, lat: drawn.lat, lon: drawn.lon,
+                           uncMs: unc, nowMs: nowMs)
             }
         }
         BtrxEllipseCache.shared.replace(fits)
         return snap
     }
 
-    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int, uncMs: Int64?, nowMs: Int64) {
-        var line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind, d2: d2)
+    private func logEllipse(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int, lat: Double, lon: Double, uncMs: Int64?, nowMs: Int64) {
+        var line = BtrxRayFit.logLine(src: src, rays: rays, spread: spread, major: major, minor: minor, kind: kind, d2: d2, lat: lat, lon: lon)
         if d2 > 0, let uncMs { line += " unc_ms=\(uncMs)" }
         if ellLogLine[src] == line { return }
         if let at = ellLogAt[src], nowMs - at < 5_000 { return }

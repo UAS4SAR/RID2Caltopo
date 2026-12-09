@@ -33,8 +33,7 @@ fun BtrxEnableReportsDialog(onDismiss: () -> Unit) {
 
 /**
  * Tap on a source ellipse or make/model label. The argument is the bearing-layer source key
- * (decimal). Dismiss hides that key for this session. Ignore (save) adds a saved row.
- * Cancel closes the sheet.
+ * (decimal). Ignore (save) adds a saved row. Focus selects the source. Cancel closes the sheet.
  */
 @Composable
 fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
@@ -74,10 +73,6 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
         },
         dismissButton = {
             Row {
-                TextButton(onClick = {
-                    BtrxManager.dismissSignalKey(src.key)
-                    onDismiss()
-                }) { Text(BtrxRc39Display.DISMISS) }
                 TextButton(onClick = {
                     BtrxManager.bearing.setFocus(src.key)
                     onDismiss()

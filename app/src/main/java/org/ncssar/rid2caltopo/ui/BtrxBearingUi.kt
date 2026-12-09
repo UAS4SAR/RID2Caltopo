@@ -74,6 +74,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeskPodText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllExcept
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreAllPlan
 import org.ncssar.rid2caltopo.btrx.BtrxDeviceInfoText
+import org.ncssar.rid2caltopo.btrx.BtrxFixQuality
 import org.ncssar.rid2caltopo.btrx.BtrxIdentText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
 import org.ncssar.rid2caltopo.btrx.BtrxOwnResolve
@@ -592,7 +593,6 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val pod by BtrxManager.snapshot.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val ignores by BtrxManager.ignores.collectAsState()
-    val dismissed by BtrxManager.dismissedKeys.collectAsState()
     val s = snap
     val warning = pod.ignoreWarning
     val scanWarning = pod.scanWarning
@@ -644,7 +644,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             )
         } else if (s != null && hidden) {
             val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-            val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden + dismissed
+            val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
             val active = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys).size
             val ignored = BtrxRc39Display.ignoredCount(s.sources, hiddenKeys, s.tUs)
             Surface(
@@ -904,14 +904,13 @@ private fun BtrxSignalsPanel(
 ) {
     val answers by BtrxManager.bearing.ownAnswers.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
-    val dismissed by BtrxManager.dismissedKeys.collectAsState()
     val orderHolder = remember { Rc40OrderHolder() }
     var tick by remember { mutableStateOf(0) }
     var hideMenu by remember { mutableStateOf(false) }
     var restoreAsk by remember { mutableStateOf(false) }
     val listen by BtrxManager.listenUi.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-    val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden + dismissed
+    val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
     val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys)
     val currentIds = ranked.map { it.key }
     val merged = if (tick >= 0 && orderHolder.refresh) {
@@ -920,7 +919,7 @@ private fun BtrxSignalsPanel(
     } else {
         orderHolder.order.merge(currentIds)
     }
-    orderHolder.order = BtrxRc39Display.SignalsOrder(merged.keys.filter { it !in dismissed })
+    orderHolder.order = merged
     val currentSet = currentIds.toHashSet()
     val byKey = s.sources.associateBy { it.key }
     val listed = orderHolder.order.keys.mapNotNull { byKey[it] }
@@ -1003,22 +1002,32 @@ private fun BtrxSignalsPanel(
                                     BtrxRc33.rssiText(src.lastRssiDbm) + " · " + BtrxRc33.heardAgo(BtrxRc33.heardSeconds(s.tUs, src.lastHeardUs)),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
+                                if (focused != null && src.key == focused.key) {
+                                    val rays = BtrxRc35.EllipseBook.rays(src.srcId)
+                                    Text(
+                                        BtrxFixQuality.line(
+                                            effectiveReports = src.effectiveReports.toDouble(),
+                                            bearingSpreadDeg = BtrxFixQuality.spreadDeg(rays),
+                                            gatedFraction = BtrxFixQuality.gatedFraction(src.reportsUsed, src.reportsIn),
+                                            headingAgeS = BtrxManager.bearing.headingAgeS()?.toDouble(),
+                                            rays = rays.size,
+                                            pm2sM = BtrxFixQuality.pm2sM(src.estimate),
+                                            headingSource = listen.headingSrc,
+                                        ),
+                                        color = Color(0xFFB0BEC5),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                BtrxManager.dismissSignalKey(src.key)
-                                orderHolder.order = BtrxRc39Display.SignalsOrder(orderHolder.order.keys.filter { it != src.key })
-                                tick++
-                            }) { Text(BtrxRc39Display.DISMISS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
+                            TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
+                                Text(BtrxRc39Display.IGNORE_SAVE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                            }
                             TextButton(onClick = { BtrxManager.bearing.setFocus(src.key) }) { Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
                             Box {
                                 TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
                                 DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(BtrxRc39Display.IGNORE_SAVE) },
-                                        onClick = { rowMenu = false; BtrxManager.ignoreSignalRow(src, s.sources) },
-                                    )
                                     DropdownMenuItem(
                                         text = { Text(BtrxBearingText.IGNORE_ALL_EXCEPT) },
                                         onClick = { rowMenu = false; ignoreAll = src },

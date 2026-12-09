@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 
 /**
  * RC-39 map declutter. Declutter flags start off. The focused-source strength trail stays on.
- * "Dismiss" on the dialogs hides only. Proximity alerts are a separate feature.
+ * [DISMISS] closes the source-gone dialog. Proximity alerts are a separate feature.
  */
 object BtrxRc39Display {
     var showAlertStack by mutableStateOf(false)

@@ -1091,14 +1091,6 @@ final class BtrxRc33Model: ObservableObject {
     static let shared = BtrxRc33Model()
     @Published var statusSheet = false
     @Published var signalsHidden = true
-    /// Session hide of one bearing-layer key. Not persisted, and not applied to other sources.
-    @Published var dismissedKeys = Set<UInt64>()
-
-    func dismissKey(_ key: UInt64, bearing: BtrxBearingLayer) {
-        dismissedKeys.insert(key)
-        // Session engine mute: the map raster and drawMode skip SRC_MUTED. Not saved.
-        bearing.setMuted([key], muted: true)
-    }
     @Published var strip = BtrxFailStrip.State()
     @Published var toast = BtrxNewToast.State()
     @Published var restoreAsk = false
@@ -1322,7 +1314,7 @@ struct BtrxFocusChip: View {
         if let snap {
             let src = ui.listen == .scan ? BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) : nil
             let linkedAway = appLinkedAway(snap)
-            let hiddenKeys = Set(snap.sources.filter { cueHidden($0, snap) || linkedAway.contains($0.key) || ui.dismissedKeys.contains($0.key) }.map(\.key))
+            let hiddenKeys = Set(snap.sources.filter { cueHidden($0, snap) || linkedAway.contains($0.key) }.map(\.key))
             let pool = snap.sources.filter { s in
                 !s.ignored && !s.superseded && !hiddenKeys.contains(s.key)
                     && snap.tUs >= s.lastHeardUs && snap.tUs - s.lastHeardUs <= BtrxRc33.keepUs
@@ -1332,7 +1324,7 @@ struct BtrxFocusChip: View {
             let currentSet = Set(currentIds)
             let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             // Read the frozen order only. A hidden list keeps an empty holder, so the next open merges from rank order.
-            let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys.filter { !ui.dismissedKeys.contains($0) }
+            let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys
             let rows = kept.compactMap { byKey[$0] }
             let ignoredCount = BtrxRc39Display.ignoredCount(snap.sources, hiddenKeys: hiddenKeys, nowUs: snap.tUs)
             let _ = orderEpoch
@@ -1489,9 +1481,8 @@ struct BtrxFocusChip: View {
             signalHolder.refresh = false
             return
         }
-        let merged = signalHolder.refresh ? signalHolder.order.refresh(currentIds) : signalHolder.order.merge(currentIds)
+        signalHolder.order = signalHolder.refresh ? signalHolder.order.refresh(currentIds) : signalHolder.order.merge(currentIds)
         signalHolder.refresh = false
-        signalHolder.order = BtrxRc39Display.SignalsOrder(keys: merged.keys.filter { !ui.dismissedKeys.contains($0) })
     }
 
     private func actPanel(_ action: BtrxNewSignalPanel.Action, item: BtrxNewSignalPanel.Item, snap: BtrxBearingSnapshot) {
@@ -1613,7 +1604,7 @@ struct BtrxFocusChip: View {
                         focusCueBlock(focused, snap, untrusted: !BtrxImuTrustFeed.read().decision(podHeadingUsed: false).imuTrusted)
                     }
                     ForEach(rows, id: \.key) { src in
-                        row(src, snap: snap, strongest: src.key == strongest, stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)))
+                        row(src, snap: snap, strongest: src.key == strongest, focused: focused?.key == src.key, stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)))
                     }
                 }
             }
@@ -1625,7 +1616,7 @@ struct BtrxFocusChip: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
     }
 
-    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool, stale: Bool) -> some View {
+    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool, focused: Bool, stale: Bool) -> some View {
         let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
         let trend = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
         let kind = kindLine(src, snap)
@@ -1643,19 +1634,19 @@ struct BtrxFocusChip: View {
                     }
                     Text("\(BtrxRc33.rssi(src.lastRssiDbm)) · \(BtrxRc33.heard(age))")
                         .font(.caption2).foregroundStyle(.secondary)
+                    if focused {
+                        Text(qualityLine(src))
+                            .font(.caption2)
+                            .foregroundStyle(Color(red: 0xB0 / 255, green: 0xBE / 255, blue: 0xC5 / 255))
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Button(BtrxRc39Display.dismiss) {
-                    ui.dismissKey(src.key, bearing: center.bearing)
-                    signalHolder.order = BtrxRc39Display.SignalsOrder(keys: signalHolder.order.keys.filter { $0 != src.key })
-                    orderEpoch += 1
-                }.font(.caption2)
+                Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }.font(.caption2)
                 Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
                 Menu {
-                    Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }
                     BtrxIgnoreAllExceptButton(center: center, source: src)
                 } label: {
                     Text("⋯")
@@ -1665,6 +1656,20 @@ struct BtrxFocusChip: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(stale ? 0.55 : 1)
+    }
+
+    /// Focused Nearby row only. Unknown inputs stay an em dash.
+    private func qualityLine(_ src: BtrxBearingSource) -> String {
+        let rays = center.bearing.ellipseRays(srcId: src.srcId)
+        let heading = BtrxImuTrustFeed.read().decision(podHeadingUsed: false).source
+        return BtrxFixQuality.line(
+            effectiveReports: Double(src.effectiveReports),
+            bearingSpreadDeg: BtrxFixQuality.spreadDeg(rays),
+            gatedFraction: BtrxFixQuality.gatedFraction(reportsUsed: src.reportsUsed, reportsIn: src.reportsIn),
+            headingAgeS: center.bearing.headingAgeS().map(Double.init),
+            rays: rays.count,
+            pm2sM: BtrxFixQuality.pm2sM(src.estimate),
+            headingSource: heading)
     }
 
     private func kindLine(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String {

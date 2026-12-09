@@ -31,8 +31,8 @@ final class BtrxRc36bTests: XCTestCase {
         XCTAssertEqual(first.d2, 6)
         let steer = try! XCTUnwrap(BtrxRayFit.fit(arc(6, sigma: 1, detect2: false)))
         XCTAssertLessThan(steer.majorM, first.majorM)
-        XCTAssertEqual(BtrxRayFit.logLine(src: 7, rays: 6, spread: 150, major: 80, minor: 40, kind: "prov", d2: 6),
-                       "BBELL src=7 rays=6 spread=150 maj2s=80 min2s=40 kind=prov d2=6")
+        XCTAssertEqual(BtrxRayFit.logLine(src: 7, rays: 6, spread: 150, major: 80, minor: 40, kind: "prov", d2: 6, lat: 37.25, lon: -122.5),
+                       "BBELL src=7 rays=6 spread=150 maj2s=80 min2s=40 kind=prov d2=6 ctr=37.250000 -122.500000")
     }
 
     func testDetect2SkipsGatedMissingPatchYawSwingNoPoseIgnoreAndOwn() {

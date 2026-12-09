@@ -52,6 +52,24 @@ class BtrxRc40Test {
         )
     }
 
+    @Test fun hidden_keys_and_counts_ignore_a_dismiss_set() {
+        val now = 200_000_000L
+        val kept = src(1, rssi = -40, last = now)
+        val wouldDismiss = src(2, rssi = -50, last = now)
+        val sources = listOf(kept, wouldDismiss)
+        val dismissed = setOf(wouldDismiss.key)
+        val hiddenKeys = emptySet<Long>()
+        assertTrue(dismissed.none { it in hiddenKeys })
+        val ranked = BtrxRc33.rankSignals(sources, now, hiddenKeys)
+        assertEquals(listOf(1L, 2L), ranked.map { it.key })
+        assertEquals(0, BtrxRc39Display.ignoredCount(sources, hiddenKeys, now))
+        assertEquals("Nearby signals (2)", BtrxRc33.nearbyTitle(ranked.size))
+        assertEquals(
+            "Signals: active 2, ignored 0",
+            BtrxRc39Display.signalsSummary(ranked.size, BtrxRc39Display.ignoredCount(sources, hiddenKeys, now)),
+        )
+    }
+
     @Test fun summary_omits_saved_suffix() {
         assertEquals("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(3, 2))
         assertEquals("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(0, 0))

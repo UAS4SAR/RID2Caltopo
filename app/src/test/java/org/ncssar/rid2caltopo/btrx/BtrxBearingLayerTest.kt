@@ -150,6 +150,23 @@ class BtrxBearingLayerTest {
         l.tick { seq, t1 -> if (linkOk) { pings += seq to t1; true } else false }
     }
 
+    /**
+     * The fake snapshot's engine axis is 9 m (raw 2σ 18 m) and its ray apex is 0,0, so the
+     * heading floor is the great-circle range from there to the fix and replaces ±18 m.
+     */
+    private fun assertHeadingFloor(source: BtrxBearingSource, label: String) {
+        val est = source.estimate!!
+        val ray = source.latestRay!!
+        val range = BtrxEllipseFloor.rangeM(ray.apexLat, ray.apexLon, est.lat, est.lon)!!
+        val (major1s, minor1s) = BtrxEllipseFloor.floored1s(9.0, 0.0, range)
+        assertTrue(BtrxEllipseFloor.floorM(range) > 18.0)
+        assertEquals(major1s.toFloat(), est.axisMajor1sM, 0f)
+        assertEquals(minor1s.toFloat(), est.axisMinor1sM, 0f)
+        assertTrue(est.axisMajor1sM >= est.axisMinor1sM)
+        assertEquals(1797657.75f, est.plusMinus2sM, 0f)
+        assertEquals(label, BtrxBearingText.label(source))
+    }
+
     private fun meta(backlog: Boolean = false, arrivalMs: Long = wall) = BtrxClient.RadioMeta(7, 1, -60, 5f, arrivalMs, backlog)
     private fun frame(type: Int, payload: ByteArray) = P.Frame(1, type, 1, 0, 0, payload)
 
@@ -334,9 +351,8 @@ class BtrxBearingLayerTest {
         assertFalse(s.sources[0].srcKeyed)
         assertEquals(7, s.sources[1].srcId)
         assertTrue(s.sources[1].srcKeyed)
-        assertEquals(18f, s.sources[0].estimate!!.plusMinus2sM, 1e-3f)
         assertNull(s.sources[1].estimate)
-        assertEquals("@ID0000/#F1A3-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
+        assertHeadingFloor(s.sources[0], "@ID0000/#F1A3-1 · 23 · -64 dBm · ±1797658 m")
         assertEquals("Reports lost while no app: 3 since connect (40 since the Desk Pod started)", BtrxBearingText.lostLine(s.stats))
         assertEquals(800, s.stats.lag[7].p50Ms)
         e.sourcesAtResult = intArrayOf(1, 0)
@@ -372,7 +388,7 @@ class BtrxBearingLayerTest {
         assertTrue(s.sources[0].focusMatch)
         assertFalse(s.sources[1].focusMatch)
         assertTrue(s.sources[1].launch)
-        assertEquals("Garmin/0x10-1 · 23 · -64 dBm · ±18 m", BtrxBearingText.label(s.sources[0]))
+        assertHeadingFloor(s.sources[0], "Garmin/0x10-1 · 23 · -64 dBm · ±1797658 m")
         l.setFocusFilter(BtrxBearingFocusFilter.NONE.withClass(2).copy(hideOthers = true))
         assertEquals("filter 4 -1 true", e.calls.last())
         l.clearFocus()
