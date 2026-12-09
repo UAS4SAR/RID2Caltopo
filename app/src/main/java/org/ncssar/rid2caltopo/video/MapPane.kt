@@ -4589,7 +4589,7 @@ internal fun SplitMapPane(
                     managedOverlays.add(marker)
 
                     if (!isInsetMode) {
-                        val labelText = droneStatusLabelText(
+                        val labelText = droneHeaderStatusText(point.designator,
                             aol = displayState?.aol,
                             atoFeet = labelAtoFeet,
                             aglFeet = labelAglFeet,
