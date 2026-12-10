@@ -59,9 +59,11 @@ public enum BtrxRc34 {
         "BBLINK app L=\(logicalId) Samsung/0x42 old=\(oldShort) new=\(newShort) conf=\(conf) reason=short_burst"
     }
 
-    /// The app asked to hide this source (own aircraft, user mute, row Ignore, category rule, or launch auto-mute).
+    /// The app asked to hide this source (user-confirmed own, user mute, row Ignore, or category rule).
+    /// `launch` is unused: a launch-point tag is not a mute.
     public static func appAsked(own: Bool, row: Bool, user: Bool, rule: Bool, launch: Bool) -> Bool {
-        own || row || user || rule || launch
+        _ = launch
+        return own || row || user || rule
     }
 
     /// Hide only when the app asked. STEER bit 5 means some source is muted on the pod, not this one.

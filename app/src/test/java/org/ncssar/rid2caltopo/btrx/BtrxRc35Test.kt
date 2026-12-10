@@ -335,12 +335,13 @@ class BtrxRc35Test {
         val own = BtrxPodMuteSync.classify(
             listOf(dji, phone), 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(), djiTelemetry = true,
         )
-        assertEquals(BtrxPodMuteSync.PRIO_OWN, own.first { it.srcId == 50203 }.prio)
+        assertNull(own.first { it.srcId == 50203 }.prio)
+        assertFalse(own.first { it.srcId == 50203 }.namedOwn)
         val launch = BtrxPodMuteSync.classify(
             listOf(dji, phone), 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(), djiTelemetry = false,
         )
-        assertEquals(BtrxPodMuteSync.PRIO_LAUNCH, launch.first { it.srcId == 50203 }.prio)
-        assertFalse(BtrxPodMuteSync.djiOwnAircraft("DJIMINI", -35, -35, djiTelemetry = true))
+        assertNull(launch.first { it.srcId == 50203 }.prio)
+        assertNull(launch.first { it.srcId == 1 }.prio)
     }
 
     private fun rayAt(bearingFromTargetDeg: Double, distM: Double, tMs: Long): BtrxRc35.RayObs {

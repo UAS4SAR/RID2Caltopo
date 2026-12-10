@@ -26,13 +26,11 @@ data class BtrxBearingFocusFilter(val classMask: Int = 0, val companyId: Int = -
 /**
  * Map display thresholds (Developer Tools > BTRX > Bearing map layer, Nov 20): estimates wider
  * than ±[maxPlusMinusM] (2 sigma; 0 = no limit) are not drawn, nor labels of sources with fewer
- * than [minReports] reports in the fade window; [launchAutoMute] mutes sources strong at the
- * takeoff spot before takeoff. The focused source always shows. Same as the iPad.
+ * than [minReports] reports in the fade window. The focused source always shows. Same as the iPad.
  */
 data class BtrxBearingDisplay(
     val maxPlusMinusM: Int = DEFAULT_MAX_PLUS_MINUS_M,
     val minReports: Int = DEFAULT_MIN_REPORTS,
-    val launchAutoMute: Boolean = true,
 ) {
     fun clamped() = copy(
         maxPlusMinusM = if (maxPlusMinusM <= 0) 0 else maxPlusMinusM.coerceIn(MIN_PLUS_MINUS_M, MAX_PLUS_MINUS_M),
@@ -62,16 +60,8 @@ object BtrxBearingView {
     const val FOCUS_MAKERS = "Makers"
     const val FOCUS_HIDE_OTHERS = "Mute the others"
     const val FOCUS_NONE_ON_MAP = "No sources on the map yet"
-    const val LAUNCH_SHOW = "Show"
-    const val LAUNCH_HIDE = "Hide"
     const val SETTING_MAX_PM = "Hide estimates wider than"
     const val SETTING_MIN_REPORTS = "Hide labels with fewer reports than"
-    const val SETTING_LAUNCH_MUTE = "Mute strong sources near the takeoff spot"
-    /** Nov 23 launch zone; numbers from [BtrxLaunchZone] (the engine's BTRX_BEARING_LAUNCH_*). */
-    val SETTING_LAUNCH_MUTE_HINT =
-        "Devices heard ${BtrxLaunchZone.RSSI_DBM} dBm or stronger within ${BtrxLaunchZone.RADIUS_M} m of the takeoff spot in the first " +
-            "${BtrxLaunchZone.WINDOW_S / 60} min, on the ground and through the initial climb (up to ${BtrxLaunchZone.ZONE_MAX_AGL_M} m AGL, " +
-            "until the drone first leaves that area), are muted: usually the team at the launch site. Show them from the map chip."
 
     fun maxPlusMinusText(m: Int): String = if (m <= 0) "no limit" else "±$m m"
 
@@ -204,13 +194,6 @@ object BtrxBearingView {
         val parts = (0..6).filter { f.classMask and (1 shl it) != 0 }.map { BtrxBearingText.className(it) } +
             listOfNotNull(f.companyId.takeIf { it >= 0 }?.let { BtrxMakers.maker(it) })
         return parts.joinToString(", ") + if (f.hideOthers) " · others hidden" else ""
-    }
-
-    /** Launch chip: "3 muted at takeoff" (sources flagged at the launch point and still muted). */
-    fun launchChipText(mutedCount: Int, flaggedCount: Int): String? = when {
-        mutedCount > 0 -> "$mutedCount muted at takeoff"
-        flaggedCount > 0 -> "$flaggedCount at takeoff shown"
-        else -> null
     }
 
     fun minReportsText(n: Int): String = BtrxBearingText.reports(n)

@@ -4,16 +4,15 @@ import StreamsLayoutMode
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.ncssar.rid2caltopo.video.btrxPaneAreas
 
 /**
- * Ken, Nov 23: BTRX telemetry is shown while BTRX is enabled and the Desk Pod is READY, in
- * the primary window only (the larger pane in a split, 5 % hysteresis, an exact tie goes to
- * the map), and there is no way to turn it off. Same cases as the iPad's BtrxTelemetryRouteTests, from the shared
- * test-fixtures/btrx/telemetry-route.tsv.
+ * Ken, Nov 23: the stream steering overlay follows the primary window (the larger pane in a
+ * split, 5 % hysteresis, an exact tie goes to the map), and there is no way to turn telemetry
+ * off. Ken, Dec 10: the map layer does not require that window. Same cases as the iPad's
+ * BtrxTelemetryRouteTests, from the shared test-fixtures/btrx/telemetry-route.tsv.
  */
 class BtrxTelemetryRouteTest {
     private fun fixture(name: String) = sequenceOf(File(name), File("../$name")).first { it.isFile }
@@ -71,11 +70,20 @@ class BtrxTelemetryRouteTest {
         assertTrue(screen.contains("BtrxManager.reportPaneAreas(mapArea, streamArea)"))
     }
 
-    @Test fun telemetryIsAlwaysInExactlyOneWindow() {
-        for (w in BtrxTelemetryWindow.entries) {
-            assertNotEquals(BtrxTelemetryRoute.mapShows(true, w, true), BtrxTelemetryRoute.streamShows(w, true))
-            assertFalse(BtrxTelemetryRoute.mapShows(false, w, true))
+    @Test fun mapShowsDoesNotRequireTheMapToBeThePrimaryWindow() {
+        val cases = rows.filter { it[0] == "show" }
+        assertEquals(6, cases.size)
+        for (r in cases) {
+            val bearing = r[1] == "1"
+            val w = window(r[2])!!
+            val ready = r[3] == "1"
+            assertEquals(r.joinToString(" "), r[4] == "1", BtrxTelemetryRoute.mapShows(bearing, w, ready))
+            assertEquals(r.joinToString(" "), r[5] == "1", BtrxTelemetryRoute.streamShows(w, ready))
         }
+        assertTrue(BtrxTelemetryRoute.mapShows(true, BtrxTelemetryWindow.STREAM, true))
+        assertTrue(BtrxTelemetryRoute.streamShows(BtrxTelemetryWindow.STREAM, true))
+        assertFalse(BtrxTelemetryRoute.HINT.contains("bearing layer on the map when the map is the primary view"))
+        assertTrue(BtrxTelemetryRoute.HINT.contains("including when the stream is the primary telemetry window"))
         assertEquals("Telemetry shown on: Map (primary view)", BtrxTelemetryRoute.shownOnLine(BtrxTelemetryWindow.MAP))
         assertEquals("Telemetry shown on: Stream (primary view)", BtrxTelemetryRoute.shownOnLine(BtrxTelemetryWindow.STREAM))
         // The steering card has no hidden state left.
@@ -86,9 +94,11 @@ class BtrxTelemetryRouteTest {
         // Ken, Nov 25 A5: "no reports from the paired Drone Pod" appeared with no Desk Pod on.
         assertFalse(BtrxTelemetryRoute.mapShows(true, BtrxTelemetryWindow.MAP, false))
         assertTrue(BtrxTelemetryRoute.mapShows(true, BtrxTelemetryWindow.MAP, true))
-        assertFalse(BtrxTelemetryRoute.mapShows(true, BtrxTelemetryWindow.STREAM, true))
+        assertTrue(BtrxTelemetryRoute.mapShows(true, BtrxTelemetryWindow.STREAM, true))
+        assertFalse(BtrxTelemetryRoute.mapShows(false, BtrxTelemetryWindow.MAP, true))
         assertFalse(BtrxTelemetryRoute.streamShows(BtrxTelemetryWindow.STREAM, false))
         assertTrue(BtrxTelemetryRoute.streamShows(BtrxTelemetryWindow.STREAM, true))
+        assertFalse(BtrxTelemetryRoute.streamShows(BtrxTelemetryWindow.MAP, true))
         for (w in BtrxTelemetryWindow.entries) {
             assertFalse(BtrxTelemetryRoute.mapShows(true, w, false))
             assertFalse(BtrxTelemetryRoute.streamShows(w, false))
@@ -96,6 +106,8 @@ class BtrxTelemetryRouteTest {
         val pane = src("src/main/java/org/ncssar/rid2caltopo/video/MapPane.kt")
         assertTrue(pane.contains("btrxMapStatus?.active == true"))
         assertTrue(pane.contains("BtrxTelemetryRoute.mapShows("))
+        // Inset / PiP map stays excluded by the caller. Nearby Signals and Pinpoint follow btrxBearingOn.
+        assertTrue(pane.contains("if (btrxBearingOn && !isInsetMode)"))
         // The map no longer treats a missing status chip (no session link) as "show the notice".
         assertFalse(pane.contains("btrxMapStatus?.active != false"))
     }

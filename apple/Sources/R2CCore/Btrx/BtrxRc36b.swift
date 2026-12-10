@@ -325,7 +325,8 @@ public enum BtrxEllipseBook {
     }
 }
 
-/// RC-36 "DJI " own-aircraft rule, answered as a saved ignore (STEER_MUTE op 3) instead of a mute slot.
+/// Saved ignore (STEER_MUTE op 3) for a source the user already confirmed as own aircraft
+/// (`prioOwn`) whose label starts with "DJI ". A DJI name alone is not selected.
 public struct BtrxOwnIgnore: Equatable {
     public static let reportsNeeded = 3
     public static let spanMs: Int64 = 3_000

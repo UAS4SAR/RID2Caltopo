@@ -62,8 +62,6 @@ interface BtrxBearingEngine {
      * draws the rest not at all. Focused sources are never evicted. 0, -1, false clears.
      */
     fun setFocusFilter(handle: Long, classMask: Int, companyId: Int, hideOthers: Boolean): Int = 0
-    /** Launch-point auto mute (ABI 3): sources strong at the takeoff spot before takeoff are muted. */
-    fun setLaunchAutoMute(handle: Long, on: Boolean): Int = 0
     /** 1 = a snapshot was published, 0 = not, negative = error. */
     fun tick(handle: Long, nowUs: Long): Int
     /**
@@ -127,7 +125,7 @@ object BtrxBearingNative : BtrxBearingEngine {
     const val SRC_OWN_SUSPECT = 4
     /** Set by the app: "not on the drone", no more suggestions. */
     const val SRC_OWN_CLEARED = 8
-    /** Set by the layer (ABI 3): strong at the launch point before takeoff; muted too while launch auto mute is on. */
+    /** Set by the layer (ABI 3): strong at the launch point before takeoff. A tag only; never a mute. */
     const val SRC_LAUNCH = 16
 
     const val RESET_ALL = 0
@@ -192,7 +190,6 @@ object BtrxBearingNative : BtrxBearingEngine {
     override fun setFocus(handle: Long, key: Long) = nativeSetFocus(handle, key)
     override fun setFocusFilter(handle: Long, classMask: Int, companyId: Int, hideOthers: Boolean) =
         nativeSetFocusFilter(handle, classMask, companyId, hideOthers)
-    override fun setLaunchAutoMute(handle: Long, on: Boolean) = nativeSetLaunchAutoMute(handle, on)
     override fun tick(handle: Long, nowUs: Long) = nativeTick(handle, nowUs)
     override fun copySnapshot(handle: Long, rgba: ByteBuffer, fine: ByteBuffer?, trail: DoubleArray?, keys: LongArray, shortIds: ByteArray, meta: DoubleArray) =
         nativeCopySnapshot(handle, rgba, fine, trail, keys, shortIds, meta)
@@ -233,7 +230,6 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativeReset(handle: Long, what: Int, key: Long): Int
     private external fun nativeSetFocus(handle: Long, key: Long): Int
     private external fun nativeSetFocusFilter(handle: Long, classMask: Int, companyId: Int, hideOthers: Boolean): Int
-    private external fun nativeSetLaunchAutoMute(handle: Long, on: Boolean): Int
     private external fun nativeTick(handle: Long, nowUs: Long): Int
     private external fun nativeCopySnapshot(handle: Long, rgba: ByteBuffer, fine: ByteBuffer?, trail: DoubleArray?, keys: LongArray, shortIds: ByteArray, meta: DoubleArray): Int
     private external fun nativeCopyStats(handle: Long, out: DoubleArray): Int

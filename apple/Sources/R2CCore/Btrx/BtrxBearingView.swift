@@ -39,8 +39,7 @@ public struct BtrxBearingFocusFilter: Sendable, Equatable {
 
 /// Map display thresholds (Developer Tools > BTRX > Bearing map layer, Nov 20): estimates wider
 /// than ±`maxPlusMinusM` (2 sigma; 0 = no limit) are not drawn, nor labels of sources with fewer
-/// than `minReports` reports in the fade window; `launchAutoMute` mutes sources strong at the
-/// takeoff spot before takeoff. The focused source always shows. Same as Android.
+/// than `minReports` reports in the fade window. The focused source always shows. Same as Android.
 public struct BtrxBearingDisplay: Sendable, Equatable, Codable {
     public static let defaultMaxPlusMinusM = 50
     public static let defaultMinReports = 5
@@ -51,15 +50,14 @@ public struct BtrxBearingDisplay: Sendable, Equatable, Codable {
 
     public var maxPlusMinusM: Int
     public var minReports: Int
-    public var launchAutoMute: Bool
 
-    public init(maxPlusMinusM: Int = BtrxBearingDisplay.defaultMaxPlusMinusM, minReports: Int = BtrxBearingDisplay.defaultMinReports, launchAutoMute: Bool = true) {
-        self.maxPlusMinusM = maxPlusMinusM; self.minReports = minReports; self.launchAutoMute = launchAutoMute
+    public init(maxPlusMinusM: Int = BtrxBearingDisplay.defaultMaxPlusMinusM, minReports: Int = BtrxBearingDisplay.defaultMinReports) {
+        self.maxPlusMinusM = maxPlusMinusM; self.minReports = minReports
     }
 
     public func clamped() -> BtrxBearingDisplay {
         BtrxBearingDisplay(maxPlusMinusM: maxPlusMinusM <= 0 ? 0 : min(max(maxPlusMinusM, Self.minPlusMinusM), Self.maxPlusMinusLimitM),
-                           minReports: min(max(minReports, 1), Self.maxMinReports), launchAutoMute: launchAutoMute)
+                           minReports: min(max(minReports, 1), Self.maxMinReports))
     }
 }
 
@@ -82,16 +80,8 @@ public enum BtrxBearingView {
     public static let focusMakers = "Makers"
     public static let focusHideOthers = "Mute the others"
     public static let focusNoneOnMap = "No sources on the map yet"
-    public static let launchShow = "Show"
-    public static let launchHide = "Hide"
     public static let settingMaxPm = "Hide estimates wider than"
     public static let settingMinReports = "Hide labels with fewer reports than"
-    public static let settingLaunchMute = "Mute strong sources near the takeoff spot"
-    /// Nov 23 launch zone; numbers from the engine's BTRX_BEARING_LAUNCH_* (same as Android's BtrxLaunchZone).
-    public static let settingLaunchMuteHint =
-        "Devices heard \(BTRX_BEARING_LAUNCH_RSSI_DBM) dBm or stronger within \(BTRX_BEARING_LAUNCH_RADIUS_M) m of the takeoff spot in the first "
-        + "\(BTRX_BEARING_LAUNCH_WINDOW_S / 60) min, on the ground and through the initial climb (up to \(BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M) m AGL, "
-        + "until the drone first leaves that area), are muted: usually the team at the launch site. Show them from the map chip."
 
     public static func maxPlusMinusText(_ m: Int) -> String { m <= 0 ? "no limit" : "±\(m) m" }
 
@@ -221,13 +211,6 @@ public enum BtrxBearingView {
         var parts = (0...6).filter { f.classMask & (1 << $0) != 0 }.map { BtrxBearingText.className($0) }
         if f.companyId >= 0, let m = BtrxMakers.maker(f.companyId) { parts.append(m) }
         return parts.joined(separator: ", ") + (f.hideOthers ? " · others hidden" : "")
-    }
-
-    /// Launch chip: "3 muted at takeoff" (sources flagged at the launch point and still muted).
-    public static func launchChipText(mutedCount: Int, flaggedCount: Int) -> String? {
-        if mutedCount > 0 { return "\(mutedCount) muted at takeoff" }
-        if flaggedCount > 0 { return "\(flaggedCount) at takeoff shown" }
-        return nil
     }
 
     public static func minReportsText(_ n: Int) -> String { BtrxBearingText.reports(n) }

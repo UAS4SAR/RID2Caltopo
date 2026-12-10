@@ -355,9 +355,9 @@ static int32_t new_source(btrx_bearing_t *h, uint64_t key, bool provisional, int
     s->ray.mirror_true_deg = NAN;
     s->company_id = 0;
     bb_ident_new_source(h, s);
-    /* flagged at the launch point before an eviction: flagged (and muted) again; the app's
-       own flags (pending) come after, so an unmute stays */
-    if (bb_launch_key(h, key)) s->flags |= BTRX_BEARING_SRC_LAUNCH | (h->launch_auto_mute ? BTRX_BEARING_SRC_MUTED : 0u);
+    /* flagged at the launch point before an eviction: the LAUNCH tag again, never a mute.
+       The app's own flags (pending) come after, so a user mute stays. */
+    if (bb_launch_key(h, key)) s->flags |= BTRX_BEARING_SRC_LAUNCH;
     apply_pending_flags(h, s);
     return slot;
 }

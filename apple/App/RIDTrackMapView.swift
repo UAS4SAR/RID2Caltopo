@@ -656,6 +656,22 @@ private struct CalTopoArtifactRefreshLifecycleModifier: ViewModifier {
     }
 }
 
+/// Publishes mapShows so the live view can mount Nearby Signals without watching the primary window.
+private struct BtrxMapShowsWatch: View {
+    @ObservedObject var center: BtrxDeskPodCenter
+    var onShows: (Bool) -> Void
+
+    var body: some View {
+        let shown = BtrxTelemetryRoute.mapShows(
+            bearingOn: center.bearingOn, window: center.telemetryWindow,
+            deskPodReady: center.mapStatus?.active == true)
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: shown, initial: true) { _, value in onShows(value) }
+    }
+}
+
 struct RIDTrackMapView: View {
     @AppStorage(DisplayUnits.storageKey) private var displayUnitsPreference = DisplayUnits.imperial.rawValue
     private static let splitDividerTouchThickness: CGFloat = 88
@@ -801,22 +817,16 @@ struct RIDTrackMapView: View {
 
     @State private var headerWidth: CGFloat = 0
 
-    /// Where BTRX telemetry is drawn now (mirrors the Desk Pod center's choice for this view).
-    @State private var btrxTelemetryWindow: BtrxTelemetryWindow = .map
+    /// Map chips, Nearby Signals, and Pinpoint. True while BTRX is on and the Desk Pod is READY
+    /// (`BtrxTelemetryRoute.mapShows`). The primary window is not a condition. Each call site
+    /// also requires `!inset`, so the picture-in-picture map stays clear.
+    @State private var btrxOnMap = false
 
     private func reportBtrxPaneAreas() {
         let a = BtrxTelemetryRoute.paneAreas(presentedLayout, videoFraction: Double(effectiveSplitFraction(for: presentedLayout)))
         guard let btrxCenter else { return }
         btrxCenter.reportPaneAreas(mapArea: a.map, streamArea: a.stream)
-        if btrxTelemetryWindow != btrxCenter.telemetryWindow {
-            btrxTelemetryWindow = btrxCenter.telemetryWindow
-            // Map popups belong to the map's telemetry; close them when it moves to the stream.
-            if btrxTelemetryWindow != .map { btrxPanel = nil; btrxInspect = nil }
-        }
     }
-
-    /// The map draws BTRX (layer, chips, popups) only while it is the primary window.
-    private var btrxOnMap: Bool { btrxTelemetryWindow == .map }
 
     private var presentedLayout: OperationalMapVideoLayout {
         streamsFullScreen && !fullScreenDividerAdjusted
@@ -833,10 +843,24 @@ struct RIDTrackMapView: View {
             }
             .onAppear { headerWidth = geometry.size.width }
             .onChange(of: geometry.size.width) { _, width in headerWidth = width }
-            // BTRX telemetry follows the primary window (Ken, Nov 23): report the panes' areas on
-            // every layout change and divider drag.
+            // The stream steering overlay follows the primary window. Report the panes' areas on
+            // every layout change and divider drag. The map layer does not use that window.
             .onChange(of: presentedLayout, initial: true) { _, _ in reportBtrxPaneAreas() }
             .onChange(of: splitFraction) { _, _ in reportBtrxPaneAreas() }
+            .background {
+                if let btrxCenter {
+                    BtrxMapShowsWatch(center: btrxCenter) { shown in
+                        if btrxOnMap != shown {
+                            btrxOnMap = shown
+                            if !shown {
+                                btrxPanel = nil
+                                btrxInspect = nil
+                                btrxSourceAction = nil
+                            }
+                        }
+                    }
+                }
+            }
         }
         .safeAreaInset(edge: .top) {
             VStack(spacing: 0) {
@@ -8180,16 +8204,19 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
     private var mapDoubleTapsWaiting = Set<ObjectIdentifier>()
 
     func attach(_ center: BtrxDeskPodCenter?, map: MKMapView, inset: Bool) {
+        let insetChanged = self.inset != inset
         self.inset = inset
         self.map = map
         if center !== self.center {
             self.center = center
-            // Ken, Nov 23: the map draws BTRX only while it is the primary window; while the
-            // stream is, the layer (and its taps) clear here and come back with the next snapshot.
+            // The non-inset map draws the layer whenever BTRX is on and the Desk Pod is READY.
+            // The primary window is not a condition. An inset map draws none.
             cancellable = center.map { c in
-                c.$bearingSnapshot.combineLatest(c.$telemetryWindow).sink { [weak self] snap, window in
+                c.$bearingSnapshot.combineLatest(c.$bearingOn, c.$mapStatus).sink { [weak self] snap, on, status in
                     // @Published fires before the value is stored; apply on the next main turn.
-                    DispatchQueue.main.async { self?.show(window == .map ? snap : nil) }
+                    DispatchQueue.main.async {
+                        self?.applyLayer(snap, bearingOn: on, deskReady: status?.active == true)
+                    }
                 }
             }
             displayCancellable = center?.$bearingDisplay.sink { [weak self] d in
@@ -8199,9 +8226,17 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
                 }
             }
             if center == nil { show(nil) }
+        } else if insetChanged, let center {
+            applyLayer(center.bearingSnapshot, bearingOn: center.bearingOn, deskReady: center.mapStatus?.active == true)
         }
         ensureOnTop()
         makeMapDoubleTapsWait(on: map)
+    }
+
+    /// Bearing layer on the main map only, and only while mapShows is true.
+    private func applyLayer(_ snap: BtrxBearingSnapshot?, bearingOn: Bool, deskReady: Bool) {
+        let drawn = !inset && BtrxTelemetryRoute.mapShows(bearingOn: bearingOn, window: .map, deskPodReady: deskReady)
+        show(drawn ? snap : nil)
     }
 
     func renderer(for overlay: MKOverlay) -> MKOverlayRenderer? {

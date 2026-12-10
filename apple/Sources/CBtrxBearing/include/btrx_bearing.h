@@ -158,13 +158,12 @@ typedef struct {
        the drone is within launch_radius_m of it and at most launch_zone_max_agl_m AGL (on the
        ground and through the initial climb, until the drone first leaves that zone; after
        that at most launch_max_agl_m AGL), during the first launch_window_s after it, get
-       BTRX_BEARING_SRC_LAUNCH and, with launch_auto_mute, BTRX_BEARING_SRC_MUTED (the app can
-       unmute). Nov 20 was on the ground only (radius 15 m, AGL 5 m). */
+       BTRX_BEARING_SRC_LAUNCH. The flag is a tag only: the engine never sets
+       BTRX_BEARING_SRC_MUTED for it. Nov 20 was on the ground only (radius 15 m, AGL 5 m). */
     float launch_rssi_dbm;           /* BTRX_BEARING_LAUNCH_RSSI_DBM, -70 */
     float launch_radius_m;           /* BTRX_BEARING_LAUNCH_RADIUS_M, 30 (was 15) */
     float launch_max_agl_m;          /* 5: the takeoff point only */
     float launch_window_s;           /* BTRX_BEARING_LAUNCH_WINDOW_S, 300 */
-    bool launch_auto_mute;           /* true */
     float launch_zone_max_agl_m;     /* BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M, 40 (Nov 23) */
     /* own aircraft suggestion: stronger than own_rssi_dbm for own_hold_ms while the drone
        moved own_moved_m sets BTRX_BEARING_SRC_OWN_SUSPECT (a suggestion, never a mute) */
@@ -415,7 +414,7 @@ enum {
                                                its estimate is not drawn until decided */
     BTRX_BEARING_SRC_OWN_CLEARED = 1u << 3, /* set by the app: "not on the drone"; no suggestion */
     BTRX_BEARING_SRC_LAUNCH = 1u << 4,      /* set by the layer: strong at the launch point
-                                               before takeoff (ABI 3); muted if launch_auto_mute */
+                                               before takeoff (ABI 3). A tag only; never a mute */
 };
 /* Sets or clears `mask` bits to `value` for each key (panel rows, "Mute all"). */
 btrx_bearing_status_t btrx_bearing_set_source_flags(btrx_bearing_t *h, const uint64_t *keys,
@@ -518,9 +517,6 @@ btrx_bearing_status_t btrx_bearing_set_focus(btrx_bearing_t *h, uint64_t key);
  * Focused sources are never evicted while another slot can go. All zero/-1/false clears. */
 btrx_bearing_status_t btrx_bearing_set_focus_filter(btrx_bearing_t *h, uint32_t class_mask,
         int32_t company_id, bool hide_others);
-
-/* Launch-site auto mute on or off (ABI 3; any thread, next tick). Off does not unmute. */
-btrx_bearing_status_t btrx_bearing_set_launch_auto_mute(btrx_bearing_t *h, bool on);
 
 /* Work */
 btrx_bearing_status_t btrx_bearing_tick(btrx_bearing_t *h, int64_t now_us, bool *published);

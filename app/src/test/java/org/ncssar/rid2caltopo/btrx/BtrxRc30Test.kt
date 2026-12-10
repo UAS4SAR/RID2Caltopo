@@ -50,7 +50,7 @@ class BtrxRc30Test {
     @Test fun plannerPriorityLimitAndOverflowWarning() {
         val own = mute(1, BtrxPodMuteSync.PRIO_OWN, first = 9_000, label = "own")
         val user = mute(2, BtrxPodMuteSync.PRIO_USER, first = 1, label = "user")
-        val launch = (3..10).map { mute(it, BtrxPodMuteSync.PRIO_LAUNCH, first = it.toLong(), label = "L$it") }
+        val launch = (3..10).map { mute(it, BtrxPodMuteSync.PRIO_USER, first = it.toLong(), label = "L$it") }
         val pick = BtrxPodMuteSync.desired(listOf(user) + launch + own)
         assertEquals(8, pick.kept.size)
         assertEquals(2, pick.overflow)
@@ -129,12 +129,12 @@ class BtrxRc30Test {
         assertEquals(BtrxProtocol.MUTE_ADD, move.frames[1].op)
         assertEquals(BtrxPodMuteSync.REASON_NEW, move.frames[1].reason)
         val aged = BtrxPodMutePlanner()
-        aged.push(0L, listOf(mute(3, BtrxPodMuteSync.PRIO_LAUNCH, label = "old")))
+        aged.push(0L, listOf(mute(3, BtrxPodMuteSync.PRIO_USER, label = "old")))
         val left = aged.push(1_000L, listOf(mute(3, null, label = "old", ageMs = 120_001L)))
         assertEquals(BtrxPodMuteSync.REASON_GONE, left.frames.single().reason)
         assertTrue(gone.frames.any { it.op == BtrxProtocol.MUTE_ADD })
         val kept = BtrxPodMutePlanner()
-        kept.push(0L, listOf(mute(50203, BtrxPodMuteSync.PRIO_LAUNCH, label = "DJI UAV-16148C")))
+        kept.push(0L, listOf(mute(50203, BtrxPodMuteSync.PRIO_USER, label = "DJI UAV-16148C")))
         assertTrue(kept.onSteer(3_000L, mutedFlag = true, freshSrcIds = emptySet()).logs.contains("BBMUTE taken src=50203"))
         val agedTaken = kept.push(3_500L, listOf(mute(50203, null, label = "DJI UAV-16148C", ageMs = 120_001L)))
         assertTrue(agedTaken.frames.none { it.reason == BtrxPodMuteSync.REASON_GONE })
@@ -198,7 +198,7 @@ class BtrxRc30Test {
         assertTrue(missed.logs.contains("BBMUTE not_taken src=5"))
         assertTrue(missed.warnings.contains("Drone Pod did not take the mute for Bob."))
         val quiet = BtrxPodMutePlanner()
-        quiet.push(0L, listOf(mute(8, BtrxPodMuteSync.PRIO_LAUNCH, label = "site")))
+        quiet.push(0L, listOf(mute(8, BtrxPodMuteSync.PRIO_USER, label = "site")))
         val taken = quiet.onSteer(3_000L, mutedFlag = true, freshSrcIds = emptySet())
         assertTrue(taken.logs.contains("BBMUTE taken src=8"))
         val none = BtrxPodMutePlanner()
@@ -231,16 +231,7 @@ class BtrxRc30Test {
         assertEquals(early.displayName, BtrxSourceLabel.base(early, "   "))
     }
 
-    @Test fun autoResolveRulesAndUndoBlocks() {
-        assertEquals(BtrxOwnResolve.REASON_NAME, BtrxOwnResolve.reason("  dji UAV-1", 0, 0L, blocked = false))
-        assertEquals(BtrxOwnResolve.REASON_COMPANY, BtrxOwnResolve.reason("Other", 0x08AA, 0L, blocked = false))
-        assertEquals(BtrxOwnResolve.REASON_COMPANY, BtrxOwnResolve.reason("Other", 0x108AA, 0L, blocked = false))
-        assertEquals(BtrxOwnResolve.REASON_NAME, BtrxOwnResolve.reason("DJI", 0x08AA, BtrxOwnResolve.HOLD_US, blocked = false))
-        assertEquals(BtrxOwnResolve.REASON_HELD, BtrxOwnResolve.reason("Other", 1, BtrxOwnResolve.HOLD_US, blocked = false))
-        assertNull(BtrxOwnResolve.reason("Other", 1, BtrxOwnResolve.HOLD_US - 1, blocked = false))
-        assertNull(BtrxOwnResolve.reason("DJI", 0x08AA, BtrxOwnResolve.HOLD_US, blocked = true))
-        assertEquals("Own aircraft muted automatically: DJI UAV. Undo", BtrxOwnResolve.note("DJI UAV"))
-        assertEquals("BBOWN G3NE4U auto-resolved (dji_name)", BtrxOwnResolve.log("G3NE4U", BtrxOwnResolve.REASON_NAME))
+    @Test fun dismissLogStaysAndNothingAutoResolves() {
         assertEquals("BBOWN G3NE4U dismissed", BtrxOwnResolve.dismissed("G3NE4U"))
     }
 
@@ -255,7 +246,7 @@ class BtrxRc30Test {
         val rows = BtrxPodMuteSync.classify(listOf(notMine, own, launchNotMine), 10L, answers, emptySet(), emptySet(), emptySet())
         assertNull(rows.first { it.srcId == 11 }.prio)
         assertEquals(BtrxPodMuteSync.PRIO_OWN, rows.first { it.srcId == 22 }.prio)
-        assertEquals(BtrxPodMuteSync.PRIO_LAUNCH, rows.first { it.srcId == 33 }.prio)
+        assertNull(rows.first { it.srcId == 33 }.prio)
         // Undo un-ignores and drops the answer. Un-ignored alone is enough: a leftover answer is not own.
         val undone = src(key = 2L, srcId = 22)
         val stillAnswered = BtrxPodMuteSync.classify(listOf(undone), 10L, answers, emptySet(), emptySet(), emptySet())
@@ -266,17 +257,25 @@ class BtrxRc30Test {
         assertNull(cleared.single().prio)
     }
 
-    @Test fun showSkipsOwnAndOwnSuspect() {
-        val launch = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED
-        val plain = src(key = 1L, flags = launch)
-        val suspect = src(key = 2L, flags = launch or BtrxBearingNative.SRC_OWN_SUSPECT)
-        val own = src(key = 3L, flags = launch or BtrxBearingNative.SRC_IGNORED)
-        val answers = BtrxOwnAnswers().plus(3L, 3)
-        assertEquals(listOf(1L), BtrxShowLaunch.unmuteKeys(listOf(plain, suspect, own), answers))
-        val counts = BtrxShowLaunch.counts(listOf(plain, suspect, own), answers)
-        assertEquals(1, counts.first)
-        assertEquals(1, counts.second)
-        assertTrue(BtrxShowLaunch.eligible(listOf(plain, suspect, own), answers).none { it.ownSuspect || answers.answered(it) })
+    @Test fun launchTagAndDjiNameAreNotMutes() {
+        val dji = src(
+            key = 1L, srcId = 50203, shortLabel = "DJI UAV-16148C",
+            flags = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED,
+        ).copy(lastRssiDbm = -35, maxRssiDbm = -35)
+        val phone = src(
+            key = 2L, srcId = 2, shortLabel = "Phone",
+            flags = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED,
+        ).copy(lastRssiDbm = -70, maxRssiDbm = -70)
+        val suspect = src(key = 3L, srcId = 3, flags = BtrxBearingNative.SRC_OWN_SUSPECT or BtrxBearingNative.SRC_MUTED)
+        val rows = BtrxPodMuteSync.classify(
+            listOf(dji, phone, suspect), 0L, BtrxOwnAnswers(), emptySet(), emptySet(), emptySet(), djiTelemetry = true,
+        )
+        assertTrue(rows.all { it.prio == null && !it.namedOwn })
+        val answered = src(key = 4L, srcId = 4, flags = BtrxBearingNative.SRC_IGNORED, shortLabel = "DJI UAV-16148C")
+        val own = BtrxPodMuteSync.classify(
+            listOf(answered), 0L, BtrxOwnAnswers().plus(4L, 4), emptySet(), emptySet(), emptySet(), djiTelemetry = true,
+        )
+        assertEquals(BtrxPodMuteSync.PRIO_OWN, own.single().prio)
     }
 
     @Test fun recentListWindowAndSort() {

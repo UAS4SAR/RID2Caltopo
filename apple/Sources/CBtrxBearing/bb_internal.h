@@ -145,7 +145,7 @@ typedef struct {
 typedef struct { int64_t t1, t4; uint32_t t2, t3; } bb_sync_in_t;
 typedef struct { int64_t host_us; uint8_t role; uint32_t uptime_s; bool known; uint32_t lost; } bb_health_in_t;
 enum { BB_CMD_FLAGS = 1, BB_CMD_CLASS, BB_CMD_FADE, BB_CMD_RESET, BB_CMD_RENDERED, BB_CMD_CONNECTED, BB_CMD_STABLE_IDS, BB_CMD_FOCUS,
-       BB_CMD_FOCUS_FILTER, BB_CMD_LAUNCH_MUTE, BB_CMD_LINK_CONFIRM };
+       BB_CMD_FOCUS_FILTER, BB_CMD_LINK_CONFIRM };
 typedef struct { int type; uint64_t key; uint32_t a, b; float f1, f2; uint64_t seq; int64_t us; } bb_cmd_t;
 
 #define BB_RING(T, N) struct { T item[N]; int32_t head, count; }
@@ -346,7 +346,6 @@ struct btrx_bearing {
     bool launch_climb;
     float launch_e, launch_n;
     int64_t launch_t;
-    bool launch_auto_mute;
     uint64_t launch_keys[BB_LAUNCH_KEYS];
     int32_t launch_keys_n;
     struct { uint64_t key; int64_t t; int32_t n; } cand[BB_CAND_TABLE];

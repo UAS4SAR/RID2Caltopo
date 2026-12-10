@@ -1809,10 +1809,10 @@ static void test_nov20_fixture(void) {
             double dold = old && old->estimate.valid ? ll_dist_m(atof(la), atof(lo), old->estimate.lat_deg, old->estimate.lon_deg) : -1;
             printf("  %s with the old settings: %s %.1f m\n", sid, old && old->estimate.valid ? "valid" : "invalid", dold);
         } else if (!strcmp(kind, "launch")) {
-            CHECK((s->flags & BTRX_BEARING_SRC_LAUNCH) && (s->flags & BTRX_BEARING_SRC_MUTED), "%s flagged at the launch point (flags %u)", sid, s->flags);
+            CHECK((s->flags & BTRX_BEARING_SRC_LAUNCH) && !(s->flags & BTRX_BEARING_SRC_MUTED), "%s launch tag, not muted (flags %u)", sid, s->flags);
         } else if (!strcmp(kind, "launchclass")) {
             CHECK((int)s->dev_class == atoi(cls) && (int)s->company_id == atoi(comp), "%s class %d company %u", sid, s->dev_class, s->company_id);
-            CHECK((s->flags & BTRX_BEARING_SRC_LAUNCH) && (s->flags & BTRX_BEARING_SRC_MUTED), "%s flagged in the launch zone (flags %u)", sid, s->flags);
+            CHECK((s->flags & BTRX_BEARING_SRC_LAUNCH) && !(s->flags & BTRX_BEARING_SRC_MUTED), "%s launch tag in the zone, not muted (flags %u)", sid, s->flags);
         } else if (!strcmp(kind, "class")) {
             CHECK((int)s->dev_class == atoi(cls) && (int)s->company_id == atoi(comp), "%s class %d company %u", sid, s->dev_class, s->company_id);
             CHECK(!(s->flags & BTRX_BEARING_SRC_LAUNCH), "%s not at the launch point", sid);
@@ -1844,7 +1844,7 @@ static void test_nov20_units(void) {
     printf("Nov 20 focus filter, launch, range cap\n");
     btrx_bearing_config_t c; btrx_bearing_config_default(&c);
     CHECK(c.max_sources == 32 && c.est_max_axis_2s_m == 160, "defaults: 32 sources, 2 sigma 160 m");
-    CHECK(c.range_cap_dbm == -55 && c.launch_auto_mute, "defaults: range cap -55 dBm, launch auto mute on");
+    CHECK(c.range_cap_dbm == -55, "defaults: range cap -55 dBm");
     CHECK(bb_class_from_pod(5) == BTRX_BEARING_CLASS_COMPUTER, "pod class 5 = computer");
     btrx_bearing_t *hx = mk(NULL);
     CHECK(btrx_bearing_set_source_class(hx, 1, BTRX_BEARING_CLASS_COMPUTER) == BTRX_BEARING_OK, "computer class settable");
@@ -1903,11 +1903,10 @@ static void test_nov20_units(void) {
         CHECK(src_of(h, 0xF0) != NULL, "focused Garmin kept through 12 newcomers in 3 slots");
         btrx_bearing_destroy(h);
     }
-    /* launch point: strong while on the ground at the first position -> LAUNCH | MUTED; heard
-       strong later away from it -> not flagged; auto mute off flags without muting */
-    for (int mute_on = 0; mute_on < 2; mute_on++) {
+    /* launch point: strong while on the ground at the first position -> LAUNCH, never MUTED;
+       heard strong later away from it -> not flagged. After eviction the tag returns, still not muted. */
+    {
         btrx_bearing_t *h = mk(NULL);
-        btrx_bearing_set_launch_auto_mute(h, mute_on != 0);
         inj_t s = { 0, 0, 0 };
         btrx_bearing_report_source_t g = entry(0xC1, 1, -30, -32, 9);
         for (int i = 0; i < 5; i++) inject(h, &s, 10000000 + i * 1000000LL, 0, 0, (float)(i * 20), 0.5f, &g, 1, true);
@@ -1916,19 +1915,16 @@ static void test_nov20_units(void) {
         const btrx_bearing_snapshot_t *sn;
         const btrx_bearing_source_t *a = snap_src_now(h, &sn, 0xC1), *b = sn ? snap_src(sn, 0xC2) : NULL;
         CHECK(sn && sn->launch_valid, "launch point set from the first ground position");
-        CHECK(a && (a->flags & BTRX_BEARING_SRC_LAUNCH) && (((a->flags & BTRX_BEARING_SRC_MUTED) != 0) == (mute_on != 0)),
-            "launch source flagged, muted only with auto mute (%d, flags %u)", mute_on, a ? a->flags : 0);
+        CHECK(a && (a->flags & BTRX_BEARING_SRC_LAUNCH) && !(a->flags & BTRX_BEARING_SRC_MUTED),
+            "launch source flagged and not muted (flags %u)", a ? a->flags : 0);
         CHECK(b && !(b->flags & BTRX_BEARING_SRC_LAUNCH), "away from the launch point: not flagged");
         btrx_bearing_snapshot_release(h, sn);
-        if (mute_on) {   /* the user unmutes: stays unmuted, also after an eviction and return */
-            uint64_t k = 0xC1;
-            btrx_bearing_set_source_flags(h, &k, 1, BTRX_BEARING_SRC_MUTED, 0);
-            btrx_bearing_reset(h, BTRX_BEARING_RESET_SOURCE, 0xC1);
-            for (int i = 0; i < 3; i++) inject(h, &s, 30000000 + i * 1000000LL, 200, 10, 0, 30, &g, 1, true);
-            a = snap_src_now(h, &sn, 0xC1);
-            CHECK(a && (a->flags & BTRX_BEARING_SRC_LAUNCH) && !(a->flags & BTRX_BEARING_SRC_MUTED), "unmuted launch source stays unmuted (%u)", a ? a->flags : 0);
-            btrx_bearing_snapshot_release(h, sn);
-        }
+        btrx_bearing_reset(h, BTRX_BEARING_RESET_SOURCE, 0xC1);
+        for (int i = 0; i < 3; i++) inject(h, &s, 30000000 + i * 1000000LL, 200, 10, 0, 30, &g, 1, true);
+        a = snap_src_now(h, &sn, 0xC1);
+        CHECK(a && (a->flags & BTRX_BEARING_SRC_LAUNCH) && !(a->flags & BTRX_BEARING_SRC_MUTED),
+            "launch source stays unmuted after eviction (%u)", a ? a->flags : 0);
+        btrx_bearing_snapshot_release(h, sn);
         btrx_bearing_destroy(h);
     }
     /* first position already airborne: no launch point, nothing flagged */
@@ -1977,8 +1973,9 @@ static uint64_t rgba_alpha_sum(const btrx_bearing_snapshot_t *sn) {
     return sum;
 }
 
-/* Nov 23 launch zone (Ken): strong sources near the takeoff point are muted on the ground and
- * through the initial climb; cases and constants from test-fixtures/btrx/launch-zone.tsv. */
+/* Nov 23 launch zone (Ken): strong sources near the takeoff point are tagged on the ground and
+ * through the initial climb, and never muted. The fixture column "muted" means the LAUNCH tag.
+ * Cases and constants from test-fixtures/btrx/launch-zone.tsv. */
 static void test_launch_zone(void) {
     printf("Nov 23 launch zone\n");
     FILE *f = open_fixture("launch-zone.tsv");
@@ -1987,7 +1984,7 @@ static void test_launch_zone(void) {
     btrx_bearing_config_t c; btrx_bearing_config_default(&c);
     CHECK(c.launch_rssi_dbm == BTRX_BEARING_LAUNCH_RSSI_DBM && c.launch_radius_m == BTRX_BEARING_LAUNCH_RADIUS_M
         && c.launch_zone_max_agl_m == BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M && c.launch_window_s == BTRX_BEARING_LAUNCH_WINDOW_S
-        && c.launch_max_agl_m == 5 && c.launch_auto_mute, "launch zone defaults from the shared constants");
+        && c.launch_max_agl_m == 5, "launch zone defaults from the shared constants");
     char line[256];
     int cases = 0;
     while (fgets(line, sizeof line, f)) {
@@ -2015,10 +2012,12 @@ static void test_launch_zone(void) {
         inject(h, &s, 10000000 + (int64_t)(a * 1e6), e, n, 0, (float)agl, &g, 1, true);
         const btrx_bearing_snapshot_t *sn;
         const btrx_bearing_source_t *src = snap_src_now(h, &sn, 0xB1);
-        bool muted = src && (src->flags & BTRX_BEARING_SRC_LAUNCH) && (src->flags & BTRX_BEARING_SRC_MUTED);
+        bool launch = src && (src->flags & BTRX_BEARING_SRC_LAUNCH);
+        bool muted = src && (src->flags & BTRX_BEARING_SRC_MUTED);
         CHECK(sn && sn->launch_valid, "%s: takeoff point set", name);
         CHECK(src != NULL, "%s: source tracked", name);
-        CHECK(muted == !strcmp(exp, "muted"), "%s: %s (flags %u)", name, exp, src ? src->flags : 0);
+        CHECK(!muted, "%s: engine does not mute a launch-point source (flags %u)", name, src ? src->flags : 0);
+        CHECK(launch == !strcmp(exp, "muted"), "%s: launch tag %s (flags %u)", name, exp, src ? src->flags : 0);
         btrx_bearing_snapshot_release(h, sn);
         btrx_bearing_destroy(h);
     }

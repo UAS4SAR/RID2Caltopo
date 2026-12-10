@@ -1,4 +1,6 @@
 # BTRX telemetry routing (Ken, Nov 23): primary window by on-screen area, 5 % hysteresis, tie = map.
+# The primary window chooses the stream steering overlay. mapShows ignores it (Ken, Dec 10):
+# the map layer shows whenever BTRX is on and the Desk Pod is READY. Callers hide the inset map.
 # Shared by BtrxTelemetryRouteTest.kt and BtrxTelemetryRouteTests.swift.
 # const	name	value
 const	hysteresis	0.05
@@ -28,3 +30,10 @@ area	1200	800	stream	map
 # drag	start window	stream fractions in order	windows after each step
 drag	map	0.50,0.53,0.56,0.52,0.47,0.46,0.44,0.49,0.51	map,map,stream,stream,stream,stream,map,map,map
 drag	stream	0.50,0.46,0.45,0.48,0.54,0.55	stream,stream,map,map,map,stream
+# show	bearing_on	window	desk_ready	map_shows	stream_shows
+show	1	map	1	1	0
+show	1	stream	1	1	1
+show	0	map	1	0	0
+show	0	stream	1	0	1
+show	1	map	0	0	0
+show	1	stream	0	0	0

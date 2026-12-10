@@ -58,6 +58,23 @@ class BtrxSignalBook {
         idByFingerprint.clear(); unmappedSince.clear(); askedAt.clear()
     }
 
+    class Watched(
+        val srcId: Int,
+        val manufacturer: String?,
+        val model: String?,
+        val serial: String?,
+        val muted: Boolean,
+    )
+
+    /** Src ids NEW_SIGNAL has mapped, with device-info text and the carried mute bit. */
+    fun watched(): List<Watched> {
+        val ids = byId.keys.toList()
+        return ids.map { id ->
+            val info = devInfo(id)
+            Watched(id, info?.manufacturer, info?.model, info?.serial, decision(id)?.muted == true)
+        }
+    }
+
     fun mapping(srcId: Int): Addr? = byId[srcId]?.addr
 
     fun devInfo(srcId: Int): DevInfo? = byId[srcId]?.let { devByAddr[it.addr] }

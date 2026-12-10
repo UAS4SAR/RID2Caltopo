@@ -15,8 +15,17 @@ object BtrxPinpoint {
     /** Δ at or beyond this points left or right. Inside it, the arrow is ahead. Initial value, tune from field data. */
     const val AHEAD_DEADBAND_DB = 1.5
 
-    /** Yaw change is measured over this long. Initial value. */
+    /** Nominal yaw window. Samples are kept for [TURN_KEEP_S]; the rate uses that kept span. */
     const val TURN_WINDOW_S = 1.0
+
+    /**
+     * How long a yaw sample stays. SRC_REPORT is about 1 Hz, so a 1 s prune left a single
+     * sample and the turn was always unknown. Initial value.
+     */
+    const val TURN_KEEP_S = 3.0
+
+    /** Shortest span that yields a turn. A shorter pair is unknown. */
+    const val TURN_MIN_DT_S = 0.5
 
     /** |rate| below this is steady. Yaw increasing is a right turn. Initial value. */
     const val TURN_DEADBAND_DPS = 3.0
@@ -109,6 +118,15 @@ object BtrxPinpoint {
         val focused: Boolean,
         val own: Boolean,
         val fresh: Boolean,
+        /** Launch-point tag from the bearing snapshot. Informational. */
+        val launch: Boolean = false,
+        /** False when this src is only in the signal, name, or pod-mute stores. */
+        val inBearing: Boolean = true,
+        /**
+         * Seconds since the store last heard this src, when that clock is not [lastHeardUs].
+         * Null uses [lastHeardUs]. Negative means the time was never measured ("—").
+         */
+        val heardAgoS: Long? = null,
     )
 
     data class PickerRow(
@@ -192,9 +210,98 @@ object BtrxPinpoint {
     }
 
     /**
+     * One src id, one row. Bearing rows win. [outside] rows whose src id is already in
+     * [bearing] are not repeated. A bearing row with src id 0 stays; it has no id to merge on.
+     */
+    fun unionBySrc(bearing: List<RankSource>, outside: List<RankSource>): List<RankSource> {
+        val ids = HashSet<Int>()
+        for (s in bearing) if (s.srcId != 0) ids += s.srcId
+        if (outside.isEmpty()) return bearing
+        val extra = outside.filter { it.srcId == 0 || it.srcId !in ids }
+        return if (extra.isEmpty()) bearing else bearing + extra
+    }
+
+    /**
+     * Seconds from a wall-clock [seenMs]. Never seen is -1, which the picker shows as "—".
+     * A later [nowMs] makes a muted source go stale; the age is not held at zero.
+     */
+    fun heardAgoS(seenMs: Long, nowMs: Long): Long {
+        if (seenMs <= 0L) return -1L
+        if (nowMs <= seenMs) return 0L
+        return (nowMs - seenMs) / 1_000L
+    }
+
+    /**
+     * Order while the picker stays open. [previousKeys] is the order from open or Refresh.
+     * Every previous key that [rows] still carries stays, in that order, with the current
+     * row. Nothing in [previousKeys] is dropped for mute, staleness, or rank, and a key that
+     * is only in [rows] is not appended. [rank] is for open and Refresh. Pass the last shown
+     * row for a key the new rank no longer has so that key is not lost before Refresh.
+     */
+    fun frozenOrder(previousKeys: List<Long>, rows: List<PickerRow>): List<PickerRow> {
+        if (previousKeys.isEmpty()) return emptyList()
+        val byKey = HashMap<Long, PickerRow>(rows.size)
+        for (row in rows) if (row.key !in byKey) byKey[row.key] = row
+        val out = ArrayList<PickerRow>(previousKeys.size)
+        val seen = HashSet<Long>()
+        for (key in previousKeys) {
+            if (!seen.add(key)) continue
+            val row = byKey[key] ?: continue
+            out += row
+        }
+        return out
+    }
+
+    /**
+     * True when a report should rebuild the picker. Closed feeds do not.
+     * Opening the picker, the pinpoint panel, or the Mute… menu builds once.
+     */
+    class ListGate {
+        @Volatile var pickerOpen: Boolean = false
+            private set
+        @Volatile var panelOpen: Boolean = false
+            private set
+        @Volatile var muteMenuOpen: Boolean = false
+            private set
+        val open: Boolean get() = pickerOpen || panelOpen || muteMenuOpen
+        var builds: Int = 0
+            private set
+
+        /** False when every surface is closed: the caller does no list work. */
+        fun onReport(): Boolean {
+            if (!open) return false
+            builds++
+            return true
+        }
+
+        /** True only on the transition to open, which is the one immediate build. */
+        fun setPicker(open: Boolean): Boolean = setSurface(open, { pickerOpen }, { pickerOpen = it })
+
+        fun setPanel(open: Boolean): Boolean = setSurface(open, { panelOpen }, { panelOpen = it })
+
+        fun setMuteMenu(open: Boolean): Boolean = setSurface(open, { muteMenuOpen }, { muteMenuOpen = it })
+
+        /** Refresh while the picker is open. Does not build when the picker is closed. */
+        fun noteRefresh(): Boolean {
+            if (!pickerOpen) return false
+            builds++
+            return true
+        }
+
+        private fun setSurface(open: Boolean, read: () -> Boolean, write: (Boolean) -> Unit): Boolean {
+            if (read() == open) return false
+            write(open)
+            if (!open) return false
+            builds++
+            return true
+        }
+    }
+
+    /**
      * Strongest first: max of the latest port, starboard, and [RankSource.lastRssiDbm],
      * then [RankSource.maxRssiDbm], then the most recently heard. Nothing is dropped for mute,
-     * focus, ignore, or own-aircraft.
+     * focus, ignore, launch, or own-aircraft. Tags, in order: muted, launch, own?, focused,
+     * new, strongest, not in bearing.
      */
     fun rank(sources: List<RankSource>, nowUs: Long): List<PickerRow> {
         val sorted = sources.sortedWith(
@@ -205,12 +312,14 @@ object BtrxPinpoint {
         )
         val strongestAt = sorted.indexOfFirst { latestStrength(it) != Int.MIN_VALUE }
         return sorted.mapIndexed { index, s ->
-            val tags = ArrayList<String>(5)
+            val tags = ArrayList<String>(7)
             if (s.muted) tags += "muted"
+            if (s.launch) tags += "launch"
+            if (s.own) tags += "own?"
             if (s.focused) tags += "focused"
-            if (s.own) tags += "own"
             if (s.fresh) tags += "new"
             if (index == strongestAt) tags += "strongest"
+            if (!s.inBearing) tags += "not in bearing"
             PickerRow(
                 key = s.key,
                 srcId = s.srcId,
@@ -224,7 +333,7 @@ object BtrxPinpoint {
                 maxRssiDbm = s.maxRssiDbm,
                 rssiPortDbm = s.rssiPortDbm,
                 rssiStbdDbm = s.rssiStbdDbm,
-                heardAgoS = BtrxRc33.heardSeconds(nowUs, s.lastHeardUs),
+                heardAgoS = s.heardAgoS ?: BtrxRc33.heardSeconds(nowUs, s.lastHeardUs),
                 reportsInWindow = s.reportsInWindow,
                 tags = tags,
             )
@@ -281,12 +390,36 @@ object BtrxPinpoint {
         return if (appOnly > 0) "$base · $appOnly app-only" else base
     }
 
+    /**
+     * A src the pod or the app has seen that is not in the bearing snapshot: DETECT2 / SRC_REPORT
+     * signal store, NEW_SIGNAL name and device info, or a mute the app sent.
+     */
+    data class SeenSignal(
+        val srcId: Int,
+        val name: String?,
+        val deviceInfoLine: String?,
+        val maker: String?,
+        val rssiPortDbm: Int?,
+        val rssiStbdDbm: Int?,
+        val peakRssiDbm: Int?,
+        val hits: Int?,
+        val seenMs: Long,
+        val appMuted: Boolean,
+    )
+
     /** Drops this source's session row and session key. Category rules stay. */
     fun dropSessionMute(state: BtrxRc33.IgnoreState, srcId: Int, logicalId: Int, key: Long): BtrxRc33.IgnoreState {
         val rows = state.rows.filterNot { token ->
             BtrxRc33.decodeRow(token)?.matches(srcId, logicalId) == true
         }.toSet()
         return state.copy(rows = rows, sessionKeys = state.sessionKeys - key)
+    }
+
+    /** Session row for this src id when the source is not in the bearing snapshot. Rules stay. */
+    fun dropSessionMuteSrc(state: BtrxRc33.IgnoreState, srcId: Int): BtrxRc33.IgnoreState {
+        if (srcId == 0) return state
+        val rows = state.rows.filterNot { BtrxRc33.decodeRow(it)?.srcId == srcId }.toSet()
+        return if (rows == state.rows) state else state.copy(rows = rows)
     }
 
     private fun latestStrength(s: RankSource): Int =
@@ -410,7 +543,7 @@ object BtrxPinpoint {
 
         private fun evaluate(now: Long): View {
             val smoothMs = (BtrxPinpoint.SMOOTH_S * 1000.0).toLong()
-            val turnMs = (BtrxPinpoint.TURN_WINDOW_S * 1000.0).toLong()
+            val turnMs = (BtrxPinpoint.TURN_KEEP_S * 1000.0).toLong()
             val staleMs = (BtrxPinpoint.STALE_S * 1000.0).toLong()
             prune(port, now, smoothMs)
             prune(stbd, now, smoothMs)
@@ -474,17 +607,28 @@ object BtrxPinpoint {
             logLine = BtrxPinpoint.formatLog(src, null, null, null, Arrow.UNKNOWN, Turn.UNKNOWN, 0, false),
         )
 
-        /** Sign of the unwrapped yaw change. The absolute heading is never used. */
+        /**
+         * Sign of the unwrapped yaw change from the oldest kept sample to the newest.
+         * Only the newest sample's yaw_ok gates the result. Older samples count while they
+         * stay ok and in the same epoch, walking back from the newest until that run breaks.
+         * The absolute heading is never used.
+         */
         private fun turnOf(): Turn {
-            if (yaw.size < 2) return Turn.UNKNOWN
-            val epoch = yaw.last().epoch
-            for (s in yaw) {
-                if (!s.ok || s.yawX10 == null || s.epoch != epoch) return Turn.UNKNOWN
+            if (yaw.isEmpty()) return Turn.UNKNOWN
+            val newest = yaw.last()
+            if (!newest.ok || newest.yawX10 == null) return Turn.UNKNOWN
+            var oldest = newest
+            var count = 1
+            for (i in yaw.size - 2 downTo 0) {
+                val s = yaw[i]
+                if (!s.ok || s.yawX10 == null || s.epoch != newest.epoch) break
+                oldest = s
+                count++
             }
-            var tenths = 0
-            for (i in 1 until yaw.size) tenths += BtrxPinpoint.unwrapTenths(yaw[i - 1].yawX10!!, yaw[i].yawX10!!)
-            val dt = (yaw.last().tMs - yaw.first().tMs) / 1000.0
-            if (dt <= 0.0) return Turn.UNKNOWN
+            if (count < 2) return Turn.UNKNOWN
+            val dt = (newest.tMs - oldest.tMs) / 1000.0
+            if (dt < BtrxPinpoint.TURN_MIN_DT_S) return Turn.UNKNOWN
+            val tenths = BtrxPinpoint.unwrapTenths(oldest.yawX10!!, newest.yawX10!!)
             val rate = (tenths / 10.0) / dt
             return when {
                 rate >= BtrxPinpoint.TURN_DEADBAND_DPS -> Turn.RIGHT

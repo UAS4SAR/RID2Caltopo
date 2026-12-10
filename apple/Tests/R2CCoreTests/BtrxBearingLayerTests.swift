@@ -1,3 +1,4 @@
+import CBtrxBearing
 import XCTest
 @testable import R2CCore
 
@@ -205,7 +206,8 @@ final class BtrxBearingLayerTests: XCTestCase {
 
     func testStatusWithoutPoseThenGroundedDrone() throws {
         let clock = Clock()
-        let layer = makeLayer(clock)
+        var lines: [String] = []
+        let layer = makeLayer(clock, lines: &lines)
         var statuses: [BtrxBearingStatus] = []
         var snaps: [BtrxBearingSnapshot] = []
         layer.onStatus = { if let s = $0 { statuses.append(s) } }
@@ -249,20 +251,21 @@ final class BtrxBearingLayerTests: XCTestCase {
             layer.tick { _, _ in false }
             clock.us += 200_000
         }
-        var last = try XCTUnwrap(snaps.last, "grounded drone: snapshot")
+        let last = try XCTUnwrap(snaps.last, "grounded drone: snapshot")
         XCTAssertGreaterThan(last.stats.used, 10, BtrxBearingText.countsLine(last.stats))
         XCTAssertGreaterThan(try XCTUnwrap(last.sources.first).peakAlpha, 0)
-        // Nov 20: -64 dBm while the drone sits at its first position: muted as a launch-site
-        // source (launch auto mute, on by default), so nothing is shown until "Show".
+        // Strong at the first ground position: LAUNCH tag, never muted, so the shading stays on screen.
         let src = try XCTUnwrap(last.sources.first)
-        XCTAssertTrue(src.launch && src.muted)
-        XCTAssertTrue(try XCTUnwrap(statuses.last).line?.hasPrefix("Bearing layer: every source with shading is hidden") == true)
-        XCTAssertEqual(layer.unmuteLaunch(), 1)
-        for _ in 0..<10 { layer.tick { _, _ in false }; clock.us += 200_000 }
-        last = try XCTUnwrap(snaps.last)
-        XCTAssertTrue(try XCTUnwrap(last.sources.first).launch)
-        XCTAssertFalse(try XCTUnwrap(last.sources.first).muted)
+        XCTAssertTrue(src.launch)
+        XCTAssertFalse(src.muted)
         XCTAssertNil(try XCTUnwrap(statuses.last).line, "shading on screen: no status line")
+        var named = src
+        named.shortLabel = "DJI UAV-16148C"
+        named.flags |= UInt32(BTRX_BEARING_SRC_MUTED)
+        var snap = last
+        snap.sources = [named]
+        XCTAssertTrue(layer.podMuteSources(snap).allSatisfy { $0.prio == nil })
+        XCTAssertFalse(lines.contains { $0.contains("auto-resolved") })
         layer.stop()
     }
 

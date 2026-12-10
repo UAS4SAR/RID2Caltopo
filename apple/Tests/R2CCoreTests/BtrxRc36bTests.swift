@@ -103,14 +103,6 @@ final class BtrxRc36bTests: XCTestCase {
         XCTAssertTrue(mute.send.isEmpty)
         XCTAssertTrue(mute.suppressMute.isEmpty, "older firmware keeps the op 1 mute")
     }
-
-    func testUndoAutoOwnAsksForOp4WithTheSavedId() {
-        let layer = BtrxBearingLayer(log: { _ in })
-        var sent: [Int] = []
-        layer.onUndoAutoOwn = { sent.append($0) }
-        layer.undoAutoOwn(BtrxOwnAutoNote(key: 1, srcId: 257, shortId: "DJI", label: "DJI Mini", untilWallMs: 0))
-        XCTAssertEqual(sent, [257])
-    }
 }
 
 /// Desk Pod model: op 3 on the wire, and both connect orderings adopt at the first confirmed HEALTH.
@@ -190,6 +182,21 @@ final class BtrxRc36bModelTests: XCTestCase {
         _ = model.noteBearingMutes([
             BtrxPodMuteSync.Source(srcId: 0x0101, logicalId: 0, label: "DJI Mini", ageMs: 0, firstHeardUs: 1, prio: "own", rssiDbm: -40)
         ], blockedSrc: blocked)
+    }
+
+    func testNamedDjiWithoutUserAnswerSendsNothing() {
+        adoptByHint()
+        let src = BtrxPodMuteSync.Source(srcId: 0x0101, logicalId: 0, label: "DJI Mini", ageMs: 0, firstHeardUs: 1, prio: nil, rssiDbm: -40)
+        djiQuiet(now, src)
+        djiQuiet(now + 1_500, src)
+        djiQuiet(now + 3_000, src)
+        XCTAssertTrue(muteOps().isEmpty)
+        XCTAssertFalse(log.debugs.contains { $0.contains("own_ignore") })
+    }
+
+    private func djiQuiet(_ t: Int64, _ src: BtrxPodMuteSync.Source) {
+        now = t
+        _ = model.noteBearingMutes([src])
     }
 
     func testOp3OnceThenFallbackRetryBitAndUndo() throws {

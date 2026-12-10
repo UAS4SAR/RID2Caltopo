@@ -15,7 +15,7 @@ final class BtrxRc34Tests: XCTestCase {
         XCTAssertTrue(BtrxRc34.appAsked(own: false, row: true, user: false, rule: false, launch: false))
         XCTAssertTrue(BtrxRc34.appAsked(own: false, row: false, user: true, rule: false, launch: false))
         XCTAssertTrue(BtrxRc34.appAsked(own: false, row: false, user: false, rule: true, launch: false))
-        XCTAssertTrue(BtrxRc34.appAsked(own: false, row: false, user: false, rule: false, launch: true))
+        XCTAssertFalse(BtrxRc34.appAsked(own: false, row: false, user: false, rule: false, launch: true))
         XCTAssertFalse(BtrxRc34.appAsked(own: false, row: false, user: false, rule: false, launch: false))
         XCTAssertEqual(BtrxRc34.keepLog(srcId: 60811), "BBMUTE keep src=60811 bit5=1 asked=0")
         XCTAssertEqual(BtrxRc34.liveMs, 5_000)

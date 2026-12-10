@@ -126,36 +126,12 @@ class BtrxRc36bTest {
         assertNull(rows.single().prio)
     }
 
-    @Test fun modelSendsOp3ThenOp4WithTheSavedId() {
-        val fx = ModelFixture()
-        fx.readySaved(0x0111)
-        fx.ownAt(0L); fx.ownAt(1_000L)
-        val sent = fx.ownAt(3_000L)
-        val ignores = fx.mutes().filter { it.op == P.MUTE_IGNORE }
-        assertEquals(listOf(7), ignores.map { it.srcId })
-        assertTrue(fx.mutes().none { it.op == P.MUTE_ADD })
-        assertTrue(sent.logs.contains(BtrxOwnIgnore.line(7, "DJI UAV-16148C", "sent")) ||
-            fx.logs.any { it == BtrxOwnIgnore.line(7, "DJI UAV-16148C", "sent") })
-        fx.ack(7, ok = 1)
-        fx.clear()
-        fx.model.undoAutoOwnSaved(7)
-        assertEquals(P.MUTE_UNIGNORE to 7, fx.mutes().single().let { it.op to it.srcId })
-    }
-
-    @Test fun modelRefusalMutesThenRetriesOp3() {
+    @Test fun modelDoesNotAutoMuteANamedDjiSource() {
         val fx = ModelFixture()
         fx.readySaved(0x0111)
         fx.ownAt(0L); fx.ownAt(1_000L); fx.ownAt(3_000L)
-        fx.ack(7, ok = 0)
-        assertTrue(fx.logs.any { it == BtrxOwnIgnore.line(7, "DJI UAV-16148C", "refused") })
-        fx.clear()
-        fx.ownAt(3_000L)
-        assertTrue(fx.mutes().any { it.op == P.MUTE_ADD && it.srcId == 7 })
-        assertTrue(fx.mutes().none { it.op == P.MUTE_IGNORE })
-        fx.clear()
-        fx.ownAt(33_000L)
-        assertTrue(fx.mutes().any { it.op == P.MUTE_IGNORE && it.srcId == 7 })
-        assertTrue(fx.logs.any { it == BtrxOwnIgnore.line(7, "DJI UAV-16148C", "retry") })
+        assertTrue(fx.mutes().isEmpty())
+        assertTrue(fx.logs.none { it.contains("own_ignore") })
     }
 
     @Test fun modelBit10SendsNothing() {
@@ -340,7 +316,7 @@ class BtrxRc36bTest {
             now = t
             val before = sender.sent.size
             model.notePodMuteSources(listOf(
-                BtrxPodMuteSync.Source(7, 0, "DJI UAV-16148C", 0L, 0L, BtrxPodMuteSync.PRIO_OWN, rssiDbm = -35, namedOwn = true),
+                BtrxPodMuteSync.Source(7, 0, "DJI UAV-16148C", 0L, 0L, null, rssiDbm = -35, namedOwn = true),
             ))
             return BtrxPodMuteSync.Step(emptyList(), logs.drop(before), emptyList())
         }

@@ -2332,6 +2332,36 @@ public final class BtrxDeskPodModel {
     /// While pinpoint holds `srcId`, category and session mutes for it are not sent to the pod. 0 clears.
     public func setPinpointExempt(_ srcId: Int) { mutePlanner.setExemptSrc(srcId) }
 
+    private let pinpointLists = BtrxPinpoint.Lists()
+    /// Picker, pinpoint panel, or Mute… menu. Report feeds do no list work while this is false.
+    public var pinpointListsOpen: Bool { pinpointLists.open }
+    /// How many times a report or an open/Refresh was allowed to build the lists.
+    public var pinpointListBuilds: Int { pinpointLists.builds }
+    /// Picker rows last stored. Order is frozen while the picker is open.
+    public var pinpointPickerRows: [BtrxPinpoint.PickerRow] { pinpointLists.rows }
+    /// Sources heard since the picker froze its order. Cleared on Refresh and when the picker closes.
+    public var pinpointPendingNew: Int { pinpointLists.pendingNew }
+
+    /// SRC_REPORT hook. Closed: no list work. Open: the caller may store values; order stays until Refresh.
+    public func notePinpointReport() -> Bool { pinpointLists.onReport() }
+
+    /// Picker opened or closed. Opening returns true so the caller ranks once.
+    public func setPinpointPickerOpen(_ open: Bool) -> Bool { pinpointLists.setPicker(open) }
+
+    /// Pinpoint panel. Opening returns true for one immediate build.
+    public func setPinpointPanelOpen(_ open: Bool) -> Bool { pinpointLists.setPanel(open) }
+
+    /// Mute… menu. Same rebuild rule as the picker and the panel.
+    public func setMuteMenuOpen(_ open: Bool) -> Bool { pinpointLists.setMuteMenu(open) }
+
+    /// Re-rank. The button is on the picker, so this is false while the picker is closed.
+    public func notePinpointRefresh() -> Bool { pinpointLists.noteRefresh() }
+
+    /// Stores the ranked union. Does nothing while every surface is closed.
+    public func storePinpointRanked(_ ranked: [BtrxPinpoint.PickerRow], resort: Bool) {
+        pinpointLists.store(ranked: ranked, resort: resort)
+    }
+
     /// Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send.
     public func rebasePinpointExempt() {
         if steerMuteLinkReady && srcReportPod() {

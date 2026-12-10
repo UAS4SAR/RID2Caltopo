@@ -14,7 +14,7 @@ final class BtrxRc35Tests: XCTestCase {
         XCTAssertFalse(BtrxRc35.showCues(mode: .ignore, own: false, row: false, user: false, rule: false, launch: false, steerBit5: false, muteTableFull: false))
         XCTAssertTrue(BtrxRc35.showCues(mode: .scan, own: false, row: false, user: false, rule: false, launch: false, steerBit5: true, muteTableFull: true))
         XCTAssertFalse(BtrxRc35.showCues(mode: .scan, own: false, row: true, user: false, rule: false, launch: false, steerBit5: true, muteTableFull: true))
-        XCTAssertFalse(BtrxRc35.showCues(mode: .scan, own: false, row: false, user: false, rule: false, launch: true, steerBit5: false, muteTableFull: false))
+        XCTAssertTrue(BtrxRc35.showCues(mode: .scan, own: false, row: false, user: false, rule: false, launch: true, steerBit5: false, muteTableFull: false))
         XCTAssertFalse(BtrxRc35.showCues(mode: .scan, own: true, row: false, user: false, rule: false, launch: false, steerBit5: false, muteTableFull: false))
         XCTAssertFalse(BtrxRc35.podMute(forListenMode: .ignore))
         XCTAssertFalse(BtrxRc35.podMute(forListenMode: .scan))

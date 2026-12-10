@@ -85,6 +85,26 @@ public final class BtrxSignalBook {
     public func devInfo(_ srcId: Int) -> DevInfo? { byId[srcId].flatMap { devByAddr[$0.addr] } }
     public func decision(_ srcId: Int) -> Decision? { decisionById[srcId] }
 
+    public struct Watched: Sendable {
+        public let srcId: Int
+        public let manufacturer: String?
+        public let model: String?
+        public let serial: String?
+        public let muted: Bool
+        public init(srcId: Int, manufacturer: String?, model: String?, serial: String?, muted: Bool) {
+            self.srcId = srcId; self.manufacturer = manufacturer; self.model = model; self.serial = serial; self.muted = muted
+        }
+    }
+
+    /// Src ids NEW_SIGNAL has mapped, with device-info text and the carried mute bit.
+    public func watched() -> [Watched] {
+        byId.keys.map { id in
+            let info = devInfo(id)
+            return Watched(srcId: id, manufacturer: info?.manufacturer, model: info?.model, serial: info?.serial,
+                           muted: decision(id)?.muted == true)
+        }
+    }
+
     public func noteDecision(_ srcId: Int, _ decision: Decision) { decisionById[srcId] = decision }
 
     /// Clear the ignored bit for these src ids. A user mute or own-aircraft flag on the same id stays.

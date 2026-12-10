@@ -159,7 +159,7 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     public var shortLabel: String = ""
     /// Chip, dialog, banner and log name. ``shortLabel`` once the layer has stamped it.
     public var uiName: String { shortLabel.isEmpty ? displayName : shortLabel }
-    /// Strong at the launch point before takeoff (Nov 20); muted by the layer while launch auto mute is on.
+    /// Strong at the launch point before takeoff (Nov 20). A tag only: the engine never mutes it.
     public var launch: Bool { flags & UInt32(BTRX_BEARING_SRC_LAUNCH) != 0 }
     /// Short maker name, "0x1234" when not in ``BtrxMakers``, nil when unknown.
     public var maker: String? { BtrxMakers.maker(companyId) }
@@ -419,7 +419,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         cfg.lag_trace = trace
         cfg.stale_fade_start_s = Float(BTRX_BEARING_STALE_FADE_START_S)   // Nov 23: same as Android
         cfg.stale_hide_s = Float(BTRX_BEARING_STALE_HIDE_S)
-        cfg.launch_auto_mute = launchAutoMute
         cfg.callback_ctx = Unmanaged.passUnretained(logSink).toOpaque()
         cfg.log = { ctx, _, msg in
             guard let ctx, let msg else { return }
@@ -537,6 +536,37 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         deviceInfo.lookup(srcIds: BtrxDeviceInfoStore.srcIds(for: source, among: sources))
     }
 
+    /// Src ids the signal store or NEW_SIGNAL book has seen, including ones the bearing
+    /// snapshot no longer lists. The pod mute list is not here; the caller adds that.
+    public func seenSignals() -> [BtrxPinpoint.SeenSignal] {
+        var out: [BtrxPinpoint.SeenSignal] = []
+        var seen = Set<Int>()
+        for row in deviceInfo.known() {
+            if row.srcId == 0 || !seen.insert(row.srcId).inserted { continue }
+            let book = signals.devInfo(row.srcId)
+            let maker = keptSignalText(row.info.manufacturerName) ?? keptSignalText(book?.manufacturer)
+            out.append(BtrxPinpoint.SeenSignal(
+                srcId: row.srcId, name: row.info.name, deviceInfoLine: BtrxPinpoint.deviceInfoLine(row.info),
+                maker: maker, rssiPortDbm: row.info.rssiPortDbm, rssiStbdDbm: row.info.rssiStbdDbm,
+                peakRssiDbm: row.info.peakRssiDbm, hits: row.info.hits, seenMs: row.info.seenMs,
+                appMuted: signals.decision(row.srcId)?.muted == true))
+        }
+        for w in signals.watched() {
+            if w.srcId == 0 || !seen.insert(w.srcId).inserted { continue }
+            let joined = [w.manufacturer, w.model].compactMap { keptSignalText($0) }.joined(separator: " ")
+            out.append(BtrxPinpoint.SeenSignal(
+                srcId: w.srcId, name: joined.isEmpty ? nil : joined, deviceInfoLine: nil,
+                maker: keptSignalText(w.manufacturer), rssiPortDbm: nil, rssiStbdDbm: nil,
+                peakRssiDbm: nil, hits: nil, seenMs: 0, appMuted: w.muted))
+        }
+        return out
+    }
+
+    private func keptSignalText(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
     /// The latest published snapshot, for the quiet-reason line. Nil before the first publish and after stop.
     public func currentSnapshot() -> BtrxBearingSnapshot? {
         snapLock.lock(); defer { snapLock.unlock() }
@@ -647,10 +677,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if restarted { onPodRestart?() }
         feedPinpoint(st)
         if dropReports {
-            for r in st.records {
-                noteWatch(r.srcId, name: deviceInfo.lookup(srcIds: [r.srcId])?.name, rssi: r.rssiPort ?? r.rssiStbd)
-                noteListenDrop(r.srcId)
-            }
+            for r in st.records { noteListenDrop(r.srcId) }
             return
         }
         let target = pickTarget(st)
@@ -720,7 +747,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             rayObs.removeValue(forKey: id)
             stateLock.unlock()
             deviceInfo.drop(srcId: id)
-            signalWatch.removeValue(forKey: id)
             log(String(format: "BBSIG id=0x%04x remapped: old address gone, per-id state cleared", id))
         }
         for link in result.links {
@@ -1146,7 +1172,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         lastPodSession = Int64(snap.stats.podSession)
         snap = stampLabels(snap)
         snap = noteEllipses(snap)
-        snap = autoResolveOwn(snap)
         snap = guardFocus(snap)
         snap = applyRc33(snap)
         snap = releaseUnaskedMutes(snap)
@@ -1179,8 +1204,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         return askedKeys(snap).contains(s.key)
     }
 
-    /// A muted flag the app did not ask for (own, row, user, rule, launch) is cleared, including on the engine,
-    /// so a full pod mute table cannot hide a new detection.
+    /// A muted flag the app did not ask for (user-confirmed own, row, user, rule) is cleared, including on
+    /// the engine, so a full pod mute table cannot hide a new detection. A launch tag and an own-suspect
+    /// suggestion are not asked mutes.
     private func releaseUnaskedMutes(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
         var snap = snap
         let asked = askedKeys(snap)
@@ -1211,9 +1237,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 || (s.logicalId != 0 && groups.rowLogical.contains(s.logicalId))
             let rule = groups.ruleKeys.contains(s.key) || (s.srcId != 0 && groups.ruleSrc.contains(s.srcId))
                 || (s.logicalId != 0 && groups.ruleLogical.contains(s.logicalId))
-            let own = (answers.answered(s) && (s.ignored || s.muted)) || (s.ownSuspect && s.muted)
-            let launch = s.launch && s.muted
-            if BtrxRc34.appAsked(own: own, row: row, user: user, rule: rule, launch: launch) { out.insert(s.key) }
+            let own = answers.answered(s) && s.ignored && !s.ownCleared
+            if BtrxRc34.appAsked(own: own, row: row, user: user, rule: rule, launch: false) { out.insert(s.key) }
         }
         return out
     }
@@ -1340,67 +1365,15 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         return snap
     }
 
-    private func autoResolveOwn(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
-        var snap = snap
-        let now = snap.tUs
-        stateLock.lock()
-        var answers = _ownAnswers
-        let blocked = _ownBlocked
-        stateLock.unlock()
-        var changed = false
-        for s in snap.sources {
-            if !s.ownSuspect || s.ignored || answers.answered(s) {
-                stateLock.lock(); ownSuspectSinceUs.removeValue(forKey: s.key); stateLock.unlock()
-                continue
-            }
-            stateLock.lock()
-            var since = ownSuspectSinceUs[s.key] ?? now
-            if now < since { since = now }
-            ownSuspectSinceUs[s.key] = since
-            let held = now - since
-            stateLock.unlock()
-            guard let why = BtrxOwnResolve.reason(advertised: deviceInfoFor(source: s, sources: snap.sources)?.name,
-                                                  companyId: s.companyId, heldUs: held, blocked: blocked.answered(s)) else { continue }
-            answers = answers.plus(key: s.key, srcId: s.srcId)
-            stateLock.lock()
-            _ownAnswers = answers
-            _ownAutoNote = BtrxOwnAutoNote(key: s.key, srcId: s.srcId, shortId: s.shortID, label: s.uiName,
-                                           untilWallMs: wallMs() + BtrxOwnResolve.noteMs)
-            stateLock.unlock()
-            setIgnored(s.key, ignored: true)
-            log(BtrxOwnResolve.log(s.shortID, why))
-            changed = true
-        }
-        guard changed else { return snap }
-        let suspect = UInt32(BTRX_BEARING_SRC_OWN_SUSPECT)
-        let ignored = UInt32(BTRX_BEARING_SRC_IGNORED)
-        for i in snap.sources.indices where answers.answered(snap.sources[i]) && snap.sources[i].ownSuspect {
-            snap.sources[i].flags = (snap.sources[i].flags & ~suspect) | ignored
-        }
-        return snap
-    }
-
-    /// Show must not move the focus onto a source it just unmuted. Own aircraft never becomes the focus unless the user focused that device.
+    /// Own aircraft and own-suspect sources never become the focus unless the user focused that device.
     private func guardFocus(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
         var snap = snap
         stateLock.lock()
-        let pin = showPinKey
-        let shown = showUnmutedKeys
         let explicit = explicitFocusKey
         let answers = _ownAnswers
         stateLock.unlock()
-        if pin != nil {
-            if let pin, snap.focusKey != pin, shown.contains(snap.focusKey) {
-                let who = snap.sources.first { $0.key == snap.focusKey }?.shortID ?? String(snap.focusKey)
-                log("bearing: Show kept the focus off \(who)")
-                pinFocus(pin)
-                snap.focusKey = pin
-                snap.focusActive = pin != 0 || snap.focusFilter.active
-            }
-            stateLock.lock(); showPinKey = nil; showUnmutedKeys = []; stateLock.unlock()
-        }
         if let focused = snap.sources.first(where: { $0.key == snap.focusKey }),
-           BtrxShowLaunch.isOwn(focused, answers: answers), !userFocused(focused, snap.sources, explicit: explicit) {
+           (focused.ownSuspect || answers.answered(focused)), !userFocused(focused, snap.sources, explicit: explicit) {
             log("bearing: own aircraft is not focused automatically (\(focused.shortID))")
             pinFocus(0)
             snap.focusKey = 0
@@ -1464,7 +1437,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
     }
 
-    /// Panel checkboxes, "Mute all"/"Unmute all" and the launch chip's Hide (shown at the next tick).
+    /// Panel checkboxes and "Mute all"/"Unmute all" (shown at the next tick).
     public func setMuted(_ keys: [UInt64], muted: Bool) {
         guard !keys.isEmpty else { return }
         let now = monoUs()
@@ -1535,58 +1508,17 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
     }
 
-    private var _launchAutoMute = true
-    /// Launch-point auto mute (Developer Tools, default on); applied now and at every layer start.
-    public var launchAutoMute: Bool { stateLock.lock(); defer { stateLock.unlock() }; return _launchAutoMute }
-
-    public func setLaunchAutoMute(_ on: Bool) {
-        stateLock.lock(); _launchAutoMute = on; stateLock.unlock()
-        withHandle(()) { h in _ = btrx_bearing_set_launch_auto_mute(h, on) }
-    }
-
-    /// "Show". Unmutes launch-site sources except own aircraft and own-suspect sources.
-    /// Does not move the focus onto a source it just revealed.
-    @discardableResult
-    public func unmuteLaunch() -> Int {
-        snapLock.lock(); let snap = current; snapLock.unlock()
-        let sources = snap?.sources ?? []
-        let keys = BtrxShowLaunch.unmuteKeys(sources, answers: ownAnswers)
-        stateLock.lock()
-        showPinKey = snap?.focusKey ?? 0
-        showUnmutedKeys = Set(keys)
-        stateLock.unlock()
-        setMuted(keys, muted: false)
-        pinFocus(showPinKey ?? 0)
-        if !keys.isEmpty { log("bearing: \(keys.count) launch-point source(s) unmuted") }
-        return keys.count
-    }
-
-    /// Sources for the pod-mute planner: own, then row ignores, then user mutes, then rule hides, then launch mutes.
+    /// Sources for the pod-mute planner: user-confirmed own, row ignores, rule hides, then user mutes.
     public func podMuteSources(_ snap: BtrxBearingSnapshot) -> [BtrxPodMuteSync.Source] {
         stateLock.lock()
         let answers = _ownAnswers
-        let blocked = _ownBlocked.srcIds
         let keys = userMutedKeys, srcs = userMutedSrc, logical = userMutedLogical
-        let djiTelemetry = _steeringDesignator != nil
-        let watch = signalWatch
         stateLock.unlock()
         let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
         let groups = BtrxIgnoreStore.shared.groups(subjects, focusKey: snap.focusKey)
-        var rows = BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
-                                            rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
-                                            ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical,
-                                            djiTelemetry: djiTelemetry, blockedSrc: blocked)
-        let known = Set(rows.map(\.srcId))
-        let snapBest = snap.sources.map { BtrxPodMuteSync.launchRssi($0) }.max() ?? -128
-        let watchBest = watch.values.map(\.rssi).max() ?? -128
-        let best = max(snapBest, watchBest)
-        if djiTelemetry, best >= BtrxPodMuteSync.djiOwnRssi {
-            for (src, row) in watch where !known.contains(src) && !blocked.contains(src) && row.name.hasPrefix("DJI ") && row.rssi == best {
-                rows.append(BtrxPodMuteSync.Source(srcId: src, logicalId: 0, label: row.name, ageMs: 0, firstHeardUs: 0,
-                                                   prio: BtrxPodMuteSync.prioOwn, rssiDbm: row.rssi))
-            }
-        }
-        return rows
+        return BtrxPodMuteSync.classify(snap.sources, nowUs: snap.tUs, answers: answers, userKeys: keys, userSrc: srcs, userLogical: logical,
+                                        rowKeys: groups.rowKeys, rowSrc: groups.rowSrc, rowLogical: groups.rowLogical,
+                                        ruleKeys: groups.ruleKeys, ruleSrc: groups.ruleSrc, ruleLogical: groups.ruleLogical)
     }
 
     /// Debug line for RC-33 UI (the bearing logger is already debug).
@@ -1609,7 +1541,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     }
 
     private var rc33Hidden = Set<UInt64>()
-    private var signalWatch: [Int: (name: String, rssi: Int)] = [:]
     /// STEER rays by src_id. Extras have no MAC; this is never a zero or invented address.
     private var rayObs: [Int: [BtrxRayFit.Obs]] = [:]
     /// Sources the engine has not given a src_id yet, still keyed by their address key.
@@ -1625,20 +1556,6 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var poseYaw: Double?
     private var ellLogAt: [Int: Int64] = [:]
     private var ellLogLine: [Int: String] = [:]
-
-    private static func heardRssi(_ values: [Int]) -> Int? {
-        values.filter { $0 != 127 && $0 > -128 }.max()
-    }
-
-    private func noteWatch(_ src: Int, name: String?, rssi: Int?) {
-        guard src != 0 else { return }
-        stateLock.lock()
-        var row = signalWatch[src] ?? ("", -128)
-        if let name, !name.isEmpty { row.0 = name }
-        if let rssi, rssi > row.1 { row.1 = rssi }
-        signalWatch[src] = row
-        stateLock.unlock()
-    }
 
     private func noteListenDrop(_ src: Int) {
         let before = BtrxListenSession.shared.droppedSources
@@ -1869,39 +1786,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// Banner × hides that source's suggestion for this session, without answering.
     public var ownDismissed: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownDismissed }
 
-    /// "Not mine" and undo of an automatic own-aircraft answer. Op 3 is never sent for these.
-    public var ownBlocked: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownBlocked }
-
-    /// Undo of an automatic own-aircraft save: op 4 with the src id op 3 used.
-    public var onUndoAutoOwn: ((Int) -> Void)?
-
     public func dismissOwnSuggestion(_ src: BtrxBearingSource) {
         stateLock.lock(); _ownDismissed = _ownDismissed.plus(key: src.key, srcId: src.srcId); stateLock.unlock()
         log(BtrxOwnResolve.dismissed(src.shortID))
-    }
-
-    /// The automatic-mute note, while it is still inside its 10 s.
-    public func ownAutoNote(nowWallMs: Int64) -> BtrxOwnAutoNote? {
-        stateLock.lock(); defer { stateLock.unlock() }
-        guard let note = _ownAutoNote, nowWallMs < note.untilWallMs else { return nil }
-        return note
-    }
-
-    /// Undo on the automatic-mute note. Un-ignores, clears the answer, and does not auto-resolve again.
-    public func undoAutoOwn(_ note: BtrxOwnAutoNote) {
-        stateLock.lock()
-        _ownAnswers = _ownAnswers.minus(key: note.key, srcId: note.srcId)
-        _ownBlocked = _ownBlocked.plus(key: note.key, srcId: note.srcId)
-        _ownAutoNote = nil
-        ownSuspectSinceUs.removeValue(forKey: note.key)
-        stateLock.unlock()
-        setIgnored(note.key, ignored: false)
-        if note.srcId != 0 {
-            ownOp3.remove(note.srcId)
-            appIgnored.remove(note.srcId)
-            onUndoAutoOwn?(note.srcId)
-        }
-        log("BBOWN \(note.shortId) undo")
     }
 
     public var newChipDismissed: Set<UInt64> { stateLock.lock(); defer { stateLock.unlock() }; return _newChipDismissed }
@@ -1923,15 +1810,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private var _ownAnswers = BtrxOwnAnswers()
     public var ownAnswers: BtrxOwnAnswers { stateLock.lock(); defer { stateLock.unlock() }; return _ownAnswers }
     private var _ownDismissed = BtrxOwnAnswers()
-    private var _ownBlocked = BtrxOwnAnswers()
-    private var _ownAutoNote: BtrxOwnAutoNote?
-    private var ownSuspectSinceUs: [UInt64: Int64] = [:]
     private var userMutedKeys = Set<UInt64>()
     private var userMutedSrc = Set<Int>()
     private var userMutedLogical = Set<Int>()
     private var explicitFocusKey: UInt64 = 0
-    private var showPinKey: UInt64?
-    private var showUnmutedKeys = Set<UInt64>()
     private var _newChipDismissed = Set<UInt64>()
     private var statusNotices: [String] = []
     private var lastHdgLogMs: Int64?

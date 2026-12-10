@@ -9,8 +9,13 @@ public enum BtrxPinpoint {
     public static let SMOOTH_S = 3.0
     /// Δ at or beyond this points left or right. Inside it, the arrow is ahead. Initial value, tune from field data.
     public static let AHEAD_DEADBAND_DB = 1.5
-    /// Yaw change is measured over this long. Initial value.
+    /// Nominal yaw window. Samples are kept for `TURN_KEEP_S`; the rate uses that kept span.
     public static let TURN_WINDOW_S = 1.0
+    /// How long a yaw sample stays. SRC_REPORT is about 1 Hz, so a 1 s prune left a single
+    /// sample and the turn was always unknown. Initial value.
+    public static let TURN_KEEP_S = 3.0
+    /// Shortest span that yields a turn. A shorter pair is unknown.
+    public static let TURN_MIN_DT_S = 0.5
     /// |rate| below this is steady. Yaw increasing is a right turn. Initial value.
     public static let TURN_DEADBAND_DPS = 3.0
     /// No SRC_REPORT record for the source in this long: not heard.
@@ -116,14 +121,44 @@ public enum BtrxPinpoint {
         public var focused: Bool
         public var own: Bool
         public var fresh: Bool
+        /// Launch-point tag from the bearing snapshot. Informational.
+        public var launch: Bool
+        /// False when this src is only in the signal, name, or pod-mute stores.
+        public var inBearing: Bool
+        /// Seconds since the store last heard this src, when that clock is not `lastHeardUs`.
+        /// Nil uses `lastHeardUs`. Negative means the time was never measured ("—").
+        public var heardAgoS: Int64?
         public init(key: UInt64, srcId: Int, uiName: String, shortId: String, className: String, maker: String?,
                     deviceInfoLine: String?, lastRssiDbm: Int?, maxRssiDbm: Int?, rssiPortDbm: Int?, rssiStbdDbm: Int?,
-                    lastHeardUs: Int64, reportsInWindow: Int, muted: Bool, focused: Bool, own: Bool, fresh: Bool) {
+                    lastHeardUs: Int64, reportsInWindow: Int, muted: Bool, focused: Bool, own: Bool, fresh: Bool,
+                    launch: Bool = false, inBearing: Bool = true, heardAgoS: Int64? = nil) {
             self.key = key; self.srcId = srcId; self.uiName = uiName; self.shortId = shortId; self.className = className
             self.maker = maker; self.deviceInfoLine = deviceInfoLine; self.lastRssiDbm = lastRssiDbm
             self.maxRssiDbm = maxRssiDbm; self.rssiPortDbm = rssiPortDbm; self.rssiStbdDbm = rssiStbdDbm
             self.lastHeardUs = lastHeardUs; self.reportsInWindow = reportsInWindow
             self.muted = muted; self.focused = focused; self.own = own; self.fresh = fresh
+            self.launch = launch; self.inBearing = inBearing; self.heardAgoS = heardAgoS
+        }
+    }
+
+    /// A src the pod or the app has seen that is not in the bearing snapshot: DETECT2 / SRC_REPORT
+    /// signal store, NEW_SIGNAL name and device info, or a mute the app sent.
+    public struct SeenSignal: Equatable, Sendable {
+        public var srcId: Int
+        public var name: String?
+        public var deviceInfoLine: String?
+        public var maker: String?
+        public var rssiPortDbm: Int?
+        public var rssiStbdDbm: Int?
+        public var peakRssiDbm: Int?
+        public var hits: Int?
+        public var seenMs: Int64
+        public var appMuted: Bool
+        public init(srcId: Int, name: String?, deviceInfoLine: String?, maker: String?, rssiPortDbm: Int?,
+                    rssiStbdDbm: Int?, peakRssiDbm: Int?, hits: Int?, seenMs: Int64, appMuted: Bool) {
+            self.srcId = srcId; self.name = name; self.deviceInfoLine = deviceInfoLine; self.maker = maker
+            self.rssiPortDbm = rssiPortDbm; self.rssiStbdDbm = rssiStbdDbm; self.peakRssiDbm = peakRssiDbm
+            self.hits = hits; self.seenMs = seenMs; self.appMuted = appMuted
         }
     }
 
@@ -194,8 +229,161 @@ public enum BtrxPinpoint {
         return "BBPIN src=\(srcHex(srcId)) rssi_port=\(port.map(String.init) ?? "-") rssi_stbd=\(stbd.map(String.init) ?? "-") delta=\(deltaText) arrow=\(arrowLog(arrow)) turn=\(turnLog(turn)) bars=\(barsKnown ? String(bars) : "-")"
     }
 
+    /// One src id, one row. Bearing rows win. `outside` rows whose src id is already in
+    /// `bearing` are not repeated. A bearing row with src id 0 stays; it has no id to merge on.
+    public static func unionBySrc(_ bearing: [RankSource], _ outside: [RankSource]) -> [RankSource] {
+        var ids = Set<Int>()
+        for s in bearing where s.srcId != 0 { ids.insert(s.srcId) }
+        if outside.isEmpty { return bearing }
+        let extra = outside.filter { $0.srcId == 0 || !ids.contains($0.srcId) }
+        return extra.isEmpty ? bearing : bearing + extra
+    }
+
+    /// Seconds from a wall-clock `seenMs`. Never seen is -1, which the picker shows as "—".
+    /// A later `nowMs` makes a muted source go stale; the age is not held at zero.
+    public static func heardAgoS(seenMs: Int64, nowMs: Int64) -> Int64 {
+        if seenMs <= 0 { return -1 }
+        if nowMs <= seenMs { return 0 }
+        return (nowMs - seenMs) / 1_000
+    }
+
+    /// Order while the picker stays open. `previousKeys` is the order from open or Refresh.
+    /// Every previous key that `rows` still carries stays, in that order, with the current
+    /// row. Nothing in `previousKeys` is dropped for mute, staleness, or rank, and a key that
+    /// is only in `rows` is not appended. `rank` is for open and Refresh.
+    public static func frozenOrder(previousKeys: [UInt64], rows: [PickerRow]) -> [PickerRow] {
+        if previousKeys.isEmpty { return [] }
+        var byKey: [UInt64: PickerRow] = [:]
+        byKey.reserveCapacity(rows.count)
+        for row in rows where byKey[row.key] == nil { byKey[row.key] = row }
+        var out: [PickerRow] = []
+        out.reserveCapacity(previousKeys.count)
+        var seen = Set<UInt64>()
+        for key in previousKeys {
+            if !seen.insert(key).inserted { continue }
+            guard let row = byKey[key] else { continue }
+            out.append(row)
+        }
+        return out
+    }
+
+    /// True when a report should rebuild the picker. Closed feeds do not.
+    /// Opening the picker, the pinpoint panel, or the Mute… menu builds once.
+    public final class ListGate: @unchecked Sendable {
+        public private(set) var pickerOpen = false
+        public private(set) var panelOpen = false
+        public private(set) var muteMenuOpen = false
+        public var open: Bool { pickerOpen || panelOpen || muteMenuOpen }
+        public private(set) var builds = 0
+
+        public init() {}
+
+        /// False when every surface is closed: the caller does no list work.
+        public func onReport() -> Bool {
+            if !open { return false }
+            builds += 1
+            return true
+        }
+
+        /// True only on the transition to open, which is the one immediate build.
+        public func setPicker(_ open: Bool) -> Bool {
+            if pickerOpen == open { return false }
+            pickerOpen = open
+            return noteOpened(open)
+        }
+
+        public func setPanel(_ open: Bool) -> Bool {
+            if panelOpen == open { return false }
+            panelOpen = open
+            return noteOpened(open)
+        }
+
+        public func setMuteMenu(_ open: Bool) -> Bool {
+            if muteMenuOpen == open { return false }
+            muteMenuOpen = open
+            return noteOpened(open)
+        }
+
+        /// Refresh while the picker is open. Does not build when the picker is closed.
+        public func noteRefresh() -> Bool {
+            if !pickerOpen { return false }
+            builds += 1
+            return true
+        }
+
+        private func noteOpened(_ open: Bool) -> Bool {
+            if !open { return false }
+            builds += 1
+            return true
+        }
+    }
+
+    /// Frozen picker order and the pending-new count. The gate decides whether a feed may store.
+    public final class Lists: @unchecked Sendable {
+        private let gate = ListGate()
+        private var pickerOrderFrozen = false
+        private var frozenKeys: [UInt64] = []
+        public private(set) var rows: [PickerRow] = []
+        public private(set) var pendingNew = 0
+
+        public init() {}
+
+        public var open: Bool { gate.open }
+        public var builds: Int { gate.builds }
+        public var pickerOpen: Bool { gate.pickerOpen }
+
+        public func onReport() -> Bool { gate.onReport() }
+
+        public func setPicker(_ open: Bool) -> Bool {
+            let build = gate.setPicker(open)
+            if !open {
+                pickerOrderFrozen = false
+                frozenKeys = []
+                pendingNew = 0
+            }
+            return build
+        }
+
+        public func setPanel(_ open: Bool) -> Bool { gate.setPanel(open) }
+        public func setMuteMenu(_ open: Bool) -> Bool { gate.setMuteMenu(open) }
+
+        public func noteRefresh() -> Bool {
+            guard gate.noteRefresh() else { return false }
+            pickerOrderFrozen = false
+            frozenKeys = []
+            return true
+        }
+
+        /// `ranked` is the current union. While the picker is frozen and `resort` is false, keys stay
+        /// and a row the new rank dropped is kept until Refresh. A key only in `ranked` is pending.
+        public func store(ranked: [PickerRow], resort: Bool) {
+            guard gate.open else { return }
+            let shown: [PickerRow]
+            if gate.pickerOpen && pickerOrderFrozen && !resort {
+                let rankedKeys = Set(ranked.map(\.key))
+                var merged = ranked
+                for row in rows where !rankedKeys.contains(row.key) { merged.append(row) }
+                shown = BtrxPinpoint.frozenOrder(previousKeys: frozenKeys, rows: merged)
+            } else {
+                if gate.pickerOpen {
+                    frozenKeys = ranked.map(\.key)
+                    pickerOrderFrozen = true
+                }
+                shown = ranked
+            }
+            rows = shown
+            if gate.pickerOpen && pickerOrderFrozen {
+                let frozen = Set(frozenKeys)
+                pendingNew = ranked.reduce(0) { $0 + (frozen.contains($1.key) ? 0 : 1) }
+            } else {
+                pendingNew = 0
+            }
+        }
+    }
+
     /// Strongest first: max of the latest port, starboard, and `lastRssiDbm`, then `maxRssiDbm`,
-    /// then the most recently heard. Nothing is dropped for mute, focus, ignore, or own-aircraft.
+    /// then the most recently heard. Nothing is dropped for mute, focus, ignore, launch, or own-aircraft.
+    /// Tags, in order: muted, launch, own?, focused, new, strongest, not in bearing.
     public static func rank(_ sources: [RankSource], nowUs: Int64) -> [PickerRow] {
         let sorted = sources.sorted { a, b in
             let sa = latestStrength(a), sb = latestStrength(b)
@@ -209,16 +397,63 @@ public enum BtrxPinpoint {
         return sorted.enumerated().map { index, s in
             var tags: [String] = []
             if s.muted { tags.append("muted") }
+            if s.launch { tags.append("launch") }
+            if s.own { tags.append("own?") }
             if s.focused { tags.append("focused") }
-            if s.own { tags.append("own") }
             if s.fresh { tags.append("new") }
             if index == strongestAt { tags.append("strongest") }
+            if !s.inBearing { tags.append("not in bearing") }
             return PickerRow(key: s.key, srcId: s.srcId, srcHex: srcHex(s.srcId), uiName: s.uiName, shortId: s.shortId,
                              className: s.className, maker: s.maker, deviceInfoLine: s.deviceInfoLine,
                              lastRssiDbm: s.lastRssiDbm, maxRssiDbm: s.maxRssiDbm, rssiPortDbm: s.rssiPortDbm,
-                             rssiStbdDbm: s.rssiStbdDbm, heardAgoS: heardSeconds(nowUs, s.lastHeardUs),
+                             rssiStbdDbm: s.rssiStbdDbm, heardAgoS: s.heardAgoS ?? heardSeconds(nowUs, s.lastHeardUs),
                              reportsInWindow: s.reportsInWindow, tags: tags)
         }
+    }
+
+    /// Bearing rows plus every src the signal store still has, then pod-mute src ids neither listed.
+    public static func withOutside(_ bearing: [RankSource], seen: [SeenSignal], podMuted: Set<Int>,
+                                   sessionSrc: Set<Int>, wallMs: Int64) -> [RankSource] {
+        var bearingIds = Set<Int>()
+        for row in bearing where row.srcId != 0 { bearingIds.insert(row.srcId) }
+        var outside: [RankSource] = []
+        for row in seen {
+            if row.srcId == 0 || bearingIds.contains(row.srcId) { continue }
+            outside.append(outsideRank(row, wallMs: wallMs, podMuted: podMuted, sessionSrc: sessionSrc))
+        }
+        var have = bearingIds
+        for row in outside { have.insert(row.srcId) }
+        for id in podMuted where id != 0 && !have.contains(id) {
+            outside.append(muteOnlyRank(id))
+            have.insert(id)
+        }
+        return unionBySrc(bearing, outside)
+    }
+
+    /// A signal-store or name-book src that the bearing snapshot does not list.
+    public static func outsideRank(_ seen: SeenSignal, wallMs: Int64, podMuted: Set<Int>, sessionSrc: Set<Int>) -> RankSource {
+        let ago = heardAgoS(seenMs: seen.seenMs, nowMs: wallMs)
+        let hex = srcHex(seen.srcId)
+        let name = keptText(seen.name) ?? keptText(seen.maker) ?? hex
+        let peak = seen.peakRssiDbm ?? [seen.rssiPortDbm, seen.rssiStbdDbm].compactMap { $0 }.max()
+        return RankSource(
+            key: UInt64(seen.srcId & 0xFFFF), srcId: seen.srcId, uiName: name, shortId: hex, className: "—",
+            maker: seen.maker, deviceInfoLine: seen.deviceInfoLine, lastRssiDbm: peak, maxRssiDbm: seen.peakRssiDbm,
+            rssiPortDbm: seen.rssiPortDbm, rssiStbdDbm: seen.rssiStbdDbm, lastHeardUs: 0,
+            reportsInWindow: seen.hits ?? 0,
+            muted: podMuted.contains(seen.srcId) || seen.appMuted || sessionSrc.contains(seen.srcId),
+            focused: false, own: false, fresh: ago >= 0 && ago <= Int64(BtrxStaleness.newS),
+            inBearing: false, heardAgoS: ago)
+    }
+
+    /// A src the app sent a mute for, with no bearing row and no signal-store row.
+    public static func muteOnlyRank(_ srcId: Int) -> RankSource {
+        let hex = srcHex(srcId)
+        return RankSource(
+            key: UInt64(srcId & 0xFFFF), srcId: srcId, uiName: hex, shortId: hex, className: "—",
+            maker: nil, deviceInfoLine: nil, lastRssiDbm: nil, maxRssiDbm: nil,
+            rssiPortDbm: nil, rssiStbdDbm: nil, lastHeardUs: 0, reportsInWindow: 0,
+            muted: true, focused: false, own: false, fresh: false, inBearing: false, heardAgoS: -1)
     }
 
     /// GATT device-info rows when the pod read them, otherwise the advertised name line.
@@ -281,6 +516,10 @@ public enum BtrxPinpoint {
     ]
 
     private static func heardSeconds(_ nowUs: Int64, _ lastUs: Int64) -> Int64 { max(0, (nowUs - lastUs) / 1_000_000) }
+    private static func keptText(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
     private static func latestStrength(_ s: RankSource) -> Int {
         [s.rssiPortDbm, s.rssiStbdDbm, s.lastRssiDbm].compactMap { $0 }.max() ?? Int.min
     }
@@ -403,7 +642,7 @@ public enum BtrxPinpoint {
 
         private func evaluate(_ now: Int64) -> View {
             let smoothMs = Int64(SMOOTH_S * 1000)
-            let turnMs = Int64(TURN_WINDOW_S * 1000)
+            let turnMs = Int64(TURN_KEEP_S * 1000)
             let staleMs = Int64(STALE_S * 1000)
             prune(&port, now, smoothMs)
             prune(&stbd, now, smoothMs)
@@ -438,15 +677,26 @@ public enum BtrxPinpoint {
                                                 turn: .unknown, bars: 0, barsKnown: false))
         }
 
-        /// Sign of the unwrapped yaw change. The absolute heading is never used.
+        /// Sign of the unwrapped yaw change from the oldest kept sample to the newest.
+        /// Only the newest sample's yaw_ok gates the result. Older samples count while they
+        /// stay ok and in the same epoch, walking back from the newest until that run breaks.
+        /// The absolute heading is never used.
         private func turnOf() -> Turn {
-            if yaw.count < 2 { return .unknown }
-            let epoch = yaw[yaw.count - 1].epoch
-            for s in yaw where !s.ok || s.yawX10 == nil || s.epoch != epoch { return .unknown }
-            var tenths = 0
-            for i in 1..<yaw.count { tenths += BtrxPinpoint.unwrapTenths(from: yaw[i - 1].yawX10!, to: yaw[i].yawX10!) }
-            let dt = Double(yaw[yaw.count - 1].tMs - yaw[0].tMs) / 1000
-            if dt <= 0 { return .unknown }
+            guard let newest = yaw.last, newest.ok, newest.yawX10 != nil else { return .unknown }
+            var oldest = newest
+            var count = 1
+            if yaw.count >= 2 {
+                for i in stride(from: yaw.count - 2, through: 0, by: -1) {
+                    let s = yaw[i]
+                    if !s.ok || s.yawX10 == nil || s.epoch != newest.epoch { break }
+                    oldest = s
+                    count += 1
+                }
+            }
+            if count < 2 { return .unknown }
+            let dt = Double(newest.tMs - oldest.tMs) / 1000
+            if dt < BtrxPinpoint.TURN_MIN_DT_S { return .unknown }
+            let tenths = BtrxPinpoint.unwrapTenths(from: oldest.yawX10!, to: newest.yawX10!)
             let rate = (Double(tenths) / 10) / dt
             if rate >= TURN_DEADBAND_DPS { return .right }
             if rate <= -TURN_DEADBAND_DPS { return .left }

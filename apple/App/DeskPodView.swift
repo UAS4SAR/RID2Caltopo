@@ -668,7 +668,7 @@ struct BtrxBearingSection: View {
             BtrxOneLineScroll(text: BtrxBearingText.rotationConfirmHint, foreground: Color.secondary)
             Toggle(BtrxBearingText.lagTrace, isOn: Binding(get: { center.bearingLagTrace }, set: { center.setBearingLagTrace($0) }))
                 .font(.footnote)
-            // Nov 20: hide wide estimates and thin labels; mute sources at the takeoff spot. Same as Android.
+            // Nov 20: hide wide estimates and thin labels. Same as Android.
             Text("\(BtrxBearingView.settingMaxPm): \(BtrxBearingView.maxPlusMinusText(BtrxBearingView.maxPmFromSlider(Float(pm))))")
             Slider(value: Binding(get: { pm }, set: { maxPm = $0 }), in: Double(BtrxBearingDisplay.minPlusMinusM)...noLimit, step: 10) { editing in
                 if !editing {
@@ -683,9 +683,6 @@ struct BtrxBearingSection: View {
                     center.setBearingDisplay(n); minRpt = nil
                 }
             }
-            Toggle(BtrxBearingView.settingLaunchMute, isOn: Binding(get: { d.launchAutoMute },
-                                                                    set: { var n = d; n.launchAutoMute = $0; center.setBearingDisplay(n) }))
-            Text(BtrxBearingView.settingLaunchMuteHint).font(.footnote).foregroundStyle(.secondary)
             if center.bearingOn, let line = center.bearingStatus?.line { Text(line).font(.footnote).foregroundStyle(.red) }
             // Counters also before the first snapshot (no drone pose yet), from the status copy.
             if center.bearingOn, center.bearingSnapshot == nil, let st = center.bearingStatus?.stats {
@@ -966,18 +963,8 @@ struct BtrxOwnAircraftSuggestion: View {
     @ObservedObject private var ui = BtrxRc33Model.shared
     var body: some View {
         if BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) {
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            if let note = center.bearing.ownAutoNote(nowWallMs: nowMs) {
-                HStack(spacing: 10) {
-                    Text(note.text).font(.caption).lineLimit(1).truncationMode(.middle)
-                    Button("Undo") { center.bearing.undoAutoOwn(note) }
-                        .font(.caption.weight(.semibold)).foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.97))
-                }
-                .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8)
-                .foregroundStyle(.white)
-                .background(Color.black.opacity(0.85), in: Capsule())
-            } else             if ui.listen == .scan, let sources = center.bearingSnapshot?.sources,
-                      let src = BtrxOwnSuggestion.pick(sources, answers: center.bearing.ownAnswers, dismissed: center.bearing.ownDismissed) {
+            if ui.listen == .scan, let sources = center.bearingSnapshot?.sources,
+               let src = BtrxOwnSuggestion.pick(sources, answers: center.bearing.ownAnswers, dismissed: center.bearing.ownDismissed) {
                 HStack(spacing: 10) {
                     Text(BtrxBearingText.ownSuggestion(src)).font(.caption).lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: 220, alignment: .leading)
@@ -1192,7 +1179,7 @@ struct BtrxFailStripView: View {
     private func log(_ lines: [String]) { lines.forEach { center.bearing.logDebug($0) } }
 }
 
-/// "BTRX status" sheet: fails, advisories, the muted line, the signals list, Desk Pod.
+/// "BTRX status" sheet: fails, advisories, Scan/Ignore, the signals list, Desk Pod.
 struct BtrxStatusSheet: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onOpenDesk: () -> Void
@@ -1201,10 +1188,6 @@ struct BtrxStatusSheet: View {
 
     var body: some View {
         let report = center.snapshot.readiness
-        let snap = center.bearingSnapshot
-        let counts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
-        let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
-        let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1215,16 +1198,6 @@ struct BtrxStatusSheet: View {
                         Text(item.text).font(.body).fixedSize(horizontal: false, vertical: true)
                     }
                     scanRow
-                    if let muted {
-                        HStack {
-                            Text(muted).font(.body).foregroundStyle(.secondary)
-                            Button(counts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
-                                center.bearing.logDebug(BtrxRc33.sheetTap("show"))
-                                if counts.muted > 0 { center.bearing.unmuteLaunch() }
-                                else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
-                            }
-                        }
-                    }
                     HStack {
                         Text(BtrxRc33.signalsList).font(.body)
                         Spacer()
@@ -1254,7 +1227,7 @@ struct BtrxStatusSheet: View {
         }
     }
 
-    /// Same toggle as the map chip, so Scan/Ignore stays reachable when the map slot is not drawn.
+    /// Scan/Ignore stays on the status sheet. The map no longer has a SCAN/IGNORE chip.
     @ViewBuilder
     private var scanRow: some View {
         let row = BtrxScanGate.sheetRow(mode: ui.listen, gate: center.snapshot.scanGate)
@@ -1266,6 +1239,7 @@ struct BtrxStatusSheet: View {
                 }
                 Spacer()
                 Button(row.switchLabel) {
+                    center.bearing.logDebug(BtrxRc33.sheetTap("listen"))
                     let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
                     if let log = ui.setListen(next) { center.bearing.logDebug(log) }
                 }
@@ -1296,6 +1270,8 @@ struct BtrxFocusChip: View {
     /// Header "Pinpoint" shows the picker. A chosen row, or "Pinpoint this", shows the panel.
     @State private var pinpointPicker = false
     @State private var pinpointSheet = false
+    /// Mute… is open. Reports rebuild the picker only while this, the picker, or the panel is open.
+    @State private var muteMenu = false
 
     var body: some View {
         let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
@@ -1323,40 +1299,17 @@ struct BtrxFocusChip: View {
             GeometryReader { geo in
                 let wide = geo.size.width >= BtrxRc35.compactWidthPt
                 let column = min(BtrxRc33.panelWidthPt, max(160, geo.size.width - 16))
-                let queued = ui.panel.items.count
-                let chip = BtrxRc35.listenChip(mode: ui.listen, droppedSources: BtrxListenSession.shared.droppedSources,
-                                               focused: src != nil, queued: queued)
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Button {
-                                let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
-                                if let log = ui.setListen(next) { center.bearing.logDebug(log) }
-                            } label: {
-                                Text(chip)
-                                    .font(.footnote.weight(.bold))
-                                    .foregroundStyle(ui.listen == .scan ? Color.white : Color(red: 1, green: 0xB3 / 255, blue: 0))
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 32)
-                                    .background(ui.listen == .scan
-                                                ? Color(red: 0x2E / 255, green: 0x7D / 255, blue: 0x32 / 255)
-                                                : Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255),
-                                               in: RoundedRectangle(cornerRadius: 8))
-                            }
-                            .fixedSize()
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Scan or ignore new signals")
-                            .accessibilityIdentifier("btrx-listen-mode")
-                            if let hint = center.snapshot.scanGate.hint {
-                                Text(hint)
-                                    .font(.caption2)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: Capsule())
-                            }
+                        if let hint = center.snapshot.scanGate.hint {
+                            Text(hint)
+                                .font(.caption2)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: Capsule())
                         }
                         if let src {
                             VStack(spacing: 4) {
@@ -1408,13 +1361,21 @@ struct BtrxFocusChip: View {
                     ui.gate.mode = .ignore
                     center.bearing.logDebug(line)
                 }
+                if !ui.signalsHidden { center.setSignalsPanelShown(true) }
             }
             .onChange(of: snap.tUs, initial: true) { _, _ in
                 noteSignals(snap, sightings: sightings, nowMs: nowMs)
                 publishSignalOrder(currentIds: currentIds)
             }
-            .onChange(of: ui.signalsHidden) { _, _ in
+            .onChange(of: ui.signalsHidden) { _, hidden in
                 publishSignalOrder(currentIds: currentIds)
+                if hidden { muteMenu = false }
+                center.setSignalsPanelShown(!hidden)
+            }
+            .onDisappear {
+                muteMenu = false
+                center.setSignalsPanelShown(false)
+                center.setMuteMenuOpen(false)
             }
         }
     }
@@ -1540,9 +1501,6 @@ struct BtrxFocusChip: View {
     }
 
     private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, current: Set<UInt64>, currentIds: [UInt64], maxHeight: CGFloat) -> some View {
-        let counts = BtrxShowLaunch.counts(snap.sources, answers: center.bearing.ownAnswers)
-        let launchShow = BtrxShowLaunch.eligible(snap.sources, answers: center.bearing.ownAnswers)
-        let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
         let focused = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1564,13 +1522,6 @@ struct BtrxFocusChip: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    if let muted {
-                        Text(muted).font(.caption2)
-                        Button(counts.muted > 0 ? BtrxBearingView.launchShow : BtrxBearingView.launchHide) {
-                            if counts.muted > 0 { center.bearing.unmuteLaunch() }
-                            else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
-                        }.font(.caption2)
-                    }
                     Button(BtrxRc33.pinpoint) {
                         pinpointPicker = true
                         pinpointSheet = true
@@ -1579,17 +1530,14 @@ struct BtrxFocusChip: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Self.linkBlue)
                     .accessibilityIdentifier("btrx-pinpoint")
-                    Menu(BtrxRc33.hideMenu) {
-                        muteRuleButtons()
-                    }
+                    Button(BtrxRc33.hideMenu) { muteMenu = true }
                     .font(.caption2)
+                    .buttonStyle(.plain)
                     .foregroundStyle(Self.linkBlue)
                 }
             }
             if let bulk = center.bulkMuteSummary.text {
-                Menu {
-                    muteRuleButtons()
-                } label: {
+                Button { muteMenu = true } label: {
                     Text(bulk)
                         .font(.caption)
                         .foregroundStyle(Self.linkBlue)
@@ -1615,6 +1563,12 @@ struct BtrxFocusChip: View {
         .frame(width: BtrxRc33.panelWidthPt, alignment: .leading)
         .frame(maxHeight: max(120, maxHeight), alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .confirmationDialog(BtrxRc33.hideMenu, isPresented: $muteMenu, titleVisibility: .visible) {
+            muteRuleButtons()
+        }
+        .onChange(of: muteMenu) { _, open in
+            center.setMuteMenuOpen(open)
+        }
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
         .sheet(isPresented: Binding(
             get: { pinpointSheet },
@@ -1629,9 +1583,9 @@ struct BtrxFocusChip: View {
             }
         )) {
             if pinpointPicker {
-                BtrxPinpointPicker(center: center) { key in
+                BtrxPinpointPicker(center: center) { key, srcId in
                     pinpointPicker = false
-                    center.openPinpoint(key: key)
+                    center.openPinpoint(key: key, srcId: srcId)
                 }
             } else {
                 BtrxPinpointPanel(center: center)
@@ -1654,6 +1608,7 @@ struct BtrxFocusChip: View {
             Button {
                 let on = !BtrxIgnoreStore.shared.ruleOn(id)
                 if let line = BtrxIgnoreStore.shared.setRule(id, on: on) { center.bearing.logDebug(line) }
+                center.syncSessionMutes()
             } label: {
                 if BtrxIgnoreStore.shared.ruleOn(id) {
                     Label(BtrxRc33.presetTitles[id] ?? id, systemImage: "checkmark")
@@ -1775,22 +1730,27 @@ struct BtrxFocusChip: View {
     }
 }
 
-/// Sources the bearing snapshot knows, strongest first, including muted and focused.
-/// Choosing a row closes this list and opens the pinpoint panel. Same rows as Android.
+/// Sources the bearing snapshot knows, plus signal, name, and pod-mute src ids.
+/// Order freezes when this opens; Refresh re-ranks. Choosing a row opens the pinpoint panel.
 private struct BtrxPinpointPicker: View {
     @ObservedObject var center: BtrxDeskPodCenter
-    var onSelect: (UInt64) -> Void
+    var onSelect: (UInt64, Int) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
+                if center.pinpointPendingNew > 0 {
+                    Text("\(center.pinpointPendingNew) new")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if center.pickerRows.isEmpty {
                     Text("No sources").font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(center.pickerRows, id: \.key) { row in
                     Button {
-                        onSelect(row.key)
+                        onSelect(row.key, row.srcId)
                     } label: {
                         rowBody(row)
                     }
@@ -1804,9 +1764,14 @@ private struct BtrxPinpointPicker: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(BtrxBearingText.cancel) { dismiss() }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(BtrxRc39Display.refresh) { center.refreshPinpointPicker() }
+                }
             }
         }
         .accessibilityIdentifier("btrx-pinpoint-picker")
+        .onAppear { center.setPinpointPickerOpen(true) }
+        .onDisappear { center.setPinpointPickerOpen(false) }
     }
 
     private func rowBody(_ row: BtrxPinpoint.PickerRow) -> some View {
@@ -1821,7 +1786,7 @@ private struct BtrxPinpointPicker: View {
             if let infoLine { Text(infoLine).font(.subheadline) }
             Text("last \(dbm(row.lastRssiDbm)) · max \(dbm(row.maxRssiDbm))").font(.subheadline)
             Text("port \(dbm(row.rssiPortDbm)) · stbd \(dbm(row.rssiStbdDbm))").font(.subheadline)
-            Text("\(BtrxRc33.heard(row.heardAgoS)) · \(BtrxBearingText.reports(row.reportsInWindow))").font(.subheadline)
+            Text("\(row.heardAgoS < 0 ? "heard —" : BtrxRc33.heard(row.heardAgoS)) · \(BtrxBearingText.reports(row.reportsInWindow))").font(.subheadline)
             if !row.tags.isEmpty {
                 Text(row.tags.joined(separator: ", ")).font(.caption2)
             }
@@ -2220,18 +2185,12 @@ struct BtrxNewSignalCard: View {
     }
 }
 
-/// Layout check for the Scan/Ignore chip and the new-signal panel.
+/// Layout check for the new-signal panel.
 struct BtrxRc35ChromePreview: View {
     var wide: Bool
     var body: some View {
         let column: CGFloat = wide ? 280 : 360
         VStack(alignment: .leading, spacing: 8) {
-            Text(BtrxRc35.listenChip(mode: .ignore, droppedSources: 14, focused: false, queued: 0))
-                .font(.footnote.weight(.bold))
-                .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
-                .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: RoundedRectangle(cornerRadius: 8))
             BtrxNewSignalCard(content: BtrxRc35.signalContent(
                 label: "Samsung/0x42-4", company: "Samsung", kind: "Samsung device", addrType: 0,
                 rssi: -75, trend: .stronger, firstSeenAgeS: 4, distanceM: 17.4, reports: 4,

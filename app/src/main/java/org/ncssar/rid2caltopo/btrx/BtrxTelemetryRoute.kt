@@ -1,15 +1,17 @@
 package org.ncssar.rid2caltopo.btrx
 
-/** The window that shows BTRX telemetry: the map (bearing layer) or the stream (steering overlay). */
+/** Primary telemetry window. The stream steering overlay follows it. The map layer does not. */
 enum class BtrxTelemetryWindow { MAP, STREAM }
 
 /**
- * Where BTRX telemetry is drawn (Ken, Nov 23): shown while BTRX is enabled and the Desk Pod
- * link is READY, with no on/off, in the primary window only: the bearing layer when the map
- * is primary, the steering overlay when the stream is. Full-screen map or stream (with or without the other as a
- * picture-in-picture inset) is primary; in a split (side by side or top and bottom) the pane
- * with the larger on-screen area is. The compact stream PiP never shows telemetry, and an
- * inset map draws none either (the stream is primary then).
+ * Where BTRX telemetry is drawn. The map (bearing layer, Nearby Signals, Pinpoint) is shown
+ * while BTRX is on and the Desk Pod link is READY. It does not have to be the primary telemetry
+ * window (Ken, Dec 10). Callers already skip the small inset / picture-in-picture map.
+ *
+ * The stream steering overlay follows the primary window only: full-screen map or stream (with or
+ * without the other as a picture-in-picture inset) is primary; in a split (side by side or top
+ * and bottom) the pane with the larger on-screen area is. The compact stream PiP never shows
+ * the steering overlay.
  *
  * Near 50/50 the choice holds ([HYSTERESIS]): the other pane has to reach 55 % of the two
  * panes' area to take over, so dragging the divider about the middle does not flicker. An exact
@@ -44,13 +46,15 @@ object BtrxTelemetryRoute {
         primary(1.0 - streamFraction.coerceIn(0.0, 1.0), streamFraction.coerceIn(0.0, 1.0), previous)
 
     /**
-     * The map draws the bearing layer, its chips and popups: the setting may already be on
-     * (it auto-enables with BTRX), the map is primary, and the Desk Pod link is READY.
-     * With no Desk Pod connected, nothing is drawn and no "no reports" status appears
-     * (Ken, Nov 25 2026 field test on the A5).
+     * The map draws the bearing layer, Nearby Signals, Pinpoint, and its other chips: BTRX is on
+     * and the Desk Pod link is READY. [window] is not a condition. The inset / picture-in-picture
+     * map is excluded by the caller (`!isInsetMode`). The argument stays so that call site can
+     * keep passing the primary window. With no Desk Pod connected, nothing is drawn and no
+     * "no reports" status appears (Ken, Nov 25 2026 field test on the A5).
      */
+    @Suppress("UNUSED_PARAMETER")
     fun mapShows(bearingOn: Boolean, window: BtrxTelemetryWindow, deskPodReady: Boolean): Boolean =
-        bearingOn && deskPodReady && window == BtrxTelemetryWindow.MAP
+        bearingOn && deskPodReady
 
     /** The stream tile may show the steering card: the stream is primary and the Desk Pod is READY. */
     fun streamShows(window: BtrxTelemetryWindow, deskPodReady: Boolean): Boolean =
@@ -64,5 +68,5 @@ object BtrxTelemetryRoute {
     /** Read-only line in the Desk Pod screen (double tap on the map); there is no toggle. */
     fun shownOnLine(w: BtrxTelemetryWindow): String = "Telemetry shown on: ${windowName(w)} (primary view)"
 
-    const val HINT = "BTRX telemetry is shown while the Desk Pod is connected: the bearing layer on the map when the map is the primary view, the steering overlay on the stream when the stream is. In a split the larger pane is primary (the map on an even split); the picture-in-picture inset never shows it. With no Desk Pod connected, nothing is drawn."
+    const val HINT = "BTRX on the map (bearing layer, Nearby Signals, Pinpoint) is shown while BTRX is on and the Desk Pod is connected, including when the stream is the primary telemetry window. The small picture-in-picture map does not show it. The steering overlay is on the stream only when the stream is primary. In a split the larger pane is primary (the map on an even split). With no Desk Pod connected, nothing is drawn."
 }

@@ -81,6 +81,31 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual(missing.ingest(yaw(1_000, nil, ok: false, epoch: 0), nowMs: 1_000).view!.turn, .unknown)
     }
 
+    /// 1 Hz SRC_REPORTs used to leave one yaw sample inside the 1 s prune, so the turn stayed unknown.
+    func testTurnKeepsOneHertzSamplesAndTrustsOnlyTheNewestOk() {
+        XCTAssertEqual(3.0, BtrxPinpoint.TURN_KEEP_S)
+        XCTAssertEqual(0.5, BtrxPinpoint.TURN_MIN_DT_S)
+        XCTAssertEqual(1.0, BtrxPinpoint.TURN_WINDOW_S)
+        // A gap just over 1 s used to prune the older sample. 10 deg in 1.1 s is a right turn.
+        XCTAssertEqual(.right, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_100, 100, ok: true, epoch: 0)))
+        XCTAssertEqual(.left, feed(yaw(0, 100, ok: true, epoch: 0), yaw(1_000, 40, ok: true, epoch: 0)))
+        XCTAssertEqual(.steady, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 20, ok: true, epoch: 0)))
+        XCTAssertEqual(.steady, feed(yaw(0, 3599, ok: true, epoch: 0), yaw(1_000, 0, ok: true, epoch: 0)))
+        // Three 1 Hz reports: the oldest is still inside the 3 s keep.
+        XCTAssertEqual(.right, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 40, ok: true, epoch: 0), yaw(2_000, 80, ok: true, epoch: 0)))
+        // Newest not ok: unknown, even after a real turn.
+        XCTAssertEqual(.unknown, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 100, ok: true, epoch: 0), yaw(2_000, 200, ok: false, epoch: 0)))
+        // An older not-ok sample sits before the ok run and does not cancel it. 10 deg in 1 s.
+        XCTAssertEqual(.right, feed(yaw(0, 0, ok: false, epoch: 0), yaw(1_000, 0, ok: true, epoch: 0), yaw(2_000, 100, ok: true, epoch: 0)))
+        // Epoch change: only samples after the change. Two of them still turn; one is unknown.
+        XCTAssertEqual(.right, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 0, ok: true, epoch: 1), yaw(2_000, 100, ok: true, epoch: 1)))
+        XCTAssertEqual(.unknown, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 200, ok: true, epoch: 1)))
+        // Shorter than 0.5 s, even with a large yaw step.
+        XCTAssertEqual(.unknown, feed(yaw(0, 0, ok: true, epoch: 0), yaw(400, 200, ok: true, epoch: 0)))
+        // A sample older than TURN_KEEP_S is gone, so this rate is 10 deg over the kept 3 s (right), not 10 deg over 4 s (steady).
+        XCTAssertEqual(.right, feed(yaw(0, 0, ok: true, epoch: 0), yaw(1_000, 0, ok: true, epoch: 0), yaw(4_000, 100, ok: true, epoch: 0)))
+    }
+
     func testNotHeardAfterFiveSecondsAndTheLogUsesDashes() {
         let s = BtrxPinpoint.Session()
         XCTAssertEqual(s.open(7), ["BBPIN open src=0007"])
@@ -122,10 +147,160 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual(rows[0].tags, ["muted", "strongest"])
         XCTAssertEqual(rows[1].tags, ["focused"])
         XCTAssertTrue(rows[2].tags.isEmpty)
-        XCTAssertEqual(rows[3].tags, ["own", "new"])
+        XCTAssertEqual(rows[3].tags, ["own?", "new"])
         XCTAssertEqual("0002", rows[0].srcHex)
         XCTAssertEqual(Optional(-40), rows[0].rssiPortDbm)
         XCTAssertNil(rows[0].rssiStbdDbm)
+    }
+
+    func testFrozenOrderKeepsPreviousOrderAndAppendsNone() {
+        let ranked = BtrxPinpoint.rank([
+            picked(1, port: -55, heard: 1),
+            picked(2, port: -40, heard: 2, muted: true),
+            picked(3, port: -70, heard: 3),
+            picked(4, port: -30, heard: 4),
+        ], nowUs: 5_000_000)
+        XCTAssertEqual(ranked.map(\.key), [UInt64(4), 2, 1, 3])
+        let frozen = BtrxPinpoint.frozenOrder(previousKeys: [1, 2, 3], rows: ranked)
+        XCTAssertEqual(frozen.map(\.key), [UInt64(1), 2, 3])
+        XCTAssertEqual(Optional(-55), frozen[0].rssiPortDbm)
+        XCTAssertEqual(frozen[1].tags, ["muted"])
+        XCTAssertTrue(frozen.allSatisfy { $0.key != 4 })
+        let kept = BtrxPinpoint.rank([picked(2, port: -80, muted: true)], nowUs: 0)[0]
+        let later = BtrxPinpoint.rank([picked(1, port: -41), picked(9, port: -20)], nowUs: 0)
+        let still = BtrxPinpoint.frozenOrder(previousKeys: [2, 1], rows: later + [kept])
+        XCTAssertEqual(still.map(\.key), [UInt64(2), 1])
+        XCTAssertEqual(Optional(-80), still[0].rssiPortDbm)
+        XCTAssertEqual(Optional(-41), still[1].rssiPortDbm)
+        XCTAssertTrue(BtrxPinpoint.frozenOrder(previousKeys: [], rows: ranked).isEmpty)
+
+        let lists = BtrxPinpoint.Lists()
+        XCTAssertTrue(lists.setPicker(true))
+        lists.store(ranked: BtrxPinpoint.rank([picked(1, port: -40), picked(2, port: -50)], nowUs: 0), resort: true)
+        XCTAssertEqual(lists.rows.map(\.key), [UInt64(1), 2])
+        let moved = BtrxPinpoint.rank([
+            picked(2, port: -30, muted: true),
+            picked(3, port: -10),
+            picked(1, port: -70),
+        ], nowUs: 0)
+        lists.store(ranked: moved, resort: false)
+        XCTAssertEqual(lists.rows.map(\.key), [UInt64(1), 2])
+        XCTAssertEqual(Optional(-30), lists.rows[1].rssiPortDbm)
+        XCTAssertEqual(1, lists.pendingNew)
+        XCTAssertTrue(lists.noteRefresh())
+        lists.store(ranked: moved, resort: true)
+        XCTAssertEqual(lists.rows.map(\.key), moved.map(\.key))
+        XCTAssertEqual(0, lists.pendingNew)
+    }
+
+    func testUnionKeepsMutedOutsideSourcesAndHonestAge() {
+        XCTAssertEqual(Int64(-1), BtrxPinpoint.heardAgoS(seenMs: 0, nowMs: 5_000))
+        XCTAssertEqual(Int64(0), BtrxPinpoint.heardAgoS(seenMs: 5_000, nowMs: 5_000))
+        XCTAssertEqual(Int64(12), BtrxPinpoint.heardAgoS(seenMs: 1_000, nowMs: 13_000))
+        let bearing = picked(10, port: -50)
+        var same = picked(10, port: -20)
+        same.inBearing = false
+        var outside = picked(11, port: -30, muted: true)
+        outside.inBearing = false
+        outside.heardAgoS = 12
+        let merged = BtrxPinpoint.unionBySrc([bearing], [same, outside])
+        XCTAssertEqual(merged.map(\.key), [UInt64(10), 11])
+        XCTAssertTrue(merged[0].inBearing)
+        XCTAssertEqual(Optional(-50), merged[0].rssiPortDbm)
+        let rows = BtrxPinpoint.rank(merged, nowUs: 90_000_000)
+        let extra = rows.first { $0.key == 11 }!
+        XCTAssertEqual(Int64(12), extra.heardAgoS)
+        XCTAssertEqual(["muted", "not in bearing"], extra.tags.filter { $0 != "strongest" && $0 != "new" })
+        var taggedSource = picked(1, port: -40, focused: true, own: true, fresh: true)
+        taggedSource.launch = true
+        taggedSource.inBearing = false
+        taggedSource.muted = true
+        let tagged = BtrxPinpoint.rank([taggedSource], nowUs: 0)[0]
+        XCTAssertEqual(["muted", "launch", "own?", "focused", "new", "strongest", "not in bearing"], tagged.tags)
+        let seen = BtrxPinpoint.SeenSignal(srcId: 0x00AB, name: "Pod", deviceInfoLine: nil, maker: nil,
+                                          rssiPortDbm: -44, rssiStbdDbm: nil, peakRssiDbm: -40, hits: 3,
+                                          seenMs: 1_000, appMuted: true)
+        let union = BtrxPinpoint.withOutside([bearing], seen: [seen], podMuted: [0x00CD], sessionSrc: [], wallMs: 13_000)
+        XCTAssertEqual(Set(union.map(\.srcId)), Set([10, 0x00AB, 0x00CD]))
+        let mutedOnly = union.first { $0.srcId == 0x00CD }!
+        XCTAssertEqual(["muted", "not in bearing"], BtrxPinpoint.rank([mutedOnly], nowUs: 0)[0].tags.filter { $0 != "strongest" })
+        XCTAssertEqual(Int64(-1), mutedOnly.heardAgoS)
+    }
+
+    func testClosedListFeedsDoNoWorkUntilASurfaceOpens() {
+        let gate = BtrxPinpoint.ListGate()
+        XCTAssertFalse(gate.open)
+        XCTAssertFalse(gate.onReport())
+        XCTAssertFalse(gate.onReport())
+        XCTAssertEqual(0, gate.builds)
+        XCTAssertFalse(gate.noteRefresh())
+        XCTAssertTrue(gate.setPicker(true))
+        XCTAssertFalse(gate.setPicker(true))
+        XCTAssertEqual(1, gate.builds)
+        XCTAssertTrue(gate.onReport())
+        XCTAssertEqual(2, gate.builds)
+        XCTAssertTrue(gate.noteRefresh())
+        XCTAssertEqual(3, gate.builds)
+        XCTAssertFalse(gate.setPicker(false))
+        XCTAssertFalse(gate.onReport())
+        XCTAssertFalse(gate.noteRefresh())
+        XCTAssertEqual(3, gate.builds)
+        XCTAssertTrue(gate.setPanel(true))
+        XCTAssertTrue(gate.onReport())
+        XCTAssertFalse(gate.setPanel(false))
+        XCTAssertTrue(gate.setMuteMenu(true))
+        XCTAssertTrue(gate.onReport())
+        XCTAssertFalse(gate.setMuteMenu(false))
+        XCTAssertFalse(gate.onReport())
+        XCTAssertEqual(7, gate.builds)
+
+        let desk = BtrxDeskPodModel(log: BtrxTestLogger(), clock: { 0 })
+        let closed = desk.pinpointListBuilds
+        XCTAssertFalse(desk.notePinpointReport())
+        XCTAssertFalse(desk.notePinpointReport())
+        XCTAssertEqual(closed, desk.pinpointListBuilds)
+        XCTAssertFalse(desk.pinpointListsOpen)
+        XCTAssertFalse(desk.notePinpointRefresh())
+        XCTAssertTrue(desk.setPinpointPickerOpen(true))
+        XCTAssertTrue(desk.pinpointListsOpen)
+        XCTAssertEqual(closed + 1, desk.pinpointListBuilds)
+        desk.storePinpointRanked(BtrxPinpoint.rank([picked(1, port: -40)], nowUs: 0), resort: true)
+        XCTAssertEqual([UInt64(1)], desk.pinpointPickerRows.map(\.key))
+        XCTAssertTrue(desk.notePinpointReport())
+        XCTAssertEqual(closed + 2, desk.pinpointListBuilds)
+        desk.storePinpointRanked(BtrxPinpoint.rank([picked(9, port: -10), picked(1, port: -55)], nowUs: 0), resort: false)
+        XCTAssertEqual([UInt64(1)], desk.pinpointPickerRows.map(\.key))
+        XCTAssertEqual(Optional(-55), desk.pinpointPickerRows[0].rssiPortDbm)
+        XCTAssertEqual(1, desk.pinpointPendingNew)
+        XCTAssertFalse(desk.setPinpointPickerOpen(false))
+        XCTAssertEqual(0, desk.pinpointPendingNew)
+        XCTAssertFalse(desk.notePinpointReport())
+        XCTAssertEqual(closed + 2, desk.pinpointListBuilds)
+        XCTAssertTrue(desk.setPinpointPanelOpen(true))
+        XCTAssertEqual(closed + 3, desk.pinpointListBuilds)
+        XCTAssertTrue(desk.notePinpointReport())
+        XCTAssertEqual(closed + 4, desk.pinpointListBuilds)
+        XCTAssertFalse(desk.setPinpointPanelOpen(false))
+        XCTAssertFalse(desk.notePinpointReport())
+        XCTAssertEqual(closed + 4, desk.pinpointListBuilds)
+        XCTAssertFalse(desk.pinpointListsOpen)
+        XCTAssertEqual([UInt64(1)], desk.pinpointPickerRows.map(\.key))
+        desk.storePinpointRanked(BtrxPinpoint.rank([picked(4, port: -20)], nowUs: 0), resort: true)
+        XCTAssertEqual([UInt64(1)], desk.pinpointPickerRows.map(\.key))
+    }
+
+    func testSessionMuteBySrcIdClearsWithoutABearingRow() {
+        let name = "btrx-pinpoint-src-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let store = BtrxIgnoreStore(defaults: defaults)
+        XCTAssertEqual(store.setRule(BtrxRc33.hideApple, on: true), "BBIGN rule on=hide_apple")
+        store.muteSource(subject(key: 4, src: 0x00AB))
+        XCTAssertTrue(store.releaseSessionMuteSrc(0x00AB))
+        XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
+        XCTAssertEqual(0, store.rowCount)
+        XCTAssertFalse(store.releaseSessionMuteSrc(0))
+        XCTAssertFalse(store.sessionSrcIds().contains(0x00AB))
     }
 
     func testPickerBreaksTiesByMaxRssiThenHeardTime() {
@@ -220,7 +395,7 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertTrue(model.desk.takePinpointRemove(0x0001))
     }
 
-    /// Mute… menu copy. The estimate, label, older, signals-list, and launch Hide strings stay.
+    /// Mute… menu copy. The estimate, label, older, and signals-list strings stay.
     func testCategoryAndFocusStringsSayMute() {
         XCTAssertEqual("Mute…", BtrxRc33.hideMenu)
         XCTAssertEqual("Mute Apple", BtrxRc33.presetTitles[BtrxRc33.hideApple] ?? "")
@@ -231,7 +406,6 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual("Hide labels with fewer reports than", BtrxBearingView.settingMinReports)
         XCTAssertEqual("Hide older", BtrxBearingText.hideOlder)
         XCTAssertEqual("Hide signals list", BtrxRc33.hideSignals)
-        XCTAssertEqual("Hide", BtrxBearingView.launchHide)
         XCTAssertEqual("Searching for an Android: hide Apple", BtrxRc33.presetTitles[BtrxRc33.androidSearch] ?? "")
         XCTAssertEqual("Searching for an iPhone: hide Android", BtrxRc33.presetTitles[BtrxRc33.iphoneSearch] ?? "")
     }
@@ -268,10 +442,15 @@ final class BtrxPinpointTests: XCTestCase {
     }
 
     private func turn(_ from: Int, _ to: Int) -> BtrxPinpoint.Turn {
+        feed(yaw(0, from, ok: true, epoch: 0), yaw(1_000, to, ok: true, epoch: 0))
+    }
+
+    private func feed(_ reports: BtrxPinpoint.Report...) -> BtrxPinpoint.Turn {
         let s = BtrxPinpoint.Session()
         _ = s.open(1)
-        _ = s.ingest(yaw(0, from, ok: true, epoch: 0), nowMs: 0)
-        return s.ingest(yaw(1_000, to, ok: true, epoch: 0), nowMs: 1_000).view!.turn
+        var turn = BtrxPinpoint.Turn.unknown
+        for r in reports { turn = s.ingest(r, nowMs: r.tMs).view!.turn }
+        return turn
     }
 
     private func rep(_ t: Int64, _ src: Int, _ port: Int?, _ stbd: Int?) -> BtrxPinpoint.Report {

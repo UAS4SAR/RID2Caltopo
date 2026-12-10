@@ -63,7 +63,7 @@ final class BtrxBearingViewTests: XCTestCase {
 
     func testThresholdsHideWideEstimatesAndThinLabels() {
         let d = BtrxBearingDisplay()
-        XCTAssertEqual(d.maxPlusMinusM, 50); XCTAssertEqual(d.minReports, 5); XCTAssertTrue(d.launchAutoMute)
+        XCTAssertEqual(d.maxPlusMinusM, 50); XCTAssertEqual(d.minReports, 5)
         XCTAssertTrue(BtrxBearingView.estimateShown(src(1, pm: 50), d, focusKey: 0))
         XCTAssertFalse(BtrxBearingView.estimateShown(src(1, pm: 51), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.estimateShown(src(1, pm: 90), d, focusKey: 1))
@@ -74,8 +74,8 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pinned: true), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1), d, focusKey: 1))
         XCTAssertTrue(BtrxBearingView.labelShown(src(2, reports: 1, focusMatch: true), d, focusKey: 1)) // tentative successor
-        XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: -3, minReports: 0, launchAutoMute: false).clamped(),
-                       BtrxBearingDisplay(maxPlusMinusM: 0, minReports: 1, launchAutoMute: false))
+        XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: -3, minReports: 0).clamped(),
+                       BtrxBearingDisplay(maxPlusMinusM: 0, minReports: 1))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: 400, minReports: 99).clamped(), BtrxBearingDisplay(maxPlusMinusM: 100, minReports: 30))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: 4, minReports: 5).clamped(), BtrxBearingDisplay(maxPlusMinusM: 10, minReports: 5))
         XCTAssertEqual(BtrxBearingView.maxPmFromSlider(110), 0)
@@ -115,9 +115,6 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertEqual(f.withClass(2).withCompany(0x0087), BtrxBearingFocusFilter(classMask: 0, companyId: -1))
         XCTAssertNil(BtrxBearingView.filterText(.none))
         XCTAssertEqual(f.withHideOthers(true).logText, "classes 0x4, company 0x0087, others hidden")
-        XCTAssertEqual(BtrxBearingView.launchChipText(mutedCount: 3, flaggedCount: 5), "3 muted at takeoff")
-        XCTAssertEqual(BtrxBearingView.launchChipText(mutedCount: 0, flaggedCount: 5), "5 at takeoff shown")
-        XCTAssertNil(BtrxBearingView.launchChipText(mutedCount: 0, flaggedCount: 0))
     }
 
     func testLabelsUseLogicalIdentityNotAddressHash() {

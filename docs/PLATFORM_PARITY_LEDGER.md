@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 468 (December 10, 2026): Android `versionCode` 468; Apple `CURRENT_PROJECT_VERSION` 468 (Debug and Release).
+
 ### Unreleased — build 467 Pinpoint and bulk mutes (December 10, 2026)
 
 - **A.** Android Nearby Signals: a Pinpoint button beside Mute… opens a strongest-first picker (muted, focused, own, and new tags, port/stbd RSSI, heard-ago); a row's ⋯ menu has Pinpoint this. The panel shows the left/ahead/right arrow, a 10-bar graph, port/stbd/Δ, the turn tag, and Close. Selecting a muted source unmutes it first. When a category rule is on, the inspection line is `Bulk mutes: … (N sources)` and `· M app-only` only for mutes not yet MUTE_ACK'd; tapping it opens Mute…. User-visible labels are Mute…, Mute Apple, Mute Samsung, Mute chargers, cameras and appliances, and Mute the others. Apple UI and the 467 version counters are unchanged in this pass.

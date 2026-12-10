@@ -438,6 +438,25 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         return sessionKeys.contains(s.key) || rows.contains { $0.matches(s) }
     }
 
+    /// Src ids on session rows. Session keys have no src id and are not included.
+    public func sessionSrcIds() -> Set<Int> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(rows.compactMap(\.src).filter { $0 != 0 })
+    }
+
+    /// Drops session rows for this src id when the source is not in the bearing snapshot. Rules stay.
+    /// True when a row was removed. Src id 0 removes nothing.
+    @discardableResult
+    public func releaseSessionMuteSrc(_ srcId: Int) -> Bool {
+        if srcId == 0 { return false }
+        lock.lock()
+        let before = rows.count
+        rows.removeAll { $0.src == srcId }
+        let changed = rows.count != before
+        lock.unlock()
+        return changed
+    }
+
     /// Drops session rows and session keys for this source. Category rules stay.
     /// True when a row or session key was removed.
     @discardableResult

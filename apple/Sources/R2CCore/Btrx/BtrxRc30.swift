@@ -1,8 +1,9 @@
 import Foundation
 
 /// Which app mutes the Drone Pod should hold (RC-30). Pure: the Desk Pod model sends the frames this plans.
-/// Priority, then first-heard order: own aircraft, then the user's mutes, then launch-site auto mutes.
-/// A rotation link follows the device's current src id (op 2 on the old id).
+/// Priority, then first-heard order: own aircraft the user confirmed, then row ignores,
+/// the user's mutes, then category rules. A rotation link follows the device's current src id
+/// (op 2 on the old id). A DJI name or a launch-point tag is never a mute.
 public enum BtrxPodMuteSync {
     public static let POD_MUTE_LIMIT_MAX = 32
     public static let POD_MUTE_LIMIT_LEGACY = 8
@@ -31,10 +32,8 @@ public enum BtrxPodMuteSync {
     public static let prioOwn = "own"
     public static let prioRow = "row"
     public static let prioUser = "user"
+    /// RC-33 category rule. After the user's mutes.
     public static let prioRule = "rule"
-    public static let prioLaunch = "launch"
-    /// Own aircraft: a "DJI " name whose launch RSSI is the strongest and at least this loud.
-    public static let djiOwnRssi = -50
 
     public static let reasonNew = "new"
     public static let reasonResend = "resend"
@@ -137,19 +136,14 @@ public enum BtrxPodMuteSync {
         }
     }
 
-    /// Own, then user, then launch-only. Superseded addresses are left out (the live src id carries the mute).
-    /// Own is an ignored answer ("Own aircraft" or auto-resolved, and not own-cleared) or a muted own-suspect.
-    /// A "Not mine" answer is own-cleared and not ignored, so it is never `prioOwn`. Undo of an auto-resolve
-    /// un-ignores the source, which drops it from own the same way.
-    /// `djiTelemetry` is true while a DJI aircraft is the active telemetry source.
-    /// A source named "DJI " (the space is required) whose launch RSSI is the strongest and at least -50 dBm
-    /// is own aircraft, even when the engine has not raised own-suspect.
+    /// Own, then row, then user, then rule. Superseded addresses are left out (the live src id carries the mute).
+    /// Own is only a user answer of "Own aircraft" that is still ignored and not own-cleared.
+    /// A DJI name, a launch-point tag, and an own-suspect suggestion are not mutes.
+    /// A "Not mine" answer is own-cleared and not ignored, so it is never `prioOwn`.
     public static func classify(_ sources: [BtrxBearingSource], nowUs: Int64, answers: BtrxOwnAnswers,
                                 userKeys: Set<UInt64>, userSrc: Set<Int>, userLogical: Set<Int>,
                                 rowKeys: Set<UInt64> = [], rowSrc: Set<Int> = [], rowLogical: Set<Int> = [],
-                                ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = [],
-                                djiTelemetry: Bool = false, blockedSrc: Set<Int> = []) -> [Source] {
-        let djiIds = djiOwnIds(sources, telemetry: djiTelemetry)
+                                ruleKeys: Set<UInt64> = [], ruleSrc: Set<Int> = [], ruleLogical: Set<Int> = []) -> [Source] {
         return sources.filter { $0.srcId != 0 && !$0.superseded }.map { s in
             let user = userKeys.contains(s.key) || (s.srcId != 0 && userSrc.contains(s.srcId))
                 || (s.logicalId != 0 && userLogical.contains(s.logicalId))
@@ -157,26 +151,12 @@ public enum BtrxPodMuteSync {
                 || (s.logicalId != 0 && rowLogical.contains(s.logicalId))
             let rule = ruleKeys.contains(s.key) || (s.srcId != 0 && ruleSrc.contains(s.srcId))
                 || (s.logicalId != 0 && ruleLogical.contains(s.logicalId))
-            let own = (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
-                || (djiIds.contains(s.srcId) && !s.ownCleared && !blockedSrc.contains(s.srcId))
-            let prio: String? = own ? prioOwn : row ? prioRow : user ? prioUser : rule ? prioRule : (s.launch && s.muted && !user && !own && !row && !rule ? prioLaunch : nil)
+            let own = answers.answered(s) && s.ignored && !s.ownCleared
+            let prio: String? = own ? prioOwn : row ? prioRow : user ? prioUser : rule ? prioRule : nil
             let age = max(Int64(0), (nowUs - s.lastHeardUs) / 1_000)
             return Source(srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, ageMs: age, firstHeardUs: s.firstHeardUs,
                           prio: prio, rssiDbm: s.lastRssiDbm ?? -128)
         }
-    }
-
-    /// Launch / peak RSSI. -128 when the source has no reading.
-    public static func launchRssi(_ s: BtrxBearingSource) -> Int {
-        s.maxRssiDbm ?? s.lastRssiDbm ?? -128
-    }
-
-    /// Src ids that are this aircraft: "DJI " prefix, strongest launch RSSI, and that RSSI >= -50.
-    public static func djiOwnIds(_ sources: [BtrxBearingSource], telemetry: Bool) -> Set<Int> {
-        guard telemetry else { return [] }
-        let ranked = sources.filter { $0.srcId != 0 && !$0.superseded }.map { (id: $0.srcId, name: $0.uiName, rssi: launchRssi($0)) }
-        guard let best = ranked.map(\.rssi).max(), best >= djiOwnRssi else { return [] }
-        return Set(ranked.filter { $0.name.hasPrefix("DJI ") && $0.rssi == best }.map(\.id))
     }
 }
 
@@ -605,61 +585,9 @@ public enum BtrxSourceLabel {
     }
 }
 
-/// "Own aircraft" answered for the pilot when the match is clear. No pod saved-list op.
+/// Log line when the pilot dismisses an own-aircraft suggestion without answering.
 public enum BtrxOwnResolve {
-    public static let companyDJI = 0x08AA
-    public static let holdUs: Int64 = 120_000_000
-    public static let noteMs: Int64 = 10_000
-    public static let reasonName = "dji_name"
-    public static let reasonCompany = "dji_company"
-    public static let reasonHeld = "held_120s"
-
-    public static func note(_ label: String) -> String { "Own aircraft muted automatically: \(label). Undo" }
-
-    public static func reason(advertised: String?, companyId: Int, heldUs: Int64, blocked: Bool) -> String? {
-        if blocked { return nil }
-        let name = advertised?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if name.range(of: "^dji", options: [.regularExpression, .caseInsensitive]) != nil { return reasonName }
-        if (companyId & 0xFFFF) == companyDJI { return reasonCompany }
-        if heldUs >= holdUs { return reasonHeld }
-        return nil
-    }
-
-    public static func log(_ shortId: String, _ reason: String) -> String { "BBOWN \(shortId) auto-resolved (\(reason))" }
     public static func dismissed(_ shortId: String) -> String { "BBOWN \(shortId) dismissed" }
-}
-
-public struct BtrxOwnAutoNote: Equatable, Sendable {
-    public var key: UInt64
-    public var srcId: Int
-    public var shortId: String
-    public var label: String
-    public var untilWallMs: Int64
-    public var text: String { BtrxOwnResolve.note(label) }
-    public init(key: UInt64, srcId: Int, shortId: String, label: String, untilWallMs: Int64) {
-        self.key = key; self.srcId = srcId; self.shortId = shortId; self.label = label; self.untilWallMs = untilWallMs
-    }
-}
-
-/// "Show" on the launch chip: launch mutes except own aircraft and own-suspect sources.
-public enum BtrxShowLaunch {
-    public static func isOwn(_ s: BtrxBearingSource, answers: BtrxOwnAnswers) -> Bool {
-        s.ownSuspect || answers.answered(s)
-    }
-
-    public static func eligible(_ sources: [BtrxBearingSource], answers: BtrxOwnAnswers) -> [BtrxBearingSource] {
-        sources.filter { $0.launch && !$0.ignored && !isOwn($0, answers: answers) }
-    }
-
-    public static func unmuteKeys(_ sources: [BtrxBearingSource], answers: BtrxOwnAnswers) -> [UInt64] {
-        eligible(sources, answers: answers).filter(\.muted).map(\.key)
-    }
-
-    /// Muted count, then how many Show is about.
-    public static func counts(_ sources: [BtrxBearingSource], answers: BtrxOwnAnswers) -> (muted: Int, flagged: Int) {
-        let rows = eligible(sources, answers: answers)
-        return (rows.filter(\.muted).count, rows.count)
-    }
 }
 
 /// Focus picker and "BTRX sources here": sources the map may already have faded.

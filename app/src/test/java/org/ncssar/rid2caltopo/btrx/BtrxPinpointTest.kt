@@ -84,6 +84,49 @@ class BtrxPinpointTest {
         assertEquals(BtrxPinpoint.Turn.UNKNOWN, missing.ingest(yaw(1_000, null, ok = false, epoch = 0), 1_000).view!!.turn)
     }
 
+    /** 1 Hz SRC_REPORTs used to leave one yaw sample inside the 1 s prune, so the turn stayed unknown. */
+    @Test fun turnKeepsOneHertzSamplesAndTrustsOnlyTheNewestOk() {
+        assertEquals(3.0, BtrxPinpoint.TURN_KEEP_S, 0.0)
+        assertEquals(0.5, BtrxPinpoint.TURN_MIN_DT_S, 0.0)
+        assertEquals(1.0, BtrxPinpoint.TURN_WINDOW_S, 0.0)
+        // A gap just over 1 s used to prune the older sample. 10 deg in 1.1 s is a right turn.
+        assertEquals(BtrxPinpoint.Turn.RIGHT, feed(yaw(0, 0, true, 0), yaw(1_100, 100, true, 0)))
+        assertEquals(BtrxPinpoint.Turn.LEFT, feed(yaw(0, 100, true, 0), yaw(1_000, 40, true, 0)))
+        assertEquals(BtrxPinpoint.Turn.STEADY, feed(yaw(0, 0, true, 0), yaw(1_000, 20, true, 0)))
+        assertEquals(BtrxPinpoint.Turn.STEADY, feed(yaw(0, 3599, true, 0), yaw(1_000, 0, true, 0)))
+        // Three 1 Hz reports: the oldest is still inside the 3 s keep.
+        assertEquals(
+            BtrxPinpoint.Turn.RIGHT,
+            feed(yaw(0, 0, true, 0), yaw(1_000, 40, true, 0), yaw(2_000, 80, true, 0)),
+        )
+        // Newest not ok: unknown, even after a real turn.
+        assertEquals(
+            BtrxPinpoint.Turn.UNKNOWN,
+            feed(yaw(0, 0, true, 0), yaw(1_000, 100, true, 0), yaw(2_000, 200, false, 0)),
+        )
+        // An older not-ok sample sits before the ok run and does not cancel it. 10 deg in 1 s.
+        assertEquals(
+            BtrxPinpoint.Turn.RIGHT,
+            feed(yaw(0, 0, false, 0), yaw(1_000, 0, true, 0), yaw(2_000, 100, true, 0)),
+        )
+        // Epoch change: only samples after the change. Two of them still turn; one is unknown.
+        assertEquals(
+            BtrxPinpoint.Turn.RIGHT,
+            feed(yaw(0, 0, true, 0), yaw(1_000, 0, true, 1), yaw(2_000, 100, true, 1)),
+        )
+        assertEquals(
+            BtrxPinpoint.Turn.UNKNOWN,
+            feed(yaw(0, 0, true, 0), yaw(1_000, 200, true, 1)),
+        )
+        // Shorter than 0.5 s, even with a large yaw step.
+        assertEquals(BtrxPinpoint.Turn.UNKNOWN, feed(yaw(0, 0, true, 0), yaw(400, 200, true, 0)))
+        // A sample older than TURN_KEEP_S is gone, so this rate is 10 deg over the kept 3 s (right), not 10 deg over 4 s (steady).
+        assertEquals(
+            BtrxPinpoint.Turn.RIGHT,
+            feed(yaw(0, 0, true, 0), yaw(1_000, 0, true, 0), yaw(4_000, 100, true, 0)),
+        )
+    }
+
     @Test fun notHeardAfterFiveSecondsAndTheLogUsesDashes() {
         val s = BtrxPinpoint.Session()
         assertEquals(listOf("BBPIN open src=0007"), s.open(7))
@@ -130,10 +173,126 @@ class BtrxPinpointTest {
         assertEquals(listOf("muted", "strongest"), rows[0].tags)
         assertEquals(listOf("focused"), rows[1].tags)
         assertTrue(rows[2].tags.isEmpty())
-        assertEquals(listOf("own", "new"), rows[3].tags)
+        assertEquals(listOf("own?", "new"), rows[3].tags)
         assertEquals("0002", rows[0].srcHex)
         assertEquals(-40, rows[0].rssiPortDbm)
         assertNull(rows[0].rssiStbdDbm)
+    }
+
+    @Test fun frozenOrderKeepsPreviousOrderAndAppendsNone() {
+        val ranked = BtrxPinpoint.rank(
+            listOf(
+                picked(1, port = -55, heard = 1),
+                picked(2, port = -40, heard = 2, muted = true),
+                picked(3, port = -70, heard = 3),
+                picked(4, port = -30, heard = 4),
+            ),
+            nowUs = 5_000_000L,
+        )
+        assertEquals(listOf(4L, 2L, 1L, 3L), ranked.map { it.key })
+        val frozen = BtrxPinpoint.frozenOrder(listOf(1L, 2L, 3L), ranked)
+        assertEquals(listOf(1L, 2L, 3L), frozen.map { it.key })
+        assertEquals(-55, frozen[0].rssiPortDbm)
+        assertEquals(listOf("muted"), frozen[1].tags)
+        assertTrue(frozen.none { it.key == 4L })
+        val kept = BtrxPinpoint.rank(listOf(picked(2, port = -80, muted = true)), nowUs = 0L).single()
+        val later = BtrxPinpoint.rank(listOf(picked(1, port = -41), picked(9, port = -20)), nowUs = 0L)
+        val still = BtrxPinpoint.frozenOrder(listOf(2L, 1L), later + kept)
+        assertEquals(listOf(2L, 1L), still.map { it.key })
+        assertEquals(-80, still[0].rssiPortDbm)
+        assertEquals(-41, still[1].rssiPortDbm)
+        assertTrue(BtrxPinpoint.frozenOrder(emptyList(), ranked).isEmpty())
+    }
+
+    @Test fun unionKeepsMutedOutsideSourcesAndHonestAge() {
+        assertEquals(-1L, BtrxPinpoint.heardAgoS(0L, 5_000L))
+        assertEquals(0L, BtrxPinpoint.heardAgoS(5_000L, 5_000L))
+        assertEquals(12L, BtrxPinpoint.heardAgoS(1_000L, 13_000L))
+        val bearing = picked(10, port = -50)
+        val same = picked(10, port = -20).copy(inBearing = false)
+        val outside = picked(11, port = -30, muted = true).copy(
+            inBearing = false,
+            heardAgoS = 12L,
+            launch = false,
+        )
+        val merged = BtrxPinpoint.unionBySrc(listOf(bearing), listOf(same, outside))
+        assertEquals(listOf(10L, 11L), merged.map { it.key })
+        assertTrue(merged[0].inBearing)
+        assertEquals(-50, merged[0].rssiPortDbm)
+        val rows = BtrxPinpoint.rank(merged, nowUs = 90_000_000L)
+        val extra = rows.single { it.key == 11L }
+        assertEquals(12L, extra.heardAgoS)
+        assertEquals(listOf("muted", "not in bearing"), extra.tags.filter { it != "strongest" && it != "new" })
+        val tagged = BtrxPinpoint.rank(
+            listOf(picked(1, port = -40, focused = true, own = true, fresh = true).copy(launch = true, inBearing = false, muted = true)),
+            nowUs = 0L,
+        ).single()
+        assertEquals(listOf("muted", "launch", "own?", "focused", "new", "strongest", "not in bearing"), tagged.tags)
+    }
+
+    @Test fun closedListFeedsDoNoWorkUntilASurfaceOpens() {
+        val gate = BtrxPinpoint.ListGate()
+        assertFalse(gate.open)
+        assertFalse(gate.onReport())
+        assertFalse(gate.onReport())
+        assertEquals(0, gate.builds)
+        assertFalse(gate.noteRefresh())
+        assertTrue(gate.setPicker(true))
+        assertFalse(gate.setPicker(true))
+        assertEquals(1, gate.builds)
+        assertTrue(gate.onReport())
+        assertEquals(2, gate.builds)
+        assertTrue(gate.noteRefresh())
+        assertEquals(3, gate.builds)
+        assertFalse(gate.setPicker(false))
+        assertFalse(gate.onReport())
+        assertFalse(gate.noteRefresh())
+        assertEquals(3, gate.builds)
+        assertTrue(gate.setPanel(true))
+        assertTrue(gate.onReport())
+        assertFalse(gate.setPanel(false))
+        assertTrue(gate.setMuteMenu(true))
+        assertTrue(gate.onReport())
+        assertFalse(gate.setMuteMenu(false))
+        assertFalse(gate.onReport())
+        assertEquals(7, gate.builds)
+        BtrxManager.setPinpointPickerOpenNow(false)
+        BtrxManager.setPinpointPanelOpenNow(false)
+        BtrxManager.setMuteMenuOpenNow(false)
+        try {
+            val closed = BtrxManager.pinpointListBuilds
+            BtrxManager.onPinpointReportForLists()
+            BtrxManager.onPinpointReportForLists()
+            assertEquals(closed, BtrxManager.pinpointListBuilds)
+            assertFalse(BtrxManager.pinpointListsOpen)
+            BtrxManager.setPinpointPickerOpenNow(true)
+            assertTrue(BtrxManager.pinpointListsOpen)
+            assertEquals(closed + 1, BtrxManager.pinpointListBuilds)
+            BtrxManager.onPinpointReportForLists()
+            assertEquals(closed + 2, BtrxManager.pinpointListBuilds)
+            BtrxManager.setPinpointPickerOpenNow(false)
+            BtrxManager.setPinpointPanelOpenNow(true)
+            assertEquals(closed + 3, BtrxManager.pinpointListBuilds)
+            BtrxManager.onPinpointReportForLists()
+            assertEquals(closed + 4, BtrxManager.pinpointListBuilds)
+            BtrxManager.setPinpointPanelOpenNow(false)
+            BtrxManager.onPinpointReportForLists()
+            assertEquals(closed + 4, BtrxManager.pinpointListBuilds)
+            assertFalse(BtrxManager.pinpointListsOpen)
+        } finally {
+            BtrxManager.setPinpointPickerOpenNow(false)
+            BtrxManager.setPinpointPanelOpenNow(false)
+            BtrxManager.setMuteMenuOpenNow(false)
+        }
+    }
+
+    @Test fun sessionMuteBySrcIdClearsWithoutABearingRow() {
+        val token = BtrxRc33.rowToken(0x00AB, 0)!!
+        val state = BtrxRc33.IgnoreState(rules = setOf(BtrxRc33.RULE_HIDE_APPLE), rows = setOf(token))
+        val next = BtrxPinpoint.dropSessionMuteSrc(state, 0x00AB)
+        assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), next.rules)
+        assertTrue(next.rows.isEmpty())
+        assertEquals(state, BtrxPinpoint.dropSessionMuteSrc(state, 0))
     }
 
     @Test fun pickerBreaksTiesByMaxRssiThenHeardTime() {
@@ -233,7 +392,7 @@ class BtrxPinpointTest {
         assertTrue(model.desk.takePinpointRemove(0x0001))
     }
 
-    /** Hide… menu copy is Mute…. The estimate, label, older, signals-list, and launch Hide strings stay. */
+    /** Hide… menu copy is Mute…. Estimate, label, older, and signals-list strings stay. No launch mute; a user mute says Mute. */
     @Test fun categoryAndFocusStringsSayMute() {
         assertEquals("Mute…", BtrxRc33.HIDE_MENU)
         assertEquals("Mute Apple", BtrxRc33.LABEL_HIDE_APPLE)
@@ -247,7 +406,8 @@ class BtrxPinpointTest {
         assertEquals("Hide labels with fewer reports than", BtrxBearingView.SETTING_MIN_REPORTS)
         assertEquals("Hide older", BtrxBearingText.HIDE_OLDER)
         assertEquals("Hide signals list", BtrxRc33.HIDE_SIGNALS)
-        assertEquals("Hide", BtrxBearingView.LAUNCH_HIDE)
+        assertEquals("Mute all", BtrxBearingText.MUTE_ALL)
+        assertEquals(BtrxPodMuteSync.PRIO_USER, "user")
         assertEquals("Searching for an Android: hide Apple", BtrxRc33.LABEL_ANDROID_SEARCH)
         assertEquals("Searching for an iPhone: hide Android", BtrxRc33.LABEL_IPHONE_SEARCH)
     }
@@ -268,11 +428,15 @@ class BtrxPinpointTest {
         BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
     }
 
-    private fun turn(from: Int, to: Int): BtrxPinpoint.Turn {
+    private fun turn(from: Int, to: Int): BtrxPinpoint.Turn =
+        feed(yaw(0, from, ok = true, epoch = 0), yaw(1_000, to, ok = true, epoch = 0))
+
+    private fun feed(vararg reports: BtrxPinpoint.Report): BtrxPinpoint.Turn {
         val s = BtrxPinpoint.Session()
         s.open(1)
-        s.ingest(yaw(0, from, ok = true, epoch = 0), 0)
-        return s.ingest(yaw(1_000, to, ok = true, epoch = 0), 1_000).view!!.turn
+        var turn = BtrxPinpoint.Turn.UNKNOWN
+        for (r in reports) turn = s.ingest(r, r.tMs).view!!.turn
+        return turn
     }
 
     private fun rep(t: Long, src: Int, port: Int?, stbd: Int?) = BtrxPinpoint.Report(

@@ -59,52 +59,9 @@ object BtrxSourceLabel {
     }
 }
 
-/** "Own aircraft" answered for the pilot when the match is clear (RC-30). No pod saved-list op. */
+/** Log line when the pilot dismisses an own-aircraft suggestion without answering. */
 object BtrxOwnResolve {
-    const val DJI_COMPANY = 0x08AA
-    const val HOLD_US = 120_000_000L
-    const val NOTE_MS = 10_000L
-
-    const val REASON_NAME = "dji_name"
-    const val REASON_COMPANY = "dji_company"
-    const val REASON_HELD = "held_120s"
-
-    fun note(label: String) = "Own aircraft muted automatically: $label. Undo"
-
-    /**
-     * Why [source] should be resolved, or null. [advertised] is the DETECT2 name.
-     * [heldUs] is how long it has been own-suspect without a break. [blocked] is Undo.
-     */
-    fun reason(advertised: String?, companyId: Int, heldUs: Long, blocked: Boolean): String? {
-        if (blocked) return null
-        val name = advertised?.trim().orEmpty()
-        if (name.startsWith("DJI", ignoreCase = true)) return REASON_NAME
-        if ((companyId and 0xFFFF) == DJI_COMPANY) return REASON_COMPANY
-        if (heldUs >= HOLD_US) return REASON_HELD
-        return null
-    }
-
-    fun log(shortId: String, reason: String) = "BBOWN $shortId auto-resolved ($reason)"
     fun dismissed(shortId: String) = "BBOWN $shortId dismissed"
-}
-
-/** "Show" on the launch chip: launch mutes except own aircraft and own-suspect sources. */
-object BtrxShowLaunch {
-    fun isOwn(source: BtrxBearingSource, answers: BtrxOwnAnswers): Boolean =
-        source.ownSuspect || answers.answered(source)
-
-    /** Launch sources Show may unmute. Own and own-suspect stay muted here and on the pod. */
-    fun unmuteKeys(sources: List<BtrxBearingSource>, answers: BtrxOwnAnswers): List<Long> =
-        eligible(sources, answers).filter { it.muted }.map { it.key }
-
-    fun eligible(sources: List<BtrxBearingSource>, answers: BtrxOwnAnswers): List<BtrxBearingSource> =
-        sources.filter { it.launch && !it.ignored && !isOwn(it, answers) }
-
-    /** Muted count, then how many Show is about (the chip counts only those). */
-    fun counts(sources: List<BtrxBearingSource>, answers: BtrxOwnAnswers): Pair<Int, Int> {
-        val rows = eligible(sources, answers)
-        return rows.count { it.muted } to rows.size
-    }
 }
 
 /** Focus picker and "BTRX sources here": sources the map may already have faded. */

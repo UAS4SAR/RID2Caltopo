@@ -59,7 +59,6 @@ class BtrxBearingLayerTest {
         override fun setFocusFilter(handle: Long, classMask: Int, companyId: Int, hideOthers: Boolean): Int {
             calls += "filter $classMask $companyId $hideOthers"; return 0
         }
-        override fun setLaunchAutoMute(handle: Long, on: Boolean): Int { calls += "launchMute $on"; return 0 }
         var focusFilterMeta = false
         override fun tick(handle: Long, nowUs: Long): Int = if (publish) 1.also { publish = false } else 0
         var withFine = false
@@ -365,13 +364,11 @@ class BtrxBearingLayerTest {
         assertEquals(1, e.calls.count { it == "rendered 5" })
     }
 
-    /** Nov 20: company id, focus match, focus filter and launch flag decode; filter, clear and launch calls. */
+    /** Nov 20: company id, focus match, focus filter and launch flag decode; filter and clear. */
     @Test fun snapshotDecodesFocusFilterAndLaunch() {
         val e = FakeEngine()
         val l = layer(e)
-        l.setLaunchAutoMute(false)
         l.start(BtrxBearingSettings(), false, true)
-        assertTrue("launchMute false" in e.calls)
         e.publish = true
         tickAt(l, now + 200_000L)
         var s = l.snapshot.value!!
@@ -393,10 +390,35 @@ class BtrxBearingLayerTest {
         assertEquals("filter 4 -1 true", e.calls.last())
         l.clearFocus()
         assertEquals(listOf("focus 0", "filter 0 -1 false"), e.calls.takeLast(2))
-        assertEquals(1, l.unmuteLaunch())
-        assertEquals(Triple(listOf(101L), BtrxBearingNative.SRC_MUTED, 0), e.flags.last())
-        l.setLaunchAutoMute(true)
-        assertEquals("launchMute true", e.calls.last())
+        assertTrue(e.flags.none { it.second == BtrxBearingNative.SRC_IGNORED })
+    }
+
+    /** A strong DJI-named launch source is not ignored and is not a pod mute. */
+    @Test fun noAutoResolveAndNoPodMuteForDjiOrLaunch() {
+        val e = FakeEngine()
+        val logs = mutableListOf<String>()
+        val l = BtrxBearingLayer(e, monoUs = { now }, wallMs = { wall }, log = { logs += it })
+        l.steeringDesignator = "r2c-1"
+        l.start(BtrxBearingSettings(), false, true)
+        l.onYaw("R2C-1", 10.0, wall)
+        e.publish = true
+        tickAt(l, now + 200_000L)
+        val published = l.snapshot.value!!
+        val dji = published.sources[0].copy(
+            key = 9L, srcId = 50203, shortId = "DJI1", shortLabel = "DJI UAV-16148C",
+            flags = BtrxBearingNative.SRC_LAUNCH or BtrxBearingNative.SRC_MUTED,
+            lastRssiDbm = -35, maxRssiDbm = -35,
+        )
+        val snap = BtrxBearingSnapshot(
+            published.seq, published.tUs, published.width, published.height,
+            published.north, published.south, published.east, published.west,
+            published.rgba, listOf(dji), published.stats,
+        )
+        val rows = l.podMuteSources(snap)
+        assertNull(rows.single().prio)
+        assertFalse(rows.single().namedOwn)
+        assertTrue(logs.none { it.contains("auto-resolved") })
+        assertTrue(e.flags.none { it.second == BtrxBearingNative.SRC_IGNORED })
     }
 
     @Test fun snapshotDecodesWatchTestFields() {

@@ -1,11 +1,10 @@
 import XCTest
 @testable import R2CCore
 
-/// Swift copy of Android's BtrxTelemetryRouteTest.kt (Ken, Nov 23): BTRX telemetry is shown
-/// while BTRX is enabled and the Desk Pod is READY, in the primary window only (the larger
-/// pane in a split, 5 % hysteresis, an exact tie goes to the map), and there is no way to
-/// turn it off. Shared
-/// test-fixtures/btrx/telemetry-route.tsv.
+/// Swift copy of Android's BtrxTelemetryRouteTest.kt. The stream steering overlay follows the
+/// primary window (the larger pane in a split, 5 % hysteresis, an exact tie goes to the map).
+/// The map layer does not: it shows whenever BTRX is on and the Desk Pod is READY. There is
+/// no way to turn telemetry off. Shared test-fixtures/btrx/telemetry-route.tsv.
 final class BtrxTelemetryRouteTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -67,23 +66,37 @@ final class BtrxTelemetryRouteTests: XCTestCase {
         XCTAssertTrue(view.contains("btrxCenter.reportPaneAreas(mapArea: a.map, streamArea: a.stream)"))
     }
 
-    func testTelemetryIsAlwaysInExactlyOneWindow() {
-        for w in [BtrxTelemetryWindow.map, .stream] {
-            XCTAssertNotEqual(BtrxTelemetryRoute.mapShows(bearingOn: true, window: w, deskPodReady: true),
-                             BtrxTelemetryRoute.streamShows(w, deskPodReady: true))
-            XCTAssertFalse(BtrxTelemetryRoute.mapShows(bearingOn: false, window: w, deskPodReady: true))
+    func testMapShowsDoesNotRequireTheMapToBeThePrimaryWindow() throws {
+        let cases = try rows().filter { $0[0] == "show" }
+        XCTAssertEqual(6, cases.count)
+        for r in cases {
+            let bearing = r[1] == "1"
+            let w = window(r[2])!
+            let ready = r[3] == "1"
+            XCTAssertEqual(r[4] == "1", BtrxTelemetryRoute.mapShows(bearingOn: bearing, window: w, deskPodReady: ready), r.joined(separator: " "))
+            XCTAssertEqual(r[5] == "1", BtrxTelemetryRoute.streamShows(w, deskPodReady: ready), r.joined(separator: " "))
         }
+        XCTAssertTrue(BtrxTelemetryRoute.mapShows(bearingOn: true, window: .stream, deskPodReady: true))
+        XCTAssertTrue(BtrxTelemetryRoute.streamShows(.stream, deskPodReady: true))
+        XCTAssertFalse(BtrxTelemetryRoute.hint.contains("bearing layer on the map when the map is the primary view"))
+        XCTAssertTrue(BtrxTelemetryRoute.hint.contains("including when the stream is the primary telemetry window"))
         XCTAssertEqual("Telemetry shown on: Map (primary view)", BtrxTelemetryRoute.shownOnLine(.map))
         XCTAssertEqual("Telemetry shown on: Stream (primary view)", BtrxTelemetryRoute.shownOnLine(.stream))
+        let map = try src("apple/App/RIDTrackMapView.swift")
+        XCTAssertTrue(map.contains("if !inset, btrxOnMap"))
+        XCTAssertFalse(map.contains("btrxTelemetryWindow == .map"))
+        XCTAssertFalse(map.contains("window == .map ? snap"))
     }
 
     func testBearingLayerAndSteeringStayHiddenUntilTheDeskPodIsReady() throws {
         // Ken, Nov 25 A5: "no reports from the paired Drone Pod" appeared with no Desk Pod on.
         XCTAssertFalse(BtrxTelemetryRoute.mapShows(bearingOn: true, window: .map, deskPodReady: false))
         XCTAssertTrue(BtrxTelemetryRoute.mapShows(bearingOn: true, window: .map, deskPodReady: true))
-        XCTAssertFalse(BtrxTelemetryRoute.mapShows(bearingOn: true, window: .stream, deskPodReady: true))
+        XCTAssertTrue(BtrxTelemetryRoute.mapShows(bearingOn: true, window: .stream, deskPodReady: true))
+        XCTAssertFalse(BtrxTelemetryRoute.mapShows(bearingOn: false, window: .map, deskPodReady: true))
         XCTAssertFalse(BtrxTelemetryRoute.streamShows(.stream, deskPodReady: false))
         XCTAssertTrue(BtrxTelemetryRoute.streamShows(.stream, deskPodReady: true))
+        XCTAssertFalse(BtrxTelemetryRoute.streamShows(.map, deskPodReady: true))
         for w in [BtrxTelemetryWindow.map, .stream] {
             XCTAssertFalse(BtrxTelemetryRoute.mapShows(bearingOn: true, window: w, deskPodReady: false))
             XCTAssertFalse(BtrxTelemetryRoute.streamShows(w, deskPodReady: false))

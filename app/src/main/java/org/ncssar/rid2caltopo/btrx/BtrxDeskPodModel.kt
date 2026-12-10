@@ -2103,21 +2103,21 @@ class BtrxDeskPodModel(
     }
 
     /**
-     * When the pod saves ignores, the DJI own-aircraft rule is op 3 instead of a mute slot.
-     * Op 1 is used only as the fallback after FILTER_ACK ok=0, or when the firmware has no saved list.
+     * A DJI name is not an automatic ignore. This only drops a priority when that src id was
+     * already saved as own aircraft, and forwards "Not mine" so an in-progress watch stops.
      */
     private fun applyOwnIgnoreLocked(now: Long, sources: List<BtrxPodMuteSync.Source>): List<BtrxPodMuteSync.Source> {
         val supported = savedIgnoreSupportedLocked()
         if (pairedPod == null) ownIgnore.reset()
         if (!supported) return sources
         val views = sources.filter {
-            it.srcId != 0 && (it.namedOwn || it.ownBlocked || it.label.startsWith("DJI ") || ownIgnore.knows(it.srcId))
+            it.srcId != 0 && (it.ownBlocked || ownIgnore.knows(it.srcId))
         }.map {
             BtrxOwnIgnore.View(
                 srcId = it.srcId,
                 label = it.label.ifEmpty { "-" },
-                rule = it.namedOwn && !it.ownBlocked,
-                named = it.label.startsWith("DJI "),
+                rule = false,
+                named = false,
                 heard = true,
                 blocked = it.ownBlocked,
             )
@@ -2131,14 +2131,7 @@ class BtrxDeskPodModel(
         }
         val saved = ownIgnore.savedSrcIds()
         return sources.map { s ->
-            val fallback = s.srcId in decided.muteSrc
-            when {
-                s.prio == BtrxPodMuteSync.PRIO_OWN && s.srcId in saved -> s.copy(prio = null)
-                podLearnedOwnLocked() && s.namedOwn && s.prio == BtrxPodMuteSync.PRIO_OWN -> s.copy(prio = null)
-                s.namedOwn && fallback -> s.copy(prio = BtrxPodMuteSync.PRIO_OWN)
-                s.namedOwn -> s.copy(prio = null)
-                else -> s
-            }
+            if (s.prio == BtrxPodMuteSync.PRIO_OWN && s.srcId in saved) s.copy(prio = null) else s
         }
     }
 

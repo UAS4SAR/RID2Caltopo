@@ -39,7 +39,7 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->cover_free_m = 60; c->cover_nats_per_100m = 3;
     c->launch_rssi_dbm = BTRX_BEARING_LAUNCH_RSSI_DBM; c->launch_radius_m = BTRX_BEARING_LAUNCH_RADIUS_M;
     c->launch_max_agl_m = 5; c->launch_window_s = BTRX_BEARING_LAUNCH_WINDOW_S;
-    c->launch_auto_mute = true; c->launch_zone_max_agl_m = BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M;
+    c->launch_zone_max_agl_m = BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M;
     c->own_rssi_dbm = -40; c->own_hold_ms = 60000; c->own_moved_m = 30;
     c->fine_cell_m = 2.5f; c->fine_grid_cells = 160; c->fine_footprint_m = 100;
     c->fine_max_agl_m = 30; c->fine_max_speed_mps = 4; c->fine_strong_dbm = -65; c->fine_tile_pool_tiles = 3072;
@@ -164,7 +164,6 @@ btrx_bearing_status_t btrx_bearing_create(const btrx_bearing_config_t *cfg,
     h->cover_dist = malloc(N * sizeof(float));
     h->cover_dist_pts = -1;
     h->focus_company = -1;
-    h->launch_auto_mute = cfg->launch_auto_mute;
     bool ok = h->cover_e && h->cover_n && h->cover_dist && h->inbox[0] && h->inbox[1] && h->pattern_delta && h->pattern_sum && h->pose.yaw && h->pose.pos
         && h->lag.rec && h->lag.yaw_in && h->lag.pos_in && h->lag.scratch && h->bucket_mem && h->tiles
         && h->scr_e && h->scr_s && h->scr_stack && h->scr_mask;
@@ -389,12 +388,6 @@ btrx_bearing_status_t btrx_bearing_set_focus_filter(btrx_bearing_t *h, uint32_t 
     return push_cmd(h, &c);
 }
 
-btrx_bearing_status_t btrx_bearing_set_launch_auto_mute(btrx_bearing_t *h, bool on) {
-    if (!h) return BTRX_BEARING_E_INVALID;
-    bb_cmd_t c = { .type = BB_CMD_LAUNCH_MUTE, .a = on ? 1u : 0u };
-    return push_cmd(h, &c);
-}
-
 btrx_bearing_status_t btrx_bearing_reset(btrx_bearing_t *h, int what, uint64_t key) {
     if (!h || what < BTRX_BEARING_RESET_ALL || what > BTRX_BEARING_RESET_CLOCK) return BTRX_BEARING_E_INVALID;
     bb_cmd_t c = { .type = BB_CMD_RESET, .a = (uint32_t)what, .key = key };
@@ -471,9 +464,6 @@ static void apply_cmd(btrx_bearing_t *h, const bb_cmd_t *c) {
         h->focus_company = (int32_t)c->b - 1;
         h->focus_hide = c->seq != 0;
         h->force_publish = true;
-        break;
-    case BB_CMD_LAUNCH_MUTE:
-        h->launch_auto_mute = c->a != 0;
         break;
     case BB_CMD_FADE:
         h->fade_total_s = c->f1;
@@ -604,14 +594,14 @@ static void launch_check(btrx_bearing_t *h, bb_source_t *s, int64_t t, const bb_
     float d = hypotf((float)pp->e - h->launch_e, (float)pp->n - h->launch_n);
     if (d > h->cfg.launch_radius_m) return;
     if (h->focus_key && s->key == h->focus_key) return;
+    /* LAUNCH is a tag only. The engine never sets SRC_MUTED for it. */
     s->flags |= BTRX_BEARING_SRC_LAUNCH;
-    if (h->launch_auto_mute) s->flags |= BTRX_BEARING_SRC_MUTED;
     if (h->launch_keys_n < BB_LAUNCH_KEYS) h->launch_keys[h->launch_keys_n++] = s->key;
     h->force_publish = true;
     char sid[8];
     btrx_bearing_short_id(s->key, sid);
-    bb_log(h, 1, "BBLAUNCH %s heard %d dBm %.0f m from the launch point at %.0f m AGL, %.0f s after it%s", sid, (int)best,
-        (double)d, (double)pp->agl, (double)(t - h->launch_t) / 1e6, h->launch_auto_mute ? ": muted" : "");
+    bb_log(h, 1, "BBLAUNCH %s heard %d dBm %.0f m from the launch point at %.0f m AGL, %.0f s after it", sid, (int)best,
+        (double)d, (double)pp->agl, (double)(t - h->launch_t) / 1e6);
 }
 
 /* Nov 20 range cap: where the drone heard the source strongest while low (strong only). An

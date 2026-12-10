@@ -71,7 +71,7 @@ class BtrxBearingViewTest {
     @Test
     fun thresholdsHideWideEstimatesAndThinLabels() {
         val d = BtrxBearingDisplay()
-        assertEquals(50, d.maxPlusMinusM); assertEquals(5, d.minReports); assertTrue(d.launchAutoMute)
+        assertEquals(50, d.maxPlusMinusM); assertEquals(5, d.minReports)
         assertTrue(BtrxBearingView.estimateShown(src(1, pm = 50f), d, 0L))
         assertFalse(BtrxBearingView.estimateShown(src(1, pm = 51f), d, 0L))
         assertTrue(BtrxBearingView.estimateShown(src(1, pm = 90f), d, 1L))                  // focused: always
@@ -82,7 +82,7 @@ class BtrxBearingViewTest {
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pinned = true), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1), d, 1L))
         assertTrue(BtrxBearingView.labelShown(src(2, reports = 1, focusMatch = true), d, 1L)) // tentative successor
-        assertEquals(BtrxBearingDisplay(0, 1, false), BtrxBearingDisplay(-3, 0, false).clamped())
+        assertEquals(BtrxBearingDisplay(0, 1), BtrxBearingDisplay(-3, 0).clamped())
         assertEquals(BtrxBearingDisplay(100, 30), BtrxBearingDisplay(400, 99).clamped())
         assertEquals(BtrxBearingDisplay(10, 5), BtrxBearingDisplay(4, 5).clamped())
         assertEquals(0, BtrxBearingView.maxPmFromSlider(110f))
@@ -125,9 +125,6 @@ class BtrxBearingViewTest {
         assertEquals(BtrxBearingFocusFilter(0, -1), f.withClass(2).withCompany(0x0087))
         assertNull(BtrxBearingView.filterText(BtrxBearingFocusFilter.NONE))
         assertEquals("classes 0x4, company 0x0087, others hidden", f.copy(hideOthers = true).logText())
-        assertEquals("3 muted at takeoff", BtrxBearingView.launchChipText(3, 5))
-        assertEquals("5 at takeoff shown", BtrxBearingView.launchChipText(0, 5))
-        assertNull(BtrxBearingView.launchChipText(0, 0))
     }
 
     @Test

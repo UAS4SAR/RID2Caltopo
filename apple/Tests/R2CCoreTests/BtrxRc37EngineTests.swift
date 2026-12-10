@@ -229,7 +229,6 @@ final class BtrxRc37EngineTests: XCTestCase {
     private func makeEngine() -> OpaquePointer? {
         var cfg = btrx_bearing_config_t()
         btrx_bearing_config_default(&cfg)
-        cfg.launch_auto_mute = false
         var key = [UInt8](repeating: 0x11, count: 16)
         var h: OpaquePointer?
         let st = btrx_bearing_create(&cfg, &key, &h)

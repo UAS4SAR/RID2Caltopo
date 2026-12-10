@@ -201,6 +201,24 @@ class BtrxDeviceInfoStore {
     private val lock = Any()
     private val entries = HashMap<Int, Slot>()
 
+    /** One stored src: advertised name, GATT text, and the last DETECT2 / SRC_REPORT signal. */
+    data class Known(
+        val srcId: Int,
+        val info: BtrxDeviceInfo,
+        val rssiPortDbm: Int?,
+        val rssiStbdDbm: Int?,
+        val peakRssiDbm: Int?,
+        val hits: Int?,
+        val seenMs: Long,
+    )
+
+    /** Every src this store has seen. Copy; the caller does not hold the store lock. */
+    fun known(): List<Known> = synchronized(lock) {
+        entries.map { (id, slot) ->
+            Known(id, slot.info, slot.rssiPortDbm, slot.rssiStbdDbm, slot.peakRssiDbm, slot.hits, slot.seenMs)
+        }
+    }
+
     fun clear() = synchronized(lock) { entries.clear() }
 
     /** src_id was reused for a different address. The stored row belonged to the old device. */

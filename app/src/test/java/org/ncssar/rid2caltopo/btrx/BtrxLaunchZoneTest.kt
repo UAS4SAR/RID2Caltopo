@@ -2,13 +2,14 @@ package org.ncssar.rid2caltopo.btrx
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Ken, Nov 23: strong sources near the takeoff point are muted on the ground and through the
- * initial climb. The engine applies the rule (tools/btrx_bearing_test test_launch_zone); the app
- * only states it, with the same numbers as btrx_bearing.h and test-fixtures/btrx/launch-zone.tsv.
+ * Ken, Nov 23: strong sources near the takeoff point are tagged on the ground and through the
+ * initial climb. The engine applies the tag and does not mute (tools/btrx_bearing_test
+ * test_launch_zone). The numbers match btrx_bearing.h and test-fixtures/btrx/launch-zone.tsv.
  * Same as the iPad's BtrxLaunchZoneTests.
  */
 class BtrxLaunchZoneTest {
@@ -30,15 +31,6 @@ class BtrxLaunchZoneTest {
         val engine = fixture("apple/Sources/CBtrxBearing/btrx_bearing.c").readText()
         assertTrue(engine.contains("c->launch_rssi_dbm = BTRX_BEARING_LAUNCH_RSSI_DBM; c->launch_radius_m = BTRX_BEARING_LAUNCH_RADIUS_M;"))
         assertTrue(engine.contains("c->launch_zone_max_agl_m = BTRX_BEARING_LAUNCH_ZONE_MAX_AGL_M;"))
-    }
-
-    @Test fun settingTextStatesTheZone() {
-        assertEquals("Mute strong sources near the takeoff spot", BtrxBearingView.SETTING_LAUNCH_MUTE)
-        assertEquals(
-            "Devices heard -70 dBm or stronger within 30 m of the takeoff spot in the first 5 min, on the ground and through the " +
-                "initial climb (up to 40 m AGL, until the drone first leaves that area), are muted: usually the team at the launch " +
-                "site. Show them from the map chip.",
-            BtrxBearingView.SETTING_LAUNCH_MUTE_HINT,
-        )
+        assertFalse(engine.contains("launch_auto_mute"))
     }
 }

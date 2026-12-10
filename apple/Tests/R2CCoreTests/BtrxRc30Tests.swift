@@ -2,7 +2,7 @@ import CBtrxBearing
 import XCTest
 @testable import R2CCore
 
-/// RC-30: pod mute sync, labels, own-aircraft auto-resolve, Show, recent sources, direction cue.
+/// RC-30: pod mute sync, labels, own-aircraft answers, recent sources, direction cue.
 final class BtrxRc30Tests: XCTestCase {
     private let launch = UInt32(BTRX_BEARING_SRC_LAUNCH)
     private let muted = UInt32(BTRX_BEARING_SRC_MUTED)
@@ -36,7 +36,7 @@ final class BtrxRc30Tests: XCTestCase {
     func testMutePriorityLimitAndOverflowWarning() {
         var rows: [BtrxPodMuteSync.Source] = [row(1, label: "own", first: 1, prio: "own")]
         rows += (2...3).map { row($0, label: "user", first: Int64($0), prio: "user") }
-        rows += (4...9).map { row($0, label: "launch", first: Int64($0), prio: "launch") }
+        rows += (4...9).map { row($0, label: "user", first: Int64($0), prio: "user") }
         let pick = BtrxPodMuteSync.desired(rows)
         XCTAssertEqual(pick.kept.map(\.srcId), [1, 2, 3, 4, 5, 6, 7, 8])
         XCTAssertEqual(pick.overflow, 1)
@@ -103,7 +103,7 @@ final class BtrxRc30Tests: XCTestCase {
 
     func testMuteDiffAddRemoveAndLink() {
         var planner = BtrxPodMutePlanner()
-        let first = planner.push(nowMs: 0, sources: [row(10, logical: 5, label: "A", prio: "user"), row(20, label: "B", prio: "launch")])
+        let first = planner.push(nowMs: 0, sources: [row(10, logical: 5, label: "A", prio: "user"), row(20, label: "B", prio: "user")])
         XCTAssertEqual(first.frames.map(\.reason), ["new", "new"])
         let moved = planner.push(nowMs: 1_000, sources: [
             row(10, logical: 5, label: "A", ageMs: 0, prio: nil),
@@ -128,7 +128,7 @@ final class BtrxRc30Tests: XCTestCase {
 
     func testTakenMuteIsNotRemovedWhenTheSourceGoesQuiet() {
         var planner = BtrxPodMutePlanner()
-        _ = planner.push(nowMs: 0, sources: [row(50203, label: "DJI UAV-16148C", prio: "launch")])
+        _ = planner.push(nowMs: 0, sources: [row(50203, label: "DJI UAV-16148C", prio: "user")])
         let taken = planner.onSteer(nowMs: 3_000, mutedBit: true, fresh: [])
         XCTAssertEqual(taken.logs, ["BBMUTE taken src=50203"])
         let old = planner.push(nowMs: 130_000, sources: [row(50203, label: "DJI UAV-16148C", ageMs: 120_001, prio: nil)])
@@ -190,28 +190,21 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertTrue(reset.contains(8) && reset.contains(9))
     }
 
-    func testDjiNameAndStrongestLaunchRssiIsOwnAircraft() {
+    func testLaunchTagAndDjiNameAreNotMutes() {
         var dji = src(1, srcId: 50203, flags: launch | muted, name: "DJI UAV-16148C")
         dji.maxRssiDbm = -35
-        dji.lastRssiDbm = -41
+        dji.lastRssiDbm = -35
         var phone = src(2, srcId: 7, flags: launch | muted, name: "Phone")
-        phone.maxRssiDbm = -60
-        let own = BtrxPodMuteSync.classify([dji, phone], nowUs: 10, answers: BtrxOwnAnswers(),
-                                           userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
-        XCTAssertEqual(own.first { $0.srcId == 50203 }?.prio, "own")
-        var louder = phone
-        louder.maxRssiDbm = -30
-        let notOwn = BtrxPodMuteSync.classify([dji, louder], nowUs: 10, answers: BtrxOwnAnswers(),
-                                              userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
-        XCTAssertEqual(notOwn.first { $0.srcId == 50203 }?.prio, "launch")
-        let quiet = BtrxPodMuteSync.classify([dji, phone], nowUs: 10, answers: BtrxOwnAnswers(),
-                                             userKeys: [], userSrc: [], userLogical: [])
-        XCTAssertEqual(quiet.first { $0.srcId == 50203 }?.prio, "launch")
-        var glued = dji
-        glued.shortLabel = "DJIUAV-16148C"
-        let spaced = BtrxPodMuteSync.classify([glued, phone], nowUs: 10, answers: BtrxOwnAnswers(),
-                                              userKeys: [], userSrc: [], userLogical: [], djiTelemetry: true)
-        XCTAssertEqual(spaced.first { $0.srcId == 50203 }?.prio, "launch")
+        phone.maxRssiDbm = -70
+        phone.lastRssiDbm = -70
+        let suspect = src(3, srcId: 3, flags: suspect | muted)
+        let rows = BtrxPodMuteSync.classify([dji, phone, suspect], nowUs: 10, answers: BtrxOwnAnswers(),
+                                            userKeys: [], userSrc: [], userLogical: [])
+        XCTAssertTrue(rows.allSatisfy { $0.prio == nil })
+        let answered = src(4, srcId: 4, flags: ignored, name: "DJI UAV-16148C")
+        let own = BtrxPodMuteSync.classify([answered], nowUs: 10, answers: BtrxOwnAnswers().plus(key: 4, srcId: 4),
+                                           userKeys: [], userSrc: [], userLogical: [])
+        XCTAssertEqual(own.first?.prio, BtrxPodMuteSync.prioOwn)
     }
 
     func testReconnectAndPodRestartSendClearFirst() {
@@ -230,7 +223,7 @@ final class BtrxRc30Tests: XCTestCase {
 
     func testManualClearResendsWithoutAnotherClear() {
         var planner = BtrxPodMutePlanner()
-        _ = planner.push(nowMs: 0, sources: [row(8, label: "H", prio: "launch")])
+        _ = planner.push(nowMs: 0, sources: [row(8, label: "H", prio: "user")])
         let cleared = planner.onManualClear(nowMs: 1_000)
         XCTAssertEqual(cleared.frames.map { "\($0.op):\($0.reason)" }, ["1:resend"])
     }
@@ -263,19 +256,22 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertTrue(quiet.warnings().contains("Drone Pod reports no mutes; the app is still muting 1 source(s)."))
     }
 
-    func testClassifyOwnThenUserThenLaunch() {
-        let own = src(1, srcId: 11, flags: suspect | muted, first: 5)
+    func testClassifyUserConfirmedOwnThenUserNotLaunch() {
+        let suggestion = src(1, srcId: 11, flags: suspect | muted, first: 5)
         let user = src(2, srcId: 22, flags: muted | launch, first: 1)
         let launchOnly = src(3, srcId: 33, flags: launch | muted, first: 2)
         let shown = src(4, srcId: 44, flags: launch, first: 3)
-        let rows = BtrxPodMuteSync.classify([own, user, launchOnly, shown], nowUs: 10, answers: BtrxOwnAnswers(),
+        let confirmed = src(5, srcId: 55, flags: ignored, first: 4)
+        let answers = BtrxOwnAnswers().plus(key: 5, srcId: 55)
+        let rows = BtrxPodMuteSync.classify([suggestion, user, launchOnly, shown, confirmed], nowUs: 10, answers: answers,
                                             userKeys: [2], userSrc: [], userLogical: [])
-        XCTAssertEqual(rows.first { $0.srcId == 11 }?.prio, "own")
+        XCTAssertNil(rows.first { $0.srcId == 11 }?.prio)
         XCTAssertEqual(rows.first { $0.srcId == 22 }?.prio, "user")
-        XCTAssertEqual(rows.first { $0.srcId == 33 }?.prio, "launch")
+        XCTAssertNil(rows.first { $0.srcId == 33 }?.prio)
         XCTAssertNil(rows.first { $0.srcId == 44 }?.prio)
+        XCTAssertEqual(rows.first { $0.srcId == 55 }?.prio, "own")
         let kept = BtrxPodMuteSync.desired(rows).kept.map(\.srcId)
-        XCTAssertEqual(kept, [11, 22, 33])
+        XCTAssertEqual(kept, [55, 22])
     }
 
     func testNotMineAnswerIsNotOwnMute() {
@@ -287,7 +283,7 @@ final class BtrxRc30Tests: XCTestCase {
                                             userKeys: [], userSrc: [], userLogical: [])
         XCTAssertNil(rows.first { $0.srcId == 11 }?.prio)
         XCTAssertEqual(rows.first { $0.srcId == 22 }?.prio, "own")
-        XCTAssertEqual(rows.first { $0.srcId == 33 }?.prio, "launch")
+        XCTAssertNil(rows.first { $0.srcId == 33 }?.prio)
         // Undo un-ignores and drops the answer. Un-ignored alone is enough: a leftover answer is not own.
         let undone = src(2, srcId: 22)
         let stillAnswered = BtrxPodMuteSync.classify([undone], nowUs: 10, answers: answers,
@@ -312,32 +308,8 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertEqual(BtrxSourceLabel.base(plain, advertised: " \n "), plain.displayName)
     }
 
-    func testAutoResolveRulesAndUndoBlocks() {
-        XCTAssertEqual(BtrxOwnResolve.reason(advertised: "  DJI UAV-16148C", companyId: 0, heldUs: 0, blocked: false), "dji_name")
-        XCTAssertEqual(BtrxOwnResolve.reason(advertised: "dji", companyId: 1, heldUs: 0, blocked: false), "dji_name")
-        XCTAssertNil(BtrxOwnResolve.reason(advertised: "xdji", companyId: 1, heldUs: 0, blocked: false))
-        XCTAssertEqual(BtrxOwnResolve.reason(advertised: "Phone", companyId: 0x08AA, heldUs: 0, blocked: false), "dji_company")
-        XCTAssertEqual(BtrxOwnResolve.reason(advertised: "Phone", companyId: 0x108AA, heldUs: 0, blocked: false), "dji_company")
-        XCTAssertNil(BtrxOwnResolve.reason(advertised: nil, companyId: 1, heldUs: 119_999_999, blocked: false))
-        XCTAssertEqual(BtrxOwnResolve.reason(advertised: nil, companyId: 1, heldUs: 120_000_000, blocked: false), "held_120s")
-        XCTAssertNil(BtrxOwnResolve.reason(advertised: "DJI", companyId: 0x08AA, heldUs: 120_000_000, blocked: true))
-        XCTAssertEqual(BtrxOwnResolve.note("DJI UAV-16148C"), "Own aircraft muted automatically: DJI UAV-16148C. Undo")
-        XCTAssertEqual(BtrxOwnResolve.log("G3NE4U", "dji_name"), "BBOWN G3NE4U auto-resolved (dji_name)")
+    func testDismissLogStaysAndNothingAutoResolves() {
         XCTAssertEqual(BtrxOwnResolve.dismissed("G3NE4U"), "BBOWN G3NE4U dismissed")
-    }
-
-    func testShowSkipsOwnAndOwnSuspect() {
-        let plain = src(1, flags: launch | muted)
-        let own = src(2, flags: launch | muted | suspect)
-        let answered = src(3, srcId: 9, flags: launch | muted)
-        let ignoredLaunch = src(4, flags: launch | muted | ignored)
-        let answers = BtrxOwnAnswers().plus(key: 3, srcId: 9)
-        let sources = [plain, own, answered, ignoredLaunch]
-        XCTAssertEqual(BtrxShowLaunch.unmuteKeys(sources, answers: answers), [1])
-        XCTAssertEqual(BtrxShowLaunch.counts(sources, answers: answers).muted, 1)
-        XCTAssertEqual(BtrxShowLaunch.counts(sources, answers: answers).flagged, 1)
-        XCTAssertTrue(BtrxShowLaunch.isOwn(own, answers: answers))
-        XCTAssertFalse(BtrxShowLaunch.isOwn(plain, answers: BtrxOwnAnswers()))
     }
 
     func testRecentListWindowAndSort() {

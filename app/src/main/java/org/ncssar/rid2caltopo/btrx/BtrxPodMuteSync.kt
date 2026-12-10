@@ -6,8 +6,9 @@ package org.ncssar.rid2caltopo.btrx
  * [POD_MUTE_LIMIT_LEGACY] src ids before build [MUTE32_FIRST_BUILD], and [POD_MUTE_LIMIT_MAX]
  * after it, in memory, with no ack for op 1 / 2. A refused add can teach a lower cap.
  *
- * Priority, then first-heard order: own aircraft, then the user's mutes, then launch-site
- * auto mutes. A rotation link follows the device's current src id (op 2 on the old id).
+ * Priority, then first-heard order: own aircraft the user confirmed, then row ignores,
+ * category rules, then the user's mutes. A rotation link follows the device's current src id
+ * (op 2 on the old id). A DJI name or a launch-point tag is never a mute.
  */
 object BtrxPodMuteSync {
     const val POD_MUTE_LIMIT_MAX = 32
@@ -38,9 +39,8 @@ object BtrxPodMuteSync {
     /** RC-33 row ignore. Ahead of rule-hidden sources, still behind own aircraft. */
     const val PRIO_ROW = "row"
     const val PRIO_USER = "user"
-    /** RC-33 category rule. After row ignores, ahead of launch auto-mutes. */
+    /** RC-33 category rule. After row ignores, ahead of the user's other mutes. */
     const val PRIO_RULE = "rule"
-    const val PRIO_LAUNCH = "launch"
 
     const val REASON_NEW = "new"
     const val REASON_RESEND = "resend"
@@ -71,7 +71,7 @@ object BtrxPodMuteSync {
         val prio: String?,
         /** Latest RSSI. Row and rule slots keep the loudest sources. */
         val rssiDbm: Int? = null,
-        /** The RC-36 DJI own-aircraft rule matched this source. */
+        /** Kept for callers. Classify always leaves this false: a DJI name is not a mute. */
         val namedOwn: Boolean = false,
         /** The user marked this source "Not mine". Op 3 is never sent for it. */
         val ownBlocked: Boolean = false,
@@ -119,23 +119,12 @@ object BtrxPodMuteSync {
     }
 
     /**
-     * Own, then user, then launch-only. Superseded addresses are left out (the live src id carries the mute).
-     * Own is an ignored answer ("Own aircraft" or auto-resolved, and not own-cleared) or a muted own-suspect.
-     * A "Not mine" answer is own-cleared and not ignored, so it is never [PRIO_OWN]. Undo of an auto-resolve
-     * un-ignores the source, which drops it from own the same way.
+     * Own, then row, then rule, then user. Superseded addresses are left out (the live src id carries the mute).
+     * Own is only a user answer of "Own aircraft" that is still ignored and not own-cleared.
+     * A DJI name, a launch-point tag, and an own-suspect suggestion are not mutes.
+     * A "Not mine" answer is own-cleared and not ignored, so it is never [PRIO_OWN].
+     * [djiTelemetry] is unused: a DJI aircraft as the telemetry source does not mute.
      */
-    /**
-     * Own aircraft from the name, without an engine position estimate. The name starts with
-     * "DJI ", the launch RSSI is the strongest and at least −50 dBm, and a DJI aircraft is the
-     * active telemetry source.
-     */
-    fun djiOwnAircraft(name: String?, rssiDbm: Int?, strongestDbm: Int?, djiTelemetry: Boolean): Boolean {
-        if (!djiTelemetry || name == null || rssiDbm == null || strongestDbm == null) return false
-        if (!name.startsWith("DJI ")) return false
-        if (rssiDbm < -50) return false
-        return rssiDbm >= strongestDbm
-    }
-
     fun classify(
         sources: List<BtrxBearingSource>,
         nowUs: Long,
@@ -150,30 +139,25 @@ object BtrxPodMuteSync {
         djiTelemetry: Boolean = false,
         blocked: BtrxOwnAnswers = BtrxOwnAnswers(),
     ): List<Source> {
-        val strongest = if (djiTelemetry) {
-            sources.filter { !it.superseded }.maxOfOrNull { it.maxRssiDbm ?: it.lastRssiDbm ?: Int.MIN_VALUE }
-        } else null
         return sources.filter { it.srcId != 0 && !it.superseded }.map { s ->
         val user = s.key in userKeys || (s.srcId != 0 && s.srcId in userSrc) ||
             (s.logicalId != 0 && s.logicalId in userLogical)
         val row = (s.srcId != 0 && s.srcId in rowSrc) || (s.logicalId != 0 && s.logicalId in rowLogical)
         val rule = (s.srcId != 0 && s.srcId in ruleSrc) || (s.logicalId != 0 && s.logicalId in ruleLogical)
         val ownBlocked = blocked.answered(s)
-        val namedOwn = !ownBlocked && djiOwnAircraft(s.uiName, s.maxRssiDbm ?: s.lastRssiDbm, strongest, djiTelemetry)
-        val own = namedOwn || (answers.answered(s) && s.ignored && !s.ownCleared) || (s.ownSuspect && s.muted)
+        val own = answers.answered(s) && s.ignored && !s.ownCleared
         val prio = when {
             own -> PRIO_OWN
             row -> PRIO_ROW
             rule -> PRIO_RULE
             user -> PRIO_USER
-            s.launch && s.muted && !user && !own && !row && !rule -> PRIO_LAUNCH
             else -> null
         }
         Source(
             srcId = s.srcId, logicalId = s.logicalId, label = s.uiName,
             ageMs = ((nowUs - s.lastHeardUs) / 1_000L).coerceAtLeast(0L),
             firstHeardUs = s.firstHeardUs, prio = prio, rssiDbm = s.lastRssiDbm,
-            namedOwn = namedOwn, ownBlocked = ownBlocked,
+            namedOwn = false, ownBlocked = ownBlocked,
         )
         }
     }

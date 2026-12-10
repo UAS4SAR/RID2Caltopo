@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +47,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -79,10 +80,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxFixQuality
 import org.ncssar.rid2caltopo.btrx.BtrxIdentText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
 import org.ncssar.rid2caltopo.btrx.BtrxPinpoint
-import org.ncssar.rid2caltopo.btrx.BtrxOwnResolve
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
-import org.ncssar.rid2caltopo.btrx.BtrxShowLaunch
 import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.btrx.BtrxRc33
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
@@ -192,8 +191,8 @@ fun BtrxBearingSection() {
 }
 
 /**
- * Nov 20: hide estimates wider than ±N m (2 sigma; the top of the slider = no limit), hide
- * labels of sources with fewer reports, and mute sources at the takeoff spot. Same as the iPad.
+ * Nov 20: hide estimates wider than ±N m (2 sigma; the top of the slider = no limit) and hide
+ * labels of sources with fewer reports. Same as the iPad.
  */
 @Composable
 private fun BtrxBearingDisplaySettings() {
@@ -214,11 +213,6 @@ private fun BtrxBearingDisplaySettings() {
         value = minRpt, onValueChange = { minRpt = it }, valueRange = 1f..D.MAX_MIN_REPORTS.toFloat(), steps = D.MAX_MIN_REPORTS - 2,
         onValueChangeFinished = { BtrxManager.setBearingDisplay(d.copy(minReports = minRpt.roundToInt())) },
     )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(V.SETTING_LAUNCH_MUTE, Modifier.weight(1f))
-        Switch(checked = d.launchAutoMute, onCheckedChange = { BtrxManager.setBearingDisplay(d.copy(launchAutoMute = it)) })
-    }
-    Text(V.SETTING_LAUNCH_MUTE_HINT, style = MaterialTheme.typography.bodySmall)
 }
 
 /** The paired Drone Pod's saved own aircraft (build 0x0106), each with Remove, and the latest result. */
@@ -504,28 +498,9 @@ fun BtrxOwnAircraftSuggestion(modifier: Modifier = Modifier) {
     val snap by bearing.snapshot.collectAsState()
     val answers by bearing.ownAnswers.collectAsState()
     val dismissed by bearing.ownDismissed.collectAsState()
-    val note by bearing.ownAutoNote.collectAsState()
     val bg = Color(0xE6202020)
-    val now = System.currentTimeMillis()
-    val auto = note?.takeIf { now < it.untilWallMs }
-    val src = snap?.sources?.let { BtrxOwnSuggestion.pick(it, answers, dismissed) }
-    if (auto == null && src == null) return
+    val src = snap?.sources?.let { BtrxOwnSuggestion.pick(it, answers, dismissed) } ?: return
     Column(modifier) {
-        auto?.let { n ->
-            Surface(shape = RoundedCornerShape(20.dp), color = bg, contentColor = Color.White) {
-                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        BtrxOwnResolve.note(n.label),
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
-                        modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
-                    )
-                    TextButton(onClick = { bearing.undoAutoOwn(n) }) {
-                        Text("Undo", color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-        if (src == null) return
         Surface(modifier.semantics { contentDescription = BtrxBearingText.ownSuggestion(src) + " " + BtrxBearingText.OWN_SUGGEST_WHY },
             shape = RoundedCornerShape(20.dp), color = bg, contentColor = Color.White) {
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -601,13 +576,11 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val cap = if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight * 0.5f else 360.dp
         val phone = maxWidth < BtrxRc35.BREAKPOINT_DP.dp
-        val nextMode = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
         val scanGate = org.ncssar.rid2caltopo.btrx.BtrxScanGate.fromSnapshot(pod)
         Row(
             Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BtrxListenChip(listen, onToggle = { BtrxManager.setListenMode(nextMode) })
             scanGate.hint?.let { hint ->
                 Surface(
                     Modifier.padding(start = 4.dp).widthIn(max = 220.dp),
@@ -892,13 +865,13 @@ private fun BtrxSignalsPanel(
     ignores: BtrxRc33.IgnoreState,
     modifier: Modifier = Modifier,
 ) {
-    val answers by BtrxManager.bearing.ownAnswers.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
     val orderHolder = remember { Rc40OrderHolder() }
     var tick by remember { mutableStateOf(0) }
     var hideMenu by remember { mutableStateOf(false) }
     var pinpointPicker by remember { mutableStateOf(false) }
-    val bulk by BtrxManager.bulkMuteSummary.collectAsState()
+    LaunchedEffect(hideMenu) { BtrxManager.setMuteMenuOpen(hideMenu) }
+    val bulk = BtrxManager.signalsBulkSummary(s, ignores)
     val listen by BtrxManager.listenUi.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
@@ -915,9 +888,6 @@ private fun BtrxSignalsPanel(
     val byKey = s.sources.associateBy { it.key }
     val listed = orderHolder.order.keys.mapNotNull { byKey[it] }
     val strongest = if (listen.mode == BtrxRc35.ListenMode.IGNORE) null else BtrxRc33.strongestKey(listed, s.tUs)
-    val launchCounts = BtrxShowLaunch.counts(s.sources, answers)
-    val launchMuted = launchCounts.first
-    val launchText = org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(launchMuted, launchCounts.second)
     val focused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     var ignoreAll by remember { mutableStateOf<org.ncssar.rid2caltopo.btrx.BtrxBearingSource?>(null) }
     Surface(modifier, shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
@@ -930,20 +900,6 @@ private fun BtrxSignalsPanel(
                 TextButton(onClick = { BtrxManager.setSignalsHidden(true, null) }) { Text("×", color = Color.White) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                launchText?.let { text ->
-                    Text(
-                        text,
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TextButton(onClick = {
-                        if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
-                        else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(s.sources, answers).map { it.key }, true)
-                    }) { Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
-                }
                 TextButton(onClick = { pinpointPicker = true }) {
                     Text(BtrxRc33.PINPOINT, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                 }
@@ -1075,15 +1031,30 @@ private fun BtrxSignalsPanel(
     }
 }
 
-/** Strongest-first source list. A row closes this and opens the pinpoint panel. */
+/** Source list. Order freezes when this opens; Refresh re-ranks. A row opens the pinpoint panel. */
 @Composable
 private fun BtrxPinpointPicker(onDismiss: () -> Unit, onPick: (BtrxPinpoint.PickerRow) -> Unit) {
     val rows by BtrxManager.pickerRows.collectAsState()
+    val pending by BtrxManager.pinpointPendingNew.collectAsState()
+    DisposableEffect(Unit) {
+        BtrxManager.setPinpointPickerOpen(true)
+        onDispose { BtrxManager.setPinpointPickerOpen(false) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(BtrxRc33.PINPOINT) },
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(BtrxRc33.PINPOINT, Modifier.weight(1f))
+                TextButton(onClick = { BtrxManager.refreshPinpointPicker() }) {
+                    Text(BtrxRc39Display.REFRESH)
+                }
+            }
+        },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (pending > 0) {
+                    Text("$pending new", style = MaterialTheme.typography.labelSmall)
+                }
                 if (rows.isEmpty()) {
                     Text("No sources", style = MaterialTheme.typography.bodySmall)
                 }
@@ -1120,7 +1091,7 @@ private fun BtrxPinpointPickerRow(row: BtrxPinpoint.PickerRow, onPick: () -> Uni
             style = MaterialTheme.typography.bodySmall,
         )
         Text(
-            "${BtrxRc33.heardAgo(row.heardAgoS)} · ${BtrxBearingText.reports(row.reportsInWindow)}",
+            "${if (row.heardAgoS < 0) "heard —" else BtrxRc33.heardAgo(row.heardAgoS)} · ${BtrxBearingText.reports(row.reportsInWindow)}",
             style = MaterialTheme.typography.bodySmall,
         )
         if (row.tags.isNotEmpty()) {
@@ -1181,9 +1152,9 @@ private fun pinpointArrow(arrow: BtrxPinpoint.Arrow): String = when (arrow) {
 
 private fun pinpointDbm(v: Int?): String = if (v == null) "—" else "$v dBm"
 
-/** A zero bearing key is not a lookup. The src id still opens the panel and runs the unmute. */
+/** Bearing key and src id both go through. A src that is only in the other stores still unmutes. */
 private fun openPinpointRow(key: Long, srcId: Int) {
-    if (key != 0L) BtrxManager.openPinpoint(key) else BtrxManager.openPinpoint(srcId)
+    BtrxManager.openPinpoint(key, srcId)
 }
 
 /**
@@ -1352,8 +1323,6 @@ private fun BtrxStatusSheetHost() {
 @Composable
 private fun BtrxStatusSheet() {
     val report by BtrxManager.readiness.collectAsState()
-    val snap by BtrxManager.bearing.snapshot.collectAsState()
-    val answers by BtrxManager.bearing.ownAnswers.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val listen by BtrxManager.listenUi.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
@@ -1362,8 +1331,6 @@ private fun BtrxStatusSheet() {
         org.ncssar.rid2caltopo.btrx.BtrxScanGate.fromSnapshot(pod),
     )
     val nextListen = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
-    val launch = snap?.let { BtrxShowLaunch.counts(it.sources, answers) }
-    val launchText = launch?.let { org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(it.first, it.second) }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1371,17 +1338,6 @@ private fun BtrxStatusSheet() {
         Text(BtrxRc33.SHEET_TITLE, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         report.fails.forEach { Text(it.text, color = MaterialTheme.colorScheme.error) }
         report.advisories.forEach { Text(it.text) }
-        launchText?.let { text ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(text, Modifier.weight(1f))
-                TextButton(onClick = {
-                    BtrxManager.logDebug("BBUI tap id=btrx_sheet_show")
-                    val shot = snap ?: return@TextButton
-                    if (launch != null && launch.first > 0) BtrxManager.bearing.unmuteLaunch()
-                    else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(shot.sources, answers).map { it.key }, true)
-                }) { Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW) }
-            }
-        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(BtrxRc33.SIGNALS_LIST, Modifier.weight(1f))
             Button(onClick = {
@@ -1405,34 +1361,6 @@ private fun BtrxStatusSheet() {
             BtrxManager.closeStatusSheet()
             BtrxManager.openDeskPodScreenFromStatus()
         }) { Text(BtrxRc33.OPEN_DESK) }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BtrxListenChip(
-    listen: BtrxRc35.ListenUi,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val ignore = listen.mode == BtrxRc35.ListenMode.IGNORE
-    val fill = if (ignore) Color(BtrxRc35.CHIP_IGNORE_RGB) else Color(BtrxRc35.CHIP_SCAN_RGB)
-    val ink = if (ignore) Color(BtrxRc35.CHIP_AMBER_RGB) else Color.White
-    Surface(
-        onClick = onToggle,
-        modifier = modifier.height(BtrxRc35.CHIP_HEIGHT_DP.dp).wrapContentWidth()
-            .semantics { contentDescription = BtrxRc35.CHIP_A11Y },
-        shape = RoundedCornerShape(16.dp),
-        color = fill,
-        contentColor = ink,
-    ) {
-        Text(
-            BtrxRc35.chipLabel(listen),
-            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            maxLines = 1,
-            softWrap = false,
-            style = MaterialTheme.typography.labelLarge,
-        )
     }
 }
 
@@ -1482,17 +1410,10 @@ private fun BtrxNewSignalCard(
     }
 }
 
-/** Layout check for the Scan/Ignore chip and the compact new-signal panel. */
+/** Layout check for the compact new-signal panel. The top-left Scan/Ignore chip is gone. */
 @Composable
-private fun BtrxRc35PreviewBody(compact: Boolean) {
+private fun BtrxRc35PreviewBody() {
     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BtrxListenChip(
-            BtrxRc35.ListenUi(
-                mode = BtrxRc35.ListenMode.IGNORE,
-                distinctSources = if (compact) 0 else 14,
-            ),
-            onToggle = {},
-        )
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xF0242424), contentColor = Color.White) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1528,11 +1449,11 @@ private fun BtrxRc35PreviewBody(compact: Boolean) {
 @Preview(name = "RC-35 tablet landscape", widthDp = 1280, heightDp = 800, showBackground = true)
 @Composable
 private fun BtrxRc35TabletPreview() {
-    RID2CaltopoTheme { BtrxRc35PreviewBody(compact = false) }
+    RID2CaltopoTheme { BtrxRc35PreviewBody() }
 }
 
 @Preview(name = "RC-35 phone portrait", widthDp = 412, heightDp = 915, showBackground = true)
 @Composable
 private fun BtrxRc35PhonePreview() {
-    RID2CaltopoTheme { BtrxRc35PreviewBody(compact = true) }
+    RID2CaltopoTheme { BtrxRc35PreviewBody() }
 }

@@ -383,12 +383,6 @@ JNIEXPORT jint JNICALL JFN(nativeSetFocusFilter)(JNIEnv *env, jobject self, jlon
     return w ? btrx_bearing_set_focus_filter(w->h, (uint32_t)class_mask, company_id, hide_others == JNI_TRUE) : BTRX_BEARING_E_INVALID;
 }
 
-JNIEXPORT jint JNICALL JFN(nativeSetLaunchAutoMute)(JNIEnv *env, jobject self, jlong handle, jboolean on) {
-    (void)env; (void)self;
-    bbn_t *w = bbn(handle);
-    return w ? btrx_bearing_set_launch_auto_mute(w->h, on == JNI_TRUE) : BTRX_BEARING_E_INVALID;
-}
-
 JNIEXPORT jint JNICALL JFN(nativeReset)(JNIEnv *env, jobject self, jlong handle, jint what, jlong key) {
     (void)env; (void)self;
     bbn_t *w = bbn(handle);

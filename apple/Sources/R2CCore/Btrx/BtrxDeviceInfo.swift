@@ -262,6 +262,19 @@ public final class BtrxDeviceInfoStore {
         entries.removeAll()
     }
 
+    /// One stored src: advertised name, GATT text, and the last DETECT2 / SRC_REPORT signal.
+    public struct Known: Sendable {
+        public let srcId: Int
+        public let info: BtrxDeviceInfo
+        public init(srcId: Int, info: BtrxDeviceInfo) { self.srcId = srcId; self.info = info }
+    }
+
+    /// Every src this store has seen. Copy; the caller does not hold the store lock.
+    public func known() -> [Known] {
+        lock.lock(); defer { lock.unlock() }
+        return entries.map { Known(srcId: $0.key, info: $0.value) }
+    }
+
     private static func kept(_ text: String?) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed

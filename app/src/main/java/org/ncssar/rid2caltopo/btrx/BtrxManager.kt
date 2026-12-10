@@ -68,7 +68,6 @@ object BtrxManager {
     private const val KEY_BEARING_LAG_TRACE = "bearing_lag_trace"
     private const val KEY_BEARING_MAX_PM = "bearing_max_plus_minus_m"
     private const val KEY_BEARING_MIN_REPORTS = "bearing_min_reports"
-    private const val KEY_BEARING_LAUNCH_MUTE = "bearing_launch_auto_mute"
     /** Time the Desk Pod takes to advertise again after a clean USB close. */
     private const val BLE_RESUME_AFTER_USB_MS = 3_000L
 
@@ -160,9 +159,6 @@ object BtrxManager {
                 else -> BtrxOwnIgnore.Path.LOCAL_MUTE
             }
         }
-        bearing.onUndoAutoOwn = { srcId ->
-            if (model.snapshot().savedIgnoreSupported) model.undoAutoOwnSaved(srcId)
-        }
         model.onOwnSaved = { srcId ->
             worker.execute {
                 val src = bearing.snapshot.value?.sources?.firstOrNull { it.srcId == srcId } ?: return@execute
@@ -172,7 +168,7 @@ object BtrxManager {
         bearing.onReportFed = { view, lines ->
             lines.forEach { logger.debug(it) }
             if (view != null) _pinpoint.value = view
-            refreshPinpointLists(bearing.snapshot.value)
+            onPinpointReportForLists()
         }
         bearing.onPublished = { snap ->
             val decision = muteDecision(snap)
@@ -358,14 +354,12 @@ object BtrxManager {
         prefs.getFloat(KEY_BEARING_LINK_CONFIRM_S, BtrxBearingSettings.DEFAULT_LINK_CONFIRM_S),
     ).clamped()
 
-    /** Display thresholds and launch auto mute: applied at once and saved. */
+    /** Display thresholds: applied at once and saved. */
     fun setBearingDisplay(display: BtrxBearingDisplay) {
         val d = display.clamped()
         _bearingDisplay.value = d
         worker.execute {
-            bearing.setLaunchAutoMute(d.launchAutoMute)
-            prefs().edit().putInt(KEY_BEARING_MAX_PM, d.maxPlusMinusM).putInt(KEY_BEARING_MIN_REPORTS, d.minReports)
-                .putBoolean(KEY_BEARING_LAUNCH_MUTE, d.launchAutoMute).apply()
+            prefs().edit().putInt(KEY_BEARING_MAX_PM, d.maxPlusMinusM).putInt(KEY_BEARING_MIN_REPORTS, d.minReports).apply()
         }
     }
 
@@ -446,9 +440,8 @@ object BtrxManager {
             _bearingDisplay.value = BtrxBearingDisplay(
                 p.getInt(KEY_BEARING_MAX_PM, BtrxBearingDisplay.DEFAULT_MAX_PLUS_MINUS_M),
                 p.getInt(KEY_BEARING_MIN_REPORTS, BtrxBearingDisplay.DEFAULT_MIN_REPORTS),
-                p.getBoolean(KEY_BEARING_LAUNCH_MUTE, true),
             ).clamped()
-            bearing.setLaunchAutoMute(_bearingDisplay.value.launchAutoMute)
+            if (p.contains("bearing_launch_auto_mute")) p.edit().remove("bearing_launch_auto_mute").apply()
             // Build 466: session mutes start empty. Drop the two stale ignore prefs if a previous build wrote them.
             if (p.contains(BtrxRc33.STALE_KEY_RULES) || p.contains(BtrxRc33.STALE_KEY_ROWS)) {
                 p.edit().remove(BtrxRc33.STALE_KEY_RULES).remove(BtrxRc33.STALE_KEY_ROWS).apply()
@@ -699,7 +692,7 @@ object BtrxManager {
                 model.clearPodMutesForScan(sources)
                 bearing.clearSessionHides()
                 bearing.resetForScan()
-                refreshPinpointLists(bearing.snapshot.value)
+                if (listGate.open) refreshPinpointLists(bearing.snapshot.value, resort = false)
             }
         } else if (reset) {
             worker.execute { bearing.resetForScan() }
@@ -735,8 +728,21 @@ object BtrxManager {
     /** Open pinpoint panel. Null when the panel is closed. */
     val pinpoint: StateFlow<BtrxPinpoint.View?> = _pinpoint.asStateFlow()
     private val _pickerRows = MutableStateFlow<List<BtrxPinpoint.PickerRow>>(emptyList())
-    /** Every source the bearing snapshot knows, strongest first, including muted and focused. */
+    /**
+     * Picker rows. Order is frozen while the picker is open; Refresh and opening it re-rank.
+     * The list is the bearing snapshot unioned with signal, name, and pod-mute src ids.
+     */
     val pickerRows: StateFlow<List<BtrxPinpoint.PickerRow>> = _pickerRows.asStateFlow()
+    private val _pinpointPendingNew = MutableStateFlow(0)
+    /** Sources heard since the picker froze its order. Cleared on Refresh and when the picker closes. */
+    val pinpointPendingNew: StateFlow<Int> = _pinpointPendingNew.asStateFlow()
+    private val listGate = BtrxPinpoint.ListGate()
+    /** Picker, pinpoint panel, or Mute… menu. Report feeds do no list work while this is false. */
+    val pinpointListsOpen: Boolean get() = listGate.open
+    /** How many times a report or an open/Refresh was allowed to build the lists. */
+    internal val pinpointListBuilds: Int get() = listGate.builds
+    private var pickerOrderFrozen = false
+    private var frozenKeys = emptyList<Long>()
     private val _bulkMuteSummary = MutableStateFlow(BtrxPinpoint.BulkMuteSummary.EMPTY)
     /**
      * Category rules that are on, how many sources they match, and how many of those are
@@ -751,7 +757,84 @@ object BtrxManager {
     fun setSignalsHidden(hidden: Boolean, via: String?) {
         if (_signalsHidden.value == hidden) return
         _signalsHidden.value = hidden
+        if (hidden) _bulkMuteSummary.value = BtrxPinpoint.BulkMuteSummary.EMPTY
         logDebug(if (hidden) "BBUI panel signals hidden" else "BBUI panel signals shown via=${via ?: "-"}")
+    }
+
+    /**
+     * Bulk-mute line for the Nearby Signals panel. Call only while that panel is shown.
+     * No rule means no line and no counting. Not run from the SRC_REPORT path.
+     */
+    fun signalsBulkSummary(
+        snap: BtrxBearingSnapshot,
+        state: BtrxRc33.IgnoreState,
+    ): BtrxPinpoint.BulkMuteSummary {
+        if (state.rules.isEmpty()) {
+            _bulkMuteSummary.value = BtrxPinpoint.BulkMuteSummary.EMPTY
+            return BtrxPinpoint.BulkMuteSummary.EMPTY
+        }
+        val exempt = bearing.pinpoint.exemptSrc()
+        val held = model.podMuteHeld()
+        val summary = BtrxPinpoint.bulkSummary(
+            state.rules, rc33Subjects(snap), snap.focusKey, exempt, held.kept, held.acked,
+        )
+        _bulkMuteSummary.value = summary
+        return summary
+    }
+
+    /** Picker opened or closed. Opening ranks once. Reports while it stays open keep that order. */
+    fun setPinpointPickerOpen(open: Boolean) {
+        worker.execute { applyPickerOpen(open) }
+    }
+
+    /** Pinpoint panel. Opening builds the lists once; closing stops report builds when nothing else is open. */
+    fun setPinpointPanelOpen(open: Boolean) {
+        worker.execute { applyPanelOpen(open) }
+    }
+
+    /** Mute… menu. Same rebuild rule as the picker and the panel. */
+    fun setMuteMenuOpen(open: Boolean) {
+        worker.execute { applyMuteMenuOpen(open) }
+    }
+
+    /** Re-rank. The button is on the picker, so this does nothing while the picker is closed. */
+    fun refreshPinpointPicker() {
+        worker.execute {
+            if (!listGate.noteRefresh()) return@execute
+            pickerOrderFrozen = false
+            frozenKeys = emptyList()
+            refreshPinpointLists(bearing.snapshot.value, resort = true)
+        }
+    }
+
+    internal fun setPinpointPickerOpenNow(open: Boolean) = applyPickerOpen(open)
+    internal fun setPinpointPanelOpenNow(open: Boolean) = applyPanelOpen(open)
+    internal fun setMuteMenuOpenNow(open: Boolean) = applyMuteMenuOpen(open)
+
+    /** SRC_REPORT hook. Closed: no list work. Open: values update, order stays until Refresh. */
+    internal fun onPinpointReportForLists() {
+        if (!listGate.onReport()) return
+        refreshPinpointLists(bearing.snapshot.value, resort = false)
+    }
+
+    private fun applyPickerOpen(open: Boolean) {
+        val build = listGate.setPicker(open)
+        if (!open) {
+            pickerOrderFrozen = false
+            frozenKeys = emptyList()
+            _pinpointPendingNew.value = 0
+        }
+        if (build) refreshPinpointLists(bearing.snapshot.value, resort = true)
+    }
+
+    private fun applyPanelOpen(open: Boolean) {
+        if (!listGate.setPanel(open)) return
+        refreshPinpointLists(bearing.snapshot.value, resort = false)
+    }
+
+    private fun applyMuteMenuOpen(open: Boolean) {
+        if (!listGate.setMuteMenu(open)) return
+        refreshPinpointLists(bearing.snapshot.value, resort = false)
     }
 
     fun toggleIgnoreRule(id: String) {
@@ -773,29 +856,40 @@ object BtrxManager {
     /** Opens pinpoint for the snapshot source with this key. Same unmute rule as [openPinpoint]. */
     fun openPinpoint(key: Long) = worker.execute { openPinpointNow(0, key) }
 
+    /**
+     * Opens pinpoint for a picker row. [key] may be a bearing key or, for a src that is only in
+     * the other stores, that src id. A miss on the key still unmutes [srcId].
+     */
+    fun openPinpoint(key: Long, srcId: Int) = worker.execute { openPinpointNow(srcId, key) }
+
     /** Closes the panel, stops the BBPIN line, and lets category rules mute the source again. */
     fun closePinpoint() = worker.execute {
         bearing.pinpoint.close().forEach { logger.debug(it) }
         _pinpoint.value = null
+        applyPanelOpen(false)
         syncSessionMutes()
     }
 
     private fun openPinpointNow(srcId: Int, key: Long) {
         val snap = bearing.snapshot.value
         val sources = snap?.sources.orEmpty()
-        val source = when {
-            key != 0L -> sources.firstOrNull { it.key == key }
-            srcId != 0 -> sources.firstOrNull { it.srcId == srcId }
-            else -> null
-        }
+        val byKey = if (key != 0L) sources.firstOrNull { it.key == key } else null
+        val source = byKey ?: sources.firstOrNull { srcId != 0 && it.srcId == srcId }
         val id = when {
             source != null && source.srcId != 0 -> source.srcId
             srcId != 0 -> srcId
             else -> return
         }
+        val held = model.podMuteHeld()
+        val wasPod = id in held.kept || id in held.acked
         bearing.pinpoint.open(id).forEach { logger.debug(it) }
-        val cleared = if (source == null) false else {
+        val cleared = if (source != null) {
             val next = BtrxPinpoint.dropSessionMute(_ignores.value, source.srcId, source.logicalId, source.key)
+            val changed = next != _ignores.value
+            if (changed) _ignores.value = next
+            changed
+        } else {
+            val next = BtrxPinpoint.dropSessionMuteSrc(_ignores.value, id)
             val changed = next != _ignores.value
             if (changed) _ignores.value = next
             changed
@@ -804,8 +898,9 @@ object BtrxManager {
             BtrxRc33.matchesAny(_ignores.value.rules, rc33Subjects(listOf(source), snap.focusKey).single())
         syncSessionMutes()
         val pod = model.takePinpointRemove(id)
-        if (cleared || ruleHit || pod) logger.debug(BtrxPinpoint.unmuteLog(id, pod))
+        if (cleared || ruleHit || pod || wasPod) logger.debug(BtrxPinpoint.unmuteLog(id, pod))
         _pinpoint.value = bearing.pinpoint.view(System.currentTimeMillis())
+        applyPanelOpen(true)
     }
 
     fun ignoreSignalRow(source: BtrxBearingSource, sources: List<BtrxBearingSource>) {
@@ -843,7 +938,7 @@ object BtrxManager {
         } else {
             model.setPinpointExempt(bearing.pinpoint.exemptSrc().firstOrNull() ?: 0)
             model.rebasePinpointExempt()
-            refreshPinpointLists(null)
+            if (listGate.open) refreshPinpointLists(null, resort = false)
         }
     }
 
@@ -859,18 +954,47 @@ object BtrxManager {
         model.notePodMuteSources(bearing.podMuteSources(
             snap, decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
         ))
-        refreshPinpointLists(snap)
+        if (listGate.open) refreshPinpointLists(snap, resort = false)
     }
 
-    private fun refreshPinpointLists(snap: BtrxBearingSnapshot?) {
+    private fun refreshPinpointLists(snap: BtrxBearingSnapshot?, resort: Boolean) {
+        if (!listGate.open) return
+        val ranked = rankUnion(snap)
+        val rows = if (listGate.pickerOpen && pickerOrderFrozen && !resort) {
+            val rankedKeys = ranked.mapTo(HashSet()) { it.key }
+            val merged = ArrayList<BtrxPinpoint.PickerRow>(ranked.size + _pickerRows.value.size)
+            merged += ranked
+            for (row in _pickerRows.value) if (row.key !in rankedKeys) merged += row
+            BtrxPinpoint.frozenOrder(frozenKeys, merged)
+        } else {
+            if (listGate.pickerOpen) {
+                frozenKeys = ranked.map { it.key }
+                pickerOrderFrozen = true
+            }
+            ranked
+        }
+        _pickerRows.value = rows
+        _pinpointPendingNew.value = if (listGate.pickerOpen && pickerOrderFrozen) {
+            val frozen = frozenKeys.toHashSet()
+            ranked.count { it.key !in frozen }
+        } else {
+            0
+        }
+    }
+
+    /** Bearing rows plus every src the signal store, name book, or sent pod-mute list still has. */
+    private fun rankUnion(snap: BtrxBearingSnapshot?): List<BtrxPinpoint.PickerRow> {
         val sources = snap?.sources.orEmpty()
         val focus = snap?.focusKey ?: 0L
         val nowUs = snap?.tUs ?: 0L
+        val wall = System.currentTimeMillis()
         val exempt = bearing.pinpoint.exemptSrc()
         val state = _ignores.value
         val subjects = if (snap == null) emptyList() else rc33Subjects(snap)
         val byKey = subjects.associateBy { it.key }
-        val rows = BtrxPinpoint.rank(sources.map { s ->
+        val held = model.podMuteHeld()
+        val podMuted = held.kept + held.acked
+        val bearingRows = sources.map { s ->
             val info = bearing.deviceInfoFor(s, sources)
             val sig = bearing.signalFor(s, sources)
             val subject = byKey[s.key]
@@ -892,18 +1016,89 @@ object BtrxManager {
                 rssiStbdDbm = sig?.rssiStbdDbm,
                 lastHeardUs = s.lastHeardUs,
                 reportsInWindow = s.reportsInWindow,
-                muted = s.muted || session || (rule && !focused && !exempted),
+                muted = s.muted || session || (rule && !focused && !exempted) || (s.srcId != 0 && s.srcId in podMuted),
                 focused = focused,
                 own = s.ownSuspect,
                 fresh = snap != null && BtrxStaleness.isNew(s, nowUs),
+                launch = s.launch,
             )
-        }, nowUs)
-        _pickerRows.value = rows
-        val held = model.podMuteHeld()
-        _bulkMuteSummary.value = BtrxPinpoint.bulkSummary(
-            state.rules, subjects, focus, exempt, held.kept, held.acked,
+        }
+        val bearingIds = bearingRows.mapNotNull { it.srcId.takeIf { id -> id != 0 } }.toSet()
+        val outside = ArrayList<BtrxPinpoint.RankSource>()
+        for (seen in bearing.seenSignals()) {
+            if (seen.srcId == 0 || seen.srcId in bearingIds) continue
+            outside += outsideRank(seen, wall, podMuted, state)
+        }
+        val have = bearingIds + outside.map { it.srcId }
+        for (id in podMuted) {
+            if (id == 0 || id in have) continue
+            outside += muteOnlyRank(id)
+        }
+        return BtrxPinpoint.rank(BtrxPinpoint.unionBySrc(bearingRows, outside), nowUs)
+    }
+
+    private fun outsideRank(
+        seen: BtrxPinpoint.SeenSignal,
+        wallMs: Long,
+        podMuted: Set<Int>,
+        state: BtrxRc33.IgnoreState,
+    ): BtrxPinpoint.RankSource {
+        val ago = BtrxPinpoint.heardAgoS(seen.seenMs, wallMs)
+        val hex = BtrxPinpoint.srcHex(seen.srcId)
+        val name = seen.name?.takeIf { it.isNotBlank() }
+            ?: seen.maker?.takeIf { it.isNotBlank() }
+            ?: hex
+        val peak = seen.peakRssiDbm ?: listOfNotNull(seen.rssiPortDbm, seen.rssiStbdDbm).maxOrNull()
+        return BtrxPinpoint.RankSource(
+            key = seen.srcId.toLong() and 0xFFFF,
+            srcId = seen.srcId,
+            uiName = name,
+            shortId = hex,
+            className = "—",
+            maker = seen.maker,
+            deviceInfoLine = seen.deviceInfoLine,
+            lastRssiDbm = peak,
+            maxRssiDbm = seen.peakRssiDbm,
+            rssiPortDbm = seen.rssiPortDbm,
+            rssiStbdDbm = seen.rssiStbdDbm,
+            lastHeardUs = 0L,
+            reportsInWindow = seen.hits ?: 0,
+            muted = seen.srcId in podMuted || seen.appMuted || sessionMuted(state, seen.srcId),
+            focused = false,
+            own = false,
+            fresh = ago in 0..BtrxStaleness.NEW_S.toLong(),
+            inBearing = false,
+            heardAgoS = ago,
         )
     }
+
+    private fun muteOnlyRank(srcId: Int): BtrxPinpoint.RankSource {
+        val hex = BtrxPinpoint.srcHex(srcId)
+        return BtrxPinpoint.RankSource(
+            key = srcId.toLong() and 0xFFFF,
+            srcId = srcId,
+            uiName = hex,
+            shortId = hex,
+            className = "—",
+            maker = null,
+            deviceInfoLine = null,
+            lastRssiDbm = null,
+            maxRssiDbm = null,
+            rssiPortDbm = null,
+            rssiStbdDbm = null,
+            lastHeardUs = 0L,
+            reportsInWindow = 0,
+            muted = true,
+            focused = false,
+            own = false,
+            fresh = false,
+            inBearing = false,
+            heardAgoS = -1L,
+        )
+    }
+
+    private fun sessionMuted(state: BtrxRc33.IgnoreState, srcId: Int): Boolean =
+        srcId != 0 && state.rows.any { BtrxRc33.decodeRow(it)?.srcId == srcId }
 
     fun dismissFailStrip() {
         val logs = synchronized(failStrip) { failStrip.dismiss(System.currentTimeMillis()) }
