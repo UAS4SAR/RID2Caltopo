@@ -12,6 +12,10 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 467 Pinpoint and bulk mutes (December 10, 2026)
+
+- **A.** Android Nearby Signals: a Pinpoint button beside Mute… opens a strongest-first picker (muted, focused, own, and new tags, port/stbd RSSI, heard-ago); a row's ⋯ menu has Pinpoint this. The panel shows the left/ahead/right arrow, a 10-bar graph, port/stbd/Δ, the turn tag, and Close. Selecting a muted source unmutes it first. When a category rule is on, the inspection line is `Bulk mutes: … (N sources)` and `· M app-only` only for mutes not yet MUTE_ACK'd; tapping it opens Mute…. User-visible labels are Mute…, Mute Apple, Mute Samsung, Mute chargers, cameras and appliances, and Mute the others. Apple UI and the 467 version counters are unchanged in this pass.
+
 ### Unreleased — build 466 Mute and Focus (December 10, 2026)
 
 - **A/D.** Android (`versionCode` 466) and Apple (`CURRENT_PROJECT_VERSION` 466): Nearby rows, the map ellipse sheet, and the new-signal card use Mute and Focus; "Mute all except this" is a session mute; Restore ignored is gone; the summary is `Signals: active N, muted N`. Capacity text is 32 at HEALTH build_hash >= 0x0110, 8 when the build is known and older, and no number when the build is unknown.

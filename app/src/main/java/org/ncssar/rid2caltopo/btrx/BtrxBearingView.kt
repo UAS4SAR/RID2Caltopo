@@ -60,7 +60,7 @@ object BtrxBearingView {
     const val FOCUS_MENU_TITLE = "Focus on"
     const val FOCUS_CLASSES = "Kinds"
     const val FOCUS_MAKERS = "Makers"
-    const val FOCUS_HIDE_OTHERS = "Hide the others"
+    const val FOCUS_HIDE_OTHERS = "Mute the others"
     const val FOCUS_NONE_ON_MAP = "No sources on the map yet"
     const val LAUNCH_SHOW = "Show"
     const val LAUNCH_HIDE = "Hide"

@@ -336,4 +336,36 @@ final class BtrxBearingLayerTests: XCTestCase {
         XCTAssertFalse(layer.stableSrcIds, "an older pod paired later goes back")
         layer.stop()
     }
+
+    /// SRC_REPORT still feeds Pinpoint while Ignore drops it before the engine. Same as Android.
+    func testPinpointReadsSrcReportInIgnoreBeforeTheEngine() {
+        let previous = BtrxListenSession.shared.mode
+        defer { BtrxListenSession.shared.setUserMode(previous) }
+        let clock = Clock()
+        let layer = makeLayer(clock)
+        XCTAssertTrue(layer.start(settings: BtrxBearingSettings(), trace: false, linkUp: true))
+        defer { layer.stop() }
+        XCTAssertEqual(layer.pinpoint.open(0x0100), ["BBPIN open src=0100"])
+        var lines: [String] = []
+        var view: BtrxPinpoint.View?
+        layer.onReportFed = { fed, logs in view = fed; lines.append(contentsOf: logs) }
+        BtrxListenSession.shared.setUserMode(.ignore)
+        let payload = BtrxRc37Fixtures.srcReport(tMs: 10_000, srcId: 0x0100, port: -50, stbd: -50)
+        layer.onFrame(frame(P.SRC_REPORT, payload), meta: meta(clock), fromPairedPod: true, fromDeskPod: false)
+        XCTAssertEqual(view!.arrow, .ahead)
+        XCTAssertEqual(view!.portDbm, Optional(-50))
+        XCTAssertEqual(view!.stbdDbm, Optional(-50))
+        XCTAssertTrue(lines.contains { $0.hasPrefix("BBPIN src=0100 ") })
+        var status: BtrxBearingStatus?
+        layer.onStatus = { status = $0 }
+        layer.tick { _, _ in false }
+        XCTAssertEqual(0, status?.stats?.reportsIn ?? -1)
+        XCTAssertNil(layer.currentSnapshot()?.sources.first { $0.srcId == 0x0100 })
+        let src = BtrxBearingSource(index: 0, key: 1, shortID: "s", provisional: false, devClass: 0, rgb: 0, flags: 0,
+                                    firstHeardUs: 0, lastHeardUs: 0, reportsIn: 1, reportsUsed: 1, reportsInWindow: 1,
+                                    peakAlpha: 1, estimate: nil, latestRay: nil, srcId: 0x0100)
+        let sig = layer.signalFor(source: src, sources: [src])!
+        XCTAssertEqual(Optional(-50), sig.rssiPortDbm)
+        XCTAssertEqual(Optional(-50), sig.rssiStbdDbm)
+    }
 }

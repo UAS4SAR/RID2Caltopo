@@ -481,6 +481,36 @@ class BtrxBearingLayerTest {
         assertEquals(0x0100, sampleId)
     }
 
+    @Test fun pinpointReadsSrcReportInIgnoreBeforeTheEngine() {
+        val e = FakeEngine()
+        val l = layer(e)
+        assertTrue(l.start(BtrxBearingSettings(), false, true))
+        assertEquals(listOf("BBPIN open src=0100"), l.pinpoint.open(0x0100))
+        val lines = ArrayList<String>()
+        var view: BtrxPinpoint.View? = null
+        l.onReportFed = { v, logs -> view = v; lines += logs }
+        val prev = BtrxRc35.mapCueMode
+        BtrxRc35.mapCueMode = BtrxRc35.ListenMode.IGNORE
+        try {
+            l.onFrame(frame(P.SRC_REPORT, srcReport(0x0100 to -50)), meta(), true, false)
+        } finally {
+            BtrxRc35.mapCueMode = prev
+        }
+        assertTrue(e.srcReports.isEmpty())
+        assertEquals(BtrxPinpoint.Arrow.AHEAD, view?.arrow)
+        assertEquals(-50, view?.portDbm)
+        assertEquals(-50, view?.stbdDbm)
+        assertTrue(lines.any { it.startsWith("BBPIN src=0100 ") })
+        val src = BtrxBearingSource(
+            index = 0, key = 1L, shortId = "s", provisional = false, devClass = 0, rgb = 0, flags = 0,
+            firstHeardUs = 0L, lastHeardUs = 0L, reportsIn = 1, reportsUsed = 1, reportsInWindow = 1,
+            peakAlpha = 1f, estimate = null, latestRay = null, srcId = 0x0100,
+        )
+        val sig = l.signalFor(src, listOf(src))
+        assertEquals(-50, sig?.rssiPortDbm)
+        assertEquals(-50, sig?.rssiStbdDbm)
+    }
+
     private fun shortSignal(id: Int, mac0: Int): ByteArray {
         val p = ByteArray(12)
         p[0] = 11

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -77,6 +78,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeviceInfoText
 import org.ncssar.rid2caltopo.btrx.BtrxFixQuality
 import org.ncssar.rid2caltopo.btrx.BtrxIdentText
 import org.ncssar.rid2caltopo.btrx.BtrxIgnoreWarning
+import org.ncssar.rid2caltopo.btrx.BtrxPinpoint
 import org.ncssar.rid2caltopo.btrx.BtrxOwnResolve
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
@@ -663,6 +665,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         scanWarning?.let {
             BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }, modifier = Modifier.align(Alignment.TopCenter).padding(top = 120.dp))
         }
+        BtrxPinpointDialog()
     }
 }
 
@@ -752,7 +755,7 @@ fun BtrxIgnoreWarningRow(text: String, onDismiss: () -> Unit, modifier: Modifier
     }
 }
 
-/** "Focus on": kinds and makers on the map with counts (tap toggles), "Hide the others", Clear, Done. */
+/** "Focus on": kinds and makers on the map with counts (tap toggles), "Mute the others", Clear, Done. */
 @Composable
 private fun BtrxFocusMenu(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, onClear: () -> Unit, onDismiss: () -> Unit) {
     val V = org.ncssar.rid2caltopo.btrx.BtrxBearingView
@@ -894,6 +897,8 @@ private fun BtrxSignalsPanel(
     val orderHolder = remember { Rc40OrderHolder() }
     var tick by remember { mutableStateOf(0) }
     var hideMenu by remember { mutableStateOf(false) }
+    var pinpointPicker by remember { mutableStateOf(false) }
+    val bulk by BtrxManager.bulkMuteSummary.collectAsState()
     val listen by BtrxManager.listenUi.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
@@ -926,11 +931,21 @@ private fun BtrxSignalsPanel(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 launchText?.let { text ->
-                    Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false)
+                    Text(
+                        text,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     TextButton(onClick = {
                         if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
                         else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(s.sources, answers).map { it.key }, true)
                     }) { Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
+                }
+                TextButton(onClick = { pinpointPicker = true }) {
+                    Text(BtrxRc33.PINPOINT, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                 }
                 Box {
                     TextButton(onClick = { hideMenu = true }) { Text(BtrxRc33.HIDE_MENU, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
@@ -944,6 +959,14 @@ private fun BtrxSignalsPanel(
                         }
                     }
                 }
+            }
+            bulk.text?.let { line ->
+                Text(
+                    line,
+                    Modifier.fillMaxWidth().clickable { hideMenu = true }.padding(vertical = 2.dp),
+                    color = Color(0xFF8AB4F8),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             LazyColumn(Modifier.weight(1f, fill = false)) {
                 if (focused != null) {
@@ -1010,6 +1033,11 @@ private fun BtrxSignalsPanel(
                                 TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
                                 DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
                                     DropdownMenuItem(
+                                        text = { Text(BtrxRc33.PINPOINT_THIS) },
+                                        enabled = src.srcId != 0,
+                                        onClick = { rowMenu = false; openPinpointRow(src.key, src.srcId) },
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text(BtrxBearingText.IGNORE_ALL_EXCEPT) },
                                         onClick = { rowMenu = false; ignoreAll = src },
                                     )
@@ -1036,6 +1064,126 @@ private fun BtrxSignalsPanel(
             dismissButton = { TextButton(onClick = { ignoreAll = null }) { Text(BtrxBearingText.CANCEL) } },
         )
     }
+    if (pinpointPicker) {
+        BtrxPinpointPicker(
+            onDismiss = { pinpointPicker = false },
+            onPick = { row ->
+                pinpointPicker = false
+                openPinpointRow(row.key, row.srcId)
+            },
+        )
+    }
+}
+
+/** Strongest-first source list. A row closes this and opens the pinpoint panel. */
+@Composable
+private fun BtrxPinpointPicker(onDismiss: () -> Unit, onPick: (BtrxPinpoint.PickerRow) -> Unit) {
+    val rows by BtrxManager.pickerRows.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(BtrxRc33.PINPOINT) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (rows.isEmpty()) {
+                    Text("No sources", style = MaterialTheme.typography.bodySmall)
+                }
+                rows.forEach { row ->
+                    BtrxPinpointPickerRow(row) { onPick(row) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(BtrxBearingText.CANCEL) } },
+    )
+}
+
+@Composable
+private fun BtrxPinpointPickerRow(row: BtrxPinpoint.PickerRow, onPick: () -> Unit) {
+    val info = row.deviceInfoLine?.takeIf { it.isNotBlank() }
+    val maker = row.maker?.takeIf { it.isNotBlank() && it != info }
+    Column(
+        Modifier.fillMaxWidth().clickable(enabled = row.srcId != 0, onClick = onPick).padding(vertical = 6.dp),
+    ) {
+        Text(
+            "${row.uiName}  ${row.shortId} (${row.srcHex})",
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(row.className, style = MaterialTheme.typography.bodySmall)
+        if (maker != null) Text(maker, style = MaterialTheme.typography.bodySmall)
+        if (info != null) Text(info, style = MaterialTheme.typography.bodySmall)
+        Text(
+            "last ${pinpointDbm(row.lastRssiDbm)} · max ${pinpointDbm(row.maxRssiDbm)}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "port ${pinpointDbm(row.rssiPortDbm)} · stbd ${pinpointDbm(row.rssiStbdDbm)}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "${BtrxRc33.heardAgo(row.heardAgoS)} · ${BtrxBearingText.reports(row.reportsInWindow)}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (row.tags.isNotEmpty()) {
+            Text(row.tags.joinToString(", "), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** Pinpoint panel. Close stops the BBPIN line and returns to the normal display. */
+@Composable
+private fun BtrxPinpointDialog() {
+    val view by BtrxManager.pinpoint.collectAsState()
+    val shown = view ?: return
+    val snap by BtrxManager.bearing.snapshot.collectAsState()
+    val src = snap?.sources?.firstOrNull { shown.srcId != 0 && it.srcId == shown.srcId }
+    val title = if (src == null) BtrxPinpoint.srcHex(shown.srcId) else "${src.uiName} ${src.shortId}".trim()
+    AlertDialog(
+        onDismissRequest = { BtrxManager.closePinpoint() },
+        title = { Text(title) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    pinpointArrow(shown.arrow),
+                    Modifier.fillMaxWidth().semantics { contentDescription = shown.arrowText },
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.displaySmall,
+                )
+                if (shown.label.isNotEmpty()) {
+                    Text(shown.label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+                }
+                Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.BottomCenter) {
+                    PinpointBars(
+                        bars = shown.bars,
+                        modifier = Modifier.width(148.dp).height(56.dp),
+                        known = shown.barsKnown,
+                    )
+                }
+                Text(
+                    "Port ${shown.portText} dBm  Stbd ${shown.stbdText} dBm  Δ ${shown.deltaText} dB",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(shown.turnTag, style = MaterialTheme.typography.bodyMedium)
+                Text(shown.caption, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { BtrxManager.closePinpoint() }) { Text("Close") }
+        },
+    )
+}
+
+private fun pinpointArrow(arrow: BtrxPinpoint.Arrow): String = when (arrow) {
+    BtrxPinpoint.Arrow.LEFT -> "←"
+    BtrxPinpoint.Arrow.AHEAD -> "↑"
+    BtrxPinpoint.Arrow.RIGHT -> "→"
+    BtrxPinpoint.Arrow.UNKNOWN -> "—"
+}
+
+private fun pinpointDbm(v: Int?): String = if (v == null) "—" else "$v dBm"
+
+/** A zero bearing key is not a lookup. The src id still opens the panel and runs the unmute. */
+private fun openPinpointRow(key: Long, srcId: Int) {
+    if (key != 0L) BtrxManager.openPinpoint(key) else BtrxManager.openPinpoint(srcId)
 }
 
 /**

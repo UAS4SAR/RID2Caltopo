@@ -509,6 +509,9 @@ class BtrxBearingLayer(
     private val unmappedCount = IntArray(1)
     var onPodRestart: (() -> Unit)? = null
     var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Long) -> Unit)? = null
+    /** Pinpoint state for the open source, and any BBPIN lines due. The manager logs them. */
+    val pinpoint = BtrxPinpoint.Session()
+    var onReportFed: ((BtrxPinpoint.View?, List<String>) -> Unit)? = null
     /**
      * Fingerprint link: send this op for the new src id. Op 1 is a user mute, op 3 is own
      * aircraft. Ignore is not delivered here.
@@ -534,6 +537,7 @@ class BtrxBearingLayer(
             signals.clear()
             srcTarget.reset()
             attitudeHold.reset()
+            pinpoint.onPodRestart()
             ownOp3.clear()
             appIgnored.clear()
             withHandle(Unit) { engine.signalUnmapAll(it) }
@@ -558,6 +562,7 @@ class BtrxBearingLayer(
                 false,
             )
         }
+        feedPinpoint(parsed)
         if (ignoringReports) {
             for (r in parsed.records) {
                 dropSrc(r.srcId)
@@ -584,6 +589,21 @@ class BtrxBearingLayer(
                 parsed, meta.arrivalMs,
             )
         }
+    }
+
+    /**
+     * SRC_REPORT RSSI for pinpoint and the per-side store. Runs in Scan and Ignore, before
+     * Ignore drops the report. Mutes do not gate this.
+     */
+    private fun feedPinpoint(parsed: BtrxRc37Wire.SrcReport) {
+        val now = wallMs()
+        for (rec in parsed.records) {
+            if (rec.srcId == 0) continue
+            val peak = listOfNotNull(rec.rssiPort, rec.rssiStbd).maxOrNull()
+            deviceInfo.updateSignal(rec.srcId, rec.rssiPort, rec.rssiStbd, peak, rec.nPort + rec.nStbd, now)
+        }
+        val fed = pinpoint.ingest(BtrxPinpoint.Report.from(parsed), now)
+        onReportFed?.invoke(if (pinpoint.isOpen) fed.view else null, fed.logs)
     }
 
     private fun djiName(srcId: Int): String? {
@@ -861,6 +881,10 @@ class BtrxBearingLayer(
      */
     fun tick(sendPing: (Int, Long) -> Boolean) {
         if (handle == 0L) return
+        if (pinpoint.isOpen) {
+            val fed = pinpoint.poll(wallMs())
+            onReportFed?.invoke(fed.view, fed.logs)
+        }
         val now = monoUs()
         val r = withHandle(0) { h -> engine.tick(h, now) }
         if (r == 1) copySnapshot()

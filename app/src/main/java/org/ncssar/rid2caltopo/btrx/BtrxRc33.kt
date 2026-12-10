@@ -27,7 +27,9 @@ object BtrxRc33 {
     const val SHOW_SIGNALS = "Show signals list"
     const val HIDE_SIGNALS = "Hide signals list"
     const val OPEN_DESK = "Open Desk Pod screen"
-    const val HIDE_MENU = "Hide…"
+    const val HIDE_MENU = "Mute…"
+    const val PINPOINT = "Pinpoint"
+    const val PINPOINT_THIS = "Pinpoint this"
     const val FOCUS = "Focus"
     /** Nearby row mute. The Scan/Ignore listen toggle uses its own labels. */
     const val IGNORE = "Mute"
@@ -41,9 +43,9 @@ object BtrxRc33 {
     const val RULE_ANDROID_SEARCH = "android_search"
     const val RULE_IPHONE_SEARCH = "iphone_search"
 
-    const val LABEL_HIDE_APPLE = "Hide Apple"
-    const val LABEL_HIDE_SAMSUNG = "Hide Samsung"
-    const val LABEL_HIDE_APPLIANCES = "Hide chargers, cameras and appliances"
+    const val LABEL_HIDE_APPLE = "Mute Apple"
+    const val LABEL_HIDE_SAMSUNG = "Mute Samsung"
+    const val LABEL_HIDE_APPLIANCES = "Mute chargers, cameras and appliances"
     const val LABEL_ANDROID_SEARCH = "Searching for an Android: hide Apple"
     const val LABEL_IPHONE_SEARCH = "Searching for an iPhone: hide Android"
 
@@ -187,13 +189,19 @@ object BtrxRc33 {
      * Keys to drop from map shading. A focused source that a rule would hide stays
      * drawn; that case logs once per focus key.
      */
-    fun decide(subjects: List<Subject>, state: IgnoreState, focusKey: Long): HideDecision {
+    fun decide(
+        subjects: List<Subject>,
+        state: IgnoreState,
+        focusKey: Long,
+        exemptSrc: Set<Int> = emptySet(),
+    ): HideDecision {
         val hide = LinkedHashSet<Long>()
         val rowSrc = LinkedHashSet<Int>()
         val rowLogical = LinkedHashSet<Int>()
         val ruleSrc = LinkedHashSet<Int>()
         val ruleLogical = LinkedHashSet<Int>()
         var skip: Subject? = null
+        var pinpoint: Subject? = null
         val logs = ArrayList<String>()
         for (s in subjects) {
             if (s.superseded) continue
@@ -208,6 +216,7 @@ object BtrxRc33 {
             }
             if (ruleId != null) {
                 if (s.focused || s.key == focusKey) skip = s
+                else if (s.srcId != 0 && s.srcId in exemptSrc) pinpoint = s
                 else {
                     hide += s.key
                     if (s.srcId != 0) ruleSrc += s.srcId
@@ -219,6 +228,9 @@ object BtrxRc33 {
         skip?.let {
             logs += "BBIGN rule skip src=${it.shortId.ifEmpty { "-" }} logical=${it.logicalId} reason=focus"
         }
+        pinpoint?.let {
+            logs += "BBIGN rule skip src=${it.shortId.ifEmpty { "-" }} logical=${it.logicalId} reason=pinpoint"
+        }
         return HideDecision(hide, rowSrc, rowLogical, ruleSrc, ruleLogical, logs)
     }
 
@@ -227,19 +239,28 @@ object BtrxRc33 {
     /** Logs the focused-source rule skip once per focus key, and each hide once per line. */
     class HideSession {
         private var loggedFocus = 0L
+        private var loggedPinpoint: String? = null
         private val loggedHide = HashSet<String>()
 
-        fun decide(subjects: List<Subject>, state: IgnoreState, focusKey: Long): HideDecision {
-            val raw = BtrxRc33.decide(subjects, state, focusKey)
+        fun decide(
+            subjects: List<Subject>,
+            state: IgnoreState,
+            focusKey: Long,
+            exemptSrc: Set<Int> = emptySet(),
+        ): HideDecision {
+            val raw = BtrxRc33.decide(subjects, state, focusKey, exemptSrc)
             val out = ArrayList<String>()
             val active = HashSet<String>()
             var skip: String? = null
+            var pinpoint: String? = null
             for (line in raw.logs) {
                 if (line.startsWith("BBIGN hidden ")) {
                     active += line
                     if (loggedHide.add(line)) out += line
                 } else if (line.contains("reason=focus")) {
                     skip = line
+                } else if (line.contains("reason=pinpoint")) {
+                    pinpoint = line
                 } else {
                     out += line
                 }
@@ -250,6 +271,12 @@ object BtrxRc33 {
                 out += skip
             } else if (skip == null) {
                 loggedFocus = 0L
+            }
+            if (pinpoint != null && loggedPinpoint != pinpoint) {
+                loggedPinpoint = pinpoint
+                out += pinpoint
+            } else if (pinpoint == null) {
+                loggedPinpoint = null
             }
             return raw.copy(logs = out)
         }

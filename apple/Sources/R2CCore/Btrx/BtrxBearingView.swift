@@ -80,7 +80,7 @@ public enum BtrxBearingView {
     public static let focusMenuTitle = "Focus on"
     public static let focusClasses = "Kinds"
     public static let focusMakers = "Makers"
-    public static let focusHideOthers = "Hide the others"
+    public static let focusHideOthers = "Mute the others"
     public static let focusNoneOnMap = "No sources on the map yet"
     public static let launchShow = "Show"
     public static let launchHide = "Hide"

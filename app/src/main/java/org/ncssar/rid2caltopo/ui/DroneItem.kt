@@ -106,6 +106,40 @@ fun SignalStrengthBars(
     }
 }
 
+/**
+ * Ten-bar staircase for Pinpoint. [bars] is 0..10 from [org.ncssar.rid2caltopo.btrx.BtrxPinpoint.barsOf]
+ * (−100 dBm is empty, −40 dBm is full). [known] false draws every bar empty. The 4-bar
+ * [SignalStrengthBars] callers are unchanged.
+ */
+@Composable
+fun PinpointBars(
+    bars: Int,
+    modifier: Modifier = Modifier,
+    known: Boolean = true,
+) {
+    val filledBars = if (known) bars.coerceIn(0, 10) else 0
+    val filledColor = Color(0xFF4CAF50)
+    val emptyColor = Color(0x554CAF50)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (index in 0 until 10) {
+            val fraction = 0.25f + 0.75f * index / 9f
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight(fraction)
+                    .background(
+                        color = if (index < filledBars) filledColor else emptyColor,
+                        shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                    ),
+            )
+        }
+    }
+}
+
 @Composable
 fun DroneItem(drone: CtDroneSpec,
               totalCount: Int, // just used to force compose to redraw the DroneItem on chg.

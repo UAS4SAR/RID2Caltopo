@@ -306,6 +306,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public var onSnapshot: ((BtrxBearingSnapshot?) -> Void)?
     /// Called on the BTRX queue after each published snapshot, for the pod-mute planner.
     public var onPublished: ((BtrxBearingSnapshot) -> Void)?
+    /// Pinpoint state for the open source, and any BBPIN lines due. The caller logs them. BTRX queue only.
+    public let pinpoint = BtrxPinpoint.Session()
+    public var onReportFed: ((BtrxPinpoint.View?, [String]) -> Void)?
     /// Called on the BTRX queue about once a second with the map status (nil when the layer stops).
     public var onStatus: ((BtrxBearingStatus?) -> Void)?
     public static let statusIntervalUs: Int64 = 1_000_000
@@ -614,6 +617,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             signals.clear()
             ownOp3.removeAll()
             appIgnored.removeAll()
+            pinpoint.onPodRestart()
             withHandle(()) { _ = btrx_bearing_signal_unmap_all($0) }
             restarted = true
             podBuild.reset()
@@ -641,6 +645,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             stateLock.unlock()
         }
         if restarted { onPodRestart?() }
+        feedPinpoint(st)
         if dropReports {
             for r in st.records {
                 noteWatch(r.srcId, name: deviceInfo.lookup(srcIds: [r.srcId])?.name, rssi: r.rssiPort ?? r.rssiStbd)
@@ -1032,6 +1037,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             return st.rawValue >= 0 && pub
         }
         if published { copySnapshot() }
+        if pinpoint.isOpen {
+            let fed = pinpoint.poll(wallMs())
+            onReportFed?(fed.view, fed.logs)
+        }
         if now >= nextStatusUs {
             nextStatusUs = now + Self.statusIntervalUs
             updateStatus(now)
@@ -1582,6 +1591,22 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// Debug line for RC-33 UI (the bearing logger is already debug).
     public func logDebug(_ line: String) { debugLog(line) }
+
+    /// Writes Pinpoint lines on the bearing log.
+    public func logPinpoint(_ lines: [String]) { lines.forEach(self.log) }
+
+    /// SRC_REPORT RSSI for pinpoint and the per-side store. Runs in Scan and Ignore, before
+    /// Ignore drops the report. Mutes do not gate this.
+    private func feedPinpoint(_ st: BtrxRc37Wire.SrcReport) {
+        let now = wallMs()
+        for r in st.records where r.srcId != 0 {
+            let peak = [r.rssiPort, r.rssiStbd].compactMap { $0 }.max()
+            deviceInfo.updateSignal(srcId: r.srcId, rssiPortDbm: r.rssiPort, rssiStbdDbm: r.rssiStbd,
+                                    peakRssiDbm: peak, hits: r.nPort + r.nStbd, nowMs: now)
+        }
+        let fed = pinpoint.ingest(BtrxPinpoint.Report(st), nowMs: now)
+        onReportFed?(pinpoint.isOpen ? fed.view : nil, fed.logs)
+    }
 
     private var rc33Hidden = Set<UInt64>()
     private var signalWatch: [Int: (name: String, rssi: Int)] = [:]

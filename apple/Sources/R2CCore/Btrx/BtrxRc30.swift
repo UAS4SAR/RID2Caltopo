@@ -104,6 +104,13 @@ public enum BtrxPodMuteSync {
         }
     }
 
+    /// `kept` is the planner's desired set. `acked` is what MUTE_ACK says the pod holds.
+    public struct Held: Equatable, Sendable {
+        public var kept: Set<Int>
+        public var acked: Set<Int>
+        public init(kept: Set<Int>, acked: Set<Int>) { self.kept = kept; self.acked = acked }
+    }
+
     /// Desired mutes in priority order, deduped by src id, capped at `limit`.
     public static func desired(_ sources: [Source], limit: Int = POD_MUTE_LIMIT_LEGACY) -> (kept: [Source], overflow: Int) {
         let ranked = sources.filter { $0.srcId != 0 && $0.prio != nil }.sorted { a, b in
@@ -194,6 +201,9 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     private var appliedOrder: [Int] = []
     private var desired: [BtrxPodMuteSync.Source] = []
     private var present: [BtrxPodMuteSync.Source] = []
+    /// Pinpoint's source. It is not a desired mute, and a taken mute is removed. 0 = none.
+    private var exemptSrc = 0
+    private var removeAsked = Set<Int>()
     private var lastOverflow = -1
     private var clearStreak = 0
     private var noMutesResent = false
@@ -238,7 +248,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     /// Remember the set without queueing frames (the link is down; a later reset sends it).
     public mutating func remember(_ sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
         present = sources.filter { $0.srcId != 0 }
-        let pick = BtrxPodMuteSync.desired(sources, limit: limit)
+        let pick = BtrxPodMuteSync.desired(visible(sources), limit: limit)
         desired = pick.kept
         var logs: [String] = []
         noteOverflow(pick.overflow, &logs)
@@ -250,7 +260,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     /// A cleared row is not re-added. Own aircraft, user, and launch stay when the caller kept them.
     public mutating func onScanMuteReset(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
         present = sources.filter { $0.srcId != 0 }
-        desired = BtrxPodMuteSync.desired(sources, limit: limit).kept
+        desired = BtrxPodMuteSync.desired(visible(sources), limit: limit).kept
         return onSessionReset(nowMs: nowMs, reason: "scan")
     }
 
@@ -267,16 +277,17 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         notTaken.removeAll(); notTakenLabel.removeAll()
         graceFromMs = nowMs
         sessionReason = nil
+        if exemptSrc != 0 { desired.removeAll { $0.srcId == exemptSrc } }
         pending.append(BtrxPodMuteSync.Send(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, label: "-", prio: "-", reason: reason))
         for s in desired { pending.append(add(s, reason)) }
         var logs: [String] = []
-        noteOverflow(BtrxPodMuteSync.desired(present, limit: limit).overflow, &logs)
+        noteOverflow(BtrxPodMuteSync.desired(visible(present), limit: limit).overflow, &logs)
         return finish(nowMs, &logs)
     }
 
     /// A fingerprint link: the old id was a user mute, so the new id is muted the same way.
     public mutating func carryUserMute(srcId: Int, nowMs: Int64) -> BtrxPodMuteSync.Step {
-        if srcId == 0 { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: []) }
+        if srcId == 0 || srcId == exemptSrc { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: []) }
         if !desired.contains(where: { $0.srcId == srcId }) {
             desired.append(BtrxPodMuteSync.Source(srcId: srcId, logicalId: 0, label: "", ageMs: 0, firstHeardUs: 0, prio: BtrxPodMuteSync.prioUser))
         }
@@ -289,7 +300,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public mutating func push(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
         present = sources.filter { $0.srcId != 0 }
-        let pick = BtrxPodMuteSync.desired(sources, limit: limit)
+        let pick = BtrxPodMuteSync.desired(visible(sources), limit: limit)
         desired = pick.kept
         var logs: [String] = []
         noteOverflow(pick.overflow, &logs)
@@ -347,7 +358,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public func warnings() -> [String] {
         var out: [String] = []
-        let overflow = BtrxPodMuteSync.desired(present, limit: limit).overflow
+        let overflow = BtrxPodMuteSync.desired(visible(present), limit: limit).overflow
         if overflow > 0 { out.append(BtrxPodMuteSync.overflow(overflow, limit: BtrxPodMuteSync.shownLimit(buildHash: capBuild))) }
         if noMutesWarned && !applied.isEmpty { out.append(BtrxPodMuteSync.noMutes(applied.count)) }
         for id in notTaken { if let label = notTakenLabel[id] { out.append(BtrxPodMuteSync.notTaken(label)) } }
@@ -391,7 +402,43 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         logs.append("BBMUTE limit n=\(learned) learned=1")
     }
 
+    public mutating func setExemptSrc(_ srcId: Int) { exemptSrc = srcId }
+
+    public func keptIds() -> Set<Int> { Set(desired.map(\.srcId)) }
+
+    /// True once when this push queued a MUTE_REMOVE for `srcId`.
+    public mutating func takeRemove(_ srcId: Int) -> Bool { removeAsked.remove(srcId) != nil }
+
+    /// Recompute desired from the last set after ``setExemptSrc``, and queue the diff.
+    public mutating func rebaseExempt(nowMs: Int64) -> BtrxPodMuteSync.Step {
+        let pick = BtrxPodMuteSync.desired(visible(present), limit: limit)
+        desired = pick.kept
+        var logs: [String] = []
+        noteOverflow(pick.overflow, &logs)
+        queueDiff()
+        return finish(nowMs, &logs)
+    }
+
+    /// Same desired-set update as ``rebaseExempt``, without queueing frames (the link cannot send).
+    public mutating func stageExempt() {
+        desired = BtrxPodMuteSync.desired(visible(present), limit: limit).kept
+    }
+
+    private func visible(_ sources: [BtrxPodMuteSync.Source]) -> [BtrxPodMuteSync.Source] {
+        guard exemptSrc != 0 else { return sources }
+        return sources.map { s in
+            guard s.srcId == exemptSrc else { return s }
+            var copy = s
+            copy.prio = nil
+            return copy
+        }
+    }
+
     private mutating func queueDiff() {
+        if exemptSrc != 0 {
+            removeAsked.remove(exemptSrc)
+            pending.removeAll { $0.srcId == exemptSrc && $0.op == BtrxProtocol.MUTE_ADD }
+        }
         let want = Dictionary(uniqueKeysWithValues: desired.map { ($0.srcId, $0) })
         var removals: [BtrxPodMuteSync.Send] = []
         var silentTaken: [Applied] = []
@@ -404,7 +451,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
                 applied[id] = a
                 continue
             }
-            let reason = removalReason(a)
+            let reason = (exemptSrc != 0 && a.srcId == exemptSrc) ? BtrxPodMuteSync.reasonUnmute : removalReason(a)
             if a.taken && reason == BtrxPodMuteSync.reasonGone {
                 silentTaken.append(a)
                 continue
@@ -422,7 +469,10 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
             }
         }
         var queued = Set(pending.map { "\($0.op):\($0.srcId)" })
-        for f in removals where queued.insert("\(f.op):\(f.srcId)").inserted { pending.append(f) }
+        for f in removals {
+            if f.op == BtrxProtocol.MUTE_REMOVE { removeAsked.insert(f.srcId) }
+            if queued.insert("\(f.op):\(f.srcId)").inserted { pending.append(f) }
+        }
         for f in adds where queued.insert("\(f.op):\(f.srcId)").inserted { pending.append(f) }
     }
 

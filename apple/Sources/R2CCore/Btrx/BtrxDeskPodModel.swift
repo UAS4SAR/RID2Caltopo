@@ -255,6 +255,8 @@ public final class BtrxDeskPodModel {
         public var podLearnedOwnAircraft = false
         /// src ids the paired pod confirmed on its saved ignore list (FILTER_ACK ok=1).
         public var savedIgnores: [Int] = []
+        /// Src ids MUTE_ACK has confirmed the pod is holding. A sent mute is not in this set until the ack.
+        public var podAckedMutes: Set<Int> = []
         /// Op 3 / 4 requests waiting for FILTER_ACK, oldest first.
         public var filterPending: [PendingFilter] = []
         /// The latest saved-ignore result, for the BTRX pane.
@@ -1586,6 +1588,7 @@ public final class BtrxDeskPodModel {
         s.savedIgnoreSupported = savedIgnoreSupportedNow
         s.podLearnedOwnAircraft = podLearnedOwnAircraftNow
         s.savedIgnores = savedIgnores.sorted()
+        s.podAckedMutes = muteAcks.heldIds()
         s.filterPending = pendingFilters
         s.filterMessage = filterMessage
         s.ignoreWarning = ignoreWarning
@@ -2324,6 +2327,26 @@ public final class BtrxDeskPodModel {
         s.sendFrame(to: pod.node, frame: BtrxProtocol.steerMuteFrame(seq: s.nextSeq(), podId: pod.podId, op: BtrxProtocol.MUTE_CLEAR), channel: channel(for: pod.node))
         muteAcks.noteSend(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, nowMs: clock())
         applyMuteStep(mutePlanner.onManualClear(nowMs: clock()))
+    }
+
+    /// While pinpoint holds `srcId`, category and session mutes for it are not sent to the pod. 0 clears.
+    public func setPinpointExempt(_ srcId: Int) { mutePlanner.setExemptSrc(srcId) }
+
+    /// Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send.
+    public func rebasePinpointExempt() {
+        if steerMuteLinkReady && srcReportPod() {
+            applyMuteStep(mutePlanner.rebaseExempt(nowMs: clock()))
+        } else {
+            mutePlanner.stageExempt()
+        }
+    }
+
+    /// True once if the last mute diff queued MUTE_REMOVE for `srcId`.
+    public func takePinpointRemove(_ srcId: Int) -> Bool { mutePlanner.takeRemove(srcId) }
+
+    /// Kept planner slots, and the src ids MUTE_ACK has confirmed. A mute is on the pod only when acked.
+    public func podMuteHeld() -> BtrxPodMuteSync.Held {
+        BtrxPodMuteSync.Held(kept: mutePlanner.keptIds(), acked: muteAcks.heldIds())
     }
 
     /// Bearing snapshot (≤ 1 Hz): recompute the pod mute list and send the diff. Returns the warning lines.

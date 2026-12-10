@@ -2077,6 +2077,31 @@ class BtrxDeskPodModel(
         deliver(sends)
     }
 
+    /** While pinpoint holds [srcId], category and session mutes for it are not sent to the pod. 0 clears. */
+    fun setPinpointExempt(srcId: Int) {
+        synchronized(this) { podMutes.setExemptSrc(srcId) }
+    }
+
+    /** Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send. */
+    fun rebasePinpointExempt() {
+        val sends = synchronized(this) {
+            val now = clock()
+            podMutes.setPodCap(pairedPod?.podId ?: 0L, pairedBuildLocked())
+            if (scanLinkReadyLocked() && srcReportPodLocked()) emitMuteStepLocked(podMutes.rebaseExempt(now))
+            else podMutes.stageExempt()
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    /** True once if the last mute diff queued MUTE_REMOVE for [srcId]. */
+    fun takePinpointRemove(srcId: Int): Boolean = synchronized(this) { podMutes.takeRemove(srcId) }
+
+    /** Kept planner slots, and the src ids MUTE_ACK has confirmed. A mute is on the pod only when acked. */
+    fun podMuteHeld(): BtrxPodMuteSync.Held = synchronized(this) {
+        BtrxPodMuteSync.Held(podMutes.keptIds(), muteAcks.heldIds())
+    }
+
     /**
      * When the pod saves ignores, the DJI own-aircraft rule is op 3 instead of a mute slot.
      * Op 1 is used only as the fallback after FILTER_ACK ok=0, or when the firmware has no saved list.

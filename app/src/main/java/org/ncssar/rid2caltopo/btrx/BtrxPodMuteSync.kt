@@ -89,6 +89,9 @@ object BtrxPodMuteSync {
 
     data class Step(val frames: List<Send>, val logs: List<String>, val warnings: List<String>)
 
+    /** [kept] is the planner's desired set. [acked] is what MUTE_ACK says the pod holds. */
+    data class Held(val kept: Set<Int>, val acked: Set<Int>)
+
     /** Desired mutes in priority order, deduped by src id, capped at [limit]. */
     data class Desired(val kept: List<Source>, val overflow: Int)
 
@@ -197,6 +200,21 @@ class BtrxPodMutePlanner {
     private var capBuild: Int? = null
     private var nominalLimit = BtrxPodMuteSync.POD_MUTE_LIMIT_LEGACY
     private var learnedLimit: Int? = null
+    /** Pinpoint's source. It is not a desired mute, and a taken mute is removed. 0 = none. */
+    private var exemptSrc = 0
+    private val removeAsked = HashSet<Int>()
+
+    fun setExemptSrc(srcId: Int) { exemptSrc = srcId }
+
+    fun keptIds(): Set<Int> = desired.mapTo(HashSet()) { it.srcId }
+
+    /** True once when this push queued a MUTE_REMOVE for [srcId]. */
+    fun takeRemove(srcId: Int): Boolean = removeAsked.remove(srcId)
+
+    private fun visible(sources: List<BtrxPodMuteSync.Source>): List<BtrxPodMuteSync.Source> {
+        if (exemptSrc == 0) return sources
+        return sources.map { if (it.srcId == exemptSrc) it.copy(prio = null) else it }
+    }
 
     /**
      * Per-pod cap from HEALTH build_hash. A learned cap (a refused add) is kept until the
@@ -228,7 +246,7 @@ class BtrxPodMutePlanner {
     /** Remember the set without queueing frames (the link is down; a reconnect sends it). */
     fun remember(sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
         present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(sources, slotLimit())
+        val pick = BtrxPodMuteSync.desired(visible(sources), slotLimit())
         desired = pick.kept
         val logs = ArrayList<String>()
         noteOverflow(pick.overflow, logs)
@@ -240,7 +258,9 @@ class BtrxPodMutePlanner {
      * Queues STEER_MUTE op 1 (reason link) unless that add is already applied or waiting.
      */
     fun carryUserMute(srcId: Int, nowMs: Long): BtrxPodMuteSync.Step {
-        if (srcId == 0) return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        if (srcId == 0 || (exemptSrc != 0 && srcId == exemptSrc)) {
+            return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        }
         if (desired.none { it.srcId == srcId }) {
             desired = desired + BtrxPodMuteSync.Source(srcId, 0, "", 0L, 0L, BtrxPodMuteSync.PRIO_USER)
         }
@@ -255,12 +275,31 @@ class BtrxPodMutePlanner {
     /** Latest desired set, and any frames due at [nowMs] (at most 4 in the last second). */
     fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
         present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(sources, slotLimit())
+        val pick = BtrxPodMuteSync.desired(visible(sources), slotLimit())
         desired = pick.kept
         val logs = ArrayList<String>()
         noteOverflow(pick.overflow, logs)
         queueDiff()
         return finish(nowMs, logs)
+    }
+
+    /**
+     * Recompute [desired] from the last set after [setExemptSrc], and queue the diff.
+     * Used when pinpoint opens or closes with no fresh snapshot.
+     */
+    fun rebaseExempt(nowMs: Long): BtrxPodMuteSync.Step {
+        val pick = BtrxPodMuteSync.desired(visible(present), slotLimit())
+        desired = pick.kept
+        val logs = ArrayList<String>()
+        noteOverflow(pick.overflow, logs)
+        queueDiff()
+        return finish(nowMs, logs)
+    }
+
+    /** Same desired-set update as [rebaseExempt], without queueing frames (the link cannot send). */
+    fun stageExempt() {
+        val pick = BtrxPodMuteSync.desired(visible(present), slotLimit())
+        desired = pick.kept
     }
 
     /**
@@ -283,10 +322,11 @@ class BtrxPodMutePlanner {
         noMutesWarned = false
         notTakenLabels.clear()
         graceFromMs = nowMs
+        if (exemptSrc != 0) desired = desired.filter { it.srcId != exemptSrc }
         val logs = ArrayList<String>()
         pending += BtrxPodMuteSync.Send(BtrxProtocol.MUTE_CLEAR, 0, "-", "-", reason)
         for (s in desired) pending += sendAdd(s, reason)
-        noteOverflow(BtrxPodMuteSync.desired(present, slotLimit()).overflow, logs)
+        noteOverflow(BtrxPodMuteSync.desired(visible(present), slotLimit()).overflow, logs)
         return finish(nowMs, logs)
     }
 
@@ -335,14 +375,15 @@ class BtrxPodMutePlanner {
     }
 
     /** True when this src id is a mute the app asked for (own, row, rule, user, or launch). */
-    fun appAskedSrc(srcId: Int): Boolean = present.any { it.srcId == srcId && it.prio != null }
+    fun appAskedSrc(srcId: Int): Boolean =
+        srcId != exemptSrc && present.any { it.srcId == srcId && it.prio != null }
 
     /** True when at least one requested mute did not fit (8 before 0x0110, 32 from 0x0110). */
-    fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(present, slotLimit()).overflow > 0
+    fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(visible(present), slotLimit()).overflow > 0
 
     fun warnings(): List<String> {
         val out = ArrayList<String>()
-        val overflow = BtrxPodMuteSync.desired(present, slotLimit()).overflow
+        val overflow = BtrxPodMuteSync.desired(visible(present), slotLimit()).overflow
         if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow, BtrxPodMuteSync.shownLimit(capBuild))
         if (noMutesWarned && applied.isNotEmpty()) out += BtrxPodMuteSync.noMutesWarning(applied.size)
         notTakenLabels.values.forEach { out += BtrxPodMuteSync.notTakenWarning(it) }
@@ -374,6 +415,16 @@ class BtrxPodMutePlanner {
     }
 
     private fun queueDiff() {
+        if (exemptSrc != 0) {
+            removeAsked.remove(exemptSrc)
+            val keptPending = ArrayDeque<BtrxPodMuteSync.Send>()
+            for (p in pending) {
+                if (p.srcId == exemptSrc && p.op == BtrxProtocol.MUTE_ADD) continue
+                keptPending += p
+            }
+            pending.clear()
+            for (p in keptPending) pending += p
+        }
         val want = desired.associateBy { it.srcId }
         val removals = ArrayList<BtrxPodMuteSync.Send>()
         val silentTaken = ArrayList<Applied>()
@@ -386,7 +437,13 @@ class BtrxPodMutePlanner {
                 }
                 continue
             }
-            val reason = removalReason(a)
+            // Pinpoint asked for this source: take it off the pod even when a taken mute
+            // would otherwise stay through a long silence.
+            val reason = if (a.srcId == exemptSrc && exemptSrc != 0) {
+                BtrxPodMuteSync.REASON_UNMUTE
+            } else {
+                removalReason(a)
+            }
             // A pod-accepted mute stays for the session. Silence (gone) is expected.
             // A higher-priority add may evict one of these, and that removal is unmute.
             if (a.taken && reason == BtrxPodMuteSync.REASON_GONE) {
@@ -410,7 +467,10 @@ class BtrxPodMutePlanner {
             }
         }
         val queued = pending.map { it.op to it.srcId }.toMutableSet()
-        for (f in removals) if (queued.add(f.op to f.srcId)) pending += f
+        for (f in removals) {
+            if (f.op == BtrxProtocol.MUTE_REMOVE) removeAsked += f.srcId
+            if (queued.add(f.op to f.srcId)) pending += f
+        }
         for (f in adds) if (queued.add(f.op to f.srcId)) pending += f
     }
 

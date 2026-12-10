@@ -44,7 +44,9 @@ public enum BtrxRc33 {
     public static let signalsList = "Signals list"
     public static let showSignals = "Show signals list"
     public static let hideSignals = "Hide signals list"
-    public static let hideMenu = "Hide…"
+    public static let hideMenu = "Mute…"
+    public static let pinpoint = "Pinpoint"
+    public static let pinpointThis = "Pinpoint this"
     public static let nearby = "Nearby signals"
     public static let signalsPill = "Signals"
     public static let focus = "Focus"
@@ -54,9 +56,9 @@ public enum BtrxRc33 {
     public static let restore = "Restore"
     public static let cancel = "Cancel"
     public static let presetTitles: [String: String] = [
-        hideApple: "Hide Apple",
-        hideSamsung: "Hide Samsung",
-        hideAppliances: "Hide chargers, cameras and appliances",
+        hideApple: "Mute Apple",
+        hideSamsung: "Mute Samsung",
+        hideAppliances: "Mute chargers, cameras and appliances",
         androidSearch: "Searching for an Android: hide Apple",
         iphoneSearch: "Searching for an iPhone: hide Android",
     ]
@@ -396,6 +398,8 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
     private var rows: [BtrxIgnoreRow] = []
     private var sessionKeys = Set<UInt64>()
     private var rules = Set<String>()
+    /// Src id exempt from category rules while Pinpoint is open. 0 = none. Rows and session keys still hide.
+    private var pinpointExempt = 0
     private var loggedSkips: Set<String> = []
     private var loggedHidden: Set<String> = []
 
@@ -417,6 +421,41 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
     public var sessionKeyCount: Int { lock.lock(); defer { lock.unlock() }; return sessionKeys.count }
     public var ruleCount: Int { lock.lock(); defer { lock.unlock() }; return rules.count }
     public func ruleOn(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return rules.contains(id) }
+    /// Category rules currently on. Empty at launch; ``clearAllForScan`` empties them again.
+    public func activeRules() -> Set<String> { lock.lock(); defer { lock.unlock() }; return rules }
+    public var pinpointExemptSrc: Int { lock.lock(); defer { lock.unlock() }; return pinpointExempt }
+
+    /// Category rules skip this src until ``clearPinpointExempt``. Session rows are unchanged.
+    public func setPinpointExempt(_ srcId: Int) {
+        lock.lock(); pinpointExempt = srcId; lock.unlock()
+    }
+
+    public func clearPinpointExempt() { setPinpointExempt(0) }
+
+    /// True when a session row or session key covers this source. Category rules are not included.
+    public func sessionMatches(_ s: BtrxIgnoreSubject) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return sessionKeys.contains(s.key) || rows.contains { $0.matches(s) }
+    }
+
+    /// Drops session rows and session keys for this source. Category rules stay.
+    /// True when a row or session key was removed.
+    @discardableResult
+    public func releaseSessionMute(srcId: Int, logicalId: Int, key: UInt64) -> Bool {
+        lock.lock()
+        let before = rows.count + sessionKeys.count
+        if key != 0 { sessionKeys.remove(key) }
+        let addr = String(format: "%016llx", key)
+        rows.removeAll { row in
+            if srcId != 0, row.src == srcId { return true }
+            if key != 0, row.addr?.caseInsensitiveCompare(addr) == .orderedSame { return true }
+            if logicalId != 0, row.logical == logicalId, row.src == nil || row.src == 0 { return true }
+            return false
+        }
+        let changed = rows.count + sessionKeys.count != before
+        lock.unlock()
+        return changed
+    }
 
     public struct Plan: Equatable, Sendable {
         public var hideKeys: Set<UInt64>
@@ -437,6 +476,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if sessionKeys.contains(s.key) || rows.contains(where: { $0.matches(s) }) { return true }
         if s.key == focusKey { return false }
+        if pinpointExempt != 0 && s.srcId == pinpointExempt { return false }
         return rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
     }
 
@@ -454,6 +494,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         for s in subjects {
             let rowHit = rows.first { $0.matches(s) }
             let sessionHit = sessionKeys.contains(s.key)
+            let exempt = pinpointExempt != 0 && s.srcId == pinpointExempt
             let hit = rules.filter { BtrxIgnoreMatch.matches(rule: $0, subject: s) }.sorted()
             if sessionHit || rowHit != nil {
                 hide.insert(s.key)
@@ -465,6 +506,15 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
                     let token = "\(s.key)|\(rule)"
                     skips.insert(token)
                     if !loggedSkips.contains(token) { logs.append(BtrxRc33.keepFocus(src: s.shortId, rule: rule)) }
+                }
+                continue
+            }
+            if exempt && !hit.isEmpty {
+                let token = "\(s.key)|pinpoint"
+                skips.insert(token)
+                if !loggedSkips.contains(token) {
+                    let src = s.shortId.isEmpty ? "-" : s.shortId
+                    logs.append("BBIGN rule skip src=\(src) logical=\(s.logicalId) reason=pinpoint")
                 }
                 continue
             }
@@ -487,7 +537,8 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
                 if s.srcId != 0 { g.rowSrc.insert(s.srcId) }
                 if s.logicalId != 0 { g.rowLogical.insert(s.logicalId) }
             }
-            let rule = rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
+            let exempt = pinpointExempt != 0 && s.srcId == pinpointExempt
+            let rule = !exempt && rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
             if rule && s.key != focusKey {
                 g.ruleKeys.insert(s.key)
                 if s.srcId != 0 { g.ruleSrc.insert(s.srcId) }
