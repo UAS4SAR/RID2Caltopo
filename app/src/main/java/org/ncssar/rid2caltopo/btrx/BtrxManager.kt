@@ -733,6 +733,15 @@ object BtrxManager {
      * The list is the bearing snapshot unioned with signal, name, and pod-mute src ids.
      */
     val pickerRows: StateFlow<List<BtrxPinpoint.PickerRow>> = _pickerRows.asStateFlow()
+    private val _nearbyRows = MutableStateFlow<List<BtrxPinpoint.PickerRow>>(emptyList())
+    /**
+     * Seen-signal rows when the bearing engine has no view. Rebuilt while that panel or its
+     * summary chip is on screen, at most once a second. Refresh builds at once.
+     */
+    val nearbyRows: StateFlow<List<BtrxPinpoint.PickerRow>> = _nearbyRows.asStateFlow()
+    private var nearbyShown = false
+    private var nearbyToken = 0L
+    private var nearbyAtMs = 0L
     private val _pinpointPendingNew = MutableStateFlow(0)
     /** Sources heard since the picker froze its order. Cleared on Refresh and when the picker closes. */
     val pinpointPendingNew: StateFlow<Int> = _pinpointPendingNew.asStateFlow()
@@ -759,6 +768,55 @@ object BtrxManager {
         _signalsHidden.value = hidden
         if (hidden) _bulkMuteSummary.value = BtrxPinpoint.BulkMuteSummary.EMPTY
         logDebug(if (hidden) "BBUI panel signals hidden" else "BBUI panel signals shown via=${via ?: "-"}")
+    }
+
+    /**
+     * Snapshot-less Nearby Signals is on screen (the list or the summary chip). Builds once.
+     * [token] is that appearance. A later appearance's stop does not clear an older one's flag.
+     */
+    fun setNearbyPanelShown(shown: Boolean, token: Long) {
+        worker.execute {
+            if (shown) {
+                nearbyToken = token
+                nearbyShown = true
+                publishNearby(force = true)
+            } else if (nearbyToken == token) {
+                nearbyShown = false
+            }
+        }
+    }
+
+    /** Refresh on the snapshot-less list. No-op while that list is not shown. */
+    fun refreshNearbyRows() {
+        worker.execute { publishNearby(force = true) }
+    }
+
+    /** One-second tick. Skipped when the last build was under a second ago. */
+    fun tickNearbyRows() {
+        worker.execute { publishNearby(force = false) }
+    }
+
+    private fun publishNearby(force: Boolean) {
+        if (!nearbyShown) return
+        val now = System.currentTimeMillis()
+        if (!force && now - nearbyAtMs < 1_000L) return
+        nearbyAtMs = now
+        val held = model.podMuteHeld()
+        _nearbyRows.value = BtrxPinpoint.rowsWithoutBearing(
+            bearing.seenSignals(),
+            held.kept + held.acked,
+            sessionSrcIds(_ignores.value),
+            now,
+        )
+    }
+
+    private fun sessionSrcIds(state: BtrxRc33.IgnoreState): Set<Int> {
+        val out = HashSet<Int>()
+        for (token in state.rows) {
+            val id = BtrxRc33.decodeRow(token)?.srcId ?: continue
+            if (id != 0) out += id
+        }
+        return out
     }
 
     /**
@@ -1023,82 +1081,11 @@ object BtrxManager {
                 launch = s.launch,
             )
         }
-        val bearingIds = bearingRows.mapNotNull { it.srcId.takeIf { id -> id != 0 } }.toSet()
-        val outside = ArrayList<BtrxPinpoint.RankSource>()
-        for (seen in bearing.seenSignals()) {
-            if (seen.srcId == 0 || seen.srcId in bearingIds) continue
-            outside += outsideRank(seen, wall, podMuted, state)
-        }
-        val have = bearingIds + outside.map { it.srcId }
-        for (id in podMuted) {
-            if (id == 0 || id in have) continue
-            outside += muteOnlyRank(id)
-        }
-        return BtrxPinpoint.rank(BtrxPinpoint.unionBySrc(bearingRows, outside), nowUs)
-    }
-
-    private fun outsideRank(
-        seen: BtrxPinpoint.SeenSignal,
-        wallMs: Long,
-        podMuted: Set<Int>,
-        state: BtrxRc33.IgnoreState,
-    ): BtrxPinpoint.RankSource {
-        val ago = BtrxPinpoint.heardAgoS(seen.seenMs, wallMs)
-        val hex = BtrxPinpoint.srcHex(seen.srcId)
-        val name = seen.name?.takeIf { it.isNotBlank() }
-            ?: seen.maker?.takeIf { it.isNotBlank() }
-            ?: hex
-        val peak = seen.peakRssiDbm ?: listOfNotNull(seen.rssiPortDbm, seen.rssiStbdDbm).maxOrNull()
-        return BtrxPinpoint.RankSource(
-            key = seen.srcId.toLong() and 0xFFFF,
-            srcId = seen.srcId,
-            uiName = name,
-            shortId = hex,
-            className = "—",
-            maker = seen.maker,
-            deviceInfoLine = seen.deviceInfoLine,
-            lastRssiDbm = peak,
-            maxRssiDbm = seen.peakRssiDbm,
-            rssiPortDbm = seen.rssiPortDbm,
-            rssiStbdDbm = seen.rssiStbdDbm,
-            lastHeardUs = 0L,
-            reportsInWindow = seen.hits ?: 0,
-            muted = seen.srcId in podMuted || seen.appMuted || sessionMuted(state, seen.srcId),
-            focused = false,
-            own = false,
-            fresh = ago in 0..BtrxStaleness.NEW_S.toLong(),
-            inBearing = false,
-            heardAgoS = ago,
+        return BtrxPinpoint.rank(
+            BtrxPinpoint.withOutside(bearingRows, bearing.seenSignals(), podMuted, sessionSrcIds(state), wall),
+            nowUs,
         )
     }
-
-    private fun muteOnlyRank(srcId: Int): BtrxPinpoint.RankSource {
-        val hex = BtrxPinpoint.srcHex(srcId)
-        return BtrxPinpoint.RankSource(
-            key = srcId.toLong() and 0xFFFF,
-            srcId = srcId,
-            uiName = hex,
-            shortId = hex,
-            className = "—",
-            maker = null,
-            deviceInfoLine = null,
-            lastRssiDbm = null,
-            maxRssiDbm = null,
-            rssiPortDbm = null,
-            rssiStbdDbm = null,
-            lastHeardUs = 0L,
-            reportsInWindow = 0,
-            muted = true,
-            focused = false,
-            own = false,
-            fresh = false,
-            inBearing = false,
-            heardAgoS = -1L,
-        )
-    }
-
-    private fun sessionMuted(state: BtrxRc33.IgnoreState, srcId: Int): Boolean =
-        srcId != 0 && state.rows.any { BtrxRc33.decodeRow(it)?.srcId == srcId }
 
     fun dismissFailStrip() {
         val logs = synchronized(failStrip) { failStrip.dismiss(System.currentTimeMillis()) }

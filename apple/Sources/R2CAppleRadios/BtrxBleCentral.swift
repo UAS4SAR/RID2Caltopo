@@ -95,6 +95,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private let events: Events
     /// Main-actor sink for the pinpoint panel, picker rows, and bulk-mute line. BTRX queue calls it.
     var onPinpointUi: (@Sendable (BtrxPinpoint.View?, Bool, [BtrxPinpoint.PickerRow], Int, BtrxPinpoint.BulkMuteSummary) -> Void)?
+    /// Snapshot-less Nearby rows. BTRX queue calls it, at most once a second while that panel is shown.
+    var onNearbyRows: (@Sendable ([BtrxPinpoint.PickerRow]) -> Void)?
     private var model: Model!
     private var manager: CBCentralManager?
 
@@ -456,12 +458,54 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
 
     /// Nearby Signals is on screen. The bulk-mute line is counted only then, and only when a rule is on.
     private var signalsPanelShown = false
+    /// Snapshot-less Nearby list or its summary chip. Rows rebuild at most once a second.
+    private var nearbyShown = false
+    private var nearbyToken = 0
+    private var nearbyAtMs: Int64 = 0
 
     func setSignalsPanelShown(_ shown: Bool) {
         queue.async { [self] in
             signalsPanelShown = shown
             publishPinpoint(view: nil, updateView: false, rebuild: false, resort: false)
         }
+    }
+
+    /// Snapshot-less Nearby Signals is on screen. Builds the seen-signal rows once.
+    /// `token` is that appearance. A later appearance's stop does not clear an older one's flag.
+    func setNearbyPanelShown(_ shown: Bool, token: Int) {
+        queue.async { [self] in
+            if shown {
+                nearbyToken = token
+                nearbyShown = true
+                publishNearby(force: true)
+            } else if nearbyToken == token {
+                nearbyShown = false
+            }
+        }
+    }
+
+    /// Refresh on the snapshot-less list. No-op while that list is not shown.
+    func refreshNearbyRows() {
+        queue.async { [self] in publishNearby(force: true) }
+    }
+
+    /// One-second tick. Skipped when the last build was under a second ago.
+    func tickNearbyRows() {
+        queue.async { [self] in publishNearby(force: false) }
+    }
+
+    private func publishNearby(force: Bool) {
+        guard nearbyShown else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if !force && now - nearbyAtMs < 1_000 { return }
+        nearbyAtMs = now
+        let held = model.podMuteHeld()
+        let rows = BtrxPinpoint.rowsWithoutBearing(
+            seen: bearing.seenSignals(),
+            podMuted: held.kept.union(held.acked),
+            sessionSrc: BtrxIgnoreStore.shared.sessionSrcIds(),
+            wallMs: now)
+        onNearbyRows?(rows)
     }
 
     func setPinpointPickerOpen(_ open: Bool) {
@@ -1367,6 +1411,9 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 self.bulkMuteSummary = bulk
             }
         }
+        central.onNearbyRows = { [weak self] rows in
+            Task { @MainActor in self?.nearbyRows = rows }
+        }
         central.setReadDeviceInfo(BtrxScan.readDeviceInfo(defaults))
         central.setIncludePrivateAddresses(BtrxScan.readIncludePrivate(defaults))
     }
@@ -1564,6 +1611,13 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// Nearby Signals panel visibility. The bulk-mute line is counted only while this is shown.
     public func setSignalsPanelShown(_ shown: Bool) { central.setSignalsPanelShown(shown) }
 
+    /// Snapshot-less Nearby list or summary chip. Builds seen-signal rows, then at most once a second.
+    public func setNearbyPanelShown(_ shown: Bool, token: Int) { central.setNearbyPanelShown(shown, token: token) }
+    /// Refresh on the snapshot-less list. No-op while that list is not shown.
+    public func refreshNearbyRows() { central.refreshNearbyRows() }
+    /// One-second tick from the snapshot-less panel.
+    public func tickNearbyRows() { central.tickNearbyRows() }
+
     /// "Mute" on the stream-view steering overlay.
     public func muteSteeringSource() { central.muteSteeringSource() }
     /// "Clear mutes" on the Desk Pod screen.
@@ -1638,6 +1692,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     @Published public private(set) var pinpoint: BtrxPinpoint.View?
     /// Bearing sources unioned with signal, name, and pod-mute src ids. Order freezes while the picker is open.
     @Published public private(set) var pickerRows: [BtrxPinpoint.PickerRow] = []
+    /// Seen-signal rows when the bearing engine has no view. At most one rebuild a second while shown.
+    @Published public private(set) var nearbyRows: [BtrxPinpoint.PickerRow] = []
     /// Sources heard since the picker froze its order. Cleared on Refresh and when the picker closes.
     @Published public private(set) var pinpointPendingNew = 0
     /// Category rules that are on, how many sources they match, and how many of those are muted
@@ -1663,7 +1719,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 guard let self else { return }
                 if on && !running { self.bearingOn = false }
                 self.bearingError = error
-                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pickerRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
+                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
             } })
     }
 

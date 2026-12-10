@@ -340,6 +340,99 @@ object BtrxPinpoint {
         }
     }
 
+    /**
+     * Nearby Signals and the pinpoint picker when the bearing engine has no view.
+     * Bearing rows are empty: only the signal store, name book, and pod-mute src ids.
+     */
+    fun rowsWithoutBearing(
+        seen: List<SeenSignal>,
+        podMuted: Set<Int>,
+        sessionSrc: Set<Int>,
+        wallMs: Long,
+    ): List<PickerRow> = rank(withOutside(emptyList(), seen, podMuted, sessionSrc, wallMs), 0L)
+
+    /** Bearing rows plus every src the signal store still has, then pod-mute src ids neither listed. */
+    fun withOutside(
+        bearing: List<RankSource>,
+        seen: List<SeenSignal>,
+        podMuted: Set<Int>,
+        sessionSrc: Set<Int>,
+        wallMs: Long,
+    ): List<RankSource> {
+        val bearingIds = HashSet<Int>()
+        for (row in bearing) if (row.srcId != 0) bearingIds += row.srcId
+        val outside = ArrayList<RankSource>()
+        for (row in seen) {
+            if (row.srcId == 0 || row.srcId in bearingIds) continue
+            outside += outsideRank(row, wallMs, podMuted, sessionSrc)
+        }
+        val have = HashSet(bearingIds)
+        for (row in outside) have += row.srcId
+        for (id in podMuted) {
+            if (id == 0 || id in have) continue
+            outside += muteOnlyRank(id)
+            have += id
+        }
+        return unionBySrc(bearing, outside)
+    }
+
+    /** A signal-store or name-book src that the bearing snapshot does not list. */
+    fun outsideRank(seen: SeenSignal, wallMs: Long, podMuted: Set<Int>, sessionSrc: Set<Int>): RankSource {
+        val ago = heardAgoS(seen.seenMs, wallMs)
+        val hex = srcHex(seen.srcId)
+        val name = seen.name?.takeIf { it.isNotBlank() }
+            ?: seen.maker?.takeIf { it.isNotBlank() }
+            ?: hex
+        val peak = seen.peakRssiDbm ?: listOfNotNull(seen.rssiPortDbm, seen.rssiStbdDbm).maxOrNull()
+        return RankSource(
+            key = seen.srcId.toLong() and 0xFFFF,
+            srcId = seen.srcId,
+            uiName = name,
+            shortId = hex,
+            className = "—",
+            maker = seen.maker,
+            deviceInfoLine = seen.deviceInfoLine,
+            lastRssiDbm = peak,
+            maxRssiDbm = seen.peakRssiDbm,
+            rssiPortDbm = seen.rssiPortDbm,
+            rssiStbdDbm = seen.rssiStbdDbm,
+            lastHeardUs = 0L,
+            reportsInWindow = seen.hits ?: 0,
+            muted = seen.srcId in podMuted || seen.appMuted || seen.srcId in sessionSrc,
+            focused = false,
+            own = false,
+            fresh = ago in 0..BtrxStaleness.NEW_S.toLong(),
+            inBearing = false,
+            heardAgoS = ago,
+        )
+    }
+
+    /** A src the app sent a mute for, with no bearing row and no signal-store row. */
+    fun muteOnlyRank(srcId: Int): RankSource {
+        val hex = srcHex(srcId)
+        return RankSource(
+            key = srcId.toLong() and 0xFFFF,
+            srcId = srcId,
+            uiName = hex,
+            shortId = hex,
+            className = "—",
+            maker = null,
+            deviceInfoLine = null,
+            lastRssiDbm = null,
+            maxRssiDbm = null,
+            rssiPortDbm = null,
+            rssiStbdDbm = null,
+            lastHeardUs = 0L,
+            reportsInWindow = 0,
+            muted = true,
+            focused = false,
+            own = false,
+            fresh = false,
+            inBearing = false,
+            heardAgoS = -1L,
+        )
+    }
+
     /** GATT device-info rows when the pod read them, otherwise the advertised name line. */
     fun deviceInfoLine(info: BtrxDeviceInfo?): String? {
         if (info == null) return null

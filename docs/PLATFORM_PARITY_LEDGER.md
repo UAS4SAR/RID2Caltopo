@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 469 (December 10, 2026): Android `versionCode` 469; Apple `CURRENT_PROJECT_VERSION` 469 (Debug and Release). Nearby Signals and Pinpoint render from seen signals when there is no bearing snapshot.
+
 ### Unreleased — build 468 (December 10, 2026): Android `versionCode` 468; Apple `CURRENT_PROJECT_VERSION` 468 (Debug and Release).
 
 ### Unreleased — build 467 Pinpoint and bulk mutes (December 10, 2026)

@@ -230,6 +230,43 @@ class BtrxPinpointTest {
         assertEquals(listOf("muted", "launch", "own?", "focused", "new", "strongest", "not in bearing"), tagged.tags)
     }
 
+    @Test fun snapshotLessNearbyAndPickerRows() {
+        val seen = BtrxPinpoint.SeenSignal(
+            srcId = 0x00AB,
+            name = "Pod",
+            deviceInfoLine = "Pod info",
+            maker = "Acme",
+            rssiPortDbm = -48,
+            rssiStbdDbm = -55,
+            peakRssiDbm = -40,
+            hits = 4,
+            seenMs = 9_000L,
+            appMuted = false,
+        )
+        val dropped = seen.copy(srcId = 0, name = "drop")
+        val rows = BtrxPinpoint.rowsWithoutBearing(listOf(seen, dropped), setOf(0x00CD), setOf(0x00AB), 13_000L)
+        assertEquals(listOf(0x00AB, 0x00CD), rows.map { it.srcId })
+        val pod = rows[0]
+        assertEquals("Pod", pod.uiName)
+        assertEquals("00ab", pod.srcHex)
+        assertEquals("00ab", pod.shortId)
+        assertEquals(-48, pod.rssiPortDbm)
+        assertEquals(-55, pod.rssiStbdDbm)
+        assertEquals(-40, pod.maxRssiDbm)
+        assertEquals(-40, pod.lastRssiDbm)
+        assertEquals(4L, pod.heardAgoS)
+        assertEquals(4, pod.reportsInWindow)
+        assertEquals(listOf("muted", "new", "strongest", "not in bearing"), pod.tags)
+        val mute = rows[1]
+        assertEquals("00cd", mute.uiName)
+        assertEquals(null, mute.rssiPortDbm)
+        assertEquals(null, mute.rssiStbdDbm)
+        assertEquals(null, mute.maxRssiDbm)
+        assertEquals(-1L, mute.heardAgoS)
+        assertEquals(listOf("muted", "not in bearing"), mute.tags)
+        assertTrue(BtrxPinpoint.rowsWithoutBearing(emptyList(), emptySet(), emptySet(), 0L).isEmpty())
+    }
+
     @Test fun closedListFeedsDoNoWorkUntilASurfaceOpens() {
         val gate = BtrxPinpoint.ListGate()
         assertFalse(gate.open)

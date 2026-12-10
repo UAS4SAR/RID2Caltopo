@@ -59,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import org.ncssar.rid2caltopo.ui.theme.RID2CaltopoTheme
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSettings
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSource
@@ -566,6 +569,7 @@ fun BtrxPinnedInspectCard(
 @Composable
 fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
+    val nearby by BtrxManager.nearbyRows.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val ignores by BtrxManager.ignores.collectAsState()
@@ -621,14 +625,33 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
             val active = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys).size
             val muted = BtrxRc39Display.mutedCount(ignores, btrxRc33Subjects(s), s.focusKey)
-            Surface(
+            BtrxSignalsSummaryChip(
+                BtrxRc39Display.signalsSummary(active, muted),
                 Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp),
-                shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
-            ) {
-                Text(
-                    BtrxRc39Display.signalsSummary(active, muted),
-                    Modifier.clickable { BtrxManager.setSignalsHidden(false, "summary") }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
+            )
+        } else if (s == null) {
+            val nearbyWatch = remember { System.nanoTime() }
+            LaunchedEffect(nearbyWatch) {
+                BtrxManager.setNearbyPanelShown(true, nearbyWatch)
+                try {
+                    while (true) {
+                        delay(1_000)
+                        BtrxManager.tickNearbyRows()
+                    }
+                } finally {
+                    BtrxManager.setNearbyPanelShown(false, nearbyWatch)
+                }
+            }
+            if (!hidden) {
+                BtrxNearbySignalsPanel(
+                    nearby,
+                    Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp).width(320.dp).heightIn(max = cap),
+                )
+            } else {
+                val muted = nearby.count { "muted" in it.tags }
+                BtrxSignalsSummaryChip(
+                    BtrxRc39Display.signalsSummary(nearby.size - muted, muted),
+                    Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp),
                 )
             }
         }
@@ -890,8 +913,9 @@ private fun BtrxSignalsPanel(
     val strongest = if (listen.mode == BtrxRc35.ListenMode.IGNORE) null else BtrxRc33.strongestKey(listed, s.tUs)
     val focused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     var ignoreAll by remember { mutableStateOf<org.ncssar.rid2caltopo.btrx.BtrxBearingSource?>(null) }
-    Surface(modifier, shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
-        Column(Modifier.padding(8.dp)) {
+    BoxWithConstraints(modifier) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
+        Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(BtrxRc33.nearbyTitle(listed.size), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 TextButton(onClick = { orderHolder.refresh = true; tick++ }) {
@@ -924,7 +948,7 @@ private fun BtrxSignalsPanel(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            LazyColumn(Modifier.weight(1f, fill = false)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 if (focused != null) {
                     item(key = "focus-line") {
                         btrxFocusLine(s, pod, listen)?.let { where ->
@@ -1005,6 +1029,7 @@ private fun BtrxSignalsPanel(
             }
         }
     }
+    }
     val ignoreTarget = ignoreAll
     if (ignoreTarget != null) {
         val plan = BtrxIgnoreAllExcept.plan(s.sources, s.tUs, ignoreTarget, emptyList(), null, false)
@@ -1031,6 +1056,85 @@ private fun BtrxSignalsPanel(
     }
 }
 
+@Composable
+private fun BtrxSignalsSummaryChip(text: String, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
+        Text(
+            text,
+            Modifier.clickable { BtrxManager.setSignalsHidden(false, "summary") }.padding(horizontal = 12.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/**
+ * Nearby Signals with no bearing view. Rows are [BtrxManager.nearbyRows]. Mute and Focus need a
+ * bearing source, so they are omitted. Pinpoint uses the src id from SRC_REPORT.
+ */
+@Composable
+private fun BtrxNearbySignalsPanel(rows: List<BtrxPinpoint.PickerRow>, modifier: Modifier = Modifier) {
+    var pinpointPicker by remember { mutableStateOf(false) }
+    BoxWithConstraints(modifier) {
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
+            Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(BtrxRc33.nearbyTitle(rows.size), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    TextButton(onClick = { BtrxManager.refreshNearbyRows() }) {
+                        Text(BtrxRc39Display.REFRESH, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { BtrxManager.setSignalsHidden(true, null) }) { Text("×", color = Color.White) }
+                }
+                TextButton(onClick = { pinpointPicker = true }) {
+                    Text(BtrxRc33.PINPOINT, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                }
+                if (rows.isEmpty()) {
+                    Text("No sources", style = MaterialTheme.typography.bodySmall)
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    items(rows.size) { index ->
+                        BtrxNearbySeenRow(rows[index])
+                    }
+                }
+            }
+        }
+    }
+    if (pinpointPicker) {
+        BtrxPinpointPicker(
+            onDismiss = { pinpointPicker = false },
+            onPick = { row ->
+                pinpointPicker = false
+                openPinpointRow(row.key, row.srcId)
+            },
+        )
+    }
+}
+
+@Composable
+private fun BtrxNearbySeenRow(row: BtrxPinpoint.PickerRow) {
+    val peak = row.maxRssiDbm ?: row.lastRssiDbm
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(
+            "${row.uiName}  ${row.shortId} (${row.srcHex})",
+            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            "port ${pinpointDbm(row.rssiPortDbm)} · stbd ${pinpointDbm(row.rssiStbdDbm)} · peak ${pinpointDbm(peak)}",
+            style = MaterialTheme.typography.labelSmall,
+        )
+        Text(
+            if (row.heardAgoS < 0) "heard —" else BtrxRc33.heardAgo(row.heardAgoS),
+            style = MaterialTheme.typography.labelSmall,
+        )
+        if (row.tags.isNotEmpty()) {
+            Text(row.tags.joinToString(", "), style = MaterialTheme.typography.labelSmall)
+        }
+        TextButton(onClick = { openPinpointRow(row.key, row.srcId) }, enabled = row.srcId != 0) {
+            Text(BtrxRc33.PINPOINT_THIS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 /** Source list. Order freezes when this opens; Refresh re-ranks. A row opens the pinpoint panel. */
 @Composable
 private fun BtrxPinpointPicker(onDismiss: () -> Unit, onPick: (BtrxPinpoint.PickerRow) -> Unit) {
@@ -1040,31 +1144,37 @@ private fun BtrxPinpointPicker(onDismiss: () -> Unit, onPick: (BtrxPinpoint.Pick
         BtrxManager.setPinpointPickerOpen(true)
         onDispose { BtrxManager.setPinpointPickerOpen(false) }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(BtrxRc33.PINPOINT, Modifier.weight(1f))
-                TextButton(onClick = { BtrxManager.refreshPinpointPicker() }) {
-                    Text(BtrxRc39Display.REFRESH)
+    val screen = LocalConfiguration.current.screenHeightDp.dp
+    val listCap = (screen - 180.dp).coerceIn(120.dp, 420.dp)
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp).widthIn(min = 280.dp, max = 560.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(BtrxRc33.PINPOINT, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { BtrxManager.refreshPinpointPicker() }) {
+                        Text(BtrxRc39Display.REFRESH)
+                    }
                 }
-            }
-        },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 if (pending > 0) {
                     Text("$pending new", style = MaterialTheme.typography.labelSmall)
                 }
                 if (rows.isEmpty()) {
                     Text("No sources", style = MaterialTheme.typography.bodySmall)
                 }
-                rows.forEach { row ->
-                    BtrxPinpointPickerRow(row) { onPick(row) }
+                Box(Modifier.fillMaxWidth().height(listCap)) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(rows.size) { index ->
+                            val row = rows[index]
+                            BtrxPinpointPickerRow(row) { onPick(row) }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text(BtrxBearingText.CANCEL) }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(BtrxBearingText.CANCEL) } },
-    )
+        }
+    }
 }
 
 @Composable

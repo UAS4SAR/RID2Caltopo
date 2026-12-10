@@ -227,6 +227,36 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual(Int64(-1), mutedOnly.heardAgoS)
     }
 
+    func testSnapshotLessNearbyAndPickerRows() {
+        let seen = BtrxPinpoint.SeenSignal(srcId: 0x00AB, name: "Pod", deviceInfoLine: "Pod info", maker: "Acme",
+                                          rssiPortDbm: -48, rssiStbdDbm: -55, peakRssiDbm: -40, hits: 4,
+                                          seenMs: 9_000, appMuted: false)
+        let dropped = BtrxPinpoint.SeenSignal(srcId: 0, name: "drop", deviceInfoLine: nil, maker: nil,
+                                             rssiPortDbm: nil, rssiStbdDbm: nil, peakRssiDbm: nil, hits: nil,
+                                             seenMs: 0, appMuted: false)
+        let rows = BtrxPinpoint.rowsWithoutBearing(seen: [seen, dropped], podMuted: [0x00CD], sessionSrc: [0x00AB], wallMs: 13_000)
+        XCTAssertEqual(rows.map(\.srcId), [0x00AB, 0x00CD])
+        let pod = rows[0]
+        XCTAssertEqual("Pod", pod.uiName)
+        XCTAssertEqual("00ab", pod.srcHex)
+        XCTAssertEqual("00ab", pod.shortId)
+        XCTAssertEqual(Optional(-48), pod.rssiPortDbm)
+        XCTAssertEqual(Optional(-55), pod.rssiStbdDbm)
+        XCTAssertEqual(Optional(-40), pod.maxRssiDbm)
+        XCTAssertEqual(Optional(-40), pod.lastRssiDbm)
+        XCTAssertEqual(Int64(4), pod.heardAgoS)
+        XCTAssertEqual(4, pod.reportsInWindow)
+        XCTAssertEqual(["muted", "new", "strongest", "not in bearing"], pod.tags)
+        let mute = rows[1]
+        XCTAssertEqual("00cd", mute.uiName)
+        XCTAssertNil(mute.rssiPortDbm)
+        XCTAssertNil(mute.rssiStbdDbm)
+        XCTAssertNil(mute.maxRssiDbm)
+        XCTAssertEqual(Int64(-1), mute.heardAgoS)
+        XCTAssertEqual(["muted", "not in bearing"], mute.tags)
+        XCTAssertTrue(BtrxPinpoint.rowsWithoutBearing(seen: [], podMuted: [], sessionSrc: [], wallMs: 0).isEmpty)
+    }
+
     func testClosedListFeedsDoNoWorkUntilASurfaceOpens() {
         let gate = BtrxPinpoint.ListGate()
         XCTAssertFalse(gate.open)

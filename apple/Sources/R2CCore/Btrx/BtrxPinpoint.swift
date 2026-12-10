@@ -411,6 +411,12 @@ public enum BtrxPinpoint {
         }
     }
 
+    /// Nearby Signals and the pinpoint picker when the bearing engine has no view.
+    /// Bearing rows are empty: only the signal store, name book, and pod-mute src ids.
+    public static func rowsWithoutBearing(seen: [SeenSignal], podMuted: Set<Int>, sessionSrc: Set<Int>, wallMs: Int64) -> [PickerRow] {
+        rank(withOutside([], seen: seen, podMuted: podMuted, sessionSrc: sessionSrc, wallMs: wallMs), nowUs: 0)
+    }
+
     /// Bearing rows plus every src the signal store still has, then pod-mute src ids neither listed.
     public static func withOutside(_ bearing: [RankSource], seen: [SeenSignal], podMuted: Set<Int>,
                                    sessionSrc: Set<Int>, wallMs: Int64) -> [RankSource] {

@@ -933,8 +933,8 @@ struct BtrxBearingPanel: View {
                     Button(BtrxBearingText.done, action: onDismiss)
                 }
             } }
-            // Watch only: a finger on the list holds the order (reset when the touch ends or is cancelled).
-            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
+            // A long press holds the order. A zero-distance drag takes the scroll gesture.
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.25).updating($holding) { value, state, _ in state = value })
             }
             .padding(12)
             .frame(maxWidth: 420, alignment: .leading)
@@ -1264,7 +1264,6 @@ struct BtrxFocusChip: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @ObservedObject private var ui = BtrxRc33Model.shared
-    @GestureState private var holding = false
     @State private var signalHolder = Rc40SignalOrder()
     @State private var orderEpoch = 0
     /// Header "Pinpoint" shows the picker. A chosen row, or "Pinpoint this", shows the panel.
@@ -1274,7 +1273,8 @@ struct BtrxFocusChip: View {
     @State private var muteMenu = false
 
     var body: some View {
-        let snap = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true) ? center.bearingSnapshot : nil
+        let shown = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true)
+        let snap = shown ? center.bearingSnapshot : nil
         if let snap {
             let src = ui.listen == .scan ? BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) : nil
             let linkedAway = appLinkedAway(snap)
@@ -1377,8 +1377,158 @@ struct BtrxFocusChip: View {
                 center.setSignalsPanelShown(false)
                 center.setMuteMenuOpen(false)
             }
+        } else if shown {
+            nearbyWithoutSnapshot()
         }
     }
+
+    /// Desk Pod is up and the bearing engine has no view. Rows come from seen signals, at most once a second.
+    /// Mute and Focus need a bearing source, so they are omitted. Map ellipses stay on the snapshot path.
+    @ViewBuilder
+    private func nearbyWithoutSnapshot() -> some View {
+        let muted = center.nearbyRows.filter { $0.tags.contains("muted") }.count
+        let active = center.nearbyRows.count - muted
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: 6) {
+                if let hint = center.snapshot.scanGate.hint {
+                    Text(hint)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(Color(red: 1, green: 0xB3 / 255, blue: 0))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: Capsule())
+                }
+                if ui.signalsHidden {
+                    Button(BtrxRc39Display.signalsSummary(active: active, muted: muted)) {
+                        ui.signalsHidden = false
+                        center.bearing.logDebug(BtrxRc33.panelShown("summary"))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .foregroundStyle(.white)
+                    .background(Color(white: 0.125).opacity(0.92), in: Capsule())
+                } else {
+                    nearbyPanel(maxHeight: geo.size.height * 0.45)
+                }
+                if let warning = center.snapshot.ignoreWarning {
+                    BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
+                }
+                if let scanWarning = center.snapshot.scanWarning {
+                    BtrxIgnoreWarningRow(text: scanWarning) { center.dismissScanWarning() }
+                }
+            }
+            .padding(.leading, 8).padding(.top, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .task {
+            let token = Int.random(in: 1...Int.max)
+            center.setNearbyPanelShown(true, token: token)
+            defer { center.setNearbyPanelShown(false, token: token) }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                catch { break }
+                if Task.isCancelled { break }
+                center.tickNearbyRows()
+            }
+        }
+    }
+
+    private func nearbyPanel(maxHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(BtrxRc33.nearbyTitle(center.nearbyRows.count)).font(.caption.weight(.semibold))
+                Spacer(minLength: 4)
+                Button(BtrxRc39Display.refresh) { center.refreshNearbyRows() }
+                    .font(.caption2)
+                    .buttonStyle(.plain)
+                Button {
+                    ui.signalsHidden = true
+                    center.bearing.logDebug(BtrxRc33.panelHidden)
+                } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(BtrxBearingText.dismiss)
+            }
+            Button(BtrxRc33.pinpoint) {
+                pinpointPicker = true
+                pinpointSheet = true
+            }
+            .font(.caption2)
+            .buttonStyle(.plain)
+            .foregroundStyle(Self.linkBlue)
+            .accessibilityIdentifier("btrx-pinpoint")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    if center.nearbyRows.isEmpty {
+                        Text("No sources").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    ForEach(center.nearbyRows, id: \.key) { row in
+                        nearbySeenRow(row)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .padding(8)
+        .frame(width: BtrxRc33.panelWidthPt, alignment: .topLeading)
+        .frame(maxHeight: max(120, maxHeight), alignment: .top)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .sheet(isPresented: Binding(
+            get: { pinpointSheet },
+            set: { shown in
+                if shown {
+                    pinpointSheet = true
+                } else {
+                    pinpointPicker = false
+                    pinpointSheet = false
+                    center.closePinpoint()
+                }
+            }
+        )) {
+            if pinpointPicker {
+                BtrxPinpointPicker(center: center) { key, srcId in
+                    pinpointPicker = false
+                    center.openPinpoint(key: key, srcId: srcId)
+                }
+            } else {
+                BtrxPinpointPanel(center: center)
+            }
+        }
+        .onChange(of: center.pinpoint) { old, view in
+            if view != nil && old == nil {
+                pinpointPicker = false
+                pinpointSheet = true
+            } else if view == nil && !pinpointPicker {
+                pinpointSheet = false
+            }
+        }
+    }
+
+    private func nearbySeenRow(_ row: BtrxPinpoint.PickerRow) -> some View {
+        let peak = row.maxRssiDbm ?? row.lastRssiDbm
+        return VStack(alignment: .leading, spacing: 1) {
+            Text("\(row.uiName)  \(row.shortId) (\(row.srcHex))").font(.caption.weight(.semibold))
+            Text("port \(nearbyDbm(row.rssiPortDbm)) · stbd \(nearbyDbm(row.rssiStbdDbm)) · peak \(nearbyDbm(peak))")
+                .font(.caption2).foregroundStyle(.secondary)
+            Text(row.heardAgoS < 0 ? "heard —" : BtrxRc33.heard(row.heardAgoS))
+                .font(.caption2).foregroundStyle(.secondary)
+            if !row.tags.isEmpty {
+                Text(row.tags.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary)
+            }
+            Button(BtrxRc33.pinpointThis) {
+                pinpointPicker = false
+                pinpointSheet = true
+                center.openPinpoint(key: row.key, srcId: row.srcId)
+            }
+            .font(.caption2)
+            .disabled(row.srcId == 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func nearbyDbm(_ value: Int?) -> String { value.map { "\($0) dBm" } ?? "—" }
 
     /// Session mute rows + session keys + Mute… subjects, matching Android's muted count.
     private func mutedSummaryCount(_ snap: BtrxBearingSnapshot) -> Int {
@@ -1557,10 +1707,12 @@ struct BtrxFocusChip: View {
                         row(src, snap: snap, strongest: src.key == strongest, focused: focused?.key == src.key, stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .padding(8)
-        .frame(width: BtrxRc33.panelWidthPt, alignment: .leading)
+        .frame(width: BtrxRc33.panelWidthPt, alignment: .topLeading)
         .frame(maxHeight: max(120, maxHeight), alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .confirmationDialog(BtrxRc33.hideMenu, isPresented: $muteMenu, titleVisibility: .visible) {
@@ -1569,7 +1721,6 @@ struct BtrxFocusChip: View {
         .onChange(of: muteMenu) { _, open in
             center.setMuteMenuOpen(open)
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($holding) { _, state, _ in state = true })
         .sheet(isPresented: Binding(
             get: { pinpointSheet },
             set: { shown in
@@ -1739,25 +1890,32 @@ private struct BtrxPinpointPicker: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if center.pinpointPendingNew > 0 {
-                    Text("\(center.pinpointPendingNew) new")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if center.pickerRows.isEmpty {
-                    Text("No sources").font(.footnote).foregroundStyle(.secondary)
-                }
-                ForEach(center.pickerRows, id: \.key) { row in
-                    Button {
-                        onSelect(row.key, row.srcId)
-                    } label: {
-                        rowBody(row)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if center.pinpointPendingNew > 0 {
+                        Text("\(center.pinpointPendingNew) new")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .disabled(row.srcId == 0)
-                    .foregroundStyle(.primary)
+                    if center.pickerRows.isEmpty {
+                        Text("No sources").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(center.pickerRows, id: \.key) { row in
+                        Button {
+                            onSelect(row.key, row.srcId)
+                        } label: {
+                            rowBody(row)
+                        }
+                        .disabled(row.srcId == 0)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .navigationTitle(BtrxRc33.pinpoint)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
