@@ -447,10 +447,10 @@ object BtrxManager {
                 p.getBoolean(KEY_BEARING_LAUNCH_MUTE, true),
             ).clamped()
             bearing.setLaunchAutoMute(_bearingDisplay.value.launchAutoMute)
-            val loaded = BtrxRc33.loadIgnores(p.getString(BtrxRc33.KEY_RULES, null), p.getString(BtrxRc33.KEY_ROWS, null))
-            // A toggle can land before this worker block. Do not replace that choice with prefs.
-            _ignores.update { current ->
-                if (current.rules.isEmpty() && current.rows.isEmpty() && current.sessionKeys.isEmpty()) loaded else current
+            // Build 466: session mutes start empty. Drop the two stale ignore prefs if a previous build wrote them.
+            if (p.contains(BtrxRc33.STALE_KEY_RULES) || p.contains(BtrxRc33.STALE_KEY_ROWS)) {
+                p.edit().remove(BtrxRc33.STALE_KEY_RULES).remove(BtrxRc33.STALE_KEY_ROWS).apply()
+                logger.info("BTRX: deleted saved ignore prefs")
             }
             setAttachActivityEnabled(usbDebug)
             if (usbHost && usbDebug) scanAttached()
@@ -612,12 +612,26 @@ object BtrxManager {
     fun dismissScanWarning() = worker.execute { model.dismissScanWarning(); publish() }
 
     fun ignoreSourceSaved(srcId: Int) = worker.execute { model.ignoreSourceSaved(srcId); publish() }
-    /** "Ignore all except this" (Nov 17): the planned keys ignored here, the planned src_ids saved on the pod; on the worker. */
+    /**
+     * "Mute all except this": every other planned source goes through the session Mute path
+     * (in-memory rows or session keys, bearing hide, STEER_MUTE op 1). Not FILTER_LIST.
+     */
     fun ignoreAllExcept(plan: BtrxIgnoreAllPlan) = worker.execute {
-        bearing.applyIgnoreAll(plan); model.ignoreAllExcept(plan.podSrcIds, plan.keepId, plan.count); publish()
+        val sources = bearing.snapshot.value?.sources.orEmpty()
+        var state = _ignores.value
+        for (key in plan.localKeys) {
+            val source = sources.firstOrNull { it.key == key } ?: continue
+            state = withSessionMute(state, source)
+        }
+        _ignores.value = state
+        syncSessionMutes()
+        publish()
     }
-    /** "Restore ignored": undoes only what "Ignore all except this" ignored, here and on the pod; on the worker. */
-    fun restoreIgnoreAll() = worker.execute { bearing.restoreIgnoreAll(); model.restoreIgnoreAll(); publish() }
+    /**
+     * No-op. Build 466 does not restore session mutes. The name stays so the map UI still compiles;
+     * [BtrxRc33.IgnoreState.restoreCount] is always 0, so the button stays hidden.
+     */
+    fun restoreIgnoreAll() = Unit
     fun unignoreSourceSaved(srcId: Int) = worker.execute { model.unignoreSourceSaved(srcId); publish() }
     fun confirmPod() = worker.execute { requestChipConnect(); model.confirmPod(); publish() }
     fun cancelPairing() = worker.execute { model.cancelPairing(); publish() }
@@ -671,24 +685,22 @@ object BtrxManager {
         val reset = listen.consumeScanReset()
         BtrxRc35.publishMapCue(listen.ui.value)
         logs.forEach { logDebug(it) }
-        if (reset) worker.execute { bearing.resetForScan() }
         // Only a real Ignore -> Scan change. Same-mode, reconnect, and refresh do not call this.
-        if (enteredScan) clearSavedIgnoresForScan()
-    }
-
-    /**
-     * Scan start: drop saved rows (the "· N saved" list) and ask the pod to drop its saved
-     * ignores. Hide… rules and session keys stay. Rows are cleared even when the pod clear
-     * cannot be sent.
-     */
-    private fun clearSavedIgnoresForScan() {
-        val current = _ignores.value
-        val srcIds = current.rows.mapNotNull { token ->
-            BtrxRc33.decodeRow(token)?.srcId?.takeIf { it in 1..0xFFFF }
+        if (enteredScan) {
+            val current = _ignores.value
+            val n = current.rows.size + current.sessionKeys.size + current.rules.size
+            _ignores.value = BtrxRc33.IgnoreState()
+            logDebug("BBUI scan mute_reset app=$n pod=op0")
+            worker.execute {
+                val snap = bearing.snapshot.value
+                val sources = if (snap == null) emptyList() else bearing.podMuteSources(snap)
+                model.clearPodMutesForScan(sources)
+                bearing.clearSessionHides()
+                bearing.resetForScan()
+            }
+        } else if (reset) {
+            worker.execute { bearing.resetForScan() }
         }
-        _ignores.value = current.copy(rows = emptySet())
-        worker.execute { persistIgnores() }
-        model.clearSavedIgnoresForScan(srcIds, current.rows.size)
     }
 
     fun dismissNewSignal() {
@@ -732,14 +744,11 @@ object BtrxManager {
         val on = id !in current.rules
         _ignores.value = current.copy(rules = if (on) current.rules + id else current.rules - id)
         logDebug(if (on) BtrxRc33.ruleOn(id) else BtrxRc33.ruleOff(id))
-        worker.execute { persistIgnores() }
+        worker.execute { syncSessionMutes() }
     }
 
     fun ignoreSignalRow(source: BtrxBearingSource, sources: List<BtrxBearingSource>) {
-        val current = _ignores.value
-        val token = BtrxRc33.rowToken(source.srcId, source.logicalId)
-        val next = if (token == null) current.copy(sessionKeys = current.sessionKeys + source.key)
-        else current.copy(rows = current.rows + token)
+        val next = withSessionMute(_ignores.value, source)
         _ignores.value = next
         val decision = BtrxRc33.decide(rc33Subjects(sources, 0L), next, 0L)
         val classified = BtrxPodMuteSync.classify(
@@ -750,31 +759,37 @@ object BtrxManager {
             it.srcId == source.srcId && it.prio == BtrxPodMuteSync.PRIO_ROW
         }
         logDebug(BtrxRc33.rowLog(source.shortId, source.logicalId, pod))
-        worker.execute { persistIgnores() }
+        worker.execute { syncSessionMutes() }
     }
 
-    fun restoreRc33Ignores() {
-        val current = _ignores.value
-        val rows = current.rows.size
-        val rules = current.rules.size
-        _ignores.value = BtrxRc33.IgnoreState()
-        logDebug(BtrxRc33.restoreLog(rows, rules))
-        worker.execute { persistIgnores() }
+    /** No-op. Session mutes are not saved and are not restored. Name kept for the map UI. */
+    fun restoreRc33Ignores() = Unit
+
+    /** A source with no src id (no row token) is session-key only. A src id is an in-memory row plus op 1. */
+    private fun withSessionMute(current: BtrxRc33.IgnoreState, source: BtrxBearingSource): BtrxRc33.IgnoreState {
+        val token = BtrxRc33.rowToken(source.srcId, source.logicalId)
+        return if (token == null) current.copy(sessionKeys = current.sessionKeys + source.key)
+        else current.copy(rows = current.rows + token)
+    }
+
+    /** Worker. Hide the current session mutes and tell the pod planner (op 1, MUTE_ACK). */
+    private fun syncSessionMutes() {
+        val snap = bearing.snapshot.value
+        val focus = snap?.focusKey ?: 0L
+        val decision = hideSession.decide(rc33Subjects(snap?.sources.orEmpty(), focus), _ignores.value, focus)
+        decision.logs.forEach { logger.debug(it) }
+        bearing.applyRc33Hides(decision.hideKeys)
+        if (snap != null) {
+            model.notePodMuteSources(bearing.podMuteSources(
+                snap, decision.rowSrc, decision.rowLogical, decision.ruleSrc, decision.ruleLogical,
+            ))
+        }
     }
 
     fun dismissFailStrip() {
         val logs = synchronized(failStrip) { failStrip.dismiss(System.currentTimeMillis()) }
         _failStrip.value = null
         logs.forEach { logDebug(it) }
-    }
-
-    private fun persistIgnores() {
-        if (!installed) return
-        val state = _ignores.value
-        prefs().edit()
-            .putString(BtrxRc33.KEY_RULES, BtrxRc33.rulesPref(state.rules))
-            .putString(BtrxRc33.KEY_ROWS, BtrxRc33.rowsPref(state.rows))
-            .apply()
     }
 
     private fun rc33Subjects(snap: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, focusOverride: Long? = null): List<BtrxRc33.Subject> =

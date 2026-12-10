@@ -33,7 +33,7 @@ fun BtrxEnableReportsDialog(onDismiss: () -> Unit) {
 
 /**
  * Tap on a source ellipse or make/model label. The argument is the bearing-layer source key
- * (decimal). Ignore (save) adds a saved row. Focus selects the source. Cancel closes the sheet.
+ * (decimal). Mute is the session mute. Focus selects the source. Cancel closes the sheet.
  */
 @Composable
 fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
@@ -69,7 +69,7 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
                 val shot = snap
                 if (shot != null) BtrxManager.ignoreSignalRow(src, shot.sources)
                 onDismiss()
-            }) { Text(BtrxRc39Display.IGNORE_SAVE) }
+            }) { Text(BtrxRc39Display.MUTE) }
         },
         dismissButton = {
             Row {

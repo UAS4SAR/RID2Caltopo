@@ -189,10 +189,16 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
             m.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
             m.setLink(Model.LinkStatus(kind: .none, phase: .off, detail: "Bluetooth link is off."))
-            BtrxScanIgnoreClear.install { [weak self] rows, ids in
+            _ = BtrxIgnoreStore.shared
+            if BtrxIgnoreStore.deletedStalePrefs { log.info("BTRX: deleted saved ignore prefs") }
+            BtrxScanIgnoreClear.install { [weak self] appCount, _ in
                 self?.queue.async { [weak self] in
                     guard let self else { return }
-                    self.model.clearSavedIgnoresForScan(rowSrcIds: ids, savedRows: rows)
+                    let snap = self.bearing.currentSnapshot()
+                    let sources = snap.map { self.bearing.podMuteSources($0) } ?? []
+                    self.model.clearPodMutesForScan(sources, appCount: appCount)
+                    self.bearing.clearSessionHides()
+                    self.bearing.resetForScan()
                     self.publish()
                 }
             }
@@ -368,6 +374,17 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         queue.async { [self] in model.ignoreAllExcept(srcIds, keepId: keepId, localCount: localCount); publish() }
     }
     func restoreIgnoreAll() { queue.async { [self] in model.restoreIgnoreAll(); publish() } }
+    /// Session mutes just changed. Hide them and send the planner diff (STEER_MUTE op 1, MUTE_ACK).
+    func syncSessionMutes() {
+        queue.async { [self] in
+            if let snap = bearing.currentSnapshot() {
+                let warnings = model.noteBearingMutes(bearing.podMuteSources(snap), blockedSrc: bearing.ownBlocked.srcIds)
+                bearing.setStatusNotices(warnings)
+                bearing.applySessionHides()
+            }
+            publish()
+        }
+    }
     func unignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.unignoreSourceSaved(srcId); publish() } }
     func cancelPairing() { queue.async { [self] in model.cancelPairing(); publish() } }
     func clearPairingResult() { queue.async { [self] in model.clearPairingResult(); publish() } }
@@ -1302,17 +1319,24 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func unignoreSourceSaved(_ srcId: Int) { central.unignoreSourceSaved(srcId) }
     /// Keys "Ignore all except this" ignored here, published so "Restore ignored" shows at once (Nov 17).
     @Published public private(set) var ignoredByAll: Set<UInt64> = []
-    /// "Ignore all except this": the planned keys ignored here (a flag write), the planned src_ids
-    /// saved on the pod on the BTRX queue, paced by the model. Same as Android's BtrxManager.
+    /// "Mute all except this": each other planned source is a session mute (in-memory row or session
+    /// key, bearing hide, STEER_MUTE op 1). Not FILTER_LIST.
     public func ignoreAllExcept(_ plan: BtrxIgnoreAllPlan) {
-        bearing.applyIgnoreAll(plan)
-        ignoredByAll = bearing.ignoredByAll
-        central.ignoreAllExcept(plan.podSrcIds, keepId: plan.keepId, localCount: plan.count)
+        if let snap = bearing.currentSnapshot() {
+            let sources = snap.sources
+            for key in plan.localKeys {
+                guard let source = sources.first(where: { $0.key == key }) else { continue }
+                let info = bearing.deviceInfoFor(source: source, sources: sources)
+                BtrxIgnoreStore.shared.muteSource(BtrxIgnoreSubject(source: source, info: info))
+            }
+        }
+        ignoredByAll = []
+        central.syncSessionMutes()
     }
-    /// "Restore ignored": undoes only what "Ignore all except this" ignored, here and on the pod.
+    /// No-op. Session mutes are not restored. The name stays so the map UI still compiles.
     public func restoreIgnoreAll() {
         bearing.restoreIgnoreAll()
-        ignoredByAll = bearing.ignoredByAll
+        ignoredByAll = []
         central.restoreIgnoreAll()
     }
     public func cancelPairing() { central.cancelPairing() }

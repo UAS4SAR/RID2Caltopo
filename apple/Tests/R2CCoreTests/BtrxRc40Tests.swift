@@ -44,7 +44,7 @@ final class BtrxRc40Tests: XCTestCase {
     }
 
     /// Dismiss is not an input. A live source stays in the rank and out of the ignored
-    /// count unless it is ignored or listed in hiddenKeys. The summary is active and ignored only.
+    /// count unless it is ignored or listed in hiddenKeys. The summary is active and muted only.
     func testCounts_unaffected_by_dismiss() {
         let now: Int64 = 300_000_000
         let active = src(1, last: now, rssi: -70)
@@ -57,15 +57,18 @@ final class BtrxRc40Tests: XCTestCase {
             [UInt64(3), 1],
             BtrxSignalsOrder.rank(sources.filter { !$0.ignored && !hidden.contains($0.key) }, nowUs: now).map(\.key)
         )
-        let summary = BtrxRc39Display.signalsSummary(active: 2, ignored: 1)
-        XCTAssertEqual("Signals: active 2, ignored 1", summary)
+        let summary = BtrxRc39Display.signalsSummary(active: 2, muted: 1)
+        XCTAssertEqual("Signals: active 2, muted 1", summary)
         XCTAssertFalse(summary.localizedCaseInsensitiveContains("dismiss"))
+        XCTAssertFalse(summary.contains("saved"))
+        XCTAssertFalse(summary.contains("ignored"))
     }
 
     func testSummary_omits_saved_suffix() {
-        XCTAssertEqual("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(active: 3, ignored: 2))
-        XCTAssertEqual("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(active: 0, ignored: 0))
-        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, ignored: 2).contains("saved"))
+        XCTAssertEqual("Signals: active 3, muted 2", BtrxRc39Display.signalsSummary(active: 3, muted: 2))
+        XCTAssertEqual("Signals: active 0, muted 0", BtrxRc39Display.signalsSummary(active: 0, muted: 0))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, muted: 2).contains("saved"))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, muted: 2).contains("ignored"))
     }
 
     func testRow_match_requires_src() {

@@ -9,61 +9,59 @@ import org.junit.Test
 import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
 
 /**
- * Ignore -> Scan clears saved rows and queues STEER_MUTE op 4. Hide… rules and session
- * keys stay. Same-mode, snapshot, and reconnect do not clear.
+ * Ignore -> Scan clears every app mute (rows, session keys, Hide… rules) and the pod
+ * path sends STEER_MUTE op 0. Ignore -> Ignore and Scan -> Scan do not. Own-aircraft
+ * FILTER_LIST rows are not this list.
  */
 class BtrxScanIgnoreClearTest {
-    @Before fun startInIgnore() {
+    @Before fun startInIgnore() = resetListen()
+
+    @After fun restoreListen() = resetListen()
+
+    /** SCAN from IGNORE clears. A second SCAN, and IGNORE while already ignoring, do not. */
+    private fun resetListen() {
         BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
-        BtrxManager.restoreRc33Ignores()
+        BtrxManager.setListenMode(BtrxRc35.ListenMode.SCAN)
+        BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
     }
 
-    @After fun restoreListen() {
-        BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
-        BtrxManager.restoreRc33Ignores()
-    }
-
-    @Test fun ignoreToScanClearsSavedRowsKeepsRulesAndSessionIgnores() {
+    @Test fun ignoreToScanClearsAppMutesAndSameModeDoesNot() {
         BtrxManager.toggleIgnoreRule(BtrxRc33.RULE_HIDE_APPLE)
-        val saved = src(7, 0x148C)
+        val row = src(7, 0x148C)
         val logical = src(8, 0, logical = 5)
         val session = src(99, 0)
-        BtrxManager.ignoreSignalRow(saved, listOf(saved))
+        BtrxManager.ignoreSignalRow(row, listOf(row))
         BtrxManager.ignoreSignalRow(logical, listOf(logical))
         BtrxManager.ignoreSignalRow(session, listOf(session))
-        assertTrue(BtrxManager.ignores.value.rows.isNotEmpty())
-        assertTrue(99L in BtrxManager.ignores.value.sessionKeys)
+        val before = BtrxManager.ignores.value
+        assertEquals(setOf(BtrxRc33.rowToken(0x148C, 0), BtrxRc33.rowToken(0, 5)), before.rows)
+        assertEquals(setOf(99L), before.sessionKeys)
+        assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), before.rules)
+        assertEquals(0, before.restoreCount)
 
         BtrxManager.setListenMode(BtrxRc35.ListenMode.SCAN)
-        val cleared = BtrxManager.ignores.value
-        assertTrue(cleared.rows.isEmpty())
-        assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), cleared.rules)
-        assertEquals(setOf(99L), cleared.sessionKeys)
-        assertEquals("Signals: active 3, ignored 1", BtrxRc39Display.signalsSummary(3, 1))
+        assertEquals(BtrxRc33.IgnoreState(), BtrxManager.ignores.value)
+        assertEquals("Signals: active 3, muted 1", BtrxRc39Display.signalsSummary(3, 1))
         assertFalse(BtrxRc39Display.signalsSummary(3, 1).contains("saved"))
+        assertFalse(BtrxRc39Display.signalsSummary(3, 1).contains("ignored"))
 
+        BtrxManager.toggleIgnoreRule(BtrxRc33.RULE_HIDE_APPLE)
         val during = src(100, 0)
-        BtrxManager.ignoreSignalRow(during, listOf(during))
         val added = src(11, 0x10)
+        BtrxManager.ignoreSignalRow(during, listOf(during))
         BtrxManager.ignoreSignalRow(added, listOf(added))
-        BtrxManager.setListenMode(BtrxRc35.ListenMode.SCAN)
-        assertTrue(BtrxManager.ignores.value.rows.isNotEmpty())
-        assertTrue(100L in BtrxManager.ignores.value.sessionKeys)
-        assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), BtrxManager.ignores.value.rules)
-
-        val held = BtrxManager.ignores.value.rows
+        val held = BtrxManager.ignores.value
         BtrxManager.model.snapshot()
         BtrxManager.setListenMode(BtrxRc35.ListenMode.SCAN)
-        assertEquals(held, BtrxManager.ignores.value.rows)
-        assertTrue(100L in BtrxManager.ignores.value.sessionKeys)
+        assertEquals(held, BtrxManager.ignores.value)
 
+        val ignored = BtrxManager.ignores.value
         BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
+        BtrxManager.setListenMode(BtrxRc35.ListenMode.IGNORE)
+        assertEquals(ignored, BtrxManager.ignores.value)
+
         BtrxManager.setListenMode(BtrxRc35.ListenMode.SCAN)
-        val again = BtrxManager.ignores.value
-        assertTrue(again.rows.isEmpty())
-        assertEquals(setOf(99L, 100L), again.sessionKeys)
-        assertEquals(setOf(BtrxRc33.RULE_HIDE_APPLE), again.rules)
-        assertFalse(BtrxRc39Display.signalsSummary(1, 0).contains("saved"))
+        assertEquals(BtrxRc33.IgnoreState(), BtrxManager.ignores.value)
     }
 
     private var now = 100_000L
@@ -85,69 +83,48 @@ class BtrxScanIgnoreClearTest {
         sender.sent.clear()
     }
 
-    @Test fun scanClearQueuesOp4ForEachSavedIdAndAcksRemoveThem() {
-        ready(listOf(0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006))
-        model.clearSavedIgnoresForScan(listOf(0x0020, 0), 8)
-        val ids = listOf(0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0020)
-        assertEquals(ids.take(4).map { P.MUTE_UNIGNORE to it }, sentMutes())
-        assertTrue(logs.any { it == "BBUI scan start: clearing 7 saved ignore(s) on the Drone Pod, 8 saved row(s)" })
-        val before = sender.sent.size
-        model.snapshot()
-        assertEquals(before, sender.sent.size)
-        var stored = 7
-        for (id in ids) {
-            filterAck(P.FILTER_OP_REMOVE, 1, --stored, srcId = id)
-        }
-        assertEquals(ids.map { P.MUTE_UNIGNORE to it }, sentMutes())
-        assertTrue(model.snapshot().savedIgnores.isEmpty())
-        assertEquals(emptyList<Int>(), savedLists.last())
-        assertTrue(logs.any { it == "BBUI scan start: done: 7 confirmed, 0 failed" })
-    }
-
-    @Test fun scanClearAgainAfterAcksAndDropsConflictingOp3() {
-        ready(emptyList())
-        model.ignoreAllExcept(listOf(0x1001, 0x1002, 0x1003, 0x1004, 0x1005), "keep", 5)
-        assertEquals(4, sentMutes().size)
+    @Test fun scanEntrySendsMuteClearAndLeavesTheSavedFilterList() {
+        ready(listOf(0x0001))
         sender.sent.clear()
         logs.clear()
-        model.clearSavedIgnoresForScan(listOf(0x1005), 1)
-        assertTrue(sentMutes().none { it.second == 0x1005 })
-        repeat(4) { filterAck(P.FILTER_OP_ADD, 1, it + 1, srcId = 0x1001 + it) }
-        assertEquals(listOf(P.MUTE_UNIGNORE to 0x1005), sentMutes().filter { it.second == 0x1005 })
-        filterAck(P.FILTER_OP_REMOVE, 1, 0, srcId = 0x1005)
-        assertTrue(logs.any { it == "BBUI scan start: done: 1 confirmed, 0 failed" })
-    }
-
-    @Test fun noPodOrDownLinkStillLogsAndSendsNothing() {
-        model.clearSavedIgnoresForScan(listOf(0x0004), 2)
-        assertTrue(sender.sent.isEmpty())
-        assertTrue(logs.any { it == "BBUI scan start: pod clear not sent: No Drone Pod is paired." })
-        ready(listOf(0x0004))
-        sender.isReady = false
-        logs.clear()
-        sender.sent.clear()
-        model.clearSavedIgnoresForScan(emptyList(), 1)
-        assertTrue(sentMutes().isEmpty())
-        assertTrue(logs.any { it == "BBUI scan start: pod clear not sent: The Desk Pod is not connected." })
-    }
-
-    @Test fun linkLostMidClearWarnsAndDoesNotRetry() {
-        ready(listOf(0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006))
-        model.clearSavedIgnoresForScan(emptyList(), 6)
-        assertEquals(4, sentMutes().size)
-        model.detach(sender, "test")
-        assertEquals(BtrxIgnoreWarning.linkLost(), model.snapshot().ignoreWarning)
-        assertEquals("No answer from the Drone Pod: the link to the Desk Pod was lost.", model.snapshot().filterMessage)
-        assertTrue(logs.any { it == "BBUI scan start: link lost, 6 not confirmed" })
-        val again = FakeSender()
-        model.attach(again)
-        model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.USB, BtrxDeskPodModel.LinkPhase.READY))
+        val row = BtrxPodMuteSync.Source(0x0020, 0, "row", 0L, 1L, BtrxPodMuteSync.PRIO_ROW)
+        model.notePodMuteSources(listOf(row))
+        assertEquals(listOf(P.MUTE_ADD to 0x0020), sentMutes())
         now += 1_000
+        sender.sent.clear()
+        logs.clear()
+        model.clearPodMutesForScan(emptyList())
+        assertEquals(listOf(P.MUTE_CLEAR to 0), sentMutes())
+        assertTrue(logs.any { it == "BBMUTE send op=clear src=0 label=- prio=- reason=scan" })
+        assertEquals(listOf(0x0001), model.snapshot().savedIgnores)
+        assertTrue(savedLists.isEmpty())
+    }
+
+    @Test fun scanClearReaddsAMuteThatIsStillDesired() {
+        ready(emptyList())
+        sender.sent.clear()
+        logs.clear()
+        val own = BtrxPodMuteSync.Source(0x0004, 0, "own", 0L, 1L, BtrxPodMuteSync.PRIO_OWN)
+        model.clearPodMutesForScan(listOf(own))
+        assertEquals(listOf(P.MUTE_CLEAR to 0, P.MUTE_ADD to 0x0004), sentMutes())
+        assertTrue(logs.any { it.contains("op=clear") && it.contains("reason=scan") })
+        assertTrue(logs.any { it.contains("op=add src=4") && it.contains("reason=scan") })
+    }
+
+    @Test fun downLinkDefersOp0UntilTheLinkCanSend() {
+        model.clearPodMutesForScan(emptyList())
+        assertTrue(sentMutes().isEmpty())
+        ready(emptyList())
+        sender.isReady = false
+        sender.sent.clear()
+        logs.clear()
+        model.clearPodMutesForScan(emptyList())
+        assertTrue(sentMutes().isEmpty())
+        sender.isReady = true
+        now += 2_000
         model.tick()
-        assertTrue(again.sent.none { frame ->
-            val f = P.decodeFrame(frame.second)
-            f.type == P.STEER_MUTE && f.payload[0].toInt() == P.MUTE_UNIGNORE
-        })
+        assertEquals(listOf(P.MUTE_CLEAR to 0), sentMutes())
+        assertTrue(logs.any { it == "BBMUTE send op=clear src=0 label=- prio=- reason=scan" })
     }
 
     private fun ready(saved: List<Int>) {
@@ -164,12 +141,6 @@ class BtrxScanIgnoreClearTest {
         model.onFrame(P.decodeFrame(P.encodeFrame(P.HEALTH, seq = ++podSeq, podId = pod0106.podId, payload = p)),
             BtrxClient.RadioMeta(pod, 0xFFFFFFFFL, -45, 9.5f, now, false))
     }
-
-    private fun filterAck(op: Int, ok: Int, stored: Int, srcId: Int) =
-        model.onFrame(P.decodeFrame(P.encodeFrame(P.FILTER_ACK, seq = ++podSeq, podId = pod0106.podId,
-            flags = if (ok == 0) P.F_ERROR else 0,
-            payload = byteArrayOf(1, op.toByte(), ok.toByte(), 0x34, 0x12, stored.toByte(), srcId.toByte(), (srcId shr 8).toByte()))),
-            BtrxClient.RadioMeta(pod, 0xFFFFFFFFL, -45, 9.5f, now, false))
 
     private fun sentMutes() = sender.sent.map { P.decodeFrame(it.second) }.filter { it.type == P.STEER_MUTE }
         .map { (it.payload[0].toInt() and 0xFF) to ((it.payload[1].toInt() and 0xFF) or ((it.payload[2].toInt() and 0xFF) shl 8)) }

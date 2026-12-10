@@ -216,7 +216,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                         Text(st.clue, fontWeight = FontWeight.SemiBold)
                         if (st.muted) Text(BtrxDeskPodText.STEER_MUTED, fontWeight = FontWeight.SemiBold)
                     }
-                    Text(BtrxDeskPodText.STEER_MUTE_HINT, style = MaterialTheme.typography.bodySmall)
+                    Text(BtrxDeskPodText.steerMuteHint(BtrxDeskPodText.steerMuteBuild(s)), style = MaterialTheme.typography.bodySmall)
                     if (s.pairedPod != null) {
                         OutlinedButton(onClick = { BtrxManager.clearSteeringMutes() }) { Text(BtrxDeskPodText.CLEAR_MUTES) }
                     }

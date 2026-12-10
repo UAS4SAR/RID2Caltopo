@@ -12,6 +12,10 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 466 Mute and Focus (December 10, 2026)
+
+- **A/D.** Android (`versionCode` 466) and Apple (`CURRENT_PROJECT_VERSION` 466): Nearby rows, the map ellipse sheet, and the new-signal card use Mute and Focus; "Mute all except this" is a session mute; Restore ignored is gone; the summary is `Signals: active N, muted N`. Capacity text is 32 at HEALTH build_hash >= 0x0110, 8 when the build is known and older, and no number when the build is unknown.
+
 ### Unreleased — RC-40 signals list, ignores, and label taps (December 7, 2026)
 
 - **A.** Android (`versionCode` 460, `versionName` 2.6.1) and Apple (`CURRENT_PROJECT_VERSION` 460): the signals list sorts with the existing rank (heard in the last 5 s by RSSI, then older by most recent) and stays in that order until **Refresh**. New sources append. Sources that age out stay in place, greyed, until Refresh. Closing the list and opening it again sorts from scratch. Row actions are **Dismiss** (session hide of that source key only), **Focus**, and overflow **Ignore (save)**. Android keeps **Ignore all except this** in that overflow.

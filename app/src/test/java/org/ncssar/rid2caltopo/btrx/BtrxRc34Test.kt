@@ -26,9 +26,10 @@ class BtrxRc34Test {
         assertTrue(overflow.hidden)
         assertTrue(overflow.appOnly)
         assertEquals(
-            "Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only.",
+            "Drone Pod mute list full: 1 lower-priority source(s) muted in the app only.",
             BtrxPodMuteSync.overflowWarning(1),
         )
+        assertFalse(BtrxPodMuteSync.overflowWarning(1).contains("(8)"))
     }
 
     @Test fun roughRayDoesNotWaitForEightReportsAndDropsAtEightSeconds() {

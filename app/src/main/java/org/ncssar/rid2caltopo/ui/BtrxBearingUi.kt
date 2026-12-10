@@ -437,7 +437,7 @@ fun BtrxBearingPanel(
                     }
                     TextButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall) }
                     TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
-                        Text(BtrxRc39Display.IGNORE_SAVE, style = MaterialTheme.typography.bodySmall)
+                        Text(BtrxRc39Display.MUTE, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -570,7 +570,6 @@ fun BtrxPinnedInspectCard(
             BtrxRc35.deviceInfoRows(BtrxManager.bearing.deviceInfoFor(src, s.sources)).forEach { line ->
                 Text(line, style = MaterialTheme.typography.bodySmall)
             }
-            BtrxRestoreIgnoredButton()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS) }
                 BtrxIgnoreAllExceptButton(src)
@@ -584,7 +583,7 @@ fun BtrxPinnedInspectCard(
 /**
  * Map slot composed last among the BTRX overlays (MapPane TopCenter, padding top 48 dp).
  * RC-33: a centered focus line or new-signal toast, then the signals list at the left edge
- * below that so the two do not overlap. "Ignore all except this" stays on the pinned card
+ * below that so the two do not overlap. "Mute all except this" stays on the pinned card
  * and in each signals-list row menu.
  */
 @Composable
@@ -646,13 +645,13 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
             val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
             val active = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys).size
-            val ignored = BtrxRc39Display.ignoredCount(s.sources, hiddenKeys, s.tUs)
+            val muted = BtrxRc39Display.mutedCount(ignores, btrxRc33Subjects(s), s.focusKey)
             Surface(
                 Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp),
                 shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White,
             ) {
                 Text(
-                    BtrxRc39Display.signalsSummary(active, ignored),
+                    BtrxRc39Display.signalsSummary(active, muted),
                     Modifier.clickable { BtrxManager.setSignalsHidden(false, "summary") }.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -800,17 +799,16 @@ private fun BtrxFocusMenu(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, on
 }
 
 /**
- * "Ignore all except this" (Nov 17): asks first with the count ("Ignore 27 other sources?"),
- * then ignores every other tracked source here and saves the strongest on the Drone Pod's list
- * (op 3, within its 32 entries) on the worker. Disabled when there is nothing else to ignore.
+ * "Mute all except this": asks first with the count ("Mute 27 other sources?"), then mutes
+ * every other tracked source for this session (app mute and STEER_MUTE op 1). Disabled when
+ * there is nothing else to mute.
  */
 @Composable
 fun BtrxIgnoreAllExceptButton(src: BtrxBearingSource, color: Color = Color.Unspecified) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
-    val pod by BtrxManager.snapshot.collectAsState()
     var plan by remember { mutableStateOf<BtrxIgnoreAllPlan?>(null) }
     val s = snap ?: return
-    val preview = BtrxIgnoreAllExcept.plan(s.sources, s.tUs, src, pod.savedIgnores, pod.podListStored, pod.savedIgnoreSupported)
+    val preview = BtrxIgnoreAllExcept.plan(s.sources, s.tUs, src, emptyList(), null, false)
     TextButton(onClick = { plan = preview }, enabled = preview.count > 0) {
         Text(BtrxBearingText.IGNORE_ALL_EXCEPT, color = if (preview.count > 0) color else Color.Gray, style = MaterialTheme.typography.bodySmall)
     }
@@ -818,22 +816,10 @@ fun BtrxIgnoreAllExceptButton(src: BtrxBearingSource, color: Color = Color.Unspe
         AlertDialog(
             onDismissRequest = { plan = null },
             title = { Text(BtrxBearingText.ignoreAllTitle(p.count)) },
-            text = { Text(BtrxBearingText.ignoreAllDetail(p, pod.savedIgnoreSupported)) },
+            text = { Text(BtrxBearingText.ignoreAllDetail(p)) },
             confirmButton = { TextButton(onClick = { plan = null; BtrxManager.ignoreAllExcept(p) }) { Text(BtrxBearingText.IGNORE_ALL_CONFIRM) } },
             dismissButton = { TextButton(onClick = { plan = null }) { Text(BtrxBearingText.CANCEL) } },
         )
-    }
-}
-
-/** "Restore ignored (n)": undoes only what "Ignore all except this" ignored, here and on the pod. Hidden when there is nothing to undo. */
-@Composable
-fun BtrxRestoreIgnoredButton(color: Color = Color.Unspecified) {
-    val byAll by BtrxManager.bearing.ignoredByAll.collectAsState()
-    val pod by BtrxManager.snapshot.collectAsState()
-    val onPod = pod.ignoreAll?.let { it.saved.size + it.waiting } ?: 0
-    if (byAll.isEmpty() && onPod == 0) return
-    TextButton(onClick = { BtrxManager.restoreIgnoreAll() }) {
-        Text(BtrxBearingText.restoreLabel(maxOf(byAll.size, onPod)), color = color, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -872,23 +858,24 @@ private fun btrxFocusLine(
     return BtrxRc35.whereNext(classic, listen.imuTrusted, listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN, src.lastRssiDbm)
 }
 
+private fun btrxRc33Subjects(
+    s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
+): List<BtrxRc33.Subject> = s.sources.map { source ->
+    val info = BtrxManager.bearing.deviceInfoFor(source, s.sources)
+    BtrxRc33.subject(
+        source, source.key == s.focusKey,
+        BtrxRc33.Advertised(
+            name = info?.name,
+            serviceIds = info?.serviceData?.map { it.uuid16 }?.toSet() ?: emptySet(),
+            appearance = info?.appearance,
+        ),
+    )
+}
+
 private fun btrxRc33HiddenKeys(
     s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
     ignores: BtrxRc33.IgnoreState,
-): Set<Long> {
-    val subjects = s.sources.map { source ->
-        val info = BtrxManager.bearing.deviceInfoFor(source, s.sources)
-        BtrxRc33.subject(
-            source, source.key == s.focusKey,
-            BtrxRc33.Advertised(
-                name = info?.name,
-                serviceIds = info?.serviceData?.map { it.uuid16 }?.toSet() ?: emptySet(),
-                appearance = info?.appearance,
-            ),
-        )
-    }
-    return BtrxRc33.decide(subjects, ignores, s.focusKey).hideKeys
-}
+): Set<Long> = BtrxRc33.decide(btrxRc33Subjects(s), ignores, s.focusKey).hideKeys
 
 /** Not snapshot state: mutating it during composition does not schedule another frame. */
 private class Rc40OrderHolder {
@@ -907,7 +894,6 @@ private fun BtrxSignalsPanel(
     val orderHolder = remember { Rc40OrderHolder() }
     var tick by remember { mutableStateOf(0) }
     var hideMenu by remember { mutableStateOf(false) }
-    var restoreAsk by remember { mutableStateOf(false) }
     val listen by BtrxManager.listenUi.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
@@ -945,11 +931,6 @@ private fun BtrxSignalsPanel(
                         if (launchMuted > 0) BtrxManager.bearing.unmuteLaunch()
                         else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(s.sources, answers).map { it.key }, true)
                     }) { Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
-                }
-                if (ignores.restoreCount > 0) {
-                    TextButton(onClick = { restoreAsk = true }) {
-                        Text(BtrxRc33.restoreLabel(ignores.restoreCount), color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
-                    }
                 }
                 Box {
                     TextButton(onClick = { hideMenu = true }) { Text(BtrxRc33.HIDE_MENU, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
@@ -1022,7 +1003,7 @@ private fun BtrxSignalsPanel(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
-                                Text(BtrxRc39Display.IGNORE_SAVE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                                Text(BtrxRc39Display.MUTE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                             }
                             TextButton(onClick = { BtrxManager.bearing.setFocus(src.key) }) { Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
                             Box {
@@ -1042,27 +1023,17 @@ private fun BtrxSignalsPanel(
     }
     val ignoreTarget = ignoreAll
     if (ignoreTarget != null) {
-        val plan = BtrxIgnoreAllExcept.plan(s.sources, s.tUs, ignoreTarget, pod.savedIgnores, pod.podListStored, pod.savedIgnoreSupported)
+        val plan = BtrxIgnoreAllExcept.plan(s.sources, s.tUs, ignoreTarget, emptyList(), null, false)
         AlertDialog(
             onDismissRequest = { ignoreAll = null },
             title = { Text(BtrxBearingText.ignoreAllTitle(plan.count)) },
-            text = { Text(BtrxBearingText.ignoreAllDetail(plan, pod.savedIgnoreSupported)) },
+            text = { Text(BtrxBearingText.ignoreAllDetail(plan)) },
             confirmButton = {
                 TextButton(onClick = { ignoreAll = null; BtrxManager.ignoreAllExcept(plan) }, enabled = plan.count > 0) {
                     Text(BtrxBearingText.IGNORE_ALL_CONFIRM)
                 }
             },
             dismissButton = { TextButton(onClick = { ignoreAll = null }) { Text(BtrxBearingText.CANCEL) } },
-        )
-    }
-    if (restoreAsk) {
-        AlertDialog(
-            onDismissRequest = { restoreAsk = false },
-            title = { Text(BtrxRc33.RESTORE_TITLE) },
-            confirmButton = {
-                TextButton(onClick = { restoreAsk = false; BtrxManager.restoreRc33Ignores() }) { Text(BtrxRc33.RESTORE) }
-            },
-            dismissButton = { TextButton(onClick = { restoreAsk = false }) { Text(BtrxBearingText.CANCEL) } },
         )
     }
 }
@@ -1235,7 +1206,6 @@ private fun BtrxStatusSheet() {
     val report by BtrxManager.readiness.collectAsState()
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val answers by BtrxManager.bearing.ownAnswers.collectAsState()
-    val ignores by BtrxManager.ignores.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val listen by BtrxManager.listenUi.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
@@ -1244,7 +1214,6 @@ private fun BtrxStatusSheet() {
         org.ncssar.rid2caltopo.btrx.BtrxScanGate.fromSnapshot(pod),
     )
     val nextListen = if (listen.mode == BtrxRc35.ListenMode.IGNORE) BtrxRc35.ListenMode.SCAN else BtrxRc35.ListenMode.IGNORE
-    var restoreAsk by remember { mutableStateOf(false) }
     val launch = snap?.let { BtrxShowLaunch.counts(it.sources, answers) }
     val launchText = launch?.let { org.ncssar.rid2caltopo.btrx.BtrxBearingView.launchChipText(it.first, it.second) }
     Column(
@@ -1264,9 +1233,6 @@ private fun BtrxStatusSheet() {
                     else BtrxManager.bearing.setMuted(BtrxShowLaunch.eligible(shot.sources, answers).map { it.key }, true)
                 }) { Text(org.ncssar.rid2caltopo.btrx.BtrxBearingView.LAUNCH_SHOW) }
             }
-        }
-        if (ignores.restoreCount > 0) {
-            TextButton(onClick = { restoreAsk = true }) { Text(BtrxRc33.restoreLabel(ignores.restoreCount)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(BtrxRc33.SIGNALS_LIST, Modifier.weight(1f))
@@ -1291,20 +1257,6 @@ private fun BtrxStatusSheet() {
             BtrxManager.closeStatusSheet()
             BtrxManager.openDeskPodScreenFromStatus()
         }) { Text(BtrxRc33.OPEN_DESK) }
-    }
-    if (restoreAsk) {
-        AlertDialog(
-            onDismissRequest = { restoreAsk = false },
-            title = { Text(BtrxRc33.RESTORE_TITLE) },
-            confirmButton = {
-                TextButton(onClick = {
-                    restoreAsk = false
-                    BtrxManager.logDebug("BBUI tap id=btrx_sheet_restore")
-                    BtrxManager.restoreRc33Ignores()
-                }) { Text(BtrxRc33.RESTORE) }
-            },
-            dismissButton = { TextButton(onClick = { restoreAsk = false }) { Text(BtrxBearingText.CANCEL) } },
-        )
     }
 }
 

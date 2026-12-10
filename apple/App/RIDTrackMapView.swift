@@ -1714,7 +1714,7 @@ struct RIDTrackMapView: View {
                         if let src = btrxActionSource { btrxFocusRequest = BtrxFocusRequest(source: src) }
                         btrxSourceAction = nil
                     }
-                    Button(BtrxRc39Display.ignoreSave) {
+                    Button(BtrxRc39Display.mute) {
                         guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
                         let subjects = snap.sources.map {
                             BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))

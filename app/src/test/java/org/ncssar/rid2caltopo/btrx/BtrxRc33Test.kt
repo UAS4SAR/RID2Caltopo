@@ -1,5 +1,6 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -157,22 +158,62 @@ class BtrxRc33Test {
         )
     }
 
-    @Test fun rowIgnorePersistsSrcAndLogicalAndRestoreClearsBoth() {
+    @Test fun rowIgnoreMatchesSrcAndLogicalAndNothingIsRestored() {
         val token = BtrxRc33.rowToken(12, 4)
         assertEquals("src:12+logical:4", token)
-        val state = BtrxRc33.IgnoreState(rules = setOf(BtrxRc33.RULE_HIDE_SAMSUNG), rows = setOf(token!!))
+        val state = BtrxRc33.IgnoreState(
+            rules = setOf(BtrxRc33.RULE_HIDE_SAMSUNG),
+            rows = setOf(token!!),
+            sessionKeys = setOf(99L),
+        )
         assertTrue(state.rowMatches(12, 4, 0L))
         assertFalse(state.rowMatches(12, 0, 0L))
         assertFalse(state.rowMatches(99, 4, 0L))
         assertFalse(state.rowMatches(1, 2, 0L))
-        assertEquals(1, state.restoreCount)
-        assertEquals(0, BtrxRc33.IgnoreState(rows = setOf(token)).restoreCount)
-        assertEquals("Restore ignored (1)", BtrxRc33.restoreLabel(state.restoreCount))
-        val saved = BtrxRc33.loadIgnores(BtrxRc33.rulesPref(state.rules), BtrxRc33.rowsPref(state.rows))
-        assertEquals(state.rules, saved.rules)
-        assertEquals(state.rows, saved.rows)
-        assertTrue(BtrxRc33.KEY_RULES.startsWith(BtrxRc33.PREF_PREFIX))
-        assertTrue(BtrxRc33.KEY_ROWS.startsWith(BtrxRc33.PREF_PREFIX))
+        assertTrue(state.rowMatches(0, 0, 99L))
+        assertEquals(0, state.restoreCount)
+        assertEquals(0, BtrxRc33.IgnoreState(rows = setOf(token), rules = state.rules).restoreCount)
+        assertNull(BtrxRc33.rowToken(0, 0))
+    }
+
+    /** Session mute count: rows, sources with no src id, and Hide… matches. A focused rule match stays visible. */
+    @Test fun mutedCountIsRowsSessionKeysAndRuleHides() {
+        val token = BtrxRc33.rowToken(12, 4)!!
+        val state = BtrxRc33.IgnoreState(
+            rules = setOf(BtrxRc33.RULE_HIDE_APPLE),
+            rows = setOf(token),
+            sessionKeys = setOf(99L),
+        )
+        val focused = subject(key = 7, company = BtrxRc33.COMPANY_APPLE, focused = true)
+        val hidden = subject(key = 8, company = BtrxRc33.COMPANY_APPLE)
+        val plain = subject(key = 3, name = "Garmin")
+        assertEquals(3, BtrxRc39Display.mutedCount(state, listOf(focused, hidden, plain), focusKey = 7L))
+        assertEquals("Signals: active 2, muted 3", BtrxRc39Display.signalsSummary(2, 3))
+        assertFalse(BtrxRc39Display.signalsSummary(2, 3).contains("saved"))
+        assertFalse(BtrxRc39Display.signalsSummary(2, 3).contains("ignored"))
+    }
+
+    /** Build 466: rows and rules are not written. Launch deletes the two stale prefs keys. */
+    @Test fun rowsAndRulesAreNotPersistedAndStaleKeysAreDeleted() {
+        assertEquals("btrx.ignore.rules", BtrxRc33.STALE_KEY_RULES)
+        assertEquals("btrx.ignore.rows", BtrxRc33.STALE_KEY_ROWS)
+        val rc33 = source("src/main/java/org/ncssar/rid2caltopo/btrx/BtrxRc33.kt")
+        val manager = source("src/main/java/org/ncssar/rid2caltopo/btrx/BtrxManager.kt")
+        assertFalse(rc33.contains("fun loadIgnores"))
+        assertFalse(rc33.contains("fun rulesPref"))
+        assertFalse(rc33.contains("fun rowsPref"))
+        assertFalse(rc33.contains("fun splitPref"))
+        assertFalse(rc33.contains("const val KEY_ROWS"))
+        assertFalse(rc33.contains("const val KEY_RULES"))
+        assertFalse(rc33.contains("const val PREF_PREFIX"))
+        assertFalse(rc33.contains("putString"))
+        assertFalse(manager.contains("persistIgnores"))
+        assertFalse(manager.contains("clearSavedIgnoresForScan"))
+        assertFalse(manager.contains("putString(BtrxRc33.STALE_KEY_RULES"))
+        assertFalse(manager.contains("putString(BtrxRc33.STALE_KEY_ROWS"))
+        assertTrue(manager.contains("p.edit().remove(BtrxRc33.STALE_KEY_RULES).remove(BtrxRc33.STALE_KEY_ROWS).apply()"))
+        assertTrue(manager.contains("BBUI scan mute_reset app=\$n pod=op0"))
+        assertTrue(manager.contains("model.clearPodMutesForScan"))
     }
 
     @Test fun rowIgnoresTakePodSlotsBeforeLouderRuleHides() {
@@ -240,6 +281,8 @@ class BtrxRc33Test {
         firstHeardUs = last, lastHeardUs = last, reportsIn = 1, reportsUsed = 1, reportsInWindow = 1,
         peakAlpha = 1f, estimate = null, latestRay = null, srcId = key.toInt(), lastRssiDbm = rssi,
     )
+
+    private fun source(path: String) = sequenceOf(File(path), File("../$path")).first { it.isFile }.readText()
 
     private fun subject(
         key: Long = 1L,

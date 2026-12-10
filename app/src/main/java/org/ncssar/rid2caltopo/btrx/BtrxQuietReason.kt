@@ -29,7 +29,7 @@ object BtrxQuietReason {
     /**
      * @param lastPodFrameMs arrival of the latest frame from the Drone Pod, any type; null if none
      * @param lastOtherHeardMs latest hear of any other source, including muted and ignored
-     * @param othersIgnored "Ignore all except this" is holding the other sources
+     * @param othersIgnored "Mute all except this" is holding the other sources
      * @param healthAdvSum latest HEALTH adv_port + adv_stbd; null if no HEALTH
      * @param healthAgeMs age of that HEALTH
      * @param newSince sources first heard after the watched source's last report
@@ -64,7 +64,7 @@ object BtrxQuietReason {
         if (othersIgnored && healthHears) {
             return "Only this one is quiet ($q); the Drone Pod still hears others: it may have changed address or stopped"
         }
-        if (othersIgnored) return "Quiet for $q; the others are ignored, so the cause is unknown"
+        if (othersIgnored) return "Quiet for $q; the others are muted, so the cause is unknown"
         return "Nothing heard for $q: likely reception (range, height or blocking)"
     }
 

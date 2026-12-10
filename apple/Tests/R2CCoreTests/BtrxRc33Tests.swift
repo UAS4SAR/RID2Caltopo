@@ -185,11 +185,55 @@ final class BtrxRc33Tests: XCTestCase {
         for id in BtrxRc33.ruleIds { XCTAssertNotNil(BtrxRc33.presetTitles[id]) }
     }
 
-    func testRowIgnorePersistsAndRestoreClearsRules() throws {
-        let name = "btrx-rc33-" + UUID().uuidString
+    func testRowIgnoreMatchesSrcAndLogicalAndNothingIsRestored() throws {
+        let row = BtrxIgnoreRow(src: 12, addr: nil, logical: 4)
+        XCTAssertEqual(row.logToken, "src:12+logical:4")
+        XCTAssertTrue(row.matches(subject(company: 1, ui: "A", name: "A", key: 1, src: 12, logical: 4)))
+        XCTAssertFalse(row.matches(subject(company: 1, ui: "A", name: "A", key: 1, src: 12, logical: 0)))
+        XCTAssertFalse(row.matches(subject(company: 1, ui: "A", name: "A", key: 1, src: 99, logical: 4)))
+        XCTAssertFalse(row.matches(subject(company: 1, ui: "A", name: "A", key: 2, src: 1, logical: 2)))
+        let name = "btrx-rc33-match-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         let store = BtrxIgnoreStore(defaults: defaults)
+        store.muteSource(subject(company: 1, ui: "S", name: "S", key: 99, src: 0, logical: 0))
+        XCTAssertTrue(store.hides(subject(company: 1, ui: "S", name: "S", key: 99, src: 0, logical: 0), focusKey: 0))
+        XCTAssertEqual(BtrxRc33.restoreIgnoredCount(ruleCount: 1, rowCount: 1), 0)
+        XCTAssertEqual(BtrxRc33.restoreIgnoredCount(ruleCount: 0, rowCount: 0), 0)
+        let restored = store.restore()
+        XCTAssertEqual(restored.rows, 0)
+        XCTAssertEqual(restored.rules, 0)
+        XCTAssertEqual(restored.log, BtrxRc33.restoreLog(rows: 0, rules: 0))
+        defaults.removePersistentDomain(forName: name)
+    }
+
+    /// Session mute count: rows, sources with no src id, and Hide… matches. A focused rule match stays visible.
+    func testMutedCountIsRowsSessionKeysAndRuleHides() {
+        let focused = subject(company: BtrxRc33.companyApple, ui: "Watch", name: "Watch", key: 7, src: 7, focus: true)
+        let hidden = subject(company: BtrxRc33.companyApple, ui: "Phone", name: "Phone", key: 8, src: 8)
+        let plain = subject(company: 1, ui: "Garmin", name: "Garmin", key: 3, src: 3)
+        XCTAssertEqual(
+            3,
+            BtrxRc39Display.mutedCount(rows: 1, sessionKeys: 1, subjects: [focused, hidden, plain], focusKey: 7, rules: [BtrxRc33.hideApple])
+        )
+        XCTAssertEqual("Signals: active 2, muted 3", BtrxRc39Display.signalsSummary(active: 2, muted: 3))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 2, muted: 3).contains("saved"))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 2, muted: 3).contains("ignored"))
+    }
+
+    /// Build 466: rows and rules are not written. Launch deletes the two stale defaults keys.
+    func testRowsAndRulesAreNotPersistedAndStaleKeysAreDeleted() throws {
+        XCTAssertEqual(BtrxIgnoreStore.rulesKey, "btrx.ignore.rules")
+        XCTAssertEqual(BtrxIgnoreStore.rowsKey, "btrx.ignore.rows")
+        let name = "btrx-rc33-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defaults.set("hide_apple", forKey: BtrxIgnoreStore.rulesKey)
+        defaults.set("src:1", forKey: BtrxIgnoreStore.rowsKey)
+        let store = BtrxIgnoreStore(defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: BtrxIgnoreStore.rulesKey))
+        XCTAssertNil(defaults.object(forKey: BtrxIgnoreStore.rowsKey))
+        XCTAssertTrue(BtrxIgnoreStore.deletedStalePrefs)
         let tapped = subject(company: 1, ui: "A", name: "A", key: 0xAB, src: 4, logical: 9, short: "Aa")
         let linked = subject(company: 1, ui: "B", name: "B", key: 0xCD, src: 5, logical: 9, short: "Bb", rssi: -40)
         var loud = tapped
@@ -201,24 +245,29 @@ final class BtrxRc33Tests: XCTestCase {
         XCTAssertNil(store.setRule(BtrxRc33.hideApple, on: true))
         XCTAssertEqual(store.setRule(BtrxRc33.hideApple, on: false), "BBIGN rule off=hide_apple")
         _ = store.setRule(BtrxRc33.hideSamsung, on: true)
-        let reloaded = BtrxIgnoreStore(defaults: defaults)
-        XCTAssertGreaterThan(reloaded.rowCount, 0)
-        XCTAssertTrue(reloaded.ruleOn(BtrxRc33.hideSamsung))
-        let plan = reloaded.plan([tapped, subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
+        XCTAssertNil(defaults.object(forKey: BtrxIgnoreStore.rulesKey))
+        XCTAssertNil(defaults.object(forKey: BtrxIgnoreStore.rowsKey))
+        let plan = store.plan([tapped, subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
         XCTAssertTrue(plan.hideKeys.contains(tapped.key))
         XCTAssertFalse(plan.hideKeys.contains(8))
         XCTAssertEqual(plan.logs, [
             "BBIGN hidden src=4 logical=9 by=row:src:4+logical:9",
             "BBIGN rule keep focus src=Ss rule=hide_samsung",
         ])
-        let again = reloaded.plan([subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
+        let again = store.plan([subject(company: BtrxRc33.companySamsung, ui: "S", name: "Samsung", key: 8, src: 8, logical: 0, short: "Ss")], focusKey: 8)
         XCTAssertTrue(again.logs.isEmpty)
-        let restored = reloaded.restore()
-        XCTAssertEqual(restored.log, "BBIGN restore rows=\(restored.rows) rules=\(restored.rules)")
-        XCTAssertEqual(restored.rules, 1)
-        XCTAssertEqual(1, BtrxRc33.restoreIgnoredCount(ruleCount: restored.rules, rowCount: restored.rows))
-        XCTAssertEqual(0, BtrxRc33.restoreIgnoredCount(ruleCount: 0, rowCount: restored.rows))
-        XCTAssertEqual(BtrxIgnoreStore(defaults: defaults).rowCount, 0)
+        let reloaded = BtrxIgnoreStore(defaults: defaults)
+        XCTAssertEqual(reloaded.rowCount, 0)
+        XCTAssertEqual(reloaded.sessionKeyCount, 0)
+        XCTAssertFalse(reloaded.ruleOn(BtrxRc33.hideSamsung))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let rc33 = try String(contentsOf: root.appendingPathComponent("Sources/R2CCore/Btrx/BtrxRc33.swift"), encoding: .utf8)
+        let model = try String(contentsOf: root.appendingPathComponent("Sources/R2CCore/Btrx/BtrxDeskPodModel.swift"), encoding: .utf8)
+        XCTAssertFalse(rc33.contains("defaults.set"))
+        XCTAssertTrue(rc33.contains("defaults.removeObject(forKey: Self.rulesKey)"))
+        XCTAssertTrue(rc33.contains("defaults.removeObject(forKey: Self.rowsKey)"))
+        XCTAssertTrue(model.contains("BBUI scan mute_reset app=\\(appCount) pod=op0"))
+        XCTAssertTrue(model.contains("clearPodMutesForScan"))
         XCTAssertEqual(BtrxRc33.podMuteLimit, BtrxPodMuteSync.limit)
         defaults.removePersistentDomain(forName: name)
     }
@@ -275,9 +324,10 @@ final class BtrxRc33Tests: XCTestCase {
     }
 
     private func subject(company: Int, ui: String, name: String?, key: UInt64 = 1, src: Int = 1, logical: Int = 0,
-                         short: String = "Q", services: [Int] = [], appearance: Int? = nil, rssi: Int? = -60) -> BtrxIgnoreSubject {
+                         short: String = "Q", services: [Int] = [], appearance: Int? = nil, rssi: Int? = -60,
+                         focus: Bool = false) -> BtrxIgnoreSubject {
         BtrxIgnoreSubject(key: key, srcId: src, logicalId: logical, shortId: short, companyId: company, uiName: ui,
-                          name: name, serviceIds: services, appearance: appearance, rssi: rssi)
+                          name: name, serviceIds: services, appearance: appearance, rssi: rssi, focus: focus)
     }
 
     private func src(_ key: UInt64, last: Int64, rssi: Int?, flags: UInt32 = 0) -> BtrxBearingSource {

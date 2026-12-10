@@ -65,14 +65,14 @@ class BtrxRc40Test {
         assertEquals(0, BtrxRc39Display.ignoredCount(sources, hiddenKeys, now))
         assertEquals("Nearby signals (2)", BtrxRc33.nearbyTitle(ranked.size))
         assertEquals(
-            "Signals: active 2, ignored 0",
+            "Signals: active 2, muted 0",
             BtrxRc39Display.signalsSummary(ranked.size, BtrxRc39Display.ignoredCount(sources, hiddenKeys, now)),
         )
     }
 
     @Test fun summary_omits_saved_suffix() {
-        assertEquals("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(3, 2))
-        assertEquals("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(0, 0))
+        assertEquals("Signals: active 3, muted 2", BtrxRc39Display.signalsSummary(3, 2))
+        assertEquals("Signals: active 0, muted 0", BtrxRc39Display.signalsSummary(0, 0))
         assertFalse(BtrxRc39Display.signalsSummary(3, 2).contains("saved"))
     }
 

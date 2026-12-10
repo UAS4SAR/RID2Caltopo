@@ -1623,12 +1623,16 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if let snap { onPublished?(snap) }
     }
 
-    /// Ignore→Scan: drop everything the engine learned while Scan was on. Ignores, own answers and pod mutes live outside it.
-    private func applyListenReset() {
+    /// Ignore→Scan: drop everything the engine learned while Scan was on.
+    /// Pose and own-aircraft answers stay. Session hides are cleared by ``clearSessionHides``;
+    /// the pod mute list is cleared by STEER_MUTE op 0, not here.
+    /// The listen-session epoch makes a second caller (the next tick) a no-op.
+    public func resetForScan() {
         guard BtrxListenSession.shared.takeScanReset() else { return }
         reset()
         stateLock.lock()
         rayObs.removeAll()
+        explicitFocusKey = 0
         stateLock.unlock()
         rayObsAddr.removeAll()
         rayStamp.removeAll()
@@ -1636,6 +1640,25 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         ellLogAt.removeAll()
         ellLogLine.removeAll()
         BtrxEllipseCache.shared.clear()
+        snapLock.lock()
+        var published: BtrxBearingSnapshot?
+        if var snap = current {
+            snap.sources = []
+            snap.focusKey = 0
+            snap.focusActive = false
+            snap.trail = []
+            current = snap
+            published = snap
+        }
+        snapLock.unlock()
+        if let published {
+            onSnapshot?(published)
+            onPublished?(published)
+        }
+    }
+
+    private func applyListenReset() {
+        resetForScan()
     }
 
     /// Accumulate rays while Scan is on and publish a provisional ellipse when the gates pass.
@@ -1760,6 +1783,51 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         return snap
     }
 
+    /// Apply the current session-mute hides to the published snapshot. Same flags as the next tick.
+    public func applySessionHides() {
+        guard var snap = currentSnapshot() else { return }
+        snap = applyRc33(snap)
+        snapLock.lock(); current = snap; snapLock.unlock()
+    }
+
+    /// Scan dropped session mutes: clear the bearing hides those rows, keys, and rules produced.
+    /// Own-aircraft ignores stay. Signal-book ignored bits are cleared so the next snapshot does not put the hide back.
+    public func clearSessionHides() {
+        snapLock.lock(); let snap = current; snapLock.unlock()
+        stateLock.lock()
+        let own = _ownAnswers
+        let hidden = rc33Hidden.union(_ignoredByAll)
+        stateLock.unlock()
+        var clear: [UInt64] = []
+        var srcIds: [Int] = []
+        for key in hidden {
+            let source = snap?.sources.first { $0.key == key }
+            if let source, own.answered(source), !source.ownCleared { continue }
+            clear.append(key)
+            if let source, source.srcId != 0, !ownOp3.contains(source.srcId) {
+                appIgnored.remove(source.srcId)
+                srcIds.append(source.srcId)
+            }
+        }
+        if !clear.isEmpty {
+            let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
+            withHandle(()) { h in
+                _ = clear.withUnsafeBufferPointer { btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mask, 0) }
+            }
+        }
+        let dropped = Set(clear)
+        rc33Hidden.subtract(dropped)
+        stateLock.lock(); _ignoredByAll.removeAll(); stateLock.unlock()
+        signals.dropIgnored(srcIds)
+        if var snap, !dropped.isEmpty {
+            let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
+            for i in snap.sources.indices where dropped.contains(snap.sources[i].key) {
+                snap.sources[i].flags &= ~mask
+            }
+            snapLock.lock(); current = snap; snapLock.unlock()
+        }
+    }
+
     /// Pod-mute warnings for the map status line. BTRX queue.
     public func setStatusNotices(_ lines: [String]) {
         stateLock.lock()
@@ -1877,22 +1945,21 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         log("BBOWN \(src.shortID) answered \(own ? "own aircraft" : "not mine")" + (src.srcId != 0 ? " (id \(src.srcId))" : ""))
     }
 
-    // "Ignore all except this" (Nov 17): the keys it ignored here, so "Restore ignored" undoes
-    // only those. Same as Android.
+    // "Mute all except this": keys muted here for this session. Same as Android.
     private var _ignoredByAll = Set<UInt64>()
     public var ignoredByAll: Set<UInt64> { stateLock.lock(); defer { stateLock.unlock() }; return _ignoredByAll }
 
-    /// "Ignore all except this": ignore every key in `plan` here (one flag write) and record them.
+    /// "Mute all except this": mute every key in `plan` here (one flag write) and record them.
     public func applyIgnoreAll(_ plan: BtrxIgnoreAllPlan) {
         guard !plan.localKeys.isEmpty else { return }
         let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
         withHandle(()) { h in _ = plan.localKeys.withUnsafeBufferPointer { btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mask, mask) } }
         stateLock.lock(); _ignoredByAll.formUnion(plan.localKeys); stateLock.unlock()
-        log("BBIGN all except \(plan.keepId): \(plan.localKeys.count) ignored here, \(plan.podSrcIds.count) to the Drone Pod "
+        log("BBIGN all except \(plan.keepId): \(plan.localKeys.count) muted here, \(plan.podSrcIds.count) to the Drone Pod "
             + "(room \(plan.podRoom), \(plan.overLimit) over its list)")
     }
 
-    /// "Restore ignored": stop ignoring only what "Ignore all except this" ignored here. Returns how many.
+    /// Stop ignoring only what "Mute all except this" ignored here. Returns how many.
     @discardableResult
     public func restoreIgnoreAll() -> Int {
         stateLock.lock(); let keys = Array(_ignoredByAll).sorted(); _ignoredByAll.removeAll(); stateLock.unlock()
@@ -1975,10 +2042,9 @@ public enum BtrxOwnSuggestion {
     }
 }
 
-/// "Ignore all except this" (Nov 17): what one tap ignores. `localKeys` = every other tracked
-/// source, ignored on this device; `podSrcIds` = the ones also sent to the Drone Pod's saved
-/// list (op 3), strongest first, only those the pod heard in the last 50 s and only as many as
-/// its list has room for (`podRoom`). Same as Android.
+/// "Mute all except this": `localKeys` = every other tracked source, muted for this session.
+/// `podSrcIds` = those with a src id (STEER_MUTE op 1 through the mute planner, not FILTER_LIST).
+/// The planner enforces the pod cap; `podRoom` and `overLimit` stay 0.
 public struct BtrxIgnoreAllPlan: Sendable, Equatable {
     public let keepKey: UInt64, keepId: String, localKeys: [UInt64], podSrcIds: [Int], podRoom: Int, overLimit: Int
     public init(keepKey: UInt64, keepId: String, localKeys: [UInt64], podSrcIds: [Int], podRoom: Int, overLimit: Int) {
@@ -1993,30 +2059,29 @@ public enum BtrxIgnoreAllExcept {
     public static let podHeardUs: Int64 = 50_000_000
     public static let podListMax = 32
 
-    /// Never the kept source (nor another address with its src_id); skips sources already
-    /// ignored here (own aircraft), suspected own aircraft, and src_ids already on the pod's list.
+    /// Never the kept source (nor another address with its src id or logical id); skips sources
+    /// already ignored here (own aircraft) and suspected own aircraft. Saved-list support and
+    /// how full that list is are ignored: this is a session mute, not FILTER_LIST.
     public static func plan(_ sources: [BtrxBearingSource], nowUs: Int64, keep: BtrxBearingSource, savedSrcIds: [Int],
                             podStored: Int?, podSupported: Bool) -> BtrxIgnoreAllPlan {
-        let saved = Set(savedSrcIds)
+        _ = nowUs
+        _ = savedSrcIds
+        _ = podStored
+        _ = podSupported
         let others = sources.filter { s in
             s.key != keep.key
                 && !(keep.logicalId != 0 && s.logicalId == keep.logicalId)
                 && !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect
-                && !(s.srcId != 0 && saved.contains(s.srcId))
         }.enumerated().sorted { a, b in
             let ra = a.element.maxRssiDbm ?? Int.min, rb = b.element.maxRssiDbm ?? Int.min
             if ra != rb { return ra > rb }
             if a.element.reportsIn != b.element.reportsIn { return a.element.reportsIn > b.element.reportsIn }
             return a.offset < b.offset
         }.map(\.element)
-        var eligible: [Int] = []
-        if podSupported {
-            for s in others where s.srcId != 0 && nowUs - s.lastHeardUs <= podHeardUs && !eligible.contains(s.srcId) { eligible.append(s.srcId) }
-        }
-        let room = max(0, podListMax - (podStored ?? saved.count))
-        let pod = Array(eligible.prefix(room))
+        var pod: [Int] = []
+        for s in others where s.srcId != 0 && !pod.contains(s.srcId) { pod.append(s.srcId) }
         return BtrxIgnoreAllPlan(keepKey: keep.key, keepId: keep.displayName, localKeys: others.map(\.key), podSrcIds: pod,
-                                 podRoom: room, overLimit: eligible.count - pod.count)
+                                 podRoom: 0, overLimit: 0)
     }
 }
 
@@ -2048,28 +2113,18 @@ public enum BtrxBearingText {
     public static let ownSuggestSave = "Own aircraft"
     public static let ownSuggestKeep = "Not mine"
     public static let ownSuggestCollapse = "Collapse"
-    public static let ignoreAllExcept = "Ignore all except this"
-    public static let restoreIgnored = "Restore ignored"
-    public static let ignoreAllConfirm = "Ignore"
+    public static let ignoreAllExcept = "Mute all except this"
+    public static let ignoreAllConfirm = "Mute"
     public static let cancel = "Cancel"
 
-    /// The confirmation title: "Ignore 27 other sources?".
-    public static func ignoreAllTitle(_ n: Int) -> String { "Ignore \(n) other source\(n == 1 ? "" : "s")?" }
+    /// The confirmation title: "Mute 27 other sources?".
+    public static func ignoreAllTitle(_ n: Int) -> String { "Mute \(n) other source\(n == 1 ? "" : "s")?" }
 
-    /// The confirmation body: what is kept, what goes to the pod and its list limit, and the undo.
-    public static func ignoreAllDetail(_ p: BtrxIgnoreAllPlan, podSupported: Bool) -> String {
-        let mid: String
-        if !podSupported { mid = "Ignored on this device only (the Drone Pod's firmware has no saved list)." }
-        else if p.podSrcIds.isEmpty { mid = "Ignored on this device only (none heard by the Drone Pod in the last 50 s, or its list is full)." }
-        else {
-            mid = "\(p.podSrcIds.count) strongest also saved on the Drone Pod (room for \(p.podRoom) of \(BtrxIgnoreAllExcept.podListMax))"
-                + (p.overLimit > 0 ? "; \(p.overLimit) more only on this device" : "") + "; the rest on this device only."
-        }
-        return "Keeps \(p.keepId). " + mid + " \"\(restoreIgnored)\" undoes only these."
+    /// Session mute only. `podSupported` is unused: this is not the saved FILTER_LIST.
+    public static func ignoreAllDetail(_ p: BtrxIgnoreAllPlan, podSupported: Bool = false) -> String {
+        _ = podSupported
+        return "Keeps \(p.keepId). Mutes \(p.count) other source\(p.count == 1 ? "" : "s") for this session."
     }
-
-    /// "Restore ignored (27)".
-    public static func restoreLabel(_ n: Int) -> String { n > 0 ? "\(restoreIgnored) (\(n))" : restoreIgnored }
     public static let ownSuspectTag = "own aircraft?"
     public static let strongestHere = "strongest here"
     public static let pinnedTitle = "BTRX source located"

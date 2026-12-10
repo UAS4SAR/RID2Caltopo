@@ -159,19 +159,27 @@ final class BtrxOwnSuggestionTests: XCTestCase {
                     s2(7, "Strng7", 7777, -55, now), s2(8, "Stale8", 8888, -40, now - 55_000_000), s2(9, "NoId99", 0, -45, now),
                     s2(10, "Tie100", 1000, -55, now, reports: 50)]
         let p = BtrxIgnoreAllExcept.plan(list, nowUs: now, keep: keep, savedSrcIds: [5555], podStored: 1, podSupported: true)
-        XCTAssertEqual(p.localKeys, [8, 9, 10, 7, 6])
-        XCTAssertEqual(p.podSrcIds, [1000, 7777, 6666])
-        XCTAssertEqual(p.podRoom, 31); XCTAssertEqual(p.overLimit, 0)
-        XCTAssertEqual(BtrxBearingText.ignoreAllTitle(p.count), "Ignore 5 other sources?")
-        XCTAssertEqual(BtrxBearingText.ignoreAllTitle(1), "Ignore 1 other source?")
+        XCTAssertEqual(p.localKeys, [8, 9, 5, 10, 7, 6])
+        XCTAssertEqual(p.count, 6)
+        XCTAssertEqual(p.podSrcIds, [8888, 5555, 1000, 7777, 6666])
+        XCTAssertEqual(p.podRoom, 0); XCTAssertEqual(p.overLimit, 0)
+        XCTAssertEqual(BtrxBearingText.ignoreAllExcept, "Mute all except this")
+        XCTAssertEqual(BtrxBearingText.ignoreAllConfirm, "Mute")
+        XCTAssertEqual(BtrxBearingText.ignoreAllTitle(p.count), "Mute 6 other sources?")
+        XCTAssertEqual(BtrxBearingText.ignoreAllTitle(1), "Mute 1 other source?")
         XCTAssertEqual(BtrxBearingText.ignoreAllDetail(p, podSupported: true),
-                       "Keeps Garmin/0x10-1. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. \"Restore ignored\" undoes only these.")
+                       "Keeps Garmin/0x10-1. Mutes 6 other sources for this session.")
+        XCTAssertFalse(BtrxBearingText.ignoreAllDetail(p, podSupported: true).contains("Restore"))
+        XCTAssertFalse(BtrxBearingText.ignoreAllDetail(p, podSupported: true).contains("saved"))
         let tight = BtrxIgnoreAllExcept.plan([keep, list[5], list[6], list[9]], nowUs: now, keep: keep, savedSrcIds: [], podStored: 31, podSupported: true)
-        XCTAssertEqual(tight.podSrcIds, [1000]); XCTAssertEqual(tight.overLimit, 2)
+        XCTAssertEqual(tight.podSrcIds, [1000, 7777, 6666])
+        XCTAssertEqual(tight.overLimit, 0)
+        XCTAssertEqual(tight.podRoom, 0)
         let old = BtrxIgnoreAllExcept.plan([keep, list[5]], nowUs: now, keep: keep, savedSrcIds: [], podStored: nil, podSupported: false)
-        XCTAssertTrue(old.podSrcIds.isEmpty); XCTAssertEqual(old.localKeys, [6])
+        XCTAssertEqual(old.podSrcIds, [6666]); XCTAssertEqual(old.localKeys, [6])
+        XCTAssertEqual(BtrxBearingText.ignoreAllDetail(old, podSupported: false),
+                       "Keeps Garmin/0x10-1. Mutes 1 other source for this session.")
         XCTAssertEqual(BtrxIgnoreAllExcept.plan([keep], nowUs: now, keep: keep, savedSrcIds: [], podStored: nil, podSupported: true).count, 0)
-        XCTAssertEqual(BtrxBearingText.restoreLabel(5), "Restore ignored (5)")
     }
 
     func testIgnoreAllAppliesAndRestoresOnlyItsKeys() {
@@ -181,11 +189,24 @@ final class BtrxOwnSuggestionTests: XCTestCase {
         XCTAssertTrue(layer.start(settings: BtrxBearingSettings(), trace: false, linkUp: true))
         layer.applyIgnoreAll(BtrxIgnoreAllPlan(keepKey: 1, keepId: "Garmin", localKeys: [8, 9, 10], podSrcIds: [1000], podRoom: 31, overLimit: 0))
         XCTAssertEqual(layer.ignoredByAll, [8, 9, 10])
-        XCTAssertEqual(logs.last, "BBIGN all except Garmin: 3 ignored here, 1 to the Drone Pod (room 31, 0 over its list)")
+        XCTAssertEqual(logs.last, "BBIGN all except Garmin: 3 muted here, 1 to the Drone Pod (room 31, 0 over its list)")
+        layer.setIgnored(3, ignored: true)
         XCTAssertEqual(layer.restoreIgnoreAll(), 3)
         XCTAssertTrue(layer.ignoredByAll.isEmpty)
         XCTAssertEqual(logs.last, "BBIGN restore: 3 no longer ignored here")
         XCTAssertEqual(layer.restoreIgnoreAll(), 0)
+        layer.stop()
+    }
+
+    /// Mute hides the source in the bearing layer before any MUTE_ACK. Scan drops that hide.
+    func testSessionMuteHidesTheSourceAndScanClearsIt() {
+        let layer = BtrxBearingLayer(monoUs: { 100_000_000 }, wallMs: { 1_790_000_000_000 }, log: { _ in },
+                                     incidentKey: { [UInt8](repeating: 7, count: 16) })
+        XCTAssertTrue(layer.start(settings: BtrxBearingSettings(), trace: false, linkUp: true))
+        layer.applyIgnoreAll(BtrxIgnoreAllPlan(keepKey: 1, keepId: "Garmin", localKeys: [7], podSrcIds: [], podRoom: 0, overLimit: 0))
+        XCTAssertEqual(layer.ignoredByAll, [7])
+        layer.clearSessionHides()
+        XCTAssertTrue(layer.ignoredByAll.isEmpty)
         layer.stop()
     }
 }

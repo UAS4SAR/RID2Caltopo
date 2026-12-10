@@ -603,7 +603,18 @@ class BtrxBearingLayerTest {
         assertNull(BtrxOwnSuggestion.pick(listOf(own, rotated, other), l.ownAnswers.value))
     }
 
-    /** "Ignore all except this" ignores the planned keys in one write; Restore un-ignores only those. */
+    /** Mute hides the source in the bearing layer before any MUTE_ACK. Scan drops that hide. */
+    @Test fun sessionMuteHidesTheSourceAndScanClearsIt() {
+        val e = FakeEngine()
+        val l = BtrxBearingLayer(e, monoUs = { now }, wallMs = { wall })
+        l.start(BtrxBearingSettings(), false, true)
+        l.applyRc33Hides(setOf(7L))
+        assertEquals(Triple(listOf(7L), BtrxBearingNative.SRC_IGNORED, BtrxBearingNative.SRC_IGNORED), e.flags.last())
+        l.clearSessionHides()
+        assertEquals(Triple(listOf(7L), BtrxBearingNative.SRC_IGNORED, 0), e.flags.last())
+    }
+
+    /** "Mute all except this" hides the planned keys in one write; the layer can still un-hide only those. */
     @Test fun ignoreAllAppliesAndRestoresOnlyItsKeys() {
         val e = FakeEngine()
         val logs = mutableListOf<String>()
@@ -613,7 +624,7 @@ class BtrxBearingLayerTest {
         l.applyIgnoreAll(plan)
         assertEquals(Triple(listOf(8L, 9L, 10L), BtrxBearingNative.SRC_IGNORED, BtrxBearingNative.SRC_IGNORED), e.flags.last())
         assertEquals(setOf(8L, 9L, 10L), l.ignoredByAll.value)
-        assertEquals("BBIGN all except Garmin: 3 ignored here, 1 to the Drone Pod (room 31, 0 over its list)", logs.last())
+        assertEquals("BBIGN all except Garmin: 3 muted here, 1 to the Drone Pod (room 31, 0 over its list)", logs.last())
         l.setIgnored(3L, true)                                  // own aircraft, not part of it
         assertEquals(3, l.restoreIgnoreAll())
         assertEquals(Triple(listOf(8L, 9L, 10L), BtrxBearingNative.SRC_IGNORED, 0), e.flags.last())

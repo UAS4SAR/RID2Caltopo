@@ -49,8 +49,11 @@ final class BtrxRc39Tests: XCTestCase {
     }
 
     func testSignalsSummary_text() {
-        XCTAssertEqual("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(active: 3, ignored: 2))
-        XCTAssertEqual("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(active: 0, ignored: 0))
+        XCTAssertEqual("Mute", BtrxRc39Display.mute)
+        XCTAssertEqual("Signals: active 3, muted 2", BtrxRc39Display.signalsSummary(active: 3, muted: 2))
+        XCTAssertEqual("Signals: active 0, muted 0", BtrxRc39Display.signalsSummary(active: 0, muted: 0))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, muted: 2).contains("saved"))
+        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, muted: 2).contains("ignored"))
     }
 
     func testFrozenOrder_keeps_existing_order_and_appends_new() {

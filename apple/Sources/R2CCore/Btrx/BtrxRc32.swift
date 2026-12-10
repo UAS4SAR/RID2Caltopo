@@ -11,6 +11,12 @@ public enum BtrxTime {
         if diff.overflow { return nil }
         return diff.partialValue
     }
+
+    /// True while a mute-session reset must wait. A nil or ``Int64.min`` `at` (never reset) is not blocked.
+    public static func muteResetBlocked(now: Int64, at: Int64?) -> Bool {
+        guard let age = ageMs(now: now, at: at) else { return false }
+        return age < 2_000
+    }
 }
 
 /// One timed boolean (an ACK, a HEALTH, or a STEER bit) for freshest-wins checks.

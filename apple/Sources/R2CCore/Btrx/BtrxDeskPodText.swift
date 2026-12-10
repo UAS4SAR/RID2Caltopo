@@ -193,7 +193,30 @@ public enum BtrxDeskPodText {
         return "Compass: not saved"
     }
     public static let steerMuted = "A steering source is muted on the Drone Pod."
-    public static let steerMuteHint = "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. The pod holds up to 8 mutes; they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
+
+    /// `buildHash` is the paired pod HEALTH build. 32 from 0x0110, 8 when known and older,
+    /// and no number when the build is unknown.
+    public static func steerMuteHint(buildHash: Int?) -> String {
+        let holds: String
+        if let buildHash {
+            let limit = buildHash >= BtrxPodMuteSync.MUTE32_FIRST_BUILD
+                ? BtrxPodMuteSync.POD_MUTE_LIMIT_MAX
+                : BtrxPodMuteSync.POD_MUTE_LIMIT_LEGACY
+            holds = "The pod holds up to \(limit) mutes"
+        } else {
+            holds = "The pod holds a limited number of mutes"
+        }
+        return "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. \(holds); they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
+    }
+
+    /// Build to show in ``steerMuteHint(buildHash:)``. Nil while pod evidence is unknown or stale,
+    /// and when OK/OLD evidence has no build number.
+    public static func steerMuteBuild(_ s: Model.Snapshot) -> Int? {
+        switch s.podBuild {
+        case .OK(let build), .OLD(let build): return build
+        case .UNKNOWN: return nil
+        }
+    }
 
     /// Bench line for the Desk Pod screen: src, hint word, kind, age (the swatch is drawn beside it).
     public static func steerLine(_ v: BtrxSteering.View) -> String {

@@ -1578,7 +1578,7 @@ class BtrxDeskPodModelTest {
         val ids = (1..10).map { 0x1000 + it }
         model.ignoreAllExcept(ids + 0x0100, "QBXFvg", 27)
         assertEquals(ids.take(BtrxDeskPodModel.MAX_PENDING_FILTERS).map { P.MUTE_IGNORE to it }, sentMutes())
-        assertTrue(logs.any { it.startsWith("ignore all except QBXFvg: 27 ignored in the app; STEER_MUTE ignore queued for 10 src_id(s)") })
+        assertTrue(logs.any { it.startsWith("mute all except QBXFvg: 27 muted in the app; STEER_MUTE mute queued for 10 src_id(s)") })
         var st = model.snapshot().ignoreAll!!
         assertEquals(6, st.queued); assertEquals(4, st.waiting); assertTrue(st.active)
         // Acks free slots one by one; 0x1003 is refused (not heard in the last 60 s).
@@ -1592,8 +1592,11 @@ class BtrxDeskPodModelTest {
         assertEquals(ids - 0x1003, st.saved)
         assertEquals(1, st.refused)
         assertEquals(10, model.snapshot().podListStored)
-        assertTrue(model.snapshot().filterMessage!!.startsWith("Ignore all except: 9 saved on the Drone Pod, 1 refused"))
-        assertTrue(logs.any { it.startsWith("ignore all except: done: Ignore all except: 9 saved") })
+        assertEquals(
+            "Mute all except: 9 muted on the Drone Pod, 1 refused (not heard by the pod in the last 60 s) (list 10 of 32).",
+            model.snapshot().filterMessage,
+        )
+        assertTrue(logs.any { it.startsWith("ignore all except: done: Mute all except: 9 muted") })
         // Restore: op 4 only for the 9 it added, never 0x0100.
         sender.sent.clear()
         model.restoreIgnoreAll()
@@ -1604,7 +1607,7 @@ class BtrxDeskPodModelTest {
         assertEquals(listOf(0x0100), model.snapshot().savedIgnores)
         st = model.snapshot().ignoreAll!!
         assertTrue(st.saved.isEmpty()); assertEquals(9, st.removed); assertTrue(st.restoring)
-        assertEquals("Restore ignored: removed 9 from the Drone Pod.", model.snapshot().filterMessage)
+        assertEquals("Removed 9 muted source(s) from the Drone Pod.", model.snapshot().filterMessage)
     }
 
     /** The pod's list holds 32: past that nothing more is sent, and the count left off is reported. */

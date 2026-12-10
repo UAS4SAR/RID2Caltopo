@@ -57,8 +57,11 @@ class BtrxRc39Test {
     }
 
     @Test fun signalsSummary_text() {
-        assertEquals("Signals: active 3, ignored 2", BtrxRc39Display.signalsSummary(3, 2))
-        assertEquals("Signals: active 0, ignored 0", BtrxRc39Display.signalsSummary(0, 0))
+        assertEquals("Mute", BtrxRc39Display.MUTE)
+        assertEquals("Signals: active 3, muted 2", BtrxRc39Display.signalsSummary(3, 2))
+        assertEquals("Signals: active 0, muted 0", BtrxRc39Display.signalsSummary(0, 0))
+        assertFalse(BtrxRc39Display.signalsSummary(3, 2).contains("saved"))
+        assertFalse(BtrxRc39Display.signalsSummary(3, 2).contains("ignored"))
     }
 
     @Test fun frozenOrder_keeps_existing_order_and_appends_new() {

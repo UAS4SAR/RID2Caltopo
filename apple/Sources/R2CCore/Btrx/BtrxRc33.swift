@@ -84,11 +84,12 @@ public enum BtrxRc33 {
     public static func ruleOff(_ id: String) -> String { "BBIGN rule off=\(id)" }
     public static func restoreLog(rows: Int, rules: Int) -> String { "BBIGN restore rows=\(rows) rules=\(rules)" }
 
-    /// "Restore ignored (n)" on the signals list and the status sheet. `n` is Hide… preset rules.
-    /// The link stays off when this is zero. Saved rows are not included.
+    /// Always 0. Session mutes are not restored; Scan clears them, and Clear mutes is the pod undo.
+    /// Call sites that showed "Restore ignored (n)" stay hidden.
     public static func restoreIgnoredCount(ruleCount: Int, rowCount: Int) -> Int {
+        _ = ruleCount
         _ = rowCount
-        return ruleCount
+        return 0
     }
     public static func rowLog(src: String, logical: Int, pod: Bool) -> String { "BBIGN row src=\(src) logical=\(logical) pod=\(pod ? 1 : 0)" }
     public static func hiddenLog(src: Int, logical: Int, by: String) -> String { "BBIGN hidden src=\(src) logical=\(logical) by=\(by)" }
@@ -371,30 +372,49 @@ public struct BtrxIgnoreRow: Codable, Equatable, Sendable {
     }
 }
 
-/// Row ignores and rule toggles. Persisted under `btrx.ignore.`.
+/// Row mutes, session keys, and Hide… rule toggles. In memory only. Build 466 deletes the stale
+/// `btrx.ignore.rules` and `btrx.ignore.rows` defaults and never writes them.
 public final class BtrxIgnoreStore: @unchecked Sendable {
     public static let rulesKey = "btrx.ignore.rules"
     public static let rowsKey = "btrx.ignore.rows"
+    /// Set when this process deleted a stale ignore pref. The Desk Pod log line uses it once.
+    /// A `let` box so the flag is not a nonisolated global `var` (Swift 6).
+    private final class StalePrefFlag: @unchecked Sendable {
+        let lock = NSLock()
+        var deleted = false
+    }
+    private static let stalePrefFlag = StalePrefFlag()
+    public static var deletedStalePrefs: Bool {
+        stalePrefFlag.lock.lock()
+        defer { stalePrefFlag.lock.unlock() }
+        return stalePrefFlag.deleted
+    }
     public static let shared = BtrxIgnoreStore(defaults: .standard)
 
     private let defaults: UserDefaults
     private let lock = NSLock()
-    private var rows: [BtrxIgnoreRow]
-    private var rules: Set<String>
+    private var rows: [BtrxIgnoreRow] = []
+    private var sessionKeys = Set<UInt64>()
+    private var rules = Set<String>()
     private var loggedSkips: Set<String> = []
     private var loggedHidden: Set<String> = []
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.rowsKey), let decoded = try? JSONDecoder().decode([BtrxIgnoreRow].self, from: data) {
-            rows = decoded
-        } else { rows = [] }
-        if let data = defaults.data(forKey: Self.rulesKey), let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            rules = Set(decoded)
-        } else { rules = [] }
+        let hadRules = defaults.object(forKey: Self.rulesKey) != nil
+        let hadRows = defaults.object(forKey: Self.rowsKey) != nil
+        if hadRules { defaults.removeObject(forKey: Self.rulesKey) }
+        if hadRows { defaults.removeObject(forKey: Self.rowsKey) }
+        if hadRules || hadRows {
+            Self.stalePrefFlag.lock.lock()
+            Self.stalePrefFlag.deleted = true
+            Self.stalePrefFlag.lock.unlock()
+        }
     }
 
     public var rowCount: Int { lock.lock(); defer { lock.unlock() }; return rows.count }
+    /// Sources muted with no src id and no logical id (app-side session keys).
+    public var sessionKeyCount: Int { lock.lock(); defer { lock.unlock() }; return sessionKeys.count }
     public var ruleCount: Int { lock.lock(); defer { lock.unlock() }; return rules.count }
     public func ruleOn(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return rules.contains(id) }
 
@@ -415,7 +435,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
 
     public func hides(_ s: BtrxIgnoreSubject, focusKey: UInt64) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        if rows.contains(where: { $0.matches(s) }) { return true }
+        if sessionKeys.contains(s.key) || rows.contains(where: { $0.matches(s) }) { return true }
         if s.key == focusKey { return false }
         return rules.contains { BtrxIgnoreMatch.matches(rule: $0, subject: s) }
     }
@@ -433,10 +453,11 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         }
         for s in subjects {
             let rowHit = rows.first { $0.matches(s) }
+            let sessionHit = sessionKeys.contains(s.key)
             let hit = rules.filter { BtrxIgnoreMatch.matches(rule: $0, subject: s) }.sorted()
-            if let rowHit {
+            if sessionHit || rowHit != nil {
                 hide.insert(s.key)
-                noteHidden(s, "row:\(rowHit.logToken)")
+                noteHidden(s, sessionHit ? "row:session" : "row:\(rowHit!.logToken)")
                 continue
             }
             if s.key == focusKey && !hit.isEmpty {
@@ -461,7 +482,7 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var g = Groups()
         for s in subjects {
-            if rows.contains(where: { $0.matches(s) }) {
+            if sessionKeys.contains(s.key) || rows.contains(where: { $0.matches(s) }) {
                 g.rowKeys.insert(s.key)
                 if s.srcId != 0 { g.rowSrc.insert(s.srcId) }
                 if s.logicalId != 0 { g.rowLogical.insert(s.logicalId) }
@@ -476,25 +497,34 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         return g
     }
 
-    /// Ignore this source and every current rotation partner (same logical id). Returns log lines.
+    /// Mute this source and every current rotation partner (same logical id). Session only. Returns log lines.
+    /// A source with no src id and no logical id is a session key (app-side only, no STEER_MUTE).
     @discardableResult
     public func ignoreRow(_ subject: BtrxIgnoreSubject, among subjects: [BtrxIgnoreSubject]) -> [String] {
         lock.lock()
         let linked = subjects.filter { partner in
             partner.key == subject.key || (subject.logicalId != 0 && partner.logicalId == subject.logicalId)
         }
-        for s in linked {
-            let row = BtrxIgnoreRow.identity(s)
-            if !rows.contains(where: { $0.matches(s) && $0.src == row.src && $0.addr == row.addr }) { rows.append(row) }
-        }
-        let snapshot = rows
-        let on = rules
+        for s in linked { addLocked(s) }
         lock.unlock()
-        save(rows: snapshot, rules: on)
         let candidates = linked.map { (srcId: $0.srcId, rssi: $0.rssi ?? Int.min) }
         return linked.map { s in
             BtrxRc33.rowLog(src: s.shortId, logical: s.logicalId, pod: Self.podSlot(s.srcId, candidates))
         }
+    }
+
+    /// One session mute, without rotation partners. `srcId == 0 && logicalId == 0` is a session key.
+    public func muteSource(_ s: BtrxIgnoreSubject) {
+        lock.lock(); addLocked(s); lock.unlock()
+    }
+
+    private func addLocked(_ s: BtrxIgnoreSubject) {
+        if s.srcId == 0 && s.logicalId == 0 {
+            sessionKeys.insert(s.key)
+            return
+        }
+        let row = BtrxIgnoreRow.identity(s)
+        if !rows.contains(where: { $0.matches(s) && $0.src == row.src && $0.addr == row.addr }) { rows.append(row) }
     }
 
     public static func podSlot(_ srcId: Int, _ candidates: [(srcId: Int, rssi: Int)]) -> Bool {
@@ -509,60 +539,36 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         return kept.prefix(BtrxRc33.podMuteLimit).contains(srcId)
     }
 
-    /// Returns the log line, or nil when the set did not change.
+    /// Returns the log line, or nil when the set did not change. In memory only.
     @discardableResult
     public func setRule(_ id: String, on: Bool) -> String? {
         lock.lock()
         let changed = on ? rules.insert(id).inserted : rules.remove(id) != nil
-        let snapshot = rows
-        let enabled = rules
         lock.unlock()
         guard changed else { return nil }
-        save(rows: snapshot, rules: enabled)
         return on ? BtrxRc33.ruleOn(id) : BtrxRc33.ruleOff(id)
     }
 
-    /// Saved rows only. Hide… rules stay, and this does not touch session ignores.
-    public struct ClearedSavedRows: Equatable, Sendable {
-        public var count: Int
-        public var srcIds: [Int]
-        public init(count: Int, srcIds: [Int]) { self.count = count; self.srcIds = srcIds }
-    }
-
+    /// Rows, session keys, and Hide… rules. Scan entry. Nothing is written.
     @discardableResult
-    public func clearSavedRows() -> ClearedSavedRows {
+    public func clearAllForScan() -> Int {
         lock.lock()
-        let n = rows.count
-        var ids: [Int] = []
-        for row in rows {
-            if let src = row.src, (1...0xFFFF).contains(src), !ids.contains(src) { ids.append(src) }
-        }
+        let n = rows.count + sessionKeys.count + rules.count
         rows = []
-        loggedHidden = []
-        let kept = rules
-        lock.unlock()
-        save(rows: [], rules: kept)
-        return ClearedSavedRows(count: n, srcIds: ids)
-    }
-
-    /// Clears row ignores and turns every rule off. `rows` and `rules` are the counts removed.
-    @discardableResult
-    public func restore() -> (rows: Int, rules: Int, log: String) {
-        lock.lock()
-        let nRows = rows.count
-        let nRules = rules.count
-        rows = []
+        sessionKeys = []
         rules = []
         loggedSkips = []
         loggedHidden = []
         lock.unlock()
-        save(rows: [], rules: [])
-        return (nRows, nRules, BtrxRc33.restoreLog(rows: nRows, rules: nRules))
+        if defaults.object(forKey: Self.rowsKey) != nil { defaults.removeObject(forKey: Self.rowsKey) }
+        if defaults.object(forKey: Self.rulesKey) != nil { defaults.removeObject(forKey: Self.rulesKey) }
+        return n
     }
 
-    private func save(rows: [BtrxIgnoreRow], rules: Set<String>) {
-        if let data = try? JSONEncoder().encode(rows) { defaults.set(data, forKey: Self.rowsKey) }
-        if let data = try? JSONEncoder().encode(Array(rules).sorted()) { defaults.set(data, forKey: Self.rulesKey) }
+    /// No-op. Session mutes are not restored. The name stays so the map UI still compiles.
+    @discardableResult
+    public func restore() -> (rows: Int, rules: Int, log: String) {
+        (0, 0, BtrxRc33.restoreLog(rows: 0, rules: 0))
     }
 }
 

@@ -43,12 +43,62 @@ final class BtrxRc30Tests: XCTestCase {
         var planner = BtrxPodMutePlanner()
         let step = planner.push(nowMs: 0, sources: rows)
         XCTAssertEqual(step.logs.first, "BBMUTE full n=8 app_only=1")
-        XCTAssertEqual(step.warnings, ["Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only."])
+        XCTAssertEqual(step.warnings, ["Drone Pod mute list full: 1 lower-priority source(s) muted in the app only."])
+        XCTAssertFalse(BtrxPodMuteSync.overflow(1).contains("(8)"))
         XCTAssertEqual(step.frames.count, 4)
         XCTAssertEqual(step.frames.map(\.srcId), [1, 2, 3, 4])
         let more = planner.push(nowMs: 1_000, sources: rows)
         XCTAssertFalse(more.logs.contains { $0.hasPrefix("BBMUTE overflow") })
         XCTAssertEqual(more.frames.count, 4)
+    }
+
+    /// 32 from 0x0110, 8 when the build is known and older, no number when the build is unknown.
+    func testCapacityTextFollowsThePodBuild() {
+        XCTAssertEqual(BtrxPodMuteSync.shownLimit(buildHash: 0x0110), 32)
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: 0x0110), 32)
+        XCTAssertEqual(BtrxPodMuteSync.shownLimit(buildHash: 0x010F), 8)
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: 0x010F), 8)
+        XCTAssertNil(BtrxPodMuteSync.shownLimit(buildHash: nil))
+        XCTAssertEqual(BtrxPodMuteSync.muteLimit(buildHash: nil), 8)
+        XCTAssertEqual(
+            BtrxPodMuteSync.overflow(1, limit: 32),
+            "Drone Pod mute list full (32): 1 lower-priority source(s) muted in the app only."
+        )
+        XCTAssertEqual(
+            BtrxPodMuteSync.overflow(1, limit: 8),
+            "Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only."
+        )
+        let unknown = BtrxPodMuteSync.overflow(1, limit: nil)
+        XCTAssertEqual(unknown, "Drone Pod mute list full: 1 lower-priority source(s) muted in the app only.")
+        XCTAssertFalse(unknown.contains("32"))
+        XCTAssertFalse(unknown.contains("(8)"))
+        XCTAssertTrue(BtrxDeskPodText.steerMuteHint(buildHash: 0x0110).contains("The pod holds up to 32 mutes"))
+        XCTAssertFalse(BtrxDeskPodText.steerMuteHint(buildHash: 0x0110).contains("up to 8 mutes"))
+        XCTAssertTrue(BtrxDeskPodText.steerMuteHint(buildHash: 0x010F).contains("The pod holds up to 8 mutes"))
+        XCTAssertFalse(BtrxDeskPodText.steerMuteHint(buildHash: 0x010F).contains("32"))
+        let hidden = BtrxDeskPodText.steerMuteHint(buildHash: nil)
+        XCTAssertTrue(hidden.contains("The pod holds a limited number of mutes"))
+        XCTAssertFalse(hidden.contains("up to 8"))
+        XCTAssertFalse(hidden.contains("up to 32"))
+        var wide = BtrxPodMutePlanner()
+        wide.notePod(podId: 1, buildHash: 0x0110)
+        let at32 = wide.push(nowMs: 0, sources: (1...33).map { row($0, label: "u", first: Int64($0), prio: BtrxPodMuteSync.prioUser) })
+        XCTAssertTrue(at32.logs.contains("BBMUTE full n=32 app_only=1"))
+        XCTAssertTrue(at32.warnings.contains(BtrxPodMuteSync.overflow(1, limit: 32)))
+        var legacy = BtrxPodMutePlanner()
+        legacy.notePod(podId: 1, buildHash: 0x010F)
+        let at8 = legacy.push(nowMs: 0, sources: (1...9).map { row($0, label: "u", first: Int64($0), prio: BtrxPodMuteSync.prioUser) })
+        XCTAssertTrue(at8.logs.contains("BBMUTE full n=8 app_only=1"))
+        XCTAssertTrue(at8.warnings.contains(BtrxPodMuteSync.overflow(1, limit: 8)))
+    }
+
+    /// Mute queues STEER_MUTE op 1. The bearing hide is the same ignored flag Scan later clears.
+    func testMuteAddsOp1() {
+        var planner = BtrxPodMutePlanner()
+        let step = planner.push(nowMs: 0, sources: [row(32, label: "A", first: 1, prio: BtrxPodMuteSync.prioUser)])
+        XCTAssertEqual(step.frames.map(\.op), [BtrxProtocol.MUTE_ADD])
+        XCTAssertEqual(step.frames.map(\.srcId), [32])
+        XCTAssertTrue(step.logs.contains("BBMUTE send op=add src=32 label=A prio=user reason=new"))
     }
 
     func testMuteDiffAddRemoveAndLink() {
@@ -388,7 +438,8 @@ final class BtrxRc30Tests: XCTestCase {
         XCTAssertEqual(BtrxDirectionCue.rollWarning(mountCalibrated: nil, airborne: false), BtrxReadiness.imuRollText)
         XCTAssertEqual(BtrxPodMuteSync.notTaken("Phone"), "Drone Pod did not take the mute for Phone.")
         XCTAssertEqual(BtrxPodMuteSync.noMutes(2), "Drone Pod reports no mutes; the app is still muting 2 source(s).")
-        XCTAssertEqual(BtrxPodMuteSync.overflow(3), "Drone Pod mute list full (8): 3 lower-priority source(s) muted in the app only.")
+        XCTAssertEqual(BtrxPodMuteSync.overflow(3), "Drone Pod mute list full: 3 lower-priority source(s) muted in the app only.")
+        XCTAssertFalse(BtrxPodMuteSync.overflow(3).contains("(8)"))
         var input = BtrxBearingStatusInput(stats: nil, designator: "R2C-1", liveStreams: 1, steerAgeS: 0, yawAgeS: 0,
                                             positionAgeS: 0, drawing: true, allHidden: false)
         XCTAssertNil(BtrxBearingText.statusLine(input))

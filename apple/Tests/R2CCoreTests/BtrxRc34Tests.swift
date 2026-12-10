@@ -20,7 +20,8 @@ final class BtrxRc34Tests: XCTestCase {
         XCTAssertEqual(BtrxRc34.keepLog(srcId: 60811), "BBMUTE keep src=60811 bit5=1 asked=0")
         XCTAssertEqual(BtrxRc34.liveMs, 5_000)
         XCTAssertEqual(BtrxRc34.dropMs, 8_000)
-        XCTAssertEqual(BtrxPodMuteSync.overflow(1), "Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only.")
+        XCTAssertEqual(BtrxPodMuteSync.overflow(1), "Drone Pod mute list full: 1 lower-priority source(s) muted in the app only.")
+        XCTAssertFalse(BtrxPodMuteSync.overflow(1).contains("(8)"))
     }
 
     func testRoughRayDropsAtEightSecondsAndSkipsNeedMoreReports() {

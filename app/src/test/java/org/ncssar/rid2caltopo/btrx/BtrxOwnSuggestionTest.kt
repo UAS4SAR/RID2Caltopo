@@ -111,23 +111,27 @@ class BtrxOwnSuggestionTest {
         val tie = s2(10, "Tie100", 1000, -55, now, reports = 50)             // same RSSI, more reports: first
         val p = BtrxIgnoreAllExcept.plan(listOf(keep, rotatedKeep, own, suspect, saved, weak, strong, stale, noId, tie), now, keep,
             savedSrcIds = listOf(5555), podStored = 1, podSupported = true)
-        assertEquals(listOf(8L, 9L, 10L, 7L, 6L), p.localKeys)
-        assertEquals(5, p.count)
-        assertEquals(listOf(1000, 7777, 6666), p.podSrcIds)
-        assertEquals(31, p.podRoom); assertEquals(0, p.overLimit)
-        assertEquals("Ignore 5 other sources?", BtrxBearingText.ignoreAllTitle(p.count))
-        assertEquals("Ignore 1 other source?", BtrxBearingText.ignoreAllTitle(1))
-        assertEquals("Keeps Garmin/0x10-1. 3 strongest also saved on the Drone Pod (room for 31 of 32); the rest on this device only. " +
-            "\"Restore ignored\" undoes only these.", BtrxBearingText.ignoreAllDetail(p, true))
-        // Little room on the pod: strongest first, the rest counted.
+        assertEquals(listOf(8L, 9L, 5L, 10L, 7L, 6L), p.localKeys)
+        assertEquals(6, p.count)
+        assertEquals(listOf(8888, 5555, 1000, 7777, 6666), p.podSrcIds)
+        assertEquals(0, p.podRoom); assertEquals(0, p.overLimit)
+        assertEquals("Mute all except this", BtrxBearingText.IGNORE_ALL_EXCEPT)
+        assertEquals("Mute", BtrxBearingText.IGNORE_ALL_CONFIRM)
+        assertEquals("Mute", BtrxRc33.IGNORE)
+        assertEquals("Mute 6 other sources?", BtrxBearingText.ignoreAllTitle(p.count))
+        assertEquals("Mute 1 other source?", BtrxBearingText.ignoreAllTitle(1))
+        assertEquals("Keeps Garmin/0x10-1. Mutes 6 other sources for this session.", BtrxBearingText.ignoreAllDetail(p, true))
+        assertFalse(BtrxBearingText.ignoreAllDetail(p, true).contains("Restore"))
+        assertFalse(BtrxBearingText.ignoreAllDetail(p, true).contains("saved"))
+        // Pod list fullness is not part of this plan: every other src id is a session mute.
         val tight = BtrxIgnoreAllExcept.plan(listOf(keep, weak, strong, tie), now, keep, emptyList(), podStored = 31, podSupported = true)
-        assertEquals(listOf(1000), tight.podSrcIds); assertEquals(2, tight.overLimit)
-        assertTrue(BtrxBearingText.ignoreAllDetail(tight, true).contains("; 2 more only on this device"))
-        // Older firmware: this device only.
+        assertEquals(listOf(1000, 7777, 6666), tight.podSrcIds)
+        assertEquals(0, tight.overLimit)
+        assertEquals(0, tight.podRoom)
         val old = BtrxIgnoreAllExcept.plan(listOf(keep, weak), now, keep, emptyList(), null, podSupported = false)
-        assertTrue(old.podSrcIds.isEmpty()); assertEquals(listOf(6L), old.localKeys)
-        assertTrue(BtrxBearingText.ignoreAllDetail(old, false).contains("this device only"))
+        assertEquals(listOf(6666), old.podSrcIds)
+        assertEquals(listOf(6L), old.localKeys)
+        assertEquals("Keeps Garmin/0x10-1. Mutes 1 other source for this session.", BtrxBearingText.ignoreAllDetail(old, false))
         assertEquals(0, BtrxIgnoreAllExcept.plan(listOf(keep), now, keep, emptyList(), null, true).count)
-        assertEquals("Restore ignored (5)", BtrxBearingText.restoreLabel(5))
     }
 }

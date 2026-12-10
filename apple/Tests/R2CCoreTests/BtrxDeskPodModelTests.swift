@@ -1692,7 +1692,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.ignoreAllExcept(ids + [0x0100], keepId: "QBXFvg", localCount: 27)
         XCTAssertEqual(sentMutes().map(\.0), Array(repeating: P.MUTE_IGNORE, count: 4))
         XCTAssertEqual(sentMutes().map(\.1), Array(ids.prefix(Model.maxPendingFilters)))
-        XCTAssertTrue(log.debugs.contains { $0.hasPrefix("ignore all except QBXFvg: 27 ignored in the app; STEER_MUTE ignore queued for 10 src_id(s)") })
+        XCTAssertTrue(log.debugs.contains { $0.hasPrefix("mute all except QBXFvg: 27 muted in the app; STEER_MUTE mute queued for 10 src_id(s)") })
         var st = model.snapshot().ignoreAll!
         XCTAssertEqual(st.queued, 6); XCTAssertEqual(st.waiting, 4); XCTAssertTrue(st.active)
         var stored = 1
@@ -1706,7 +1706,11 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(st.saved, ids.filter { $0 != 0x1003 })
         XCTAssertEqual(st.refused, 1)
         XCTAssertEqual(model.snapshot().podListStored, 10)
-        XCTAssertTrue(model.snapshot().filterMessage!.hasPrefix("Ignore all except: 9 saved on the Drone Pod, 1 refused"))
+        XCTAssertEqual(
+            model.snapshot().filterMessage,
+            "Mute all except: 9 muted on the Drone Pod, 1 refused (not heard by the pod in the last 60 s) (list 10 of 32)."
+        )
+        XCTAssertTrue(log.debugs.contains { $0.hasPrefix("ignore all except: done: Mute all except: 9 muted") })
         sender.sent.removeAll()
         model.restoreIgnoreAll()
         let kept = ids.filter { $0 != 0x1003 }
@@ -1717,7 +1721,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot().savedIgnores, [0x0100])
         st = model.snapshot().ignoreAll!
         XCTAssertTrue(st.saved.isEmpty); XCTAssertEqual(st.removed, 9); XCTAssertTrue(st.restoring)
-        XCTAssertEqual(model.snapshot().filterMessage, "Restore ignored: removed 9 from the Drone Pod.")
+        XCTAssertEqual(model.snapshot().filterMessage, "Removed 9 muted source(s) from the Drone Pod.")
     }
 
     func testIgnoreAllExceptStopsAtThePodsListLimit() {

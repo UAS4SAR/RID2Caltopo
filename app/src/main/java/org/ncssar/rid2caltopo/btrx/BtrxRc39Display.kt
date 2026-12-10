@@ -29,12 +29,12 @@ object BtrxRc39Display {
         "The Desk Pod and Drone Pod are connected. New reports stay off the map until you enable them."
     const val ENABLE_REPORTS = "Enable reports"
     const val NOT_NOW = "Not now"
-    const val IGNORE_MUTE = "Ignore / Mute"
     const val FOCUS = "Focus"
     const val CANCEL = "Cancel"
     const val REFRESH = "Refresh"
     const val DISMISS = "Dismiss"
-    const val IGNORE_SAVE = "Ignore (save)"
+    /** Nearby row, map ellipse sheet, and new-signal card. */
+    const val MUTE = "Mute"
     const val SOURCE_GONE = "Source no longer heard"
 
     fun chipText(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean, fallback: String): String =
@@ -43,8 +43,19 @@ object BtrxRc39Display {
     fun suppressQuietBanner(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean): Boolean =
         deskConnected && droneConnected && reportsIgnored
 
-    /** "Signals: active N, ignored M". Saved rows are not part of this line. */
-    fun signalsSummary(active: Int, ignored: Int): String = "Signals: active $active, ignored $ignored"
+    /** "Signals: active N, muted N". */
+    fun signalsSummary(active: Int, muted: Int): String = "Signals: active $active, muted $muted"
+
+    /**
+     * Session mute rows, plus session keys (sources with no src id), plus sources a Hide…
+     * rule is hiding. A focused source a rule would hide stays drawn and is not counted.
+     */
+    fun mutedCount(state: BtrxRc33.IgnoreState, subjects: List<BtrxRc33.Subject>, focusKey: Long): Int {
+        val ruleHidden = subjects.count { s ->
+            !s.superseded && !s.focused && s.key != focusKey && BtrxRc33.matchesAny(state.rules, s)
+        }
+        return state.rows.size + state.sessionKeys.size + ruleHidden
+    }
 
     /**
      * Sources that rankSignals would count except the hidden test: not superseded, heard

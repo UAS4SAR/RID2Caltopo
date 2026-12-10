@@ -18,7 +18,7 @@ object BtrxIgnoreWarning {
 
     fun refused(id: String) = "The Drone Pod refused to ignore $id (not heard in the last 60 s, or its list is full)."
 
-    fun bulk(failed: Int, total: Int) = "The Drone Pod did not take $failed of $total ignores; they may still report."
+    fun bulk(failed: Int, total: Int) = "The Drone Pod did not take $failed of $total mutes; they may still report."
 
     fun linkLost() = "No answer from the Drone Pod: the link to the Desk Pod was lost; ignores may not be saved."
 }

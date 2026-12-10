@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ignore -> Scan clears saved ignores only when listen mode actually changes.
+/// Ignore -> Scan clears every session mute only when listen mode actually changes.
 public enum BtrxScanIgnoreClear {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var send: (@Sendable (Int, [Int]) -> Void)?
@@ -9,6 +9,7 @@ public enum BtrxScanIgnoreClear {
         lock.lock(); self.send = send; lock.unlock()
     }
 
+    /// `appCount` is rows + session keys + rules. `rowSrcIds` stays empty: the pod clear is op 0, not per id.
     public static func request(savedRows: Int, rowSrcIds: [Int]) {
         lock.lock(); let send = self.send; lock.unlock()
         send?(savedRows, rowSrcIds)
@@ -19,14 +20,14 @@ public enum BtrxScanIgnoreClear {
         changed && from == .ignore && to == .scan
     }
 
-    /// Clears saved rows when [shouldClear] is true and asks the pod hook to send op 4.
-    /// Hide… rules stay in the store. Returns nil when this call is not a clear.
+    /// Clears rows, session keys, and Hide… rules when [shouldClear] is true, then asks the pod hook for op 0.
+    /// Returns nil when this call is not a clear. `savedRows` is the cleared app-mute count; `srcIds` is empty.
     @discardableResult
     public static func take(from: BtrxListenMode, to: BtrxListenMode, changed: Bool, store: BtrxIgnoreStore) -> (savedRows: Int, srcIds: [Int])? {
         guard shouldClear(from: from, to: to, changed: changed) else { return nil }
-        let cleared = store.clearSavedRows()
-        request(savedRows: cleared.count, rowSrcIds: cleared.srcIds)
-        return (cleared.count, cleared.srcIds)
+        let n = store.clearAllForScan()
+        request(savedRows: n, rowSrcIds: [])
+        return (n, [])
     }
 }
 
@@ -468,12 +469,11 @@ public final class BtrxDeskPodModel {
     private var bulkRestoring = false
     private var bulkActive = false
     private var podListStored: Int?
-    /// Ignore -> Scan: op 4 ids not sent yet, then ids waiting for FILTER_ACK. Not retried after a drop.
-    private var scanClearQueue: [Int] = []
-    private var scanClearSent = Set<Int>()
-    private var scanClearConfirmed = 0
-    private var scanClearFailed = 0
-    private var scanClearActive = false
+    /// Ignore -> Scan asked for STEER_MUTE op 0 before the link could send it.
+    private var scanMuteResetPending = false
+    /// Reconnect or pod restart asked for op 0 before the link could send it.
+    private var sessionResetPending: String?
+    private var muteResetAtMs: Int64?
     /// The Desk Pod's own latest live HEALTH this session: uptime_s and arrival (logged when the link drops).
     private var deskUptimeS: UInt32?
     private var deskHealthAtMs: Int64 = 0
@@ -698,7 +698,6 @@ public final class BtrxDeskPodModel {
         if Self.activeSteps.contains(pairing.step) { fail(pairing.step, "The link to the Desk Pod was lost (\(reason)).") }
         if !pendingFilters.isEmpty { filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost." }
         if ignoresWaiting() { setIgnoreWarning(BtrxIgnoreWarning.linkLost(), kind: BtrxIgnoreWarning.KIND_LINK, srcId: 0) }
-        abortScanClear(linkLost: true)
         pendingFilters.removeAll()
         bulkStop(forget: false, why: "the link to the Desk Pod was lost")
         imuCal.linkLost(reason: reason)
@@ -1492,9 +1491,10 @@ public final class BtrxDeskPodModel {
         pendingFilters.removeAll { now - $0.sentMs > Self.filterAckTimeoutMs }
         for pf in expired {
             if let op = bulkSent.removeValue(forKey: pf.srcId), op == BtrxProtocol.MUTE_IGNORE { bulkRefused += 1 }
-            if scanClearSent.remove(pf.srcId) != nil { scanClearFailed += 1 }
         }
-        if bulkActive || scanClearActive { pumpBulk() }
+        if bulkActive { pumpBulk() }
+        flushSessionReset()
+        flushScanMuteReset()
         compassTrust.tick(nowMs: now)
         if let id = gattqProtect.poll(nowMs: now) {
             _ = sendGattq(on: readDeviceInfo, protectId: id)
@@ -1645,7 +1645,7 @@ public final class BtrxDeskPodModel {
     }
 
     /// Scan / Ignore. Never blocked by ``BtrxScanGate``. Same session the bearing layer reads.
-    /// The saved-ignore clear is not here: ``BtrxRc33Model.setListen`` is the listen-mode path.
+    /// The session-mute clear is ``BtrxScanIgnoreClear`` plus ``clearPodMutesForScan``.
     public func setListenMode(_ mode: BtrxListenMode) {
         listenMode = mode
         BtrxListenSession.shared.setUserMode(mode)
@@ -1841,15 +1841,15 @@ public final class BtrxDeskPodModel {
                                overLimit: bulkOverLimit, removed: bulkRemoved, restoring: bulkRestoring, active: bulkActive)
     }
 
-    /// "Ignore all except this": op 3 for each of `srcIds` (strongest first; the app already
-    /// ignores all `localCount` here), at most `maxPendingFilters` waiting at a time, and no more
+    /// "Mute all except this": op 3 for each of `srcIds` (strongest first; the app already
+    /// mutes all `localCount` here), at most `maxPendingFilters` waiting at a time, and no more
     /// than the pod's list holds (`filterListMax`). The ids the pod takes are recorded so
     /// `restoreIgnoreAll` removes only those.
     public func ignoreAllExcept(_ srcIds: [Int], keepId: String, localCount: Int) {
         var ids: [Int] = []
         for id in srcIds where (1...0xFFFF).contains(id) && !savedIgnores.contains(id) && !bulkSaved.contains(id)
             && bulkSent[id] == nil && !ids.contains(id) { ids.append(id) }
-        log.debug("ignore all except \(keepId): \(localCount) ignored in the app; STEER_MUTE ignore queued for \(ids.count) src_id(s) "
+        log.debug("mute all except \(keepId): \(localCount) muted in the app; STEER_MUTE mute queued for \(ids.count) src_id(s) "
             + "(pod list \(podListStored ?? savedIgnores.count) of \(Self.filterListMax))")
         bulkQueue.removeAll { $0.op == BtrxProtocol.MUTE_IGNORE }
         bulkRefused = 0; bulkOverLimit = 0; bulkRemoved = 0; bulkRestoring = false
@@ -1858,7 +1858,7 @@ public final class BtrxDeskPodModel {
         if bulkActive { pumpBulk() } else { finishBulk(force: true) }
     }
 
-    /// "Restore ignored": op 4 for every src_id "Ignore all except this" got onto the pod (and any still waiting).
+    /// Op 4 for every src id "Mute all except this" got onto the pod (and any still waiting).
     public func restoreIgnoreAll() {
         let dropped = bulkQueue.filter { $0.op == BtrxProtocol.MUTE_IGNORE }.count
         bulkQueue.removeAll { $0.op == BtrxProtocol.MUTE_IGNORE }
@@ -1871,81 +1871,40 @@ public final class BtrxDeskPodModel {
         if bulkActive { pumpBulk() } else { finishBulk(force: true) }
     }
 
-    /// Ignore -> Scan: STEER_MUTE op 4 for every saved-ignore id and every saved-row src id,
-    /// paced like "Restore ignored". Hide… rules are not this list. A link drop does not retry.
+    /// Ignore -> Scan. `sources` is the planner set after session mutes were dropped. STEER_MUTE op 0,
+    /// then whatever desired remains (own aircraft, user, launch). Own-aircraft FILTER_LIST is not this list.
+    /// A down link defers op 0 until it can send. `appCount` is the cleared app-mute count.
+    public func clearPodMutesForScan(_ sources: [BtrxPodMuteSync.Source], appCount: Int) {
+        log.debug("BBUI scan mute_reset app=\(appCount) pod=op0")
+        let adjusted = sessionMuteSources(sources, blockedSrc: [])
+        if steerMuteLinkReady && srcReportPod() {
+            scanMuteResetPending = false
+            sessionResetPending = nil
+            muteResetAtMs = clock()
+            applyMuteStep(mutePlanner.onScanMuteReset(nowMs: clock(), sources: adjusted))
+        } else {
+            _ = mutePlanner.remember(adjusted)
+            scanMuteResetPending = true
+        }
+    }
+
+    /// Old name. Session mutes are already gone; this only asks the pod for op 0. `rowSrcIds` is unused.
     public func clearSavedIgnoresForScan(rowSrcIds: [Int], savedRows: Int) {
-        var ids = savedIgnores.filter { (1...0xFFFF).contains($0) }.sorted()
-        for id in rowSrcIds where (1...0xFFFF).contains(id) && !ids.contains(id) { ids.append(id) }
-        log.debug("BBUI scan start: clearing \(ids.count) saved ignore(s) on the Drone Pod, \(savedRows) saved row(s)")
-        if ids.isEmpty {
-            if !scanClearActive { log.debug("BBUI scan start: done: 0 confirmed, 0 failed") }
-            return
-        }
-        if let why = scanClearBlockReason() {
-            log.debug("BBUI scan start: pod clear not sent: \(why)")
-            return
-        }
-        bulkQueue.removeAll { $0.op == BtrxProtocol.MUTE_IGNORE && ids.contains($0.srcId) }
-        if !scanClearActive {
-            scanClearConfirmed = 0
-            scanClearFailed = 0
-        }
-        for id in ids {
-            if scanClearSent.contains(id) || scanClearQueue.contains(id) { continue }
-            if pendingFilters.contains(where: { $0.srcId == id && $0.op == BtrxProtocol.MUTE_UNIGNORE }) {
-                scanClearSent.insert(id)
-                continue
-            }
-            scanClearQueue.append(id)
-        }
-        scanClearActive = true
-        pumpBulk()
+        _ = rowSrcIds
+        clearPodMutesForScan([], appCount: savedRows)
     }
 
-    private func scanClearBlockReason() -> String? {
-        if pairedPod == nil { return "No Drone Pod is paired." }
-        if !srcReportPod() { return "This app sends STEER_MUTE only to build 0x0111 or later." }
-        if !savedIgnoreSupportedNow { return "The Drone Pod's firmware does not save ignored sources (needs build 0x0106). Use Own aircraft on this device." }
-        if !(sender?.isReady ?? false) || link.phase != .ready { return "The Desk Pod is not connected." }
-        return nil
+    private var steerMuteLinkReady: Bool {
+        pairedPod != nil && link.phase == .ready && (sender?.isReady ?? false)
     }
 
-    private func pumpScanClear() {
-        var i = 0
-        while i < scanClearQueue.count && pendingFilters.count < Self.maxPendingFilters {
-            let id = scanClearQueue[i]
-            if pendingFilters.contains(where: { $0.srcId == id }) { i += 1; continue }
-            scanClearQueue.remove(at: i)
-            if filterAction(op: BtrxProtocol.MUTE_UNIGNORE, srcId: id) {
-                scanClearSent.insert(id)
-            } else {
-                scanClearFailed += scanClearQueue.count + 1
-                log.debug("BBUI scan start: pod clear not sent: \(filterMessage ?? "")")
-                scanClearQueue.removeAll()
-                break
-            }
-        }
-        finishScanClear()
-    }
-
-    private func finishScanClear() {
-        guard scanClearActive, scanClearQueue.isEmpty, scanClearSent.isEmpty else { return }
-        scanClearActive = false
-        log.debug("BBUI scan start: done: \(scanClearConfirmed) confirmed, \(scanClearFailed) failed")
-    }
-
-    /// Link drop: the existing warning, and no retry on the next attach.
-    private func abortScanClear(linkLost: Bool) {
-        let n = scanClearQueue.count + scanClearSent.count
-        scanClearQueue.removeAll()
-        scanClearSent.removeAll()
-        guard n > 0 else { return }
-        if linkLost {
-            filterMessage = "No answer from the Drone Pod: the link to the Desk Pod was lost."
-            setIgnoreWarning(BtrxIgnoreWarning.linkLost(), kind: BtrxIgnoreWarning.KIND_LINK, srcId: 0)
-            log.debug("BBUI scan start: link lost, \(n) not confirmed")
-        }
-        scanClearActive = false
+    /// Sends a deferred scan op 0 once the link can take it. A reset inside 2 s waits.
+    private func flushScanMuteReset() {
+        guard scanMuteResetPending, steerMuteLinkReady else { return }
+        if BtrxTime.muteResetBlocked(now: clock(), at: muteResetAtMs) { return }
+        scanMuteResetPending = false
+        muteResetAtMs = clock()
+        applyMuteStep(mutePlanner.onScanMuteReset(nowMs: clock()))
     }
 
     private var podListFull: Bool {
@@ -1976,7 +1935,6 @@ public final class BtrxDeskPodModel {
             }
         }
         finishBulk(force: false)
-        pumpScanClear()
     }
 
     private func finishBulk(force: Bool) {
@@ -1985,9 +1943,9 @@ public final class BtrxDeskPodModel {
         let listMax = Self.filterListMax
         let msg: String
         if bulkRestoring {
-            msg = "Restore ignored: removed \(bulkRemoved) from the Drone Pod" + (bulkSaved.isEmpty ? "" : "; \(bulkSaved.count) still on its list") + "."
+            msg = "Removed \(bulkRemoved) muted source(s) from the Drone Pod" + (bulkSaved.isEmpty ? "" : "; \(bulkSaved.count) still on its list") + "."
         } else {
-            msg = "Ignore all except: \(bulkSaved.count) saved on the Drone Pod"
+            msg = "Mute all except: \(bulkSaved.count) muted on the Drone Pod"
                 + (bulkRefused > 0 ? ", \(bulkRefused) refused (not heard by the pod in the last 60 s)" : "")
                 + (bulkOverLimit > 0 ? ", \(bulkOverLimit) left off (its list holds \(listMax))" : "")
                 + " (list \(podListStored ?? savedIgnores.count) of \(listMax))."
@@ -2051,14 +2009,10 @@ public final class BtrxDeskPodModel {
             if savedIgnores.remove(pend.srcId) != nil { onSavedIgnores(savedIgnores.sorted()) }
             filterMessage = "The Drone Pod had nothing saved under \(id); removed from this list."
         }
-        let scanAck = scanClearSent.remove(pend.srcId) != nil && pend.op == P.MUTE_UNIGNORE
-        if scanAck { if ack.ok == 1 { scanClearConfirmed += 1 } else { scanClearFailed += 1 } }
         if let op = bulkSent.removeValue(forKey: pend.srcId) {
             if op == P.MUTE_IGNORE {
                 if ack.ok == 1 { if !bulkSaved.contains(pend.srcId) { bulkSaved.append(pend.srcId) } } else { bulkRefused += 1 }
             } else if let k = bulkSaved.firstIndex(of: pend.srcId) { bulkSaved.remove(at: k); bulkRemoved += 1 }
-            pumpBulk()
-        } else if scanAck {
             pumpBulk()
         }
     }
@@ -2374,7 +2328,21 @@ public final class BtrxDeskPodModel {
 
     /// Bearing snapshot (≤ 1 Hz): recompute the pod mute list and send the diff. Returns the warning lines.
     /// `blockedSrc` is "Not mine": those sources get neither op 3 nor an own-aircraft op 1.
+    /// While a scan op 0 is waiting for the link, this only remembers the set.
     public func noteBearingMutes(_ sources: [BtrxPodMuteSync.Source], blockedSrc: Set<Int> = []) -> [String] {
+        let rows = sessionMuteSources(sources, blockedSrc: blockedSrc)
+        if scanMuteResetPending {
+            _ = mutePlanner.remember(rows)
+            flushScanMuteReset()
+            return []
+        }
+        let step = mutePlanner.push(nowMs: clock(), sources: rows)
+        applyMuteStep(step)
+        return []
+    }
+
+    /// Own-aircraft saved filter (op 3) instead of a mute slot when the pod keeps that list.
+    private func sessionMuteSources(_ sources: [BtrxPodMuteSync.Source], blockedSrc: Set<Int>) -> [BtrxPodMuteSync.Source] {
         let own = ownIgnore.note(nowMs: clock(), sources: sources, blocked: blockedSrc,
                                  savedIgnore: savedIgnoreSupportedNow, podLearned: podLearnedOwnAircraftNow)
         var rows = sources
@@ -2386,7 +2354,6 @@ public final class BtrxDeskPodModel {
                 return copy
             }
         }
-        let step = mutePlanner.push(nowMs: clock(), sources: rows)
         for req in own.send {
             if filterAction(op: BtrxProtocol.MUTE_IGNORE, srcId: req.srcId, trackOwn: true) {
                 log.debug(BtrxOwnIgnore.line(src: req.srcId, label: req.label, result: req.result))
@@ -2394,8 +2361,7 @@ public final class BtrxDeskPodModel {
                 ownIgnore.revert(req.srcId)
             }
         }
-        applyMuteStep(step)
-        return []
+        return rows
     }
 
     public func setReadDeviceInfo(_ on: Bool) {
@@ -2578,8 +2544,24 @@ public final class BtrxDeskPodModel {
         applyMuteStep(mutePlanner.onSteer(nowMs: clock(), mutedBit: report.muteCount > 0, fresh: fresh))
     }
 
+    /// Reconnect or pod restart. Op 0, then the desired adds, as soon as the link can send.
+    /// A later bearing snapshot must not carry this clear: that would re-add sources the
+    /// snapshot just named. A down link keeps the reason until ``flushSessionReset``.
     private func noteMuteSession(_ reason: String) {
-        mutePlanner.noteSession(reason)
+        guard steerMuteLinkReady else {
+            sessionResetPending = reason
+            return
+        }
+        let now = clock()
+        if BtrxTime.muteResetBlocked(now: now, at: muteResetAtMs) { return }
+        sessionResetPending = nil
+        muteResetAtMs = now
+        applyMuteStep(mutePlanner.onSessionReset(nowMs: now, reason: reason))
+    }
+
+    private func flushSessionReset() {
+        guard let reason = sessionResetPending else { return }
+        noteMuteSession(reason)
     }
 
     private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {

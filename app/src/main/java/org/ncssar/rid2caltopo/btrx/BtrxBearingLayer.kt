@@ -1159,6 +1159,35 @@ class BtrxBearingLayer(
         rc33Hidden.addAll(add)
     }
 
+    /**
+     * Worker. Scan dropped session mutes: clear the bearing hides those rows, keys, and
+     * rules produced. Own-aircraft ignores stay. Signal-book ignored bits are cleared so
+     * the next snapshot does not put the hide back.
+     */
+    fun clearSessionHides() {
+        val snap = _snapshot.value
+        val own = _ownAnswers.value
+        val clear = ArrayList<Long>()
+        val srcIds = ArrayList<Int>()
+        for (key in rc33Hidden + _ignoredByAll.value) {
+            val source = snap?.sources?.firstOrNull { it.key == key }
+            if (source != null && own.answered(source) && !source.ownCleared) continue
+            clear += key
+            if (source != null && source.srcId != 0 && source.srcId !in ownOp3) {
+                appIgnored.remove(source.srcId)
+                srcIds += source.srcId
+            }
+        }
+        if (clear.isNotEmpty()) {
+            withHandle(Unit) { h ->
+                engine.setSourceFlags(h, clear.toLongArray(), BtrxBearingNative.SRC_IGNORED, 0)
+            }
+        }
+        rc33Hidden.removeAll(clear.toSet())
+        _ignoredByAll.value = emptySet()
+        signals.dropIgnored(srcIds)
+    }
+
     private fun decodeStats(m: DoubleArray, q: Int): BtrxBearingStats {
         fun st(i: Int) = m[q + i]
         val lag = (0 until BtrxBearingNative.STAGE_COUNT).map { k ->
@@ -1335,7 +1364,8 @@ class BtrxBearingLayer(
 
     /**
      * Worker. Ignore just became Scan: drop every engine source and the published list.
-     * Pose, own-aircraft answers, user ignores, and pod mutes are left in place.
+     * Pose and own-aircraft answers stay. Session hides are cleared by [clearSessionHides];
+     * the pod mute list is cleared by STEER_MUTE op 0, not here.
      */
     fun resetForScan() {
         reset()
@@ -1488,7 +1518,7 @@ class BtrxBearingLayer(
         }
         _ignoredByAll.update { it + plan.localKeys }
         for (s in _snapshot.value?.sources.orEmpty()) if (s.key in plan.localKeys && s.srcId != 0) appIgnored.add(s.srcId)
-        log("BBIGN all except ${plan.keepId}: ${plan.localKeys.size} ignored here, ${plan.podSrcIds.size} to the Drone Pod " +
+        log("BBIGN all except ${plan.keepId}: ${plan.localKeys.size} muted here, ${plan.podSrcIds.size} to the Drone Pod " +
             "(room ${plan.podRoom}, ${plan.overLimit} over its list)")
     }
 
@@ -1582,10 +1612,9 @@ object BtrxOwnSuggestion {
 }
 
 /**
- * "Ignore all except this" (Nov 17): what one tap ignores. [localKeys] = every other tracked
- * source, ignored on this device; [podSrcIds] = the ones also sent to the Drone Pod's saved
- * list (op 3), strongest first, only those the pod heard in the last 50 s (it saves only a
- * source in its live table) and only as many as its list has room for ([podRoom]).
+ * "Mute all except this": [localKeys] = every other tracked source, muted for this session
+ * on this device. [podSrcIds] = those with a src id (STEER_MUTE op 1 through the mute planner,
+ * not the saved FILTER_LIST). The planner enforces the pod cap; [podRoom] and [overLimit] stay 0.
  */
 data class BtrxIgnoreAllPlan(
     val keepKey: Long, val keepId: String, val localKeys: List<Long>, val podSrcIds: List<Int>,
@@ -1600,26 +1629,23 @@ object BtrxIgnoreAllExcept {
     const val POD_LIST_MAX = 32
 
     /**
-     * Never the kept source (nor another address with its src_id); skips sources already
-     * ignored here (own aircraft), suspected own aircraft, and src_ids already on the pod's
-     * list. The pods' own boards and the Desk Pod never reach the layer (the pod leaves them out).
+     * Never the kept source (nor another address with its src_id or logical id); skips sources
+     * already ignored here (own aircraft) and suspected own aircraft. Saved-list support and
+     * how full that list is are ignored: this is a session mute, not FILTER_LIST.
+     * The pods' own boards and the Desk Pod never reach the layer (the pod leaves them out).
      */
+    @Suppress("UNUSED_PARAMETER")
     fun plan(
         sources: List<BtrxBearingSource>, nowUs: Long, keep: BtrxBearingSource, savedSrcIds: Collection<Int>,
         podStored: Int?, podSupported: Boolean,
     ): BtrxIgnoreAllPlan {
-        val saved = savedSrcIds.toSet()
         val others = sources.filter { s ->
             s.key != keep.key &&
                 !(keep.logicalId != 0 && s.logicalId == keep.logicalId) &&
-                !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect &&
-                !(s.srcId != 0 && s.srcId in saved)
+                !(keep.srcId != 0 && s.srcId == keep.srcId) && !s.ignored && !s.ownSuspect
         }.sortedWith(compareByDescending<BtrxBearingSource> { it.maxRssiDbm ?: Int.MIN_VALUE }.thenByDescending { it.reportsIn })
-        val eligible = if (!podSupported) emptyList() else
-            others.filter { it.srcId != 0 && nowUs - it.lastHeardUs <= POD_HEARD_US }.map { it.srcId }.distinct()
-        val room = (POD_LIST_MAX - (podStored ?: saved.size)).coerceAtLeast(0)
-        val pod = eligible.take(room)
-        return BtrxIgnoreAllPlan(keep.key, keep.uiName, others.map { it.key }, pod, room, eligible.size - pod.size)
+        val pod = others.filter { it.srcId != 0 }.map { it.srcId }.distinct()
+        return BtrxIgnoreAllPlan(keep.key, keep.uiName, others.map { it.key }, pod, 0, 0)
     }
 }
 
@@ -1652,25 +1678,19 @@ object BtrxBearingText {
     const val OWN_SUGGEST_SAVE = "Own aircraft"
     const val OWN_SUGGEST_KEEP = "Not mine"
     const val OWN_SUGGEST_COLLAPSE = "Collapse"
-    const val IGNORE_ALL_EXCEPT = "Ignore all except this"
-    const val RESTORE_IGNORED = "Restore ignored"
-    const val IGNORE_ALL_CONFIRM = "Ignore"
+    const val IGNORE_ALL_EXCEPT = "Mute all except this"
+    const val IGNORE_ALL_CONFIRM = "Mute"
     const val CANCEL = "Cancel"
 
-    /** The confirmation title: "Ignore 27 other sources?". */
-    fun ignoreAllTitle(n: Int): String = "Ignore $n other source${if (n == 1) "" else "s"}?"
+    /** The confirmation title: "Mute 27 other sources?". */
+    fun ignoreAllTitle(n: Int): String = "Mute $n other source${if (n == 1) "" else "s"}?"
 
-    /** The confirmation body: what is kept, what goes to the pod and its list limit, and the undo. */
-    fun ignoreAllDetail(p: BtrxIgnoreAllPlan, podSupported: Boolean): String =
-        "Keeps ${p.keepId}. " + when {
-            !podSupported -> "Ignored on this device only (the Drone Pod's firmware has no saved list)."
-            p.podSrcIds.isEmpty() -> "Ignored on this device only (none heard by the Drone Pod in the last 50 s, or its list is full)."
-            else -> "${p.podSrcIds.size} strongest also saved on the Drone Pod (room for ${p.podRoom} of ${BtrxIgnoreAllExcept.POD_LIST_MAX})" +
-                (if (p.overLimit > 0) "; ${p.overLimit} more only on this device" else "") + "; the rest on this device only."
-        } + " \"$RESTORE_IGNORED\" undoes only these."
-
-    /** "Restore ignored (27)". */
-    fun restoreLabel(n: Int): String = if (n > 0) "$RESTORE_IGNORED ($n)" else RESTORE_IGNORED
+    /**
+     * Session mute only. [podSupported] is unused: this is not the saved FILTER_LIST.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun ignoreAllDetail(p: BtrxIgnoreAllPlan, podSupported: Boolean = false): String =
+        "Keeps ${p.keepId}. Mutes ${p.count} other source${if (p.count == 1) "" else "s"} for this session."
     const val OWN_SUSPECT_TAG = "own aircraft?"
     const val STRONGEST_HERE = "strongest here"
     const val PINNED_TITLE = "BTRX source located"

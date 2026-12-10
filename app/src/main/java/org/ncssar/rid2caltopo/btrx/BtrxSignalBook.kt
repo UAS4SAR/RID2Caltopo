@@ -68,6 +68,14 @@ class BtrxSignalBook {
         decisionById[srcId] = decision
     }
 
+    /** Clear the ignored bit for these src ids. A user mute or own-aircraft flag on the same id stays. */
+    fun dropIgnored(srcIds: Collection<Int>) {
+        for (id in srcIds) {
+            val d = decisionById[id] ?: continue
+            if (d.ignored) decisionById[id] = Decision(d.muted, false, d.own)
+        }
+    }
+
     fun onNewSignal(frame: BtrxRc37Wire.NewSignal, nowMs: Long): Result {
         val have = ArrayList<BtrxRc37Wire.SignalPair>(frame.entries.size)
         val remapped = ArrayList<Int>()

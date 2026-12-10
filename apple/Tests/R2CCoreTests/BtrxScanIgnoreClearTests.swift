@@ -1,46 +1,72 @@
 import XCTest
 @testable import R2CCore
 
-/// Ignore -> Scan clears saved rows and queues STEER_MUTE op 4. Hide… rules stay.
-/// Same-mode, snapshot, and reconnect do not clear.
+/// Ignore -> Scan clears every app mute (rows, session keys, Hide… rules) and the pod
+/// path sends STEER_MUTE op 0. Ignore -> Ignore and Scan -> Scan do not. Own-aircraft
+/// FILTER_LIST rows are not this list.
 final class BtrxScanIgnoreClearTests: XCTestCase {
     typealias P = BtrxProtocol
     typealias Model = BtrxDeskPodModel
 
-    func testTakeClearsSavedRowsKeepsHideRulesAndSkipsSameMode() {
+    /// SCAN from IGNORE clears rows, session keys, and Hide… rules. A second SCAN, and IGNORE
+    /// while already ignoring, do not.
+    func testIgnoreToScanClearsAppMutesAndSameModeDoesNot() {
         let name = "btrx-rc44-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         let store = BtrxIgnoreStore(defaults: defaults)
         XCTAssertEqual(store.setRule(BtrxRc33.hideApple, on: true), "BBIGN rule on=hide_apple")
-        let saved = subject(key: 4, src: 0x148C)
-        _ = store.ignoreRow(saved, among: [saved])
-        XCTAssertGreaterThan(store.rowCount, 0)
+        let row = subject(key: 7, src: 0x148C)
+        let logical = subject(key: 8, src: 0, logical: 5)
+        let session = subject(key: 99, src: 0)
+        _ = store.ignoreRow(row, among: [row])
+        _ = store.ignoreRow(logical, among: [logical])
+        _ = store.ignoreRow(session, among: [session])
+        XCTAssertEqual(store.rowCount, 2)
+        XCTAssertEqual(store.sessionKeyCount, 1)
+        XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
+        XCTAssertEqual(BtrxRc33.restoreIgnoredCount(ruleCount: store.ruleCount, rowCount: store.rowCount), 0)
         let requested = Requested()
         BtrxScanIgnoreClear.install { rows, ids in requested.add(rows, ids) }
 
         XCTAssertNil(BtrxScanIgnoreClear.take(from: .scan, to: .scan, changed: false, store: store))
         XCTAssertNil(BtrxScanIgnoreClear.take(from: .ignore, to: .scan, changed: false, store: store))
-        XCTAssertGreaterThan(store.rowCount, 0)
+        XCTAssertEqual(store.rowCount, 2)
         XCTAssertTrue(requested.values.isEmpty)
 
         let cleared = BtrxScanIgnoreClear.take(from: .ignore, to: .scan, changed: true, store: store)
-        XCTAssertEqual(cleared?.savedRows, 1)
-        XCTAssertEqual(cleared?.srcIds, [0x148C])
+        XCTAssertEqual(cleared?.savedRows, 4)
+        XCTAssertEqual(cleared?.srcIds, [])
         XCTAssertEqual(store.rowCount, 0)
-        XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
-        XCTAssertEqual(requested.values.count, 1)
-        XCTAssertFalse(BtrxRc39Display.signalsSummary(active: 3, ignored: 1).contains("saved"))
+        XCTAssertEqual(store.sessionKeyCount, 0)
+        XCTAssertFalse(store.ruleOn(BtrxRc33.hideApple))
+        XCTAssertEqual(requested.values.map(\.0), [4])
+        XCTAssertEqual(requested.values.map(\.1), [[]])
+        let summary = BtrxRc39Display.signalsSummary(active: 3, muted: 1)
+        XCTAssertEqual(summary, "Signals: active 3, muted 1")
+        XCTAssertFalse(summary.contains("saved"))
+        XCTAssertFalse(summary.contains("ignored"))
 
-        let during = subject(key: 11, src: 0x10)
+        XCTAssertEqual(store.setRule(BtrxRc33.hideApple, on: true), "BBIGN rule on=hide_apple")
+        let during = subject(key: 100, src: 0)
+        let added = subject(key: 11, src: 0x10)
         _ = store.ignoreRow(during, among: [during])
+        _ = store.ignoreRow(added, among: [added])
+        let heldRows = store.rowCount
+        let heldSession = store.sessionKeyCount
         XCTAssertNil(BtrxScanIgnoreClear.take(from: .scan, to: .scan, changed: false, store: store))
-        XCTAssertEqual(store.rowCount, 1)
+        XCTAssertEqual(store.rowCount, heldRows)
+        XCTAssertEqual(store.sessionKeyCount, heldSession)
+        XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
+
+        XCTAssertNil(BtrxScanIgnoreClear.take(from: .ignore, to: .ignore, changed: true, store: store))
+        XCTAssertEqual(store.rowCount, heldRows)
         XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
 
         XCTAssertNotNil(BtrxScanIgnoreClear.take(from: .ignore, to: .scan, changed: true, store: store))
         XCTAssertEqual(store.rowCount, 0)
-        XCTAssertTrue(store.ruleOn(BtrxRc33.hideApple))
+        XCTAssertEqual(store.sessionKeyCount, 0)
+        XCTAssertFalse(store.ruleOn(BtrxRc33.hideApple))
         defaults.removePersistentDomain(forName: name)
     }
 
@@ -70,75 +96,53 @@ final class BtrxScanIgnoreClearTests: XCTestCase {
         sender.sent.removeAll()
     }
 
-    func testScanClearQueuesOp4ForEachSavedIdAndAcksRemoveThem() {
-        ready([0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006])
-        model.clearSavedIgnoresForScan(rowSrcIds: [0x0020, 0], savedRows: 8)
-        let ids = [0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0020]
-        XCTAssertEqual(sentMutes().map(\.0), Array(repeating: P.MUTE_UNIGNORE, count: 4))
-        XCTAssertEqual(sentMutes().map(\.1), Array(ids.prefix(4)))
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: clearing 7 saved ignore(s) on the Drone Pod, 8 saved row(s)"))
-        let before = sender.sent.count
-        _ = model.snapshot()
-        XCTAssertEqual(before, sender.sent.count)
-        var stored = 7
-        for id in ids {
-            stored -= 1
-            filterAck(op: P.FILTER_OP_REMOVE, ok: 1, stored: stored, srcId: id)
-        }
-        XCTAssertEqual(sentMutes().map(\.0), Array(repeating: P.MUTE_UNIGNORE, count: ids.count))
-        XCTAssertEqual(sentMutes().map(\.1), ids)
-        XCTAssertTrue(model.snapshot().savedIgnores.isEmpty)
-        XCTAssertEqual(savedLists.last ?? [1], [])
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: done: 7 confirmed, 0 failed"))
-    }
-
-    func testScanClearAgainAfterAcksAndDropsConflictingOp3() {
-        ready([])
-        model.ignoreAllExcept([0x1001, 0x1002, 0x1003, 0x1004, 0x1005], keepId: "keep", localCount: 5)
-        XCTAssertEqual(sentMutes().count, 4)
+    func testScanEntrySendsMuteClearAndLeavesTheSavedFilterList() {
+        ready([0x0001])
         sender.sent.removeAll()
         log.debugs.removeAll()
-        model.clearSavedIgnoresForScan(rowSrcIds: [0x1005], savedRows: 1)
-        XCTAssertFalse(sentMutes().contains { $0.1 == 0x1005 })
-        for n in 0..<4 { filterAck(op: P.FILTER_OP_ADD, ok: 1, stored: n + 1, srcId: 0x1001 + n) }
-        let dropped = sentMutes().filter { $0.1 == 0x1005 }
-        XCTAssertEqual(dropped.map(\.0), [P.MUTE_UNIGNORE])
-        XCTAssertEqual(dropped.map(\.1), [0x1005])
-        filterAck(op: P.FILTER_OP_REMOVE, ok: 1, stored: 0, srcId: 0x1005)
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: done: 1 confirmed, 0 failed"))
-    }
-
-    func testNoPodOrDownLinkStillLogsAndSendsNothing() {
-        model.clearSavedIgnoresForScan(rowSrcIds: [0x0004], savedRows: 2)
-        XCTAssertTrue(sender.sent.isEmpty)
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: pod clear not sent: No Drone Pod is paired."))
-        ready([0x0004])
-        sender.isReady = false
-        log.debugs.removeAll()
-        sender.sent.removeAll()
-        model.clearSavedIgnoresForScan(rowSrcIds: [], savedRows: 1)
-        XCTAssertTrue(sentMutes().isEmpty)
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: pod clear not sent: The Desk Pod is not connected."))
-    }
-
-    func testLinkLostMidClearWarnsAndDoesNotRetry() {
-        ready([0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006])
-        model.clearSavedIgnoresForScan(rowSrcIds: [], savedRows: 6)
-        XCTAssertEqual(sentMutes().count, 4)
-        model.detach(sender, reason: "test")
-        XCTAssertEqual(model.snapshot().ignoreWarning, BtrxIgnoreWarning.linkLost())
-        XCTAssertEqual(model.snapshot().filterMessage, "No answer from the Drone Pod: the link to the Desk Pod was lost.")
-        XCTAssertTrue(log.debugs.contains("BBUI scan start: link lost, 6 not confirmed"))
-        let again = FakeSender()
-        model.attach(again)
-        model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        let row = BtrxPodMuteSync.Source(srcId: 0x0020, logicalId: 0, label: "row", ageMs: 0, firstHeardUs: 1, prio: BtrxPodMuteSync.prioRow)
+        _ = model.noteBearingMutes([row])
+        XCTAssertEqual(sentMutes().map(\.0), [P.MUTE_ADD])
+        XCTAssertEqual(sentMutes().map(\.1), [0x0020])
         now += 1_000
+        sender.sent.removeAll()
+        log.debugs.removeAll()
+        model.clearPodMutesForScan([], appCount: 0)
+        XCTAssertEqual(sentMutes().map(\.0), [P.MUTE_CLEAR])
+        XCTAssertEqual(sentMutes().map(\.1), [0])
+        XCTAssertTrue(log.debugs.contains("BBMUTE send op=clear src=0 label=- prio=- reason=scan"))
+        XCTAssertTrue(log.debugs.contains("BBUI scan mute_reset app=0 pod=op0"))
+        XCTAssertEqual(model.snapshot().savedIgnores, [0x0001])
+        XCTAssertTrue(savedLists.isEmpty)
+    }
+
+    func testScanClearReaddsAMuteThatIsStillDesired() {
+        ready([])
+        sender.sent.removeAll()
+        log.debugs.removeAll()
+        let own = BtrxPodMuteSync.Source(srcId: 0x0004, logicalId: 0, label: "own", ageMs: 0, firstHeardUs: 1, prio: BtrxPodMuteSync.prioOwn)
+        model.clearPodMutesForScan([own], appCount: 0)
+        XCTAssertEqual(sentMutes().map(\.0), [P.MUTE_CLEAR, P.MUTE_ADD])
+        XCTAssertEqual(sentMutes().map(\.1), [0, 0x0004])
+        XCTAssertTrue(log.debugs.contains { $0.contains("op=clear") && $0.contains("reason=scan") })
+        XCTAssertTrue(log.debugs.contains { $0.contains("op=add src=4") && $0.contains("reason=scan") })
+    }
+
+    func testDownLinkDefersOp0UntilTheLinkCanSend() {
+        model.clearPodMutesForScan([], appCount: 0)
+        XCTAssertTrue(sentMutes().isEmpty)
+        ready([])
+        sender.isReady = false
+        sender.sent.removeAll()
+        log.debugs.removeAll()
+        model.clearPodMutesForScan([], appCount: 0)
+        XCTAssertTrue(sentMutes().isEmpty)
+        sender.isReady = true
+        now += 2_000
         model.tick()
-        let retried = again.sent.contains { frame in
-            guard let f = try? P.decodeFrame(frame.1), f.type == P.STEER_MUTE, !f.payload.isEmpty else { return false }
-            return Int(f.payload[0]) == P.MUTE_UNIGNORE
-        }
-        XCTAssertFalse(retried)
+        XCTAssertEqual(sentMutes().map(\.0), [P.MUTE_CLEAR])
+        XCTAssertEqual(sentMutes().map(\.1), [0])
+        XCTAssertTrue(log.debugs.contains("BBMUTE send op=clear src=0 label=- prio=- reason=scan"))
     }
 
     private func ready(_ saved: [Int]) {
@@ -159,21 +163,13 @@ final class BtrxScanIgnoreClearTests: XCTestCase {
                       meta: BtrxRadioMeta(fromNode: pod, toNode: 0xFFFF_FFFF, rxRssi: -45, rxSnr: 9.5, arrivalMs: now, backlog: false))
     }
 
-    private func filterAck(op: Int, ok: Int, stored: Int, srcId: Int) {
-        podSeq += 1
-        let payload: [UInt8] = [1, UInt8(op), UInt8(ok), 0x34, 0x12, UInt8(stored), UInt8(srcId & 0xFF), UInt8(srcId >> 8)]
-        let frame = P.encodeFrame(P.FILTER_ACK, seq: podSeq, podId: pod0106.podId, flags: ok == 0 ? P.F_ERROR : 0, payload: payload)
-        model.onFrame(try! P.decodeFrame(frame),
-                      meta: BtrxRadioMeta(fromNode: pod, toNode: 0xFFFF_FFFF, rxRssi: -45, rxSnr: 9.5, arrivalMs: now, backlog: false))
-    }
-
     private func sentMutes() -> [(Int, Int)] {
         sender.sent.compactMap { try? P.decodeFrame($0.1) }.filter { $0.type == P.STEER_MUTE }
             .map { (Int($0.payload[0]), Int($0.payload[1]) | (Int($0.payload[2]) << 8)) }
     }
 
-    private func subject(key: UInt64, src: Int) -> BtrxIgnoreSubject {
-        BtrxIgnoreSubject(key: key, srcId: src, logicalId: 0, shortId: "s", companyId: 1, uiName: "A",
+    private func subject(key: UInt64, src: Int, logical: Int = 0) -> BtrxIgnoreSubject {
+        BtrxIgnoreSubject(key: key, srcId: src, logicalId: logical, shortId: "s", companyId: 1, uiName: "A",
                           name: "A", serviceIds: [], appearance: nil, rssi: -60)
     }
 

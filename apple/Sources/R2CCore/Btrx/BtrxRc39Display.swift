@@ -29,7 +29,8 @@ public enum BtrxRc39Display {
     public static let cancel = "Cancel"
     public static let refresh = "Refresh"
     public static let dismiss = "Dismiss"
-    public static let ignoreSave = "Ignore (save)"
+    /// Nearby row, map ellipse sheet, and new-signal card.
+    public static let mute = "Mute"
     public static let sourceGone = "Source no longer heard"
 
     public static func chipText(deskConnected: Bool, droneConnected: Bool, reportsIgnored: Bool, fallback: String) -> String {
@@ -40,9 +41,20 @@ public enum BtrxRc39Display {
         deskConnected && droneConnected && reportsIgnored
     }
 
-    /// "Signals: active N, ignored M". Saved rows are not part of this line.
-    public static func signalsSummary(active: Int, ignored: Int) -> String {
-        "Signals: active \(active), ignored \(ignored)"
+    /// "Signals: active N, muted N".
+    public static func signalsSummary(active: Int, muted: Int) -> String {
+        "Signals: active \(active), muted \(muted)"
+    }
+
+    /// Session mute rows, plus session keys (sources with no src id), plus sources a Hide…
+    /// rule is hiding. A focused source a rule would hide stays drawn and is not counted.
+    /// `superseded` keys are skipped. `rules` is the set of Hide… ids that are on.
+    public static func mutedCount(rows: Int, sessionKeys: Int, subjects: [BtrxIgnoreSubject], superseded: Set<UInt64> = [], focusKey: UInt64, rules: Set<String>) -> Int {
+        let ruleHidden = subjects.reduce(into: 0) { count, s in
+            if superseded.contains(s.key) || s.focus || s.key == focusKey { return }
+            if rules.contains(where: { BtrxIgnoreMatch.matches(rule: $0, subject: s) }) { count += 1 }
+        }
+        return rows + sessionKeys + ruleHidden
     }
 
     /// Sources the ranker would count except the hidden test: not superseded, heard within

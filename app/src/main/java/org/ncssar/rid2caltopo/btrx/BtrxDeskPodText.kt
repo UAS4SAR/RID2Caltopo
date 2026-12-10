@@ -466,7 +466,25 @@ object BtrxDeskPodText {
         "Compass: saved on the pod$q"
     } else "Compass: not saved"
     const val STEER_MUTED = "A steering source is muted on the Drone Pod."
-    const val STEER_MUTE_HINT = "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. The pod holds up to 8 mutes; they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
+
+    /**
+     * [buildHash] is the paired pod HEALTH build. 32 from 0x0110, 8 when known and older,
+     * and no number when the build is unknown.
+     */
+    fun steerMuteHint(buildHash: Int?): String {
+        val holds = when (val limit = BtrxPodMuteSync.shownLimit(buildHash)) {
+            null -> "The pod holds a limited number of mutes"
+            else -> "The pod holds up to $limit mutes"
+        }
+        return "Tap the overlay on the stream view to mute its source (for example a search team); the next strongest takes its place. $holds; they clear when it restarts, and a muted source unheard for 60 s comes back under a new color."
+    }
+
+    /** Build to show in [steerMuteHint]: null while pod evidence is unknown or stale. */
+    fun steerMuteBuild(s: BtrxDeskPodModel.Snapshot): Int? = when (val status = s.podBuild) {
+        is BtrxPodBuild.Status.Ok -> status.build
+        is BtrxPodBuild.Status.Old -> status.build
+        else -> null
+    }
 
     /** Bench line for the Desk Pod screen: src, hint word, kind, age (the swatch is drawn beside it). */
     fun steerLine(v: BtrxSteering.View): String =

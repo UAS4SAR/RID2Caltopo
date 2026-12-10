@@ -15,6 +15,13 @@ public enum BtrxPodMuteSync {
         guard let buildHash, buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */ else { return POD_MUTE_LIMIT_LEGACY }
         return POD_MUTE_LIMIT_MAX
     }
+
+    /// Number to show the user. 32 from 0x0110, 8 when the build is known and older,
+    /// and nil when the build is unknown (the planner still uses 8).
+    public static func shownLimit(buildHash: Int?) -> Int? {
+        guard let buildHash else { return nil }
+        return buildHash >= MUTE32_FIRST_BUILD ? POD_MUTE_LIMIT_MAX : POD_MUTE_LIMIT_LEGACY
+    }
     public static let maxPerSecond = 4
     public static let goneMs: Int64 = 120_000
     public static let graceMs: Int64 = 3_000
@@ -39,8 +46,10 @@ public enum BtrxPodMuteSync {
 
     public static func notTaken(_ label: String) -> String { "Drone Pod did not take the mute for \(label)." }
     public static func noMutes(_ n: Int) -> String { "Drone Pod reports no mutes; the app is still muting \(n) source(s)." }
-    public static func overflow(_ n: Int, limit: Int = POD_MUTE_LIMIT_LEGACY) -> String {
-        "Drone Pod mute list full (\(limit)): \(n) lower-priority source(s) muted in the app only."
+    /// `limit` nil omits the number (build not known yet).
+    public static func overflow(_ n: Int, limit: Int? = nil) -> String {
+        let full = limit.map { "Drone Pod mute list full (\($0))" } ?? "Drone Pod mute list full"
+        return "\(full): \(n) lower-priority source(s) muted in the app only."
     }
 
     public static func sendLog(op: String, srcId: Int, label: String, prio: String, reason: String) -> String {
@@ -197,6 +206,8 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     private var learnedLimit: Int?
     private var notedPod: UInt32 = 0
     private var notedBuild = Int.min
+    /// HEALTH build_hash for the warning text. Nil until the build is known.
+    private var capBuild: Int?
 
     /// Cap for this pod: firmware limit, lowered when the pod refuses an add before the list is full.
     private var limit: Int { learnedLimit.map { min(firmwareLimit, $0) } ?? firmwareLimit }
@@ -210,6 +221,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         notedPod = podId
         notedBuild = build
         learnedLimit = nil
+        capBuild = buildHash
         firmwareLimit = BtrxPodMuteSync.muteLimit(buildHash: buildHash)
     }
 
@@ -221,6 +233,45 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         clearStreak = 0; noMutesResent = false; noMutesWarned = false
         notTaken.removeAll(); notTakenLabel.removeAll()
         sessionReason = reason
+    }
+
+    /// Remember the set without queueing frames (the link is down; a later reset sends it).
+    public mutating func remember(_ sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
+        present = sources.filter { $0.srcId != 0 }
+        let pick = BtrxPodMuteSync.desired(sources, limit: limit)
+        desired = pick.kept
+        var logs: [String] = []
+        noteOverflow(pick.overflow, &logs)
+        return BtrxPodMuteSync.Step(frames: [], logs: logs, warnings: warnings())
+    }
+
+    /// Scan dropped the app's session mutes. Install `sources` (the set after that drop),
+    /// forget pending and applied adds, then op 0 and only what `sources` still desires.
+    /// A cleared row is not re-added. Own aircraft, user, and launch stay when the caller kept them.
+    public mutating func onScanMuteReset(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
+        present = sources.filter { $0.srcId != 0 }
+        desired = BtrxPodMuteSync.desired(sources, limit: limit).kept
+        return onSessionReset(nowMs: nowMs, reason: "scan")
+    }
+
+    /// Scan op 0 using the set last installed by ``remember`` or ``onScanMuteReset(_:sources:)``.
+    /// Pending and applied adds are dropped; only the current desired set is re-added.
+    public mutating func onScanMuteReset(nowMs: Int64) -> BtrxPodMuteSync.Step {
+        onSessionReset(nowMs: nowMs, reason: "scan")
+    }
+
+    /// Forget what the pod was told. Queue op 0, then the desired adds. `reason` is on the clear and each add.
+    public mutating func onSessionReset(nowMs: Int64, reason: String) -> BtrxPodMuteSync.Step {
+        applied.removeAll(); appliedOrder.removeAll(); pending.removeAll(); sentAt.removeAll()
+        clearStreak = 0; noMutesResent = false; noMutesWarned = false
+        notTaken.removeAll(); notTakenLabel.removeAll()
+        graceFromMs = nowMs
+        sessionReason = nil
+        pending.append(BtrxPodMuteSync.Send(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, label: "-", prio: "-", reason: reason))
+        for s in desired { pending.append(add(s, reason)) }
+        var logs: [String] = []
+        noteOverflow(BtrxPodMuteSync.desired(present, limit: limit).overflow, &logs)
+        return finish(nowMs, &logs)
     }
 
     /// A fingerprint link: the old id was a user mute, so the new id is muted the same way.
@@ -297,7 +348,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     public func warnings() -> [String] {
         var out: [String] = []
         let overflow = BtrxPodMuteSync.desired(present, limit: limit).overflow
-        if overflow > 0 { out.append(BtrxPodMuteSync.overflow(overflow, limit: limit)) }
+        if overflow > 0 { out.append(BtrxPodMuteSync.overflow(overflow, limit: BtrxPodMuteSync.shownLimit(buildHash: capBuild))) }
         if noMutesWarned && !applied.isEmpty { out.append(BtrxPodMuteSync.noMutes(applied.count)) }
         for id in notTaken { if let label = notTakenLabel[id] { out.append(BtrxPodMuteSync.notTaken(label)) } }
         return out

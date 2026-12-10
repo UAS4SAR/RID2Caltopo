@@ -87,6 +87,14 @@ public final class BtrxSignalBook {
 
     public func noteDecision(_ srcId: Int, _ decision: Decision) { decisionById[srcId] = decision }
 
+    /// Clear the ignored bit for these src ids. A user mute or own-aircraft flag on the same id stays.
+    public func dropIgnored(_ srcIds: [Int]) {
+        for id in srcIds {
+            guard let d = decisionById[id], d.ignored else { continue }
+            decisionById[id] = Decision(muted: d.muted, ignored: false, own: d.own)
+        }
+    }
+
     public func onNewSignal(_ frame: BtrxRc37Wire.NewSignal, nowMs: Int64) -> Result {
         var have: [BtrxRc37Wire.SignalPair] = []
         var remapped: [Int] = []

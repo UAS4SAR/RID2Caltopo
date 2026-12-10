@@ -113,7 +113,7 @@ struct DeskPodView: View {
                     } else {
                         Text(Text_.steerNone).font(.footnote)
                     }
-                    Text(Text_.steerMuteHint).font(.footnote).foregroundStyle(.secondary)
+                    Text(Text_.steerMuteHint(buildHash: Text_.steerMuteBuild(s))).font(.footnote).foregroundStyle(.secondary)
                     if s.pairedPod != nil {
                         Button(Text_.clearMutes) { center.clearSteeringMutes() }.buttonStyle(.bordered)
                     }
@@ -918,7 +918,7 @@ struct BtrxBearingPanel: View {
                                              deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
                         Spacer(minLength: 4)
                         Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
-                        Button(BtrxRc39Display.ignoreSave) {
+                        Button(BtrxRc39Display.mute) {
                             let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources)) }
                             if let subject = subjects.first(where: { $0.key == src.key }) {
                                 BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
@@ -1069,7 +1069,6 @@ struct BtrxPinnedInspectCard: View {
                 if let line = btrxDeviceInfoLine(center, src, snap) { BtrxOneLineScroll(text: line) }
                 let extra = BtrxRc35.deviceInfoRows(center.bearing.deviceInfoFor(source: src, sources: snap.sources))
                 ForEach(extra, id: \.self) { Text($0).font(.footnote) }
-                BtrxRestoreIgnoredButton(center: center)
                 HStack(spacing: 8) {
                     Button(BtrxBearingText.focus) { onFocus(src) }.buttonStyle(.bordered)
                     BtrxIgnoreAllExceptButton(center: center, source: src)
@@ -1093,7 +1092,6 @@ final class BtrxRc33Model: ObservableObject {
     @Published var signalsHidden = true
     @Published var strip = BtrxFailStrip.State()
     @Published var toast = BtrxNewToast.State()
-    @Published var restoreAsk = false
     @Published var listen = BtrxListenMode.ignore
     @Published var gate: BtrxListenGate.State = {
         var gate = BtrxListenGate.State()
@@ -1194,7 +1192,7 @@ struct BtrxFailStripView: View {
     private func log(_ lines: [String]) { lines.forEach { center.bearing.logDebug($0) } }
 }
 
-/// "BTRX status" sheet: fails, advisories, the muted line, restore, the signals list, Desk Pod.
+/// "BTRX status" sheet: fails, advisories, the muted line, the signals list, Desk Pod.
 struct BtrxStatusSheet: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onOpenDesk: () -> Void
@@ -1207,7 +1205,6 @@ struct BtrxStatusSheet: View {
         let counts = BtrxShowLaunch.counts(snap?.sources ?? [], answers: center.bearing.ownAnswers)
         let launchShow = BtrxShowLaunch.eligible(snap?.sources ?? [], answers: center.bearing.ownAnswers)
         let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
-        let restoreN = BtrxRc33.restoreIgnoredCount(ruleCount: BtrxIgnoreStore.shared.ruleCount, rowCount: BtrxIgnoreStore.shared.rowCount)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1226,12 +1223,6 @@ struct BtrxStatusSheet: View {
                                 if counts.muted > 0 { center.bearing.unmuteLaunch() }
                                 else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
                             }
-                        }
-                    }
-                    if restoreN > 0 {
-                        Button(BtrxBearingText.restoreLabel(restoreN)) {
-                            center.bearing.logDebug(BtrxRc33.sheetTap("restore"))
-                            ui.restoreAsk = true
                         }
                     }
                     HStack {
@@ -1260,13 +1251,6 @@ struct BtrxStatusSheet: View {
             .navigationTitle(BtrxRc33.sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(BtrxBearingText.done) { dismiss() } } }
-        }
-        .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
-            Button(BtrxRc33.restore) {
-                let restored = BtrxIgnoreStore.shared.restore()
-                center.bearing.logDebug(restored.log)
-            }
-            Button(BtrxRc33.cancel, role: .cancel) {}
         }
     }
 
@@ -1326,7 +1310,7 @@ struct BtrxFocusChip: View {
             // Read the frozen order only. A hidden list keeps an empty holder, so the next open merges from rank order.
             let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys
             let rows = kept.compactMap { byKey[$0] }
-            let ignoredCount = BtrxRc39Display.ignoredCount(snap.sources, hiddenKeys: hiddenKeys, nowUs: snap.tUs)
+            let mutedCount = mutedSummaryCount(snap)
             let _ = orderEpoch
             let strongest = ui.listen == .scan ? BtrxSignalsOrder.strongestKey(rows, nowUs: snap.tUs) : nil
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1378,7 +1362,7 @@ struct BtrxFocusChip: View {
                             .frame(maxWidth: column)
                         }
                         if ui.signalsHidden {
-                            Button(BtrxRc39Display.signalsSummary(active: ranked.count, ignored: ignoredCount)) {
+                            Button(BtrxRc39Display.signalsSummary(active: ranked.count, muted: mutedCount)) {
                                 ui.signalsHidden = false
                                 center.bearing.logDebug(BtrxRc33.panelShown("summary"))
                             }
@@ -1428,14 +1412,20 @@ struct BtrxFocusChip: View {
             .onChange(of: ui.signalsHidden) { _, _ in
                 publishSignalOrder(currentIds: currentIds)
             }
-            .alert(BtrxRc33.restoreTitle, isPresented: $ui.restoreAsk) {
-                Button(BtrxRc33.restore) {
-                    let restored = BtrxIgnoreStore.shared.restore()
-                    center.bearing.logDebug(restored.log)
-                }
-                Button(BtrxRc33.cancel, role: .cancel) {}
-            }
         }
+    }
+
+    /// Session mute rows + session keys + Hide… subjects, matching Android's muted count.
+    private func mutedSummaryCount(_ snap: BtrxBearingSnapshot) -> Int {
+        let store = BtrxIgnoreStore.shared
+        let rules = Set(BtrxRc33.ruleIds.filter { store.ruleOn($0) })
+        let subjects = snap.sources.map {
+            BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))
+        }
+        let superseded = Set(snap.sources.filter(\.superseded).map(\.key))
+        return BtrxRc39Display.mutedCount(
+            rows: store.rowCount, sessionKeys: store.sessionKeyCount, subjects: subjects,
+            superseded: superseded, focusKey: snap.focusKey, rules: rules)
     }
 
     private func cueHidden(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> Bool {
@@ -1549,7 +1539,6 @@ struct BtrxFocusChip: View {
         let counts = BtrxShowLaunch.counts(snap.sources, answers: center.bearing.ownAnswers)
         let launchShow = BtrxShowLaunch.eligible(snap.sources, answers: center.bearing.ownAnswers)
         let muted = BtrxBearingView.launchChipText(mutedCount: counts.muted, flaggedCount: counts.flagged)
-        let restoreN = BtrxRc33.restoreIgnoredCount(ruleCount: BtrxIgnoreStore.shared.ruleCount, rowCount: BtrxIgnoreStore.shared.rowCount)
         let focused = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1577,9 +1566,6 @@ struct BtrxFocusChip: View {
                             if counts.muted > 0 { center.bearing.unmuteLaunch() }
                             else { center.bearing.setMuted(launchShow.map(\.key), muted: true) }
                         }.font(.caption2)
-                    }
-                    if restoreN > 0 {
-                        Button(BtrxBearingText.restoreLabel(restoreN)) { ui.restoreAsk = true }.font(.caption2)
                     }
                     Menu(BtrxRc33.hideMenu) {
                         ForEach(BtrxRc33.ruleIds, id: \.self) { id in
@@ -1644,7 +1630,7 @@ struct BtrxFocusChip: View {
             }
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Button(BtrxRc39Display.ignoreSave) { ignore(src, snap) }.font(.caption2)
+                Button(BtrxRc39Display.mute) { ignore(src, snap) }.font(.caption2)
                 Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
                 Menu {
                     BtrxIgnoreAllExceptButton(center: center, source: src)
@@ -1823,18 +1809,17 @@ struct BtrxFocusMenu: View {
     }
 }
 
-/// "Ignore all except this" (Nov 17): asks first with the count ("Ignore 27 other sources?"),
-/// then ignores every other tracked source here and saves the strongest on the Drone Pod's
-/// list (op 3, within its 32 entries) on the BTRX queue. Disabled when there is nothing else
-/// to ignore. Same as Android.
+/// "Mute all except this": asks first with the count ("Mute 27 other sources?"), then mutes
+/// every other tracked source for this session (app mute and STEER_MUTE op 1). Disabled when
+/// there is nothing else to mute. Same as Android.
 struct BtrxIgnoreAllExceptButton: View {
     @ObservedObject var center: BtrxDeskPodCenter
     let source: BtrxBearingSource
     @State private var plan: BtrxIgnoreAllPlan?
     var body: some View {
         let preview = center.bearingSnapshot.map {
-            BtrxIgnoreAllExcept.plan($0.sources, nowUs: $0.tUs, keep: source, savedSrcIds: center.snapshot.savedIgnores,
-                                     podStored: center.snapshot.podListStored, podSupported: center.snapshot.savedIgnoreSupported)
+            BtrxIgnoreAllExcept.plan($0.sources, nowUs: $0.tUs, keep: source, savedSrcIds: [],
+                                     podStored: nil, podSupported: false)
         }
         Button(BtrxBearingText.ignoreAllExcept) { plan = preview }
             .disabled((preview?.count ?? 0) == 0)
@@ -1843,22 +1828,8 @@ struct BtrxIgnoreAllExceptButton: View {
                 Button(BtrxBearingText.ignoreAllConfirm, role: .destructive) { center.ignoreAllExcept(p); plan = nil }
                 Button(BtrxBearingText.cancel, role: .cancel) { plan = nil }
             } message: { p in
-                Text(BtrxBearingText.ignoreAllDetail(p, podSupported: center.snapshot.savedIgnoreSupported))
+                Text(BtrxBearingText.ignoreAllDetail(p))
             }
-    }
-}
-
-/// "Restore ignored (n)": undoes only what "Ignore all except this" ignored, here and on the
-/// pod. Hidden when there is nothing to undo. Same as Android.
-struct BtrxRestoreIgnoredButton: View {
-    @ObservedObject var center: BtrxDeskPodCenter
-    var body: some View {
-        let onPod = center.snapshot.ignoreAll.map { $0.saved.count + $0.waiting } ?? 0
-        let n = max(center.ignoredByAll.count, onPod)
-        if n > 0 {
-            Button(BtrxBearingText.restoreLabel(n)) { center.restoreIgnoreAll() }
-                .foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.97))
-        }
     }
 }
 
@@ -1994,7 +1965,7 @@ struct BtrxTrendMark: View {
     }
 }
 
-/// Stays until Focus, Ignore, or Dismiss. Dismiss hides this card only.
+/// Stays until Focus, Mute, or Dismiss. Dismiss hides this card only.
 struct BtrxNewSignalCard: View {
     let content: BtrxNewSignalContent
     let index: Int
@@ -2028,7 +1999,7 @@ struct BtrxNewSignalCard: View {
             }
             HStack(spacing: 8) {
                 Button(BtrxRc35.focus, action: onFocus).buttonStyle(.borderedProminent).frame(minHeight: 44)
-                Button(BtrxRc35.ignore, action: onIgnore).buttonStyle(.bordered).frame(minHeight: 44)
+                Button(BtrxRc39Display.mute, action: onIgnore).buttonStyle(.bordered).frame(minHeight: 44)
             }
         }
         .padding(8)

@@ -18,6 +18,16 @@ object BtrxPodMuteSync {
     /** 32 at [MUTE32_FIRST_BUILD] and later. 8 when the build is older or not known yet. */
     fun limitForBuild(buildHash: Int?): Int =
         if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
+
+    /**
+     * Number to show the user. 32 from 0x0110, 8 when the build is known and older,
+     * and null when the build is unknown (the planner still uses 8).
+     */
+    fun shownLimit(buildHash: Int?): Int? = when {
+        buildHash == null -> null
+        buildHash >= MUTE32_FIRST_BUILD -> POD_MUTE_LIMIT_MAX
+        else -> POD_MUTE_LIMIT_LEGACY
+    }
     const val MAX_FRAMES_PER_SEC = 4
     const val GONE_MS = 120_000L
     const val TAKE_GRACE_MS = 3_000L
@@ -42,8 +52,11 @@ object BtrxPodMuteSync {
 
     fun notTakenWarning(label: String) = "Drone Pod did not take the mute for $label."
     fun noMutesWarning(n: Int) = "Drone Pod reports no mutes; the app is still muting $n source(s)."
-    fun overflowWarning(n: Int, limit: Int = POD_MUTE_LIMIT_LEGACY) =
-        "Drone Pod mute list full ($limit): $n lower-priority source(s) muted in the app only."
+    /** [limit] null omits the number (build not known yet). */
+    fun overflowWarning(n: Int, limit: Int? = null): String {
+        val full = if (limit == null) "Drone Pod mute list full" else "Drone Pod mute list full ($limit)"
+        return "$full: $n lower-priority source(s) muted in the app only."
+    }
 
     fun sendLog(op: String, srcId: Int, label: String, prio: String, reason: String) =
         "BBMUTE send op=$op src=$srcId label=$label prio=$prio reason=$reason"
@@ -251,6 +264,13 @@ class BtrxPodMutePlanner {
     }
 
     /**
+     * Scan dropped the app's session mutes. Op 0, then whatever [desired] still holds
+     * (own aircraft, user, launch). The caller updates that set with [remember] first.
+     * Same drain, BBMUTE log line, and MUTE_ACK notes as [onSessionReset].
+     */
+    fun onScanMuteReset(nowMs: Long): BtrxPodMuteSync.Step = onSessionReset(nowMs, "scan")
+
+    /**
      * Forget what the pod was told. Queue op 0, then the desired adds.
      * [reason] is `reconnect` or `pod_restart` (also used on each add).
      */
@@ -317,13 +337,13 @@ class BtrxPodMutePlanner {
     /** True when this src id is a mute the app asked for (own, row, rule, user, or launch). */
     fun appAskedSrc(srcId: Int): Boolean = present.any { it.srcId == srcId && it.prio != null }
 
-    /** True when at least one requested mute did not fit in the 8 pod slots. */
+    /** True when at least one requested mute did not fit (8 before 0x0110, 32 from 0x0110). */
     fun muteTableFull(): Boolean = BtrxPodMuteSync.desired(present, slotLimit()).overflow > 0
 
     fun warnings(): List<String> {
         val out = ArrayList<String>()
         val overflow = BtrxPodMuteSync.desired(present, slotLimit()).overflow
-        if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow, slotLimit())
+        if (overflow > 0) out += BtrxPodMuteSync.overflowWarning(overflow, BtrxPodMuteSync.shownLimit(capBuild))
         if (noMutesWarned && applied.isNotEmpty()) out += BtrxPodMuteSync.noMutesWarning(applied.size)
         notTakenLabels.values.forEach { out += BtrxPodMuteSync.notTakenWarning(it) }
         return out

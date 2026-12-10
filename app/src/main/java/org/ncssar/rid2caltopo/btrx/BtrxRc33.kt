@@ -29,10 +29,9 @@ object BtrxRc33 {
     const val OPEN_DESK = "Open Desk Pod screen"
     const val HIDE_MENU = "Hide…"
     const val FOCUS = "Focus"
-    const val IGNORE = "Ignore"
+    /** Nearby row mute. The Scan/Ignore listen toggle uses its own labels. */
+    const val IGNORE = "Mute"
     const val STRONGEST = "strongest"
-    const val RESTORE_TITLE = "Restore all ignored signals?"
-    const val RESTORE = "Restore"
     const val CLEAR_FOCUS = "Clear focus"
     const val NEW_SIGNAL = "New signal: "
 
@@ -57,9 +56,9 @@ object BtrxRc33 {
     /** Not checked against a SIG table in this repo. */
     val GOOGLE_SERVICE_UUIDS = setOf(0xFE2C, 0xFEF3, 0xFCF1)
 
-    const val PREF_PREFIX = "btrx.ignore."
-    const val KEY_RULES = "btrx.ignore.rules"
-    const val KEY_ROWS = "btrx.ignore.rows"
+    /** Stale prefs from before build 466. Deleted on launch; nothing writes them. */
+    const val STALE_KEY_RULES = "btrx.ignore.rules"
+    const val STALE_KEY_ROWS = "btrx.ignore.rows"
 
     val APPLIANCE_WORDS = listOf(
         "charger", "connie", "ring", "rngssl", "camera", "cam-", "doorbell", "refrigerator",
@@ -172,24 +171,15 @@ object BtrxRc33 {
         if (srcId == 0 && logicalId == 0) null else RowIgnore(srcId, logicalId).encode()
 
     data class IgnoreState(val rules: Set<String> = emptySet(), val rows: Set<String> = emptySet(), val sessionKeys: Set<Long> = emptySet()) {
-        /** Hide… preset rules. "Restore ignored (n)" uses this and stays hidden at zero. Saved rows are not included. */
-        val restoreCount: Int get() = rules.size
+        /**
+         * Always 0. Session mutes are not restored; Scan clears them, and Clear mutes is the pod undo.
+         */
+        val restoreCount: Int get() = 0
         fun rowMatches(srcId: Int, logicalId: Int, key: Long): Boolean {
             if (key in sessionKeys) return true
             return rows.any { decodeRow(it)?.matches(srcId, logicalId) == true }
         }
     }
-
-    fun loadIgnores(rules: String?, rows: String?): IgnoreState = IgnoreState(
-        rules = splitPref(rules).filter { preset(it) != null }.toSet(),
-        rows = splitPref(rows).filter { decodeRow(it) != null }.toSet(),
-    )
-
-    fun rulesPref(rules: Set<String>): String = rules.sorted().joinToString(",")
-    fun rowsPref(rows: Set<String>): String = rows.sorted().joinToString(",")
-
-    private fun splitPref(raw: String?): List<String> =
-        raw?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
 
     data class HideDecision(val hideKeys: Set<Long>, val rowSrc: Set<Int>, val rowLogical: Set<Int>, val ruleSrc: Set<Int>, val ruleLogical: Set<Int>, val logs: List<String>)
 
@@ -273,7 +263,6 @@ object BtrxRc33 {
     fun whereNextEstimate(bearingDeg: Int, meters: Int) = "Where next: $bearingDeg° $meters m from the drone"
     fun whereNextCue(cue: String) = "Where next: $cue"
     fun stripMore(n: Int) = " (+$n more)"
-    fun restoreLabel(n: Int) = "Restore ignored ($n)"
 
     fun rowLog(shortId: String, logicalId: Int, pod: Boolean) =
         "BBIGN row src=${shortId.ifEmpty { "-" }} logical=$logicalId pod=${if (pod) 1 else 0}"

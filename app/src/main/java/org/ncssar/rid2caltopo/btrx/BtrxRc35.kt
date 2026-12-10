@@ -52,7 +52,8 @@ object BtrxRc35 {
     const val SHRINK_FLOOR = 0.25
 
     const val SCAN = "Scan"
-    const val IGNORE = "Ignore"
+    /** New-signal card. The Scan/Ignore listen chip does not use this label. */
+    const val IGNORE = "Mute"
     /** Accessibility name for the panel ×. The button itself is [CLOSE_MARK]. */
     const val DISMISS = "Dismiss"
     const val CLOSE_MARK = "×"

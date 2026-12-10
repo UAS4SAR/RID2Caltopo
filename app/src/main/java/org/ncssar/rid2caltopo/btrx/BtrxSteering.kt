@@ -20,7 +20,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxProtocol as P
  * build 0x0106 ids count from 1 per pod session, from 0x0106 they are a hash of the
  * address and survive a restart. window_end_ms going back means the pod restarted:
  * everything here is reset, colors included. Mutes live
- * only in the pod's RAM (max 8; cleared at power-up; a muted source unheard for 60 s
+ * only in the pod's RAM (8 before 0x0110, 32 from 0x0110; cleared at power-up; a muted source unheard for 60 s
  * is forgotten and comes back unmuted under a new src_id); STEER bit 5 says at least
  * one is held, there is no count.
  *

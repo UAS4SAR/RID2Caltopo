@@ -61,9 +61,50 @@ class BtrxRc30Test {
         assertTrue(step.logs.contains("BBMUTE full n=8 app_only=2"))
         assertTrue(step.warnings.contains(BtrxPodMuteSync.overflowWarning(2)))
         assertEquals(
-            "Drone Pod mute list full (8): 2 lower-priority source(s) muted in the app only.",
+            "Drone Pod mute list full: 2 lower-priority source(s) muted in the app only.",
             BtrxPodMuteSync.overflowWarning(2),
         )
+        assertFalse(BtrxPodMuteSync.overflowWarning(2).contains("(8)"))
+    }
+
+    /** 32 from 0x0110, 8 when the build is known and older, no number when the build is unknown. */
+    @Test fun capacityTextFollowsThePodBuild() {
+        assertEquals(32, BtrxPodMuteSync.shownLimit(0x0110))
+        assertEquals(32, BtrxPodMuteSync.limitForBuild(0x0110))
+        assertEquals(8, BtrxPodMuteSync.shownLimit(0x010F))
+        assertEquals(8, BtrxPodMuteSync.limitForBuild(0x010F))
+        assertNull(BtrxPodMuteSync.shownLimit(null))
+        assertEquals(8, BtrxPodMuteSync.limitForBuild(null))
+        assertEquals(
+            "Drone Pod mute list full (32): 1 lower-priority source(s) muted in the app only.",
+            BtrxPodMuteSync.overflowWarning(1, 32),
+        )
+        assertEquals(
+            "Drone Pod mute list full (8): 1 lower-priority source(s) muted in the app only.",
+            BtrxPodMuteSync.overflowWarning(1, 8),
+        )
+        val unknown = BtrxPodMuteSync.overflowWarning(1, null)
+        assertEquals("Drone Pod mute list full: 1 lower-priority source(s) muted in the app only.", unknown)
+        assertFalse(unknown.contains("32"))
+        assertFalse(unknown.contains("(8)"))
+        assertTrue(BtrxDeskPodText.steerMuteHint(0x0110).contains("The pod holds up to 32 mutes"))
+        assertFalse(BtrxDeskPodText.steerMuteHint(0x0110).contains("up to 8 mutes"))
+        assertTrue(BtrxDeskPodText.steerMuteHint(0x010F).contains("The pod holds up to 8 mutes"))
+        assertFalse(BtrxDeskPodText.steerMuteHint(0x010F).contains("32"))
+        val hidden = BtrxDeskPodText.steerMuteHint(null)
+        assertTrue(hidden.contains("The pod holds a limited number of mutes"))
+        assertFalse(hidden.contains("up to 8"))
+        assertFalse(hidden.contains("up to 32"))
+        val wide = BtrxPodMutePlanner()
+        wide.setPodCap(1L, 0x0110)
+        val at32 = wide.push(0L, (1..33).map { mute(it, BtrxPodMuteSync.PRIO_USER) })
+        assertTrue(at32.logs.contains("BBMUTE full n=32 app_only=1"))
+        assertTrue(at32.warnings.contains(BtrxPodMuteSync.overflowWarning(1, 32)))
+        val legacy = BtrxPodMutePlanner()
+        legacy.setPodCap(1L, 0x010F)
+        val at8 = legacy.push(0L, (1..9).map { mute(it, BtrxPodMuteSync.PRIO_USER) })
+        assertTrue(at8.logs.contains("BBMUTE full n=8 app_only=1"))
+        assertTrue(at8.warnings.contains(BtrxPodMuteSync.overflowWarning(1, 8)))
     }
 
     @Test fun plannerDiffAddRemoveAndLinkMove() {
