@@ -302,8 +302,13 @@ btrx_bearing_status_t btrx_bearing_push_advert(btrx_bearing_t *h, const btrx_bea
 }
 
 btrx_bearing_status_t btrx_bearing_push_time_sync(btrx_bearing_t *h, int64_t t1, uint32_t t2, uint32_t t3, int64_t t4) {
+    return btrx_bearing_push_time_sync_pps(h, t1, t2, t3, t4, false, 0);
+}
+
+btrx_bearing_status_t btrx_bearing_push_time_sync_pps(btrx_bearing_t *h, int64_t t1, uint32_t t2, uint32_t t3, int64_t t4,
+        bool pps_ok, uint16_t pps_x10) {
     if (!h || t4 < t1) return BTRX_BEARING_E_INVALID;
-    bb_sync_in_t s = { t1, t4, t2, t3 };
+    bb_sync_in_t s = { .t1 = t1, .t4 = t4, .t2 = t2, .t3 = t3, .pps_x10 = pps_x10, .pps_ok = pps_ok };
     bool dropped = false;
     pthread_mutex_lock(&h->in_mu);
     RING_PUSH(h->inbox[h->inbox_active]->syncs, BB_IN_SYNCS, s, dropped);

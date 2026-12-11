@@ -151,6 +151,8 @@ public enum BtrxDetect2Rays {
     public static let TIME_PONG_UNCERTAIN_FLOOR_MS: Int64 = 400
     /// Arrival-minimum offset uncertainty floor (offsetSource 1).
     public static let ARRIVAL_MIN_UNCERTAIN_FLOOR_MS: Int64 = 2_000
+    /// Aircraft PPS offset uncertainty floor (offsetSource 3). Phase is good to about ±1 ms.
+    public static let PPS_UNCERTAIN_FLOOR_MS: Int64 = 3
     public static let poseMaxGapMs: Int64 = 2_000
     public static let maxYawSpanDeg = 15.0
     /// `extraSigmaDeg` above this is too uncertain to keep the ray.
@@ -194,21 +196,22 @@ public enum BtrxDetect2Rays {
         public var uncertaintyMs: Int64
     }
 
-    /// Host time of the DETECT2 sample. `podOffsetUs` is host−pod (`offsetSource` 1 or 2).
+    /// Host time of the DETECT2 sample. `podOffsetUs` is host−pod (`offsetSource` 1, 2, or 3).
     /// With no offset, arrival minus ``DETECT2_FALLBACK_LATENCY_MS`` minus age.
     public static func sampleHostUs(arrivalHostUs: Int64, ageMs: Int, windowEndMs: UInt32,
                                     offsetSource: Int, podOffsetUs: Int64) -> Int64 {
-        if offsetSource == 1 || offsetSource == 2 {
+        if offsetSource == 1 || offsetSource == 2 || offsetSource == 3 {
             return Int64(windowEndMs) * 1_000 + podOffsetUs - Int64(ageMs) * 1_000
         }
         return arrivalHostUs - DETECT2_FALLBACK_LATENCY_MS * 1_000 - Int64(ageMs) * 1_000
     }
 
-    /// TIME_PONG (`offsetSource` 2): at least 400 ms. Arrival-minimum (`1`): at least 2000 ms.
-    /// No offset: ``DETECT2_FALLBACK_UNCERTAIN_MS``.
+    /// PPS (`offsetSource` 3): at least 3 ms. TIME_PONG (`2`): at least 400 ms.
+    /// Arrival-minimum (`1`): at least 2000 ms. No offset: ``DETECT2_FALLBACK_UNCERTAIN_MS``.
     public static func uncertaintyMs(offsetSource: Int, podOffsetErrMs: Int) -> Int64 {
         let err = Int64(podOffsetErrMs)
         switch offsetSource {
+        case 3: return max(err, PPS_UNCERTAIN_FLOOR_MS)
         case 2: return max(err, TIME_PONG_UNCERTAIN_FLOOR_MS)
         case 1: return max(err, ARRIVAL_MIN_UNCERTAIN_FLOOR_MS)
         default: return DETECT2_FALLBACK_UNCERTAIN_MS
@@ -218,7 +221,7 @@ public enum BtrxDetect2Rays {
     /// Scan mode, header not gated, IMU ok, not IMU-missing. One observation per source per window.
     /// `excludedSrc` is ignored, superseded, or own-aircraft. A record that fails the pose, patch,
     /// or roll-usable checks is left out (nothing is logged).
-    /// `offsetSource` 0 none, 1 arrival-minimum, 2 TIME_PONG. `podOffsetUs` is host−pod.
+    /// `offsetSource` 0 none, 1 arrival-minimum, 2 TIME_PONG, 3 aircraft PPS. `podOffsetUs` is host−pod.
     public static func collect(scan: Bool, gated: Bool, imuOk: Bool, imuMissing: Bool, rollX2: Int,
                                records: [Record], arrivalMs: Int64, poses: [Pose], excludedSrc: Set<Int>,
                                offsetSource: Int = 0, podOffsetUs: Int64 = 0, podOffsetErrMs: Int = 0,

@@ -53,6 +53,19 @@ class BtrxRc36cTest {
         assertEquals(windowEndMs * 1_000L + podOffsetUs - age * 1_000L + 1_000L, wide.sampleHostUs)
     }
 
+    @Test fun ppsSourceUsesPodOffsetWithThreeMillisecondFloor() {
+        val windowEndMs = 1_000_000L
+        val age = 100
+        val podOffsetUs = 12_000L * 1_000L
+        val arrival = 90_000_000L
+        val pps = BtrxDetect2Rays.sampleHostUs(arrival, age, windowEndMs, 3, podOffsetUs)
+        val pong = BtrxDetect2Rays.sampleHostUs(arrival, age, windowEndMs, 2, podOffsetUs)
+        assertEquals(windowEndMs * 1_000L + podOffsetUs - age * 1_000L, pps)
+        assertEquals(pong, pps)
+        assertEquals(BtrxDetect2Rays.PPS_UNCERTAIN_FLOOR_MS, BtrxDetect2Rays.uncertaintyMs(3, 1))
+        assertEquals(12L, BtrxDetect2Rays.uncertaintyMs(3, 12))
+    }
+
     @Test fun arrivalMinimumUsesTheSameSampleTime() {
         val windowEndMs = 2_000_000L
         val age = 40

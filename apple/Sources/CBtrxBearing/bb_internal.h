@@ -142,7 +142,12 @@ typedef struct {
 } bb_source_t;
 
 /* ---------- inputs ---------- */
-typedef struct { int64_t t1, t4; uint32_t t2, t3; } bb_sync_in_t;
+typedef struct {
+    int64_t t1, t4;
+    uint32_t t2, t3;
+    uint16_t pps_x10;                /* TIME_PONG offset 14; 0 from older pods */
+    bool pps_ok;                     /* flags bit0; pod A locked to aircraft PPS */
+} bb_sync_in_t;
 typedef struct { int64_t host_us; uint8_t role; uint32_t uptime_s; bool known; uint32_t lost; } bb_health_in_t;
 enum { BB_CMD_FLAGS = 1, BB_CMD_CLASS, BB_CMD_FADE, BB_CMD_RESET, BB_CMD_RENDERED, BB_CMD_CONNECTED, BB_CMD_STABLE_IDS, BB_CMD_FOCUS,
        BB_CMD_FOCUS_FILTER, BB_CMD_LINK_CONFIRM };
@@ -164,9 +169,16 @@ typedef struct {
     bool have;
     int64_t off_us;                  /* host - pod */
     int32_t err_ms;
-    uint8_t source;                  /* 0 none, 1 arrival minimum, 2 TIME_PONG */
-    struct { int64_t t4, off, rtt; } pong[BB_PONG_SAMPLES];
+    uint8_t source;                  /* 0 none, 1 arrival minimum, 2 TIME_PONG, 3 aircraft PPS */
+    struct {
+        int64_t t1, t4, t3_us, off, rtt;
+        uint16_t pps_x10;
+        bool pps_ok;
+    } pong[BB_PONG_SAMPLES];
     int32_t pong_n, pong_head;
+    bool pps_seen;                   /* a pong's pps_ok has been observed */
+    bool pps_latched;                /* last observed pps_ok */
+    char pps_log[160];               /* BBCLOCK line when pps_ok changes; empty otherwise */
     struct { int64_t arr, delta; } arr[BB_ARRIVAL_SAMPLES];
     int32_t arr_n, arr_head;
     bool have_last_we;

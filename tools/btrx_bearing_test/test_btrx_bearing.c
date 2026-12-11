@@ -313,8 +313,8 @@ static void test_model(void) {
 static void test_clock(void) {
     printf("clock\n");
     bb_clock_t c; memset(&c, 0, sizeof c);
-    bb_sync_in_t s1 = { 1000000, 1300000, 600, 600 };      /* rtt 300 ms */
-    bb_sync_in_t s2 = { 2000000, 2040000, 1520, 1520 };     /* rtt 40 ms */
+    bb_sync_in_t s1 = { 1000000, 1300000, 600, 600, 0, false };      /* rtt 300 ms */
+    bb_sync_in_t s2 = { 2000000, 2040000, 1520, 1520, 0, false };     /* rtt 40 ms */
     bb_clock_add_pong(&c, &s1, 120000);
     bb_clock_add_pong(&c, &s2, 120000);
     bb_clock_update(&c, 2100000, 120000);
@@ -347,6 +347,75 @@ static void test_clock(void) {
     bb_clock_observe_frame(&c, 20000, 20100000, false, &bl);
     bb_clock_observe_frame(&c, 13000, 20200000, false, &bl);
     CHECK(c.session == 1, "7 s backward unflagged = restart (spec 3.2)");
+
+    /* SYNC_PPS (firmware 0x0114). Zeros, a phase past 9999, and rtt/2 >= 450 ms stay on min-RTT. */
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t pz = { .t1 = 2000000, .t4 = 2040000, .t2 = 1520, .t3 = 1520 };
+    bb_clock_add_pong(&c, &pz, 120000);
+    bb_clock_update(&c, 2100000, 120000);
+    CHECK(c.source == 2 && c.err_ms == 20 && c.off_us == 500000, "old pod zeros stay on TIME_PONG");
+    CHECK(c.pps_log[0] == 0, "first pps_ok=0 is not a change");
+
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t pr = { .t1 = 1000000, .t4 = 1020000, .t2 = 0, .t3 = 0, .pps_ok = true, .pps_x10 = 10000 };
+    bb_clock_add_pong(&c, &pr, 120000);
+    bb_clock_update(&c, 1100000, 120000);
+    CHECK(c.source == 2 && c.off_us == 1010000, "pps_x10 out of range is not PPS (%lld)", (long long)c.off_us);
+    CHECK(strcmp(c.pps_log, "BBCLOCK pps_ok=0->1 pps_x10=10000 phase_ms=1000.0 host_subsec_ms=10.0 diff_ms=-10.0 source=pong") == 0,
+            "out-of-range log (%s)", c.pps_log);
+
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t pu = { .t1 = 1000000, .t4 = 1900000, .t2 = 0, .t3 = 0, .pps_ok = true, .pps_x10 = 100 };
+    bb_clock_add_pong(&c, &pu, 120000);
+    bb_clock_update(&c, 2000000, 120000);
+    CHECK(c.source == 2 && c.err_ms == 450 && c.off_us == 1450000, "uncertainty >= 450 ms stays on TIME_PONG (err %d off %lld)",
+            c.err_ms, (long long)c.off_us);
+    CHECK(strcmp(c.pps_log, "BBCLOCK pps_ok=0->1 pps_x10=100 phase_ms=10.0 host_subsec_ms=450.0 diff_ms=-440.0 source=pong") == 0,
+            "uncertain log (%s)", c.pps_log);
+
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t po = { .t1 = 1000000, .t4 = 1020000, .t2 = 0, .t3 = 0, .pps_ok = true, .pps_x10 = 1234 };
+    bb_clock_add_pong(&c, &po, 120000);
+    bb_clock_update(&c, 1100000, 120000);
+    CHECK(c.source == 3 && c.err_ms == 3 && c.off_us == 1123400, "pps offset (%lld err %d)", (long long)c.off_us, c.err_ms);
+    CHECK(strcmp(c.pps_log, "BBCLOCK pps_ok=0->1 pps_x10=1234 phase_ms=123.4 host_subsec_ms=10.0 diff_ms=113.4 source=pps") == 0,
+            "pps log (%s)", c.pps_log);
+    bb_clock_update(&c, 1200000, 120000);
+    CHECK(c.pps_log[0] == 0 && c.source == 3, "pps_ok unchanged: no second line");
+    bb_sync_in_t pc = { .t1 = 2000000, .t4 = 2020000, .t2 = 0, .t3 = 0 };
+    bb_clock_add_pong(&c, &pc, 120000);
+    bb_clock_update(&c, 2100000, 120000);
+    CHECK(c.source == 2 && c.off_us == 1010000, "pps clear falls back to min-RTT (%lld)", (long long)c.off_us);
+    CHECK(strcmp(c.pps_log, "BBCLOCK pps_ok=1->0 pps_x10=0 phase_ms=0.0 host_subsec_ms=10.0 diff_ms=-10.0 source=pong") == 0,
+            "clear log (%s)", c.pps_log);
+
+    /* Phase just after a second, coarse estimate just before it, and the reverse. */
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t p0 = { .t1 = 4989400, .t4 = 5009400, .t2 = 1000, .t3 = 1000, .pps_ok = true, .pps_x10 = 1 };
+    bb_clock_add_pong(&c, &p0, 120000);
+    bb_clock_update(&c, 5100000, 120000);
+    CHECK(c.source == 3 && c.off_us == 4000100, "phase near 0 snaps across the second (%lld)", (long long)c.off_us);
+    bb_sync_in_t pbad = { .t1 = 6000000, .t4 = 6900000, .t2 = 2000, .t3 = 2000, .pps_ok = true, .pps_x10 = 1 };
+    bb_clock_add_pong(&c, &pbad, 120000);
+    bb_clock_update(&c, 7000000, 120000);
+    CHECK(c.source == 3 && c.off_us == 4000100 && c.pps_log[0] == 0, "later uncertain pong keeps the older PPS lock");
+
+    memset(&c, 0, sizeof c);
+    bb_sync_in_t p9 = { .t1 = 4990600, .t4 = 5010600, .t2 = 1000, .t3 = 1000, .pps_ok = true, .pps_x10 = 9999 };
+    bb_clock_add_pong(&c, &p9, 120000);
+    bb_clock_update(&c, 5100000, 120000);
+    CHECK(c.source == 3 && c.off_us == 3999900, "phase near 0.9999 snaps across the second (%lld)", (long long)c.off_us);
+
+    btrx_bearing_t *eh = mk(NULL);
+    CHECK(btrx_bearing_push_time_sync_pps(eh, 4989400, 1000, 1000, 5009400, true, 1) == 0, "push pps");
+    btrx_bearing_tick(eh, 5100000, NULL);
+    btrx_bearing_stats_t est;
+    CHECK(btrx_bearing_stats_copy(eh, &est) == 0 && est.offset_source == 3 && est.pod_offset_err_ms == 3 && est.pod_offset_ms == 4000,
+            "engine pps src %u err %d ms %d", est.offset_source, est.pod_offset_err_ms, est.pod_offset_ms);
+    CHECK(btrx_bearing_push_time_sync(eh, 8000000, 4000, 4000, 8020000) == 0, "old push_time_sync");
+    btrx_bearing_tick(eh, 8100000, NULL);
+    CHECK(btrx_bearing_stats_copy(eh, &est) == 0 && est.offset_source == 2, "old entry point leaves PPS (%u)", est.offset_source);
+    btrx_bearing_destroy(eh);
 }
 
 /* ================= pose ================= */

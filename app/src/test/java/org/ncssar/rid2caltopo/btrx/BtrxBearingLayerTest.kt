@@ -43,8 +43,15 @@ class BtrxBearingLayerTest {
             countOut[0] = 0
             return 0
         }
+        val pps = mutableListOf<Pair<Boolean, Int>>()
         override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long): Int {
             syncs += listOf(t1HostUs, t2PodMs, t3PodMs, t4HostUs); return 0
+        }
+        override fun pushTimeSyncPps(
+            handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long, ppsOk: Boolean, ppsX10: Int,
+        ): Int {
+            pps += ppsOk to ppsX10
+            return pushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
         }
         override fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int {
             calls += "health ${payload.size}"; out[0] = 3; out[1] = 10; out[2] = if (payload.size >= 34) 1 else 0; out[3] = 7; return 0
@@ -273,6 +280,94 @@ class BtrxBearingLayerTest {
         assertTrue(logs.any { it.contains("BBCLOCK src=pong ignored") && it.contains("reason=unknown_seq") && it.contains("ping_seq=9") })
         assertTrue(BtrxClient.ALWAYS_LOGGED.contains(P.TIME_PONG))
         assertTrue(BtrxClient.ALWAYS_LOGGED.contains(P.TIME_PING))
+    }
+
+    @Test fun ppsClockLineAndPpsOkChangeLog() {
+        fun stats(source: Int, err: Int) = BtrxBearingStats(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            false, 0, 0, 0, 0, 0, 0f, 0f, 0, err, source, 0, 0, emptyList(),
+        )
+        assertEquals("Pod clock: aircraft PPS, ±3 ms", BtrxBearingText.clockLine(stats(3, 3)))
+        assertEquals("Pod clock: TIME_PONG, ±20 ms", BtrxBearingText.clockLine(stats(2, 20)))
+        assertEquals("Pod clock: arrival minimum (no TIME_PONG yet)", BtrxBearingText.clockLine(stats(1, -1)))
+        assertEquals("Pod clock: not yet known", BtrxBearingText.clockLine(stats(0, 0)))
+        assertEquals(
+            "BBCLOCK pps_ok=0->1 pps_x10=1234 phase_ms=123.4 host_subsec_ms=10.0 diff_ms=113.4 source=pps",
+            BtrxBearingText.ppsChangeLog(false, true, 1234, 1_000_000L, 1_020_000L, "pps"),
+        )
+        // Phase 123.4 ms minus phone sub-second 456.7 ms, already inside [-500, 500).
+        assertEquals(
+            "BBCLOCK pps_ok=0->1 pps_x10=1234 phase_ms=123.4 host_subsec_ms=456.7 diff_ms=-333.3 source=pps",
+            BtrxBearingText.ppsChangeLog(false, true, 1234, 456_700L, 456_700L, "pps"),
+        )
+        // Phase just after a second, phone sub-second just before it: +0.5 ms, not -999.5.
+        assertEquals(
+            "BBCLOCK pps_ok=0->1 pps_x10=1 phase_ms=0.1 host_subsec_ms=999.6 diff_ms=0.5 source=pps",
+            BtrxBearingText.ppsChangeLog(false, true, 1, 4_989_600L, 5_009_600L, "pps"),
+        )
+        // Phase 999.9 ms, phone sub-second 0.6 ms: -0.7 ms.
+        assertEquals(
+            "BBCLOCK pps_ok=0->1 pps_x10=9999 phase_ms=999.9 host_subsec_ms=0.6 diff_ms=-0.7 source=pps",
+            BtrxBearingText.ppsChangeLog(false, true, 9999, 4_990_600L, 5_010_600L, "pps"),
+        )
+
+        val logs = mutableListOf<String>()
+        val e = FakeEngine()
+        val l = BtrxBearingLayer(e, monoUs = { now }, wallMs = { wall }, log = { logs += it })
+        l.start(BtrxBearingSettings(), false, true)
+        fun pong(flags: Int, x10: Int, rttUs: Long): Pair<Long, Long> {
+            val n = pings.size
+            var spins = 0
+            while (pings.size == n && spins < 40) {
+                now += 1_000_000L
+                wall += 1_000L
+                tickAt(l, now)
+                spins++
+            }
+            val (seq, t1) = pings.last()
+            val t1Us = now
+            now += rttUs
+            wall += rttUs / 1_000L
+            val payload = ByteArray(16).also {
+                it[0] = seq.toByte()
+                it[1] = flags.toByte()
+                P.putU32(it, 2, t1)
+                P.putU32(it, 6, t1)
+                P.putU32(it, 10, t1)
+                it[14] = (x10 and 0xFF).toByte()
+                it[15] = ((x10 ushr 8) and 0xFF).toByte()
+            }
+            l.onFrame(frame(P.TIME_PONG, payload), meta(), true, false)
+            return t1Us to now
+        }
+        pong(0, 0, 20_000L)
+        assertTrue(logs.none { it.startsWith("BBCLOCK pps_ok=") })
+        assertEquals(false to 0, e.pps.last())
+        val ok = pong(1, 1234, 20_000L)
+        val ppsLine = logs.last { it.startsWith("BBCLOCK pps_ok=") }
+        assertEquals(BtrxBearingText.ppsChangeLog(false, true, 1234, ok.first, ok.second, "pps"), ppsLine)
+        assertEquals(true to 1234, e.pps.last())
+        val again = logs.count { it.startsWith("BBCLOCK pps_ok=") }
+        pong(1, 2000, 20_000L)
+        assertEquals(again, logs.count { it.startsWith("BBCLOCK pps_ok=") })
+        val cleared = pong(0, 0, 20_000L)
+        assertEquals(
+            BtrxBearingText.ppsChangeLog(true, false, 0, cleared.first, cleared.second, "pong"),
+            logs.last { it.startsWith("BBCLOCK pps_ok=") },
+        )
+        val wide = pong(1, 100, 900_000L)
+        assertEquals(
+            BtrxBearingText.ppsChangeLog(false, true, 100, wide.first, wide.second, "pong"),
+            logs.last { it.startsWith("BBCLOCK pps_ok=") },
+        )
+        pong(0, 0, 20_000L)
+        assertTrue(logs.last { it.startsWith("BBCLOCK pps_ok=") }.contains("source=pong"))
+        val over = pong(1, 10_000, 20_000L)
+        assertEquals(
+            BtrxBearingText.ppsChangeLog(false, true, 10_000, over.first, over.second, "pong"),
+            logs.last { it.startsWith("BBCLOCK pps_ok=") },
+        )
+        assertEquals(true to 10_000, e.pps.last())
     }
 
     @Test fun steerAndHealthRouting() {

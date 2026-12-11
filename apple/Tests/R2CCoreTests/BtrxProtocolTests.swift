@@ -101,6 +101,23 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertEqual(P.PairAck(aOk: 1, bOk: 1, flags: 0), try P.parsePairAck(ackFrame.payload))
         let t = try P.parseTime(try P.decodeFrame(Self.example("TIME_PING")).payload)
         XCTAssertEqual(0x1234_5678, t.t1)
+        XCTAssertFalse(t.ppsOk)
+        XCTAssertEqual(0, t.ppsX10)
+        var pps = [UInt8](repeating: 0, count: 16)
+        pps[0] = 7
+        pps[1] = 1
+        P.putU32(&pps, 10, 300)
+        pps[14] = 0xD2
+        pps[15] = 0x04
+        let phase = try P.parseTime(pps)
+        XCTAssertTrue(phase.ppsOk)
+        XCTAssertEqual(1234, phase.ppsX10)
+        XCTAssertEqual(300, phase.t3)
+        XCTAssertTrue(try BtrxFrameLog.describe(P.TIME_PONG, pps).contains("pps_ok=1 pps_x10=1234"))
+        pps[14] = 0x10
+        pps[15] = 0x27
+        XCTAssertTrue(try P.parseTime(pps).ppsOk)
+        XCTAssertEqual(10000, try P.parseTime(pps).ppsX10)
         let hello = try P.decodeFrame(Self.example("HELLO"))
         XCTAssertEqual(0xA1B2_C3D4, hello.podId)
     }

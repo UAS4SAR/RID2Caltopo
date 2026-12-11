@@ -305,6 +305,17 @@ JNIEXPORT jint JNICALL JFN(nativePushTimeSync)(JNIEnv *env, jobject self, jlong 
     return btrx_bearing_push_time_sync(w->h, t1, (uint32_t)t2, (uint32_t)t3, t4);
 }
 
+JNIEXPORT jint JNICALL JFN(nativePushTimeSyncPps)(JNIEnv *env, jobject self, jlong handle, jlong t1, jlong t2,
+        jlong t3, jlong t4, jboolean pps_ok, jint pps_x10) {
+    (void)env; (void)self;
+    bbn_t *w = bbn(handle);
+    if (!w) return BTRX_BEARING_E_INVALID;
+    if (pps_x10 < 0) pps_x10 = 0;
+    if (pps_x10 > 65535) pps_x10 = 65535;
+    return btrx_bearing_push_time_sync_pps(w->h, t1, (uint32_t)t2, (uint32_t)t3, t4,
+            pps_ok == JNI_TRUE, (uint16_t)pps_x10);
+}
+
 /* Returns the status; out[0] role, out[1] uptime_s, out[2] lost_known, out[3] phone_lost. */
 JNIEXPORT jint JNICALL JFN(nativePushHealth)(JNIEnv *env, jobject self, jlong handle, jlong host_us,
         jbyteArray payload, jlongArray out) {

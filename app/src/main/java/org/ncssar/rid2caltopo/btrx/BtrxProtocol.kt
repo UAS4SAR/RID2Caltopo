@@ -499,11 +499,17 @@ object BtrxProtocol {
         return RoleReport(u8(p, 0), u8(p, 1), u8(p, 2), u16(p, 3), u16(p, 5), u32(p, 7), u32(p, 11), u32(p, 15), u8(p, 19), u8(p, 20))
     }
 
-    data class TimeSync(val pingSeq: Int, val t1: Long, val t2: Long, val t3: Long)
+    data class TimeSync(
+        val pingSeq: Int, val t1: Long, val t2: Long, val t3: Long,
+        /** TIME_PONG flags bit 0. False from a ping, pod B, and builds before 0x0114. */
+        val ppsOk: Boolean = false,
+        /** Aircraft-second phase of t3, 0.1 ms units. 0 when [ppsOk] is clear. */
+        val ppsX10: Int = 0,
+    )
 
     fun parseTime(p: ByteArray): TimeSync {
         need(p, 16, "TIME")
-        return TimeSync(u8(p, 0), u32(p, 2), u32(p, 6), u32(p, 10))
+        return TimeSync(u8(p, 0), u32(p, 2), u32(p, 6), u32(p, 10), (u8(p, 1) and 1) != 0, u16(p, 14))
     }
 
     data class CtrlAck(val ackedType: Int, val ackedSeq: Int, val ok: Int, val sessionId: Long, val actualMs: Long)

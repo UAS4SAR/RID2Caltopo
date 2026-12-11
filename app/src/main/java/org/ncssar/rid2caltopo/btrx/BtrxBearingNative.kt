@@ -43,6 +43,10 @@ interface BtrxBearingEngine {
     fun advertFromAd(adv: ByteArray, rsp: ByteArray, infoHash: Int): BtrxDetect2Fields.Advert =
         BtrxDetect2Fields.advertFromAd(adv, rsp, infoHash)
     fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long): Int
+    /** SYNC_PPS on TIME_PONG. Default keeps old fakes on [pushTimeSync]. */
+    fun pushTimeSyncPps(
+        handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long, ppsOk: Boolean, ppsX10: Int,
+    ): Int = pushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
     /** [out]: role, uptime_s, lost_known (0/1), phone_lost. */
     fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
     fun noteConnected(handle: Long, hostUs: Long): Int
@@ -179,6 +183,9 @@ object BtrxBearingNative : BtrxBearingEngine {
     }
     override fun pushTimeSync(handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long) =
         nativePushTimeSync(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs)
+    override fun pushTimeSyncPps(
+        handle: Long, t1HostUs: Long, t2PodMs: Long, t3PodMs: Long, t4HostUs: Long, ppsOk: Boolean, ppsX10: Int,
+    ) = nativePushTimeSyncPps(handle, t1HostUs, t2PodMs, t3PodMs, t4HostUs, ppsOk, ppsX10)
     override fun pushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray) = nativePushHealth(handle, hostUs, payload, out)
     override fun noteConnected(handle: Long, hostUs: Long) = nativeNoteConnected(handle, hostUs)
     override fun noteRendered(handle: Long, seq: Long, hostUs: Long) = nativeNoteRendered(handle, seq, hostUs)
@@ -220,6 +227,9 @@ object BtrxBearingNative : BtrxBearingEngine {
     private external fun nativeInfoHash(adv: ByteArray, advLen: Int, rsp: ByteArray, rspLen: Int): Int
     private external fun nativeAdvertFromAd(adv: ByteArray, advLen: Int, rsp: ByteArray, rspLen: Int, infoHash: Int, out: IntArray): Int
     private external fun nativePushTimeSync(handle: Long, t1: Long, t2: Long, t3: Long, t4: Long): Int
+    private external fun nativePushTimeSyncPps(
+        handle: Long, t1: Long, t2: Long, t3: Long, t4: Long, ppsOk: Boolean, ppsX10: Int,
+    ): Int
     private external fun nativePushHealth(handle: Long, hostUs: Long, payload: ByteArray, out: LongArray): Int
     private external fun nativeNoteConnected(handle: Long, hostUs: Long): Int
     private external fun nativeNoteRendered(handle: Long, seq: Long, hostUs: Long): Int

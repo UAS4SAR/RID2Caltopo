@@ -323,7 +323,26 @@ class BtrxProtocolTest {
 
     @Test
     fun timeCtrlAckAndPairAckPayloadsFromFirmware() {
-        assertEquals(300L, P.parseTime(h("070064000000c80000002c0100000000")).t3)
+        val old = P.parseTime(h("070064000000c80000002c0100000000"))
+        assertEquals(300L, old.t3)
+        assertFalse(old.ppsOk)
+        assertEquals(0, old.ppsX10)
+        val pps = ByteArray(16).also {
+            it[0] = 7
+            it[1] = 1
+            P.putU32(it, 10, 300)
+            it[14] = 0xD2.toByte()
+            it[15] = 0x04
+        }
+        val phase = P.parseTime(pps)
+        assertTrue(phase.ppsOk)
+        assertEquals(1234, phase.ppsX10)
+        assertEquals(300L, phase.t3)
+        assertTrue(BtrxFrameLog.describe(P.TIME_PONG, pps).contains("pps_ok=1 pps_x10=1234"))
+        pps[14] = 0x10
+        pps[15] = 0x27
+        assertTrue(P.parseTime(pps).ppsOk)
+        assertEquals(10000, P.parseTime(pps).ppsX10)
         val ack = P.parseCtrlAck(h("4001010300000004000000"))
         assertEquals(P.START, ack.ackedType)
         assertEquals(1, ack.ackedSeq)

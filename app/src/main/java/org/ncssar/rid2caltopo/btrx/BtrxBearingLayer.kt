@@ -318,6 +318,9 @@ class BtrxBearingLayer(
     private var pingSeq = 0
     private val pingT1Us = LongArray(256)
     private val pingT1Ms = LongArray(256) { -1L }
+    /** Last TIME_PONG pps_ok bit, so a change (and the first 1) logs once. */
+    private var ppsOkSeen = false
+    private var ppsOkLatched = false
     private var burstLeft = 0
     private var nextPingUs = Long.MAX_VALUE
     private var lastPodSession = -1L
@@ -353,6 +356,8 @@ class BtrxBearingLayer(
         lastPodSession = -1L
         lastRenderedSeq = -1L
         pingT1Ms.fill(-1L)
+        ppsOkSeen = false
+        ppsOkLatched = false
         lastSteerUs = 0L; lastYawUs = 0L; lastPositionUs = 0L; nextStatusUs = 0L
         val now = monoUs()
         if (linkUp) engine.noteConnected(h, now)
@@ -378,6 +383,8 @@ class BtrxBearingLayer(
         _running.value = false
         burstLeft = 0
         nextPingUs = Long.MAX_VALUE
+        ppsOkSeen = false
+        ppsOkLatched = false
         log("bearing: layer off")
     }
 
@@ -781,9 +788,16 @@ class BtrxBearingLayer(
             log("BBCLOCK src=pong ignored reason=rtt src_id=- ping_seq=${t.pingSeq}")
             return
         }
-        withHandle(Unit) { h -> engine.pushTimeSync(h, t1Us, t.t2, t.t3, t4Us) }
+        withHandle(Unit) { h -> engine.pushTimeSyncPps(h, t1Us, t.t2, t.t3, t4Us, t.ppsOk, t.ppsX10) }
         val offUs = ((t1Us - t.t2 * 1_000L) + (t4Us - t.t3 * 1_000L)) / 2
         log("BBCLOCK src=pong t1=$t1Us t2=${t.t2} t3=${t.t3} t4=$t4Us rtt_ms=${rttUs / 1_000L} offset_ms=${offUs / 1_000L}")
+        val usable = t.ppsOk && t.ppsX10 <= BtrxBearingText.PPS_X10_MAX && rttUs / 2_000L < BtrxBearingText.PPS_MAX_UNCERT_MS
+        val changed = (!ppsOkSeen && t.ppsOk) || (ppsOkSeen && t.ppsOk != ppsOkLatched)
+        if (changed) {
+            log(BtrxBearingText.ppsChangeLog(ppsOkLatched, t.ppsOk, t.ppsX10, t1Us, t4Us, if (usable) "pps" else "pong"))
+        }
+        ppsOkSeen = true
+        ppsOkLatched = t.ppsOk
         if (lagTrace) traceLog("BBv1 S $t1Us ${t.t2} ${t.t3} $t4Us")
     }
 
@@ -1744,9 +1758,38 @@ object BtrxBearingText {
         }
     }
 
+    /** pps_x10 above this is not a phase. Round-trip uncertainty at or above this stays on TIME_PONG. */
+    const val PPS_X10_MAX = 9999
+    const val PPS_MAX_UNCERT_MS = 450L
+
     fun clockLine(st: BtrxBearingStats): String = when (st.offsetSource) {
+        3 -> "Pod clock: aircraft PPS, ±${st.podOffsetErrMs} ms"
         2 -> "Pod clock: TIME_PONG, ±${st.podOffsetErrMs} ms"
         1 -> "Pod clock: arrival minimum (no TIME_PONG yet)"
         else -> "Pod clock: not yet known"
+    }
+
+    /**
+     * One line when pps_ok changes, and the first time it arrives set.
+     * diff is the PPS phase minus the phone sub-second of (t1+t4)/2, wrapped to [-500, 500) ms.
+     */
+    fun ppsChangeLog(fromOk: Boolean, toOk: Boolean, ppsX10: Int, t1Us: Long, t4Us: Long, source: String): String {
+        val phaseUs = ppsX10.toLong() * 100L
+        val coarse = (t1Us + t4Us) / 2
+        var sub = coarse % 1_000_000L
+        if (sub < 0) sub += 1_000_000L
+        var diff = phaseUs - sub
+        diff %= 1_000_000L
+        if (diff < 0) diff += 1_000_000L
+        if (diff >= 500_000L) diff -= 1_000_000L
+        return "BBCLOCK pps_ok=${if (fromOk) 1 else 0}->${if (toOk) 1 else 0} pps_x10=$ppsX10 " +
+            "phase_ms=${ppsTenths(phaseUs)} host_subsec_ms=${ppsTenths(sub)} diff_ms=${ppsTenths(diff)} source=$source"
+    }
+
+    private fun ppsTenths(us: Long): String {
+        val neg = us < 0
+        var t = us / 100
+        if (neg) t = -t
+        return "${if (neg) "-" else ""}${t / 10}.${t % 10}"
     }
 }

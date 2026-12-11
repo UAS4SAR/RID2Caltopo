@@ -29,6 +29,22 @@ final class BtrxRc36cTests: XCTestCase {
         XCTAssertEqual(BtrxDetect2Rays.uncertaintyMs(offsetSource: 0, podOffsetErrMs: 0), BtrxDetect2Rays.DETECT2_FALLBACK_UNCERTAIN_MS)
     }
 
+    func testPpsSourceUsesPodOffsetWithThreeMillisecondFloor() {
+        let arrival: Int64 = 90_000_000
+        let age = 100
+        let window: UInt32 = 50_000
+        let offsetUs: Int64 = 5_000_000
+        let pps = BtrxDetect2Rays.sampleHostUs(arrivalHostUs: arrival, ageMs: age, windowEndMs: window,
+                                               offsetSource: 3, podOffsetUs: offsetUs)
+        let pong = BtrxDetect2Rays.sampleHostUs(arrivalHostUs: arrival, ageMs: age, windowEndMs: window,
+                                                offsetSource: 2, podOffsetUs: offsetUs)
+        XCTAssertEqual(pps, Int64(window) * 1_000 + offsetUs - Int64(age) * 1_000)
+        XCTAssertEqual(pps, pong)
+        XCTAssertNotEqual(pps, arrival - BtrxDetect2Rays.DETECT2_FALLBACK_LATENCY_MS * 1_000 - Int64(age) * 1_000)
+        XCTAssertEqual(BtrxDetect2Rays.uncertaintyMs(offsetSource: 3, podOffsetErrMs: 1), BtrxDetect2Rays.PPS_UNCERTAIN_FLOOR_MS)
+        XCTAssertEqual(BtrxDetect2Rays.uncertaintyMs(offsetSource: 3, podOffsetErrMs: 12), 12)
+    }
+
     func testFourSecondLagUsesWindowEndWhenTheClockIsTightAndSkipsASlewWithoutOne() {
         let window: UInt32 = 50_000
         let age = 100

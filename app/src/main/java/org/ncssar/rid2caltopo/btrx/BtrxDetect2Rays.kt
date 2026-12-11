@@ -47,7 +47,7 @@ class BtrxDetect2Rays {
      * both patches have at least two hits, a pose exists near the sample, and the source is not
      * ignored, superseded, or own aircraft.
      *
-     * [offsetSource] 2 is TIME_PONG, 1 is the arrival-minimum fallback, 0 is no offset yet.
+     * [offsetSource] 3 is aircraft PPS, 2 is TIME_PONG, 1 is the arrival-minimum fallback, 0 is no offset yet.
      * [podOffsetUs] is host−pod, the same quantity as the engine's `off_us`.
      */
     fun observe(
@@ -132,6 +132,8 @@ class BtrxDetect2Rays {
         const val TIME_PONG_UNCERTAIN_FLOOR_MS = 400L
         /** Arrival-minimum offset uncertainty floor (offsetSource 1). */
         const val ARRIVAL_MIN_UNCERTAIN_FLOOR_MS = 2_000L
+        /** Aircraft PPS offset uncertainty floor (offsetSource 3). Phase is good to about ±1 ms. */
+        const val PPS_UNCERTAIN_FLOOR_MS = 3L
         const val POSE_MATCH_MS = 2_000L
         const val YAW_SWING_MAX_DEG = 15.0
         const val EXTRA_SIGMA_MAX_DEG = 45.0
@@ -142,17 +144,18 @@ class BtrxDetect2Rays {
 
         /**
          * Host time of the DETECT2 sample.
-         * offsetSource 2 (TIME_PONG) and 1 (arrival minimum): window_end + pod offset − age.
+         * offsetSource 3 (aircraft PPS), 2 (TIME_PONG), and 1 (arrival minimum): window_end + pod offset − age.
          * Otherwise arrival − [DETECT2_FALLBACK_LATENCY_MS] − age.
          */
         fun sampleHostUs(arrivalHostUs: Long, ageMs: Int, windowEndMs: Long, offsetSource: Int, podOffsetUs: Long): Long =
             when (offsetSource) {
-                1, 2 -> windowEndMs * 1_000L + podOffsetUs - ageMs.toLong() * 1_000L
+                1, 2, 3 -> windowEndMs * 1_000L + podOffsetUs - ageMs.toLong() * 1_000L
                 else -> arrivalHostUs - DETECT2_FALLBACK_LATENCY_MS * 1_000L - ageMs.toLong() * 1_000L
             }
 
         /** Time uncertainty of [sampleHostUs], milliseconds. */
         fun uncertaintyMs(offsetSource: Int, podOffsetErrMs: Int): Long = when (offsetSource) {
+            3 -> max(podOffsetErrMs.toLong(), PPS_UNCERTAIN_FLOOR_MS)
             2 -> max(podOffsetErrMs.toLong(), TIME_PONG_UNCERTAIN_FLOOR_MS)
             1 -> max(podOffsetErrMs.toLong(), ARRIVAL_MIN_UNCERTAIN_FLOOR_MS)
             else -> DETECT2_FALLBACK_UNCERTAIN_MS

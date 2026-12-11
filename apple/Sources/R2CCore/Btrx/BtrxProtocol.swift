@@ -424,11 +424,18 @@ public enum BtrxProtocol {
                           devId: u32(p, 7), peerId: u32(p, 11), podId: u32(p, 15), imuWhoami: Int(p[19]), txPolicy: Int(p[20]))
     }
 
-    public struct TimeSync: Sendable, Equatable { public let pingSeq: Int, t1: UInt32, t2: UInt32, t3: UInt32 }
+    public struct TimeSync: Sendable, Equatable {
+        public let pingSeq: Int, t1: UInt32, t2: UInt32, t3: UInt32
+        /// TIME_PONG flags bit 0. False from a ping, pod B, and builds before 0x0114.
+        public let ppsOk: Bool
+        /// Aircraft-second phase of t3, 0.1 ms units. 0 when `ppsOk` is clear.
+        public let ppsX10: Int
+    }
 
     public static func parseTime(_ p: [UInt8]) throws -> TimeSync {
         try need(p, 16, "TIME")
-        return TimeSync(pingSeq: Int(p[0]), t1: u32(p, 2), t2: u32(p, 6), t3: u32(p, 10))
+        return TimeSync(pingSeq: Int(p[0]), t1: u32(p, 2), t2: u32(p, 6), t3: u32(p, 10),
+                        ppsOk: (p[1] & 1) != 0, ppsX10: u16(p, 14))
     }
 
     public struct CtrlAck: Sendable, Equatable { public let ackedType: Int, ackedSeq: Int, ok: Int, sessionId: UInt32, actualMs: UInt32 }

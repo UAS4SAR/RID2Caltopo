@@ -55,7 +55,9 @@ object BtrxFrameLog {
                 it.role, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags), it.buildHash,
                 it.devId, it.peerId, it.podId, it.imuWhoami, P.txName(it.txPolicy)) + faultSuffix(it.role, it.flags)
         }
-        P.TIME_PING, P.TIME_PONG -> P.parseTime(p).let { "ping_seq=${it.pingSeq} t1=${it.t1} t2=${it.t2} t3=${it.t3}" }
+        P.TIME_PING, P.TIME_PONG -> P.parseTime(p).let {
+            "ping_seq=${it.pingSeq} t1=${it.t1} t2=${it.t2} t3=${it.t3} pps_ok=${if (it.ppsOk) 1 else 0} pps_x10=${it.ppsX10}"
+        }
         P.CTRL_ACK -> P.parseCtrlAck(p).let {
             "acked=${P.typeName(it.ackedType)} acked_seq=${it.ackedSeq} ok=${it.ok} session_id=${it.sessionId} actual_ms=${it.actualMs}"
         }

@@ -392,6 +392,11 @@ btrx_bearing_status_t btrx_bearing_push_pose(btrx_bearing_t *h, const btrx_beari
 btrx_bearing_status_t btrx_bearing_push_report(btrx_bearing_t *h, const btrx_bearing_report_t *r);
 btrx_bearing_status_t btrx_bearing_push_time_sync(btrx_bearing_t *h, int64_t t1_host_us,
         uint32_t t2_pod_ms, uint32_t t3_pod_ms, int64_t t4_host_us);
+/* TIME_PONG with SYNC_PPS (firmware 0x0114). pps_ok is flags bit 0; pps_x10 is how far
+ * t3 is into the aircraft second, in 0.1 ms units. Older pods and pod B pass false, 0,
+ * which is what push_time_sync does. pps_x10 above 9999 is stored and then ignored. */
+btrx_bearing_status_t btrx_bearing_push_time_sync_pps(btrx_bearing_t *h, int64_t t1_host_us,
+        uint32_t t2_pod_ms, uint32_t t3_pod_ms, int64_t t4_host_us, bool pps_ok, uint16_t pps_x10);
 /* HEALTH (0x80): role (3 = Desk Pod, 2 = pod A), uptime_s, and phone_lost (payload
  * offset 30, u32 LE; lost_known = false for 30-byte HEALTH from older firmware).
  * Also feeds restart detection. Lost between frames = difference; after a
@@ -629,8 +634,8 @@ typedef struct {
     uint32_t tiles_in_use, tiles_total; /* pool use */
     float fade_total_s, fade_shape_p;   /* settings in effect */
     int32_t pod_offset_ms;           /* host - pod */
-    int32_t pod_offset_err_ms;       /* RTT/2, or -1 for the arrival fallback */
-    uint8_t offset_source;           /* 0 none, 1 arrival minimum, 2 TIME_PONG */
+    int32_t pod_offset_err_ms;       /* RTT/2, -1 for the arrival fallback, or 3 for aircraft PPS */
+    uint8_t offset_source;           /* 0 none, 1 arrival minimum, 2 TIME_PONG, 3 aircraft PPS */
     uint32_t pod_session;
     int32_t display_lag_ms;          /* now - newest accumulated report time */
     btrx_bearing_lag_t lag[BTRX_BEARING_STAGE_COUNT];  /* last lag_history reports */
