@@ -212,7 +212,7 @@ object BtrxBearingDrawLog {
         val rssi = source.lastRssiDbm?.toString() ?: "-"
         val roll = if (rollDistrusted) "distrusted" else "trusted"
         val cue = BtrxDirectionCue.cueField(source, yawDeg, nowUs, focused)
-        val apex = if (ray == null) "- -" else "${fmt6(ray.apexLat)} ${fmt6(ray.apexLon)}"
+        val apex = if (ray == null) "- -" else "<redacted>"
         val rayt = ray?.tUs?.toString() ?: "-"
         return "BBDRAW src=${source.srcId} label=$label focus=${if (focused) 1 else 0} hdg=$hdg " +
             "ray=$rayField apex=$apex rayt=$rayt est=${if (est != null) 1 else 0} maj2s=$maj min2s=$min axis=$axis " +
@@ -250,8 +250,6 @@ object BtrxBearingDrawLog {
     }
 
     private fun fmt1(v: Double) = String.format(Locale.US, "%.1f", v)
-
-    private fun fmt6(v: Double) = String.format(Locale.US, "%.6f", v)
 }
 
 /** Heading line, 1 Hz, from the same place the yaw is fed to the layer. */

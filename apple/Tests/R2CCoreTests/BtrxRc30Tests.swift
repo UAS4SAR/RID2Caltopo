@@ -392,14 +392,14 @@ final class BtrxRc30Tests: XCTestCase {
         var named = s
         named.shortLabel = "Phone"
         let line = BtrxBearingDrawLog.line(named, label: "Phone", focused: true, yawDeg: 90.04, rollDistrusted: true, nowUs: now)
-        XCTAssertTrue(line.hasPrefix("BBDRAW src=60811 label=Phone focus=1 hdg=90.0 ray=10.0/12.0/80/0/- apex=0.000000 0.000000 rayt=5000000 est=0 maj2s=0 min2s=0 axis=0 eff=5.2 rssi=- roll=distrusted "))
+        XCTAssertTrue(line.hasPrefix("BBDRAW src=60811 label=Phone focus=1 hdg=90.0 ray=10.0/12.0/80/0/- apex=<redacted> rayt=5000000 est=0 maj2s=0 min2s=0 axis=0 eff=5.2 rssi=- roll=distrusted "))
         XCTAssertTrue(line.contains("cue=\"Direction:"))
         let empty = BtrxBearingDrawLog.line(src(7, srcId: 7), label: "Phone", focused: false, yawDeg: nil, rollDistrusted: true, nowUs: 0)
         XCTAssertTrue(empty.contains("ray=-/-/-/-/- apex=- - rayt=- est="))
         let drawn = src(1, ray: BtrxBearingRay(apexLat: 39.153069, apexLon: -121.131366, centreTrueDeg: 10,
                                                halfWidthDeg: 12, lengthM: 80, mirrorTrueDeg: nil, tUs: now, ambiguous: false))
         let withRay = BtrxBearingDrawLog.line(drawn, label: "Phone", focused: false, yawDeg: nil, rollDistrusted: false, nowUs: 0)
-        XCTAssertTrue(withRay.contains("ray=10.0/12.0/80/0/- apex=39.153069 -121.131366 rayt=5000000 est="))
+        XCTAssertTrue(withRay.contains("ray=10.0/12.0/80/0/- apex=<redacted> rayt=5000000 est="))
         XCTAssertTrue(BtrxBearingDrawLog.included(named, focusKey: 1))
         XCTAssertFalse(BtrxBearingDrawLog.included(src(2, flags: muted, ray: ray(centre: 1, t: now)), focusKey: 0))
         XCTAssertEqual(BtrxHeadingLog.line(tMs: 1_700_000_000_000, rawCamYawDeg: 123.4567, yawTrueDeg: 33.4567, stream: "R2C-1"),

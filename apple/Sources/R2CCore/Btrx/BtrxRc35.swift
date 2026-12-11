@@ -1167,11 +1167,12 @@ public enum BtrxRayFit {
         return 360 - maxGap
     }
 
-    /// Center is the search-ellipse lat/lon actually drawn. Unlabeled and space-separated after `ctr=`, after `d2` and before any `unc_ms`.
+    /// Center is the search-ellipse lat/lon actually drawn. It is not logged. `ctr=<redacted>` sits after `d2` and before any `unc_ms`.
     public static func logLine(src: Int, rays: Int, spread: Double, major: Double, minor: Double, kind: String, d2: Int = 0, lat: Double, lon: Double) -> String {
-        String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@ d2=%d ctr=%.6f %.6f",
+        _ = (lat, lon)
+        return String(format: "BBELL src=%d rays=%d spread=%.0f maj2s=%.0f min2s=%.0f kind=%@ d2=%d ctr=<redacted>",
                locale: Locale(identifier: "en_US_POSIX"),
-               src, rays, spread, major, minor, kind, d2, lat, lon)
+               src, rays, spread, major, minor, kind, d2)
     }
 }
 

@@ -353,7 +353,7 @@ class BtrxRc32Test {
             latestRay = BtrxBearingRay(39.153069, -121.131366, 10f, 12f, 80f, null, 5_000_000L),
         )
         val withRay = BtrxBearingDrawLog.line(drawn, "Phone", false, null, false, 0L)
-        assertTrue(withRay.contains("ray=10.0/12.0/80/0/- apex=39.153069 -121.131366 rayt=5000000 est="))
+        assertTrue(withRay.contains("ray=10.0/12.0/80/0/- apex=<redacted> rayt=5000000 est="))
         assertTrue(withRay.contains("roll=trusted"))
     }
 

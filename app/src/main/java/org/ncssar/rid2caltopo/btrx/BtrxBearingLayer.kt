@@ -897,7 +897,7 @@ class BtrxBearingLayer(
         lastPositionUs = now
         val wall = wallMs()
         airborneTracker.note(wall, wall, agl?.toDouble())
-        if (lagTrace) traceLog("BBv1 P $t $mask ${"%.7f".format(Locale.US, lat)} ${"%.7f".format(Locale.US, lon)} ${agl ?: 0f} 0 0 0")
+        if (lagTrace) traceLog(BtrxPoseTrace.position(t, mask, lat, lon, agl ?: 0f))
     }
 
     private fun sameDrone(designator: String): Boolean {
@@ -1577,6 +1577,13 @@ object BtrxIgnoreAllExcept {
         }.sortedWith(compareByDescending<BtrxBearingSource> { it.maxRssiDbm ?: Int.MIN_VALUE }.thenByDescending { it.reportsIn })
         val pod = others.filter { it.srcId != 0 }.map { it.srcId }.distinct()
         return BtrxIgnoreAllPlan(keep.key, keep.uiName, others.map { it.key }, pod, 0, 0)
+    }
+}
+
+/** Lag-trace position line. [lat] and [lon] are never written. Eight fields follow `P`. */
+object BtrxPoseTrace {
+    fun position(tUs: Long, mask: Int, @Suppress("UNUSED_PARAMETER") lat: Double, @Suppress("UNUSED_PARAMETER") lon: Double, agl: Float): String {
+        return "BBv1 P $tUs $mask <redacted> <redacted> $agl 0 0 0"
     }
 }
 

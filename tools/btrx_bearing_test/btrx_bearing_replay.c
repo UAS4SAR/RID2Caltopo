@@ -16,6 +16,29 @@ static bool g_trace;
 
 static void log_cb(void *ctx, int level, const char *msg) { (void)ctx; (void)level; if (g_trace) printf("%s\n", msg); }
 
+/* Eight fields after the kind. Lat and lon are a number, or <redacted> (build 471).
+ * A redacted coordinate clears POSITION so replay does not invent a fix. Same as test_btrx_bearing.c. */
+static int parse_bbv1_pose(char *p, btrx_bearing_pose_t *ps) {
+    unsigned mask = 0;
+    char latb[64], lonb[64];
+    float agl = 0, yaw = 0, pitch = 0, roll = 0;
+    if (sscanf(p, "%" SCNd64 " %u %63s %63s %f %f %f %f",
+            &ps->t_us, &mask, latb, lonb, &agl, &yaw, &pitch, &roll) != 8) return 0;
+    int red = 0;
+    if (strcmp(latb, "<redacted>") == 0) { ps->lat_deg = 0; red = 1; }
+    else if (sscanf(latb, "%lf", &ps->lat_deg) != 1) return 0;
+    if (strcmp(lonb, "<redacted>") == 0) { ps->lon_deg = 0; red = 1; }
+    else if (sscanf(lonb, "%lf", &ps->lon_deg) != 1) return 0;
+    if (red) mask &= ~(unsigned)BTRX_BEARING_POSE_POSITION;
+    ps->mask = mask;
+    ps->push_us = ps->t_us;
+    ps->agl_m = agl;
+    ps->yaw_true_deg = yaw;
+    ps->pitch_deg = pitch;
+    ps->roll_deg = roll;
+    return 1;
+}
+
 static void csv_snapshot(btrx_bearing_t *h) {
     const btrx_bearing_snapshot_t *s = btrx_bearing_snapshot_acquire(h);
     if (!s) return;
@@ -128,10 +151,7 @@ int main(int argc, char **argv) {
         lines++;
         if (kind == 'P') {
             btrx_bearing_pose_t ps; memset(&ps, 0, sizeof ps);
-            unsigned mask;
-            if (sscanf(p, "%" SCNd64 " %u %lf %lf %f %f %f %f", &ps.t_us, &mask, &ps.lat_deg, &ps.lon_deg, &ps.agl_m,
-                    &ps.yaw_true_deg, &ps.pitch_deg, &ps.roll_deg) != 8) { bad++; continue; }
-            ps.mask = mask; ps.push_us = ps.t_us;
+            if (!parse_bbv1_pose(p, &ps)) { bad++; continue; }
             btrx_bearing_push_pose(h, &ps);
         } else if (kind == 'R') {
             /* ext_format (fmt) is stored as logged; format 2 (gyro yaw) is allowed.

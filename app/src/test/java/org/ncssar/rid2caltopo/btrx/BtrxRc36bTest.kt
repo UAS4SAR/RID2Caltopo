@@ -166,7 +166,7 @@ class BtrxRc36bTest {
         BtrxRc35.EllipseBook.add(4, narrow[0].lat, narrow[0].lon, narrow[0].bearingDeg, 1L, 25.0, detect2 = true)
         val line = BtrxRc35.EllipseBook.bell(4, 1, 30.0, 100.0, 40.0, "prov", 0L, 39.153069, -121.131366)
         assertNotNull(line)
-        assertTrue(line!!.endsWith(" d2=1 ctr=39.153069 -121.131366"))
+        assertTrue(line!!.endsWith(" d2=1 ctr=<redacted>"))
     }
 
     @Test fun detect2GatesDropTheRecord() {

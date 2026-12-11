@@ -70,7 +70,7 @@ final class BtrxEllipseFloorTests: XCTestCase {
     func testBellCenterSitsAfterD2() {
         let line = BtrxRayFit.logLine(src: 4, rays: 3, spread: 22.4, major: 14.6, minor: 9.2, kind: "est", d2: 0,
                                       lat: 37.1234567, lon: -121.0000004)
-        XCTAssertEqual(line, "BBELL src=4 rays=3 spread=22 maj2s=15 min2s=9 kind=est d2=0 ctr=37.123457 -121.000000")
+        XCTAssertEqual(line, "BBELL src=4 rays=3 spread=22 maj2s=15 min2s=9 kind=est d2=0 ctr=<redacted>")
         XCTAssertFalse(line.contains("unc_ms"))
     }
 }

@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 471 (December 11, 2026): Android `versionCode` 471; Apple `CURRENT_PROJECT_VERSION` 471 (Debug and Release). BTRX logs omit coordinates.
+
 ### Unreleased — build 470 (December 11, 2026): Android `versionCode` 470; Apple `CURRENT_PROJECT_VERSION` 470 (Debug and Release). Pod clock uses aircraft SYNC_PPS when TIME_PONG reports pps_ok.
 
 ### Unreleased — build 469 (December 10, 2026): Android `versionCode` 469; Apple `CURRENT_PROJECT_VERSION` 469 (Debug and Release). Nearby Signals and Pinpoint render from seen signals when there is no bearing snapshot.

@@ -710,8 +710,9 @@ object BtrxRc35 {
 
         /**
          * On change, at most once per 5 s per source.
-         * [lat] and [lon] are the search-ellipse center actually drawn.
+         * [lat] and [lon] are the search-ellipse center actually drawn. They are not logged.
          */
+        @Suppress("UNUSED_PARAMETER")
         fun bell(
             srcId: Int,
             n: Int,
@@ -734,7 +735,7 @@ object BtrxRc35 {
             val d2 = synchronized(lock) { rays[srcId]?.count { it.detect2 } ?: 0 }
             val unc = synchronized(lock) { uncMs[srcId] }
             val tail = if (unc != null) " unc_ms=$unc" else ""
-            val center = " ctr=${"%.6f".format(Locale.US, lat)} ${"%.6f".format(Locale.US, lon)}"
+            val center = " ctr=<redacted>"
             return "BBELL src=$srcId rays=$n spread=${"%.0f".format(Locale.US, spreadDeg)} maj2s=${"%.0f".format(Locale.US, majorM)} min2s=${"%.0f".format(Locale.US, minorM)} kind=$kind d2=$d2$center$tail"
         }
     }

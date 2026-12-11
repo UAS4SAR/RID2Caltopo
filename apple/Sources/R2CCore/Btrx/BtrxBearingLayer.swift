@@ -1063,7 +1063,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         refreshAirborneLocked(nowMs: wallMs())
         lastPositionUs = now
         stateLock.unlock()
-        if lagTrace { traceLog("BBv1 P \(t) \(p.mask) \(String(format: "%.7f", lat)) \(String(format: "%.7f", lon)) \(agl ?? 0) 0 0 0") }
+        if lagTrace { traceLog(BtrxPoseTrace.position(tUs: t, mask: p.mask, lat: lat, lon: lon, agl: agl ?? 0)) }
     }
 
     // MARK: work
@@ -2006,6 +2006,14 @@ public enum BtrxIgnoreAllExcept {
         for s in others where s.srcId != 0 && !pod.contains(s.srcId) { pod.append(s.srcId) }
         return BtrxIgnoreAllPlan(keepKey: keep.key, keepId: keep.displayName, localKeys: others.map(\.key), podSrcIds: pod,
                                  podRoom: 0, overLimit: 0)
+    }
+}
+
+/// Lag-trace position line. Lat and lon are never written. Eight fields follow `P`.
+public enum BtrxPoseTrace {
+    public static func position(tUs: Int64, mask: UInt32, lat: Double, lon: Double, agl: Float) -> String {
+        _ = (lat, lon)
+        return "BBv1 P \(tUs) \(mask) <redacted> <redacted> \(agl) 0 0 0"
     }
 }
 

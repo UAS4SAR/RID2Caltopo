@@ -188,7 +188,7 @@ class BtrxRc36cTest {
         BtrxRc35.EllipseBook.noteDetect2Uncertainty(src, 400)
         val line = BtrxRc35.EllipseBook.bell(src, book.size, 40.0, 100.0, 40.0, "prov", 0L, 39.15, -121.13)
         assertNotNull(line)
-        assertTrue(line!!.contains(" d2=2 ctr=39.150000 -121.130000 unc_ms=400"))
+        assertTrue(line!!.contains(" d2=2 ctr=<redacted> unc_ms=400"))
         assertTrue(line.startsWith("BBELL src=$src rays=4 "))
     }
 
