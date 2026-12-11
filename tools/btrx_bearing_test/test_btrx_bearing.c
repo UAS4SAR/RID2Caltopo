@@ -1762,6 +1762,29 @@ static FILE *open_fixture(const char *name) {
 
 static uint64_t hex64s(const char *s) { return strtoull(s, NULL, 16); }
 
+/* Eight fields after the kind. Lat and lon are a number, or <redacted> (build 471).
+ * A redacted coordinate clears POSITION so replay does not invent a fix. Same as btrx_bearing_replay.c. */
+static int parse_bbv1_pose(char *p, btrx_bearing_pose_t *ps) {
+    unsigned mask = 0;
+    char latb[64], lonb[64];
+    float agl = 0, yaw = 0, pitch = 0, roll = 0;
+    if (sscanf(p, "%" SCNd64 " %u %63s %63s %f %f %f %f",
+            &ps->t_us, &mask, latb, lonb, &agl, &yaw, &pitch, &roll) != 8) return 0;
+    int red = 0;
+    if (strcmp(latb, "<redacted>") == 0) { ps->lat_deg = 0; red = 1; }
+    else if (sscanf(latb, "%lf", &ps->lat_deg) != 1) return 0;
+    if (strcmp(lonb, "<redacted>") == 0) { ps->lon_deg = 0; red = 1; }
+    else if (sscanf(lonb, "%lf", &ps->lon_deg) != 1) return 0;
+    if (red) mask &= ~(unsigned)BTRX_BEARING_POSE_POSITION;
+    ps->mask = mask;
+    ps->push_us = ps->t_us;
+    ps->agl_m = agl;
+    ps->yaw_true_deg = yaw;
+    ps->pitch_deg = pitch;
+    ps->roll_deg = roll;
+    return 1;
+}
+
 /* Feeds a BBv1 file (spec 9.2; same parsing as btrx_bearing_replay.c), ticking every 200 ms of
  * host time, then 20 s more. Returns the number of lines fed, -1 if the file is missing. */
 static long feed_bbv1(btrx_bearing_t *h, const char *name, int64_t *end_us) {
@@ -1780,10 +1803,7 @@ static long feed_bbv1(btrx_bearing_t *h, const char *name, int64_t *end_us) {
         lines++;
         if (kind == 'P') {
             btrx_bearing_pose_t ps; memset(&ps, 0, sizeof ps);
-            unsigned mask;
-            if (sscanf(p, "%" SCNd64 " %u %lf %lf %f %f %f %f", &ps.t_us, &mask, &ps.lat_deg, &ps.lon_deg, &ps.agl_m,
-                    &ps.yaw_true_deg, &ps.pitch_deg, &ps.roll_deg) != 8) continue;
-            ps.mask = mask; ps.push_us = ps.t_us;
+            if (!parse_bbv1_pose(p, &ps)) continue;
             btrx_bearing_push_pose(h, &ps);
         } else if (kind == 'R') {
             btrx_bearing_report_t r; memset(&r, 0, sizeof r);
@@ -3303,10 +3323,28 @@ static void test_rc37c_src(void) {
     btrx_bearing_destroy(h);
 }
 
+static void test_redacted_pose(void) {
+    btrx_bearing_pose_t ps;
+    char red[] = "1000 1 <redacted> <redacted> 12.5 0 0 0";
+    memset(&ps, 0, sizeof ps);
+    CHECK(parse_bbv1_pose(red, &ps), "redacted pose parses");
+    CHECK(ps.t_us == 1000, "redacted pose time");
+    CHECK((ps.mask & BTRX_BEARING_POSE_POSITION) == 0, "redacted pose drops position");
+    CHECK(ps.agl_m == 12.5f, "redacted pose keeps agl");
+    char num[] = "2000 5 37.25 -122.5 0 90 0 0";
+    memset(&ps, 0, sizeof ps);
+    CHECK(parse_bbv1_pose(num, &ps), "numeric pose still parses");
+    CHECK((ps.mask & BTRX_BEARING_POSE_POSITION) != 0, "numeric pose keeps position");
+    CHECK(ps.lat_deg == 37.25 && ps.lon_deg == -122.5, "numeric pose coordinates");
+    CHECK(ps.yaw_true_deg == 90.f, "numeric pose yaw");
+    printf("redacted pose\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
     bool quick = argc > 1 && strcmp(argv[1], "--quick") == 0;
+    test_redacted_pose();
     test_siphash();
     test_parsers();
     test_steer_format2();
