@@ -1,0 +1,8 @@
+{
+  "fwBuild": "0x0113",
+  "protocol": 1,
+  "tag": "fw-v0.1.3",
+  "commit": "eaec01efb0bfeadd6dbc6f0d501fb632aecc78bc",
+  "file": "btrx-rak4631-dfu.zip",
+  "sha256": "f32b8fa5b5b0b12940f4ba1cdffaa72fa255578d5c8e47569051ed150ad1fefb"
+}
