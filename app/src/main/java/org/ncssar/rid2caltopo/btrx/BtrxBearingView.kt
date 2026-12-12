@@ -330,8 +330,8 @@ class BtrxPanelOrder {
     fun arrange(sources: List<BtrxBearingSource>, nowUs: Long, holding: Boolean, showOlder: Boolean, focusKey: Long = 0L): List<BtrxBearingSource> {
         val byKey = sources.associateBy { it.key }
         val at = sortedAtUs
-        val due = at == null || showOlder != older || nowUs < at ||
-            nowUs - at >= (BtrxStaleness.PANEL_RESORT_S * 1e6f).toLong()
+        // No 12 s resort. Order changes on the first pass and when Show older flips.
+        val due = at == null || showOlder != older
         fun shown(s: BtrxBearingSource) = showOlder || !BtrxStaleness.stale(s, nowUs) || BtrxBearingView.keyFocused(s, focusKey)
         if (due && (!holding || at == null)) {
             keys = BtrxStaleness.rank(sources.filter(::shown), nowUs).map { it.key }

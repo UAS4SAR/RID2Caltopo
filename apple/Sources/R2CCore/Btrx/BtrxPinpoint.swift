@@ -334,11 +334,16 @@ public enum BtrxPinpoint {
 
         public func onReport() -> Bool { gate.onReport() }
 
+        public var frozenIds: [UInt64] { order.frozenIds }
+        public var heldNewCount: Int { order.heldNewCount }
+        private let order = BtrxListOrder()
+
         public func setPicker(_ open: Bool) -> Bool {
             let build = gate.setPicker(open)
             if !open {
                 pickerOrderFrozen = false
                 frozenKeys = []
+                order.reset()
                 pendingNew = 0
             }
             return build
@@ -351,33 +356,22 @@ public enum BtrxPinpoint {
             guard gate.noteRefresh() else { return false }
             pickerOrderFrozen = false
             frozenKeys = []
+            order.reset()
             return true
         }
 
-        /// `ranked` is the current union. While the picker is frozen and `resort` is false, keys stay
-        /// and a row the new rank dropped is kept until Refresh. A key only in `ranked` is pending.
+        /// `ranked` is the current fresh union. Frozen order drops aged ids and does not insert.
         public func store(ranked: [PickerRow], resort: Bool) {
             guard gate.open else { return }
-            let shown: [PickerRow]
-            if gate.pickerOpen && pickerOrderFrozen && !resort {
-                let rankedKeys = Set(ranked.map(\.key))
-                var merged = ranked
-                for row in rows where !rankedKeys.contains(row.key) { merged.append(row) }
-                shown = BtrxPinpoint.frozenOrder(previousKeys: frozenKeys, rows: merged)
-            } else {
-                if gate.pickerOpen {
-                    frozenKeys = ranked.map(\.key)
-                    pickerOrderFrozen = true
-                }
-                shown = ranked
+            let ids = ranked.map(\.key)
+            if resort || !order.frozen { order.refresh(ids) } else { order.update(ids) }
+            if gate.pickerOpen {
+                frozenKeys = order.frozenIds
+                pickerOrderFrozen = true
             }
-            rows = shown
-            if gate.pickerOpen && pickerOrderFrozen {
-                let frozen = Set(frozenKeys)
-                pendingNew = ranked.reduce(0) { $0 + (frozen.contains($1.key) ? 0 : 1) }
-            } else {
-                pendingNew = 0
-            }
+            let byKey = Dictionary(ranked.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            rows = order.frozenIds.compactMap { byKey[$0] }
+            pendingNew = order.heldNewCount
         }
     }
 
@@ -385,7 +379,7 @@ public enum BtrxPinpoint {
     /// then the most recently heard. Nothing is dropped for mute, focus, ignore, launch, or own-aircraft.
     /// Tags, in order: muted, launch, own?, focused, new, strongest, not in bearing.
     public static func rank(_ sources: [RankSource], nowUs: Int64) -> [PickerRow] {
-        let sorted = sources.sorted { a, b in
+        let sorted = sources.filter { listable($0, nowUs: nowUs) }.sorted { a, b in
             let sa = latestStrength(a), sb = latestStrength(b)
             if sa != sb { return sa > sb }
             let ma = a.maxRssiDbm ?? Int.min, mb = b.maxRssiDbm ?? Int.min
@@ -409,6 +403,13 @@ public enum BtrxPinpoint {
                              rssiStbdDbm: s.rssiStbdDbm, heardAgoS: s.heardAgoS ?? heardSeconds(nowUs, s.lastHeardUs),
                              reportsInWindow: s.reportsInWindow, tags: tags)
         }
+    }
+
+    /// Heard-ago is 0...60 s. An unknown age is not a live report.
+    private static func listable(_ s: RankSource, nowUs: Int64) -> Bool {
+        if let age = s.heardAgoS { return age >= 0 && age <= BtrxFreshness.maxAgeS }
+        if s.lastHeardUs <= 0 { return nowUs == 0 }
+        return BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
     }
 
     /// Nearby Signals and the pinpoint picker when the bearing engine has no view.
@@ -612,8 +613,9 @@ public enum BtrxPinpoint {
             lastLogAt = Int64.min
         }
 
-        public func ingest(_ report: Report, nowMs: Int64) -> Feed {
+        public func ingest(_ report: Report, nowMs: Int64, live: Bool = true) -> Feed {
             guard opened else { return Feed(view: nil, logs: []) }
+            if !live { return Feed(view: evaluate(podNow(nowMs)), logs: []) }
             podT = report.tMs
             wallAtPod = nowMs
             clocked = true

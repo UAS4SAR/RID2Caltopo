@@ -13,7 +13,7 @@ public enum BtrxRc33 {
     public static let toastWidthPt: CGFloat = 360
     public static let bearingWidthPt: CGFloat = 420
     public static let recentUs: Int64 = 30_000_000
-    public static let keepUs: Int64 = 120_000_000
+    public static let keepUs: Int64 = BtrxFreshness.maxAgeUs
     public static let strongUs: Int64 = 10_000_000
     public static let resortUs: Int64 = 3_000_000
     public static let trendUs: Int64 = 10_000_000
@@ -663,29 +663,44 @@ public enum BtrxRssiTrend {
     }
 }
 
-/// Nearby-signals order: loudest of the last LIVE_MS, then older sources by last heard, up to 120 s.
-/// Re-sort at most every 3 s and never while a finger is down.
+/// Nearby-signals order. Frozen at the first arrange until `refresh`. Aged rows drop in place.
+/// New sources are counted in `heldNewCount`, not inserted.
 public final class BtrxSignalsOrder {
     private var keys: [UInt64] = []
     private var sortedAt: Int64?
+    public private(set) var heldNewCount = 0
     public init() {}
 
     public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, hidden: (BtrxBearingSource) -> Bool) -> [BtrxBearingSource] {
+        _ = holding
         let pool = sources.filter { s in
-            !s.ignored && !s.superseded && !hidden(s) && nowUs - s.lastHeardUs <= BtrxRc33.keepUs && nowUs >= s.lastHeardUs
+            !s.ignored && !s.superseded && !hidden(s) && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
         }
-        let byKey = Dictionary(pool.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let due = sortedAt.map { nowUs < $0 || nowUs - $0 >= BtrxRc33.resortUs } ?? true
-        if due && (!holding || sortedAt == nil) {
-            keys = Self.rank(pool, nowUs: nowUs).map(\.key)
+        let ranked = Self.rank(pool, nowUs: nowUs)
+        let byKey = Dictionary(ranked.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        if sortedAt == nil {
+            keys = ranked.map(\.key)
             sortedAt = nowUs
+            heldNewCount = 0
         } else {
-            let kept = keys.filter { byKey[$0] != nil }
-            let keptSet = Set(kept)
-            let newcomers = Self.rank(pool.filter { !keptSet.contains($0.key) }, nowUs: nowUs).map(\.key)
-            keys = kept + newcomers
+            let fresh = Set(byKey.keys)
+            keys = keys.filter { fresh.contains($0) }
+            let have = Set(keys)
+            heldNewCount = ranked.reduce(0) { $0 + (have.contains($1.key) ? 0 : 1) }
         }
         return keys.compactMap { byKey[$0] }
+    }
+
+    public func reset() {
+        keys = []
+        sortedAt = nil
+        heldNewCount = 0
+    }
+
+    public func refresh(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool = false, hidden: @escaping (BtrxBearingSource) -> Bool) -> [BtrxBearingSource] {
+        sortedAt = nil
+        heldNewCount = 0
+        return arrange(sources, nowUs: nowUs, holding: holding, hidden: hidden)
     }
 
     public static func rank(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {

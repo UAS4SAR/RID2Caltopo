@@ -197,7 +197,7 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual(Int64(-1), BtrxPinpoint.heardAgoS(seenMs: 0, nowMs: 5_000))
         XCTAssertEqual(Int64(0), BtrxPinpoint.heardAgoS(seenMs: 5_000, nowMs: 5_000))
         XCTAssertEqual(Int64(12), BtrxPinpoint.heardAgoS(seenMs: 1_000, nowMs: 13_000))
-        let bearing = picked(10, port: -50)
+        let bearing = picked(10, port: -50, heard: 90_000_000)
         var same = picked(10, port: -20)
         same.inBearing = false
         var outside = picked(11, port: -30, muted: true)
@@ -223,7 +223,7 @@ final class BtrxPinpointTests: XCTestCase {
         let union = BtrxPinpoint.withOutside([bearing], seen: [seen], podMuted: [0x00CD], sessionSrc: [], wallMs: 13_000)
         XCTAssertEqual(Set(union.map(\.srcId)), Set([10, 0x00AB, 0x00CD]))
         let mutedOnly = union.first { $0.srcId == 0x00CD }!
-        XCTAssertEqual(["muted", "not in bearing"], BtrxPinpoint.rank([mutedOnly], nowUs: 0)[0].tags.filter { $0 != "strongest" })
+        XCTAssertTrue(BtrxPinpoint.rank([mutedOnly], nowUs: 0).isEmpty)
         XCTAssertEqual(Int64(-1), mutedOnly.heardAgoS)
     }
 
@@ -235,7 +235,7 @@ final class BtrxPinpointTests: XCTestCase {
                                              rssiPortDbm: nil, rssiStbdDbm: nil, peakRssiDbm: nil, hits: nil,
                                              seenMs: 0, appMuted: false)
         let rows = BtrxPinpoint.rowsWithoutBearing(seen: [seen, dropped], podMuted: [0x00CD], sessionSrc: [0x00AB], wallMs: 13_000)
-        XCTAssertEqual(rows.map(\.srcId), [0x00AB, 0x00CD])
+        XCTAssertEqual(rows.map(\.srcId), [0x00AB])
         let pod = rows[0]
         XCTAssertEqual("Pod", pod.uiName)
         XCTAssertEqual("00ab", pod.srcHex)
@@ -247,13 +247,6 @@ final class BtrxPinpointTests: XCTestCase {
         XCTAssertEqual(Int64(4), pod.heardAgoS)
         XCTAssertEqual(4, pod.reportsInWindow)
         XCTAssertEqual(["muted", "new", "strongest", "not in bearing"], pod.tags)
-        let mute = rows[1]
-        XCTAssertEqual("00cd", mute.uiName)
-        XCTAssertNil(mute.rssiPortDbm)
-        XCTAssertNil(mute.rssiStbdDbm)
-        XCTAssertNil(mute.maxRssiDbm)
-        XCTAssertEqual(Int64(-1), mute.heardAgoS)
-        XCTAssertEqual(["muted", "not in bearing"], mute.tags)
         XCTAssertTrue(BtrxPinpoint.rowsWithoutBearing(seen: [], podMuted: [], sessionSrc: [], wallMs: 0).isEmpty)
     }
 

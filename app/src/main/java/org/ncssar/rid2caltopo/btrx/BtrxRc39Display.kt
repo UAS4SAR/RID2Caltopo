@@ -46,6 +46,9 @@ object BtrxRc39Display {
     /** "Signals: active N, muted N". */
     fun signalsSummary(active: Int, muted: Int): String = "Signals: active $active, muted $muted"
 
+    /** Next to Refresh on Nearby Signals and the Pinpoint picker. Null when nothing is held. */
+    fun refreshHint(heldNew: Int): String? = if (heldNew > 0) "$heldNew new - tap Refresh" else null
+
     /**
      * Session mute rows, plus session keys (sources with no src id), plus sources a Hide…
      * rule is hiding. A focused source a rule would hide stays drawn and is not counted.
@@ -69,16 +72,24 @@ object BtrxRc39Display {
         }
 
     /**
-     * Frozen signals-list order. [merge] keeps every existing key, including ones that left
-     * [current], and appends keys new in [current]. [refresh] replaces the list with [current].
+     * Frozen signals-list order. An empty list adopts [current] (first open). Otherwise [merge]
+     * keeps that order, drops ids that left [current], and does not insert. [refresh] replaces
+     * the list. [heldNew] counts fresh ids that are waiting for Refresh.
      */
     data class SignalsOrder(val keys: List<Long>) {
         fun merge(current: List<Long>): SignalsOrder {
-            val seen = keys.toHashSet()
-            return SignalsOrder(keys + current.filter { it !in seen })
+            if (keys.isEmpty()) return SignalsOrder(current.distinct())
+            val live = current.toHashSet()
+            return SignalsOrder(keys.filter { it in live }.distinct())
         }
 
-        fun refresh(current: List<Long>): SignalsOrder = SignalsOrder(current)
+        fun refresh(current: List<Long>): SignalsOrder = SignalsOrder(current.distinct())
+
+        fun heldNew(current: List<Long>): Int {
+            if (keys.isEmpty()) return 0
+            val have = keys.toHashSet()
+            return current.distinct().count { it !in have }
+        }
     }
 
     /** Grey a row that left the ranked list, or that is older than the live window. */
@@ -110,15 +121,13 @@ object BtrxRc39Display {
     data class LabelBox(val key: Long, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
     /**
-     * Keeps [previous] order for ids still in [current], drops vanished ids, and appends ids
-     * new in [current] at the end in [current] order. An empty [previous] is a reopen: [current] order.
+     * Keeps [previous] order for ids still in [current] and drops the rest. New ids wait for
+     * Refresh. An empty [previous] is a reopen: [current] order.
      */
     fun frozenOrder(previous: List<Long>, current: List<Long>): List<Long> {
         if (previous.isEmpty()) return current.toList()
         val live = current.toHashSet()
-        val kept = previous.filter { it in live }
-        val seen = kept.toHashSet()
-        return kept + current.filter { it !in seen }
+        return previous.filter { it in live }.distinct()
     }
 
     /** Desk link READY, a paired Drone Pod, and the caller's Scan/Ignore flag. */

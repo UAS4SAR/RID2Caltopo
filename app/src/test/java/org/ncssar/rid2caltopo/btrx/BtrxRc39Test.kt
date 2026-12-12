@@ -65,7 +65,7 @@ class BtrxRc39Test {
     }
 
     @Test fun frozenOrder_keeps_existing_order_and_appends_new() {
-        assertEquals(listOf(1L, 3L, 4L), BtrxRc39Display.frozenOrder(listOf(1L, 2L, 3L), listOf(3L, 1L, 4L)))
+        assertEquals(listOf(1L, 3L), BtrxRc39Display.frozenOrder(listOf(1L, 2L, 3L), listOf(3L, 1L, 4L)))
     }
 
     @Test fun frozenOrder_drops_vanished_ids() {

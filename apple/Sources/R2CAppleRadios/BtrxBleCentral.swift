@@ -96,7 +96,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     /// Main-actor sink for the pinpoint panel, picker rows, and bulk-mute line. BTRX queue calls it.
     var onPinpointUi: (@Sendable (BtrxPinpoint.View?, Bool, [BtrxPinpoint.PickerRow], Int, BtrxPinpoint.BulkMuteSummary) -> Void)?
     /// Snapshot-less Nearby rows. BTRX queue calls it, at most once a second while that panel is shown.
-    var onNearbyRows: (@Sendable ([BtrxPinpoint.PickerRow]) -> Void)?
+    var onNearbyRows: (@Sendable ([BtrxPinpoint.PickerRow], Int) -> Void)?
     private var model: Model!
     private var manager: CBCentralManager?
 
@@ -460,6 +460,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var signalsPanelShown = false
     /// Snapshot-less Nearby list or its summary chip. Rows rebuild at most once a second.
     private var nearbyShown = false
+    private let nearbyOrder = BtrxListOrder()
     private var nearbyToken = 0
     private var nearbyAtMs: Int64 = 0
 
@@ -480,6 +481,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 publishNearby(force: true)
             } else if nearbyToken == token {
                 nearbyShown = false
+                nearbyOrder.reset()
             }
         }
     }
@@ -500,12 +502,24 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         if !force && now - nearbyAtMs < 1_000 { return }
         nearbyAtMs = now
         let held = model.podMuteHeld()
-        let rows = BtrxPinpoint.rowsWithoutBearing(
+        let ranked = BtrxPinpoint.rowsWithoutBearing(
             seen: bearing.seenSignals(),
             podMuted: held.kept.union(held.acked),
             sessionSrc: BtrxIgnoreStore.shared.sessionSrcIds(),
             wallMs: now)
-        onNearbyRows?(rows)
+        let ids = ranked.map(\.key)
+        if force || !nearbyOrder.frozen { nearbyOrder.refresh(ids) } else { nearbyOrder.update(ids) }
+        let byKey = Dictionary(ranked.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        onNearbyRows?(nearbyOrder.frozenIds.compactMap { byKey[$0] }, nearbyOrder.heldNewCount)
+    }
+
+    /// New process. Drops display state. Paired pod, saved keys, and preferences stay.
+    func beginSession() {
+        queue.async { [self] in
+            _ = BtrxIgnoreStore.shared.clearAllForScan()
+            nearbyOrder.reset()
+            bearing.clearDisplayedSession()
+        }
     }
 
     func setPinpointPickerOpen(_ open: Bool) {
@@ -1265,7 +1279,10 @@ extension BtrxBleCentral: BtrxClientListener {
 
     func onPacketDropped(encrypted: Bool) { model.onPacketDropped(encrypted: encrypted) }
     func onDeskDeviceMetrics(_ metrics: MeshtasticPhoneAPI.DeviceMetrics, source: String) { model.onDeskDeviceMetrics(metrics, source: source) }
-    func onConnectBacklogEnded() { model.onConnectBacklogEnded() }
+    func onConnectBacklogEnded() {
+        model.onConnectBacklogEnded()
+        bearing.finishBacklog()
+    }
 }
 
 /// UserDefaults is safe to touch from the Bluetooth queue. This wrapper is what the
@@ -1411,8 +1428,11 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 self.bulkMuteSummary = bulk
             }
         }
-        central.onNearbyRows = { [weak self] rows in
-            Task { @MainActor in self?.nearbyRows = rows }
+        central.onNearbyRows = { [weak self] rows, held in
+            Task { @MainActor in
+                self?.nearbyRows = rows
+                self?.nearbyHeldNew = held
+            }
         }
         central.setReadDeviceInfo(BtrxScan.readDeviceInfo(defaults))
         central.setIncludePrivateAddresses(BtrxScan.readIncludePrivate(defaults))
@@ -1464,6 +1484,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// Call once at launch; connects only when the operator turned Bluetooth on (and then
     /// turns the bearing layer on, Nov 23).
     public func start() {
+        central.beginSession()
         if bluetoothEnabled { central.setEnabled(true, remembered: rememberedPeripheral) }
         if bluetoothEnabled { autoBearingOn("BTRX enabled at launch") }
     }
@@ -1696,6 +1717,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     @Published public private(set) var nearbyRows: [BtrxPinpoint.PickerRow] = []
     /// Sources heard since the picker froze its order. Cleared on Refresh and when the picker closes.
     @Published public private(set) var pinpointPendingNew = 0
+    /// Fresh Nearby rows waiting for Refresh.
+    @Published public private(set) var nearbyHeldNew = 0
     /// Category rules that are on, how many sources they match, and how many of those are muted
     /// in the app but not held on the pod. `text` is nil when no rule is on.
     @Published public private(set) var bulkMuteSummary = BtrxPinpoint.BulkMuteSummary.empty

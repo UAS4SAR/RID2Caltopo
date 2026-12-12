@@ -1104,6 +1104,17 @@ final class BtrxRc33Model: ObservableObject {
 
     func silenceToast() { toast = BtrxNewToast.silence(toast) }
 
+    /// Process start. Clears the signals panel, toast, and list order. Listen stays Ignore.
+    func resetDisplayed() {
+        statusSheet = false
+        signalsHidden = true
+        panel = BtrxNewSignalPanel.State()
+        rssi.removeAll()
+        trendLogged.removeAll()
+        toast = BtrxNewToast.State()
+        order.reset()
+    }
+
     func trend(for key: UInt64, tUs: Int64, rssi value: Int?) -> BtrxTrend {
         guard let value else { return .unknown }
         var samples = rssi[key] ?? []
@@ -1440,6 +1451,9 @@ struct BtrxFocusChip: View {
             HStack {
                 Text(BtrxRc33.nearbyTitle(center.nearbyRows.count)).font(.caption.weight(.semibold))
                 Spacer(minLength: 4)
+                if let hint = BtrxRc39Display.refreshHint(center.nearbyHeldNew) {
+                    Text(hint).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Button(BtrxRc39Display.refresh) { center.refreshNearbyRows() }
                     .font(.caption2)
                     .buttonStyle(.plain)
@@ -1656,6 +1670,9 @@ struct BtrxFocusChip: View {
             HStack {
                 Text(BtrxRc33.nearbyTitle(rows.count)).font(.caption.weight(.semibold))
                 Spacer(minLength: 4)
+                if let hint = BtrxRc39Display.refreshHint(signalHolder.order.heldNew(currentIds)) {
+                    Text(hint).font(.caption2).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
                 Button(BtrxRc39Display.refresh) {
                     signalHolder.refresh = true
                     publishSignalOrder(currentIds: currentIds)
@@ -1892,8 +1909,8 @@ private struct BtrxPinpointPicker: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if center.pinpointPendingNew > 0 {
-                        Text("\(center.pinpointPendingNew) new")
+                    if let hint = BtrxRc39Display.refreshHint(center.pinpointPendingNew) {
+                        Text(hint)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

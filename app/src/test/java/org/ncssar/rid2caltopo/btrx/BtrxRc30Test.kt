@@ -281,12 +281,12 @@ class BtrxRc30Test {
     @Test fun recentListWindowAndSort() {
         val now = 600_000_000L
         val fresh = src(key = 1L, last = now - 10_000_000L, first = now - 400_000_000L)
-        val heard = src(key = 2L, last = now - 119_000_000L, first = now - 400_000_000L)
+        val heard = src(key = 2L, last = now - 59_000_000L, first = now - 400_000_000L)
         val tooOld = src(key = 3L, last = now - 121_000_000L, first = now - 400_000_000L)
         val brandNew = src(key = 4L, last = now - 200_000_000L, first = now - 179_000_000L)
         val ignored = src(key = 5L, last = now, flags = BtrxBearingNative.SRC_IGNORED)
         val rows = BtrxRecentSources.list(listOf(heard, tooOld, brandNew, fresh, ignored), now)
-        assertEquals(listOf(1L, 2L, 4L), rows.map { it.key })
+        assertEquals(listOf(1L, 2L), rows.map { it.key })
         val (text, dim) = BtrxRecentSources.heard(now, now - 6_000_000L)
         assertEquals("heard 6 s ago", text)
         assertTrue(dim)

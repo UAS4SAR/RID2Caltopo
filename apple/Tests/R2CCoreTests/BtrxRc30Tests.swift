@@ -314,7 +314,7 @@ final class BtrxRc30Tests: XCTestCase {
 
     func testRecentListWindowAndSort() {
         let now: Int64 = 1_000_000_000
-        let fresh = src(1, last: now - 119_000_000, reports: 3)
+        let fresh = src(1, last: now - 59_000_000, reports: 3)
         let quiet = src(2, last: now - 121_000_000, reports: 3)
         let brandNew = src(3, first: now - 179_000_000, last: now - 200_000_000, reports: 1)
         let oldNew = src(4, first: now - 181_000_000, last: now - 200_000_000)
@@ -322,7 +322,7 @@ final class BtrxRc30Tests: XCTestCase {
         let gone = src(6, last: now, link: BtrxIdentText.linkSuperseded)
         let newest = src(7, last: now - 1_000_000)
         let list = BtrxRecentSources.list([quiet, fresh, brandNew, oldNew, ignoredSrc, gone, newest], nowUs: now)
-        XCTAssertEqual(list.map { $0.key }, [7, 1, 3])
+        XCTAssertEqual(list.map { $0.key }, [7, 1])
         XCTAssertEqual(BtrxRecentSources.heard(nowUs: now, lastUs: now - 5_000_000).text, "heard 5 s ago")
         XCTAssertFalse(BtrxRecentSources.heard(nowUs: now, lastUs: now - 5_000_000).dimmed)
         XCTAssertTrue(BtrxRecentSources.heard(nowUs: now, lastUs: now - 6_000_000).dimmed)

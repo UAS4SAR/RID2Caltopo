@@ -377,7 +377,10 @@ object BtrxManager {
             model.onConfigured(localNode)
             worker.execute { bearing.onConnected() }
         }
-        override fun onConnectBacklogDrained() = model.onConnectBacklogDrained()
+        override fun onConnectBacklogDrained() {
+            model.onConnectBacklogDrained()
+            worker.execute { bearing.finishBacklog() }
+        }
         override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) = model.onLocalRoleReport(report)
         override fun onPacketDropped(encrypted: Boolean) = model.onPacketDropped(encrypted)
         override fun onDeskDeviceMetrics(metrics: MeshtasticSerial.DeviceMetrics, source: String) = model.onDeskDeviceMetrics(metrics, source)
@@ -750,8 +753,11 @@ object BtrxManager {
     val pinpointListsOpen: Boolean get() = listGate.open
     /** How many times a report or an open/Refresh was allowed to build the lists. */
     internal val pinpointListBuilds: Int get() = listGate.builds
-    private var pickerOrderFrozen = false
-    private var frozenKeys = emptyList<Long>()
+    private val pickerOrder = BtrxListOrder()
+    private val nearbyOrder = BtrxListOrder()
+    private val _nearbyHeldNew = MutableStateFlow(0)
+    /** Fresh Nearby rows waiting for Refresh. */
+    val nearbyHeldNew: StateFlow<Int> = _nearbyHeldNew.asStateFlow()
     private val _bulkMuteSummary = MutableStateFlow(BtrxPinpoint.BulkMuteSummary.EMPTY)
     /**
      * Category rules that are on, how many sources they match, and how many of those are
@@ -782,6 +788,8 @@ object BtrxManager {
                 publishNearby(force = true)
             } else if (nearbyToken == token) {
                 nearbyShown = false
+                nearbyOrder.reset()
+                _nearbyHeldNew.value = 0
             }
         }
     }
@@ -802,12 +810,36 @@ object BtrxManager {
         if (!force && now - nearbyAtMs < 1_000L) return
         nearbyAtMs = now
         val held = model.podMuteHeld()
-        _nearbyRows.value = BtrxPinpoint.rowsWithoutBearing(
+        val ranked = BtrxPinpoint.rowsWithoutBearing(
             bearing.seenSignals(),
             held.kept + held.acked,
             sessionSrcIds(_ignores.value),
             now,
         )
+        val ids = ranked.map { it.key }
+        if (force || !nearbyOrder.frozen) nearbyOrder.refresh(ids) else nearbyOrder.update(ids)
+        val byKey = ranked.associateBy { it.key }
+        _nearbyRows.value = nearbyOrder.frozenIds.mapNotNull { byKey[it] }
+        _nearbyHeldNew.value = nearbyOrder.heldNewCount
+    }
+
+    /**
+     * New service start in this process, including a cached process after the task was swiped.
+     * Clears display state. Paired pod, saved keys, and preferences stay.
+     */
+    fun beginSession() {
+        worker.execute {
+            _ignores.value = BtrxRc33.IgnoreState()
+            pickerOrder.reset()
+            nearbyOrder.reset()
+            _pickerRows.value = emptyList()
+            _nearbyRows.value = emptyList()
+            _pinpointPendingNew.value = 0
+            _nearbyHeldNew.value = 0
+            _pinpoint.value = null
+            listen.clearForLaunch()
+            bearing.clearDisplayedSession()
+        }
     }
 
     private fun sessionSrcIds(state: BtrxRc33.IgnoreState): Set<Int> {
@@ -859,8 +891,7 @@ object BtrxManager {
     fun refreshPinpointPicker() {
         worker.execute {
             if (!listGate.noteRefresh()) return@execute
-            pickerOrderFrozen = false
-            frozenKeys = emptyList()
+            pickerOrder.reset()
             refreshPinpointLists(bearing.snapshot.value, resort = true)
         }
     }
@@ -878,8 +909,7 @@ object BtrxManager {
     private fun applyPickerOpen(open: Boolean) {
         val build = listGate.setPicker(open)
         if (!open) {
-            pickerOrderFrozen = false
-            frozenKeys = emptyList()
+            pickerOrder.reset()
             _pinpointPendingNew.value = 0
         }
         if (build) refreshPinpointLists(bearing.snapshot.value, resort = true)
@@ -1018,26 +1048,11 @@ object BtrxManager {
     private fun refreshPinpointLists(snap: BtrxBearingSnapshot?, resort: Boolean) {
         if (!listGate.open) return
         val ranked = rankUnion(snap)
-        val rows = if (listGate.pickerOpen && pickerOrderFrozen && !resort) {
-            val rankedKeys = ranked.mapTo(HashSet()) { it.key }
-            val merged = ArrayList<BtrxPinpoint.PickerRow>(ranked.size + _pickerRows.value.size)
-            merged += ranked
-            for (row in _pickerRows.value) if (row.key !in rankedKeys) merged += row
-            BtrxPinpoint.frozenOrder(frozenKeys, merged)
-        } else {
-            if (listGate.pickerOpen) {
-                frozenKeys = ranked.map { it.key }
-                pickerOrderFrozen = true
-            }
-            ranked
-        }
-        _pickerRows.value = rows
-        _pinpointPendingNew.value = if (listGate.pickerOpen && pickerOrderFrozen) {
-            val frozen = frozenKeys.toHashSet()
-            ranked.count { it.key !in frozen }
-        } else {
-            0
-        }
+        val ids = ranked.map { it.key }
+        if (resort || !pickerOrder.frozen) pickerOrder.refresh(ids) else pickerOrder.update(ids)
+        val byKey = ranked.associateBy { it.key }
+        _pickerRows.value = pickerOrder.frozenIds.mapNotNull { byKey[it] }
+        _pinpointPendingNew.value = pickerOrder.heldNewCount
     }
 
     /** Bearing rows plus every src the signal store, name book, or sent pod-mute list still has. */

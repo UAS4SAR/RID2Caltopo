@@ -266,7 +266,11 @@ class BtrxDeviceInfoStore {
         peakRssiDbm: Int?,
         hits: Int?,
         seenMs: Long,
+        live: Boolean = true,
     ) = synchronized(lock) {
+        if (!live) return
+        val previous = entries[srcId]?.seenMs ?: 0L
+        val heard = BtrxFreshness.nextLastHeardHostMs(previous, seenMs, backlog = false)
         val prev = entries[srcId]
         val slot = prev ?: Slot(
             BtrxDeviceInfo(null, false, null, null, emptyList(), seenMs),
@@ -276,8 +280,8 @@ class BtrxDeviceInfoStore {
         if (rssiStbdDbm != null) slot.rssiStbdDbm = rssiStbdDbm
         if (peakRssiDbm != null) slot.peakRssiDbm = peakRssiDbm
         if (hits != null) slot.hits = hits
-        slot.seenMs = seenMs
-        slot.info = slot.info.copy(updatedMs = seenMs)
+        slot.seenMs = heard
+        slot.info = slot.info.copy(updatedMs = heard)
         entries[srcId] = slot
         evict()
     }

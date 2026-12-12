@@ -761,6 +761,7 @@ struct ContentView: View {
                 }
                 // btrx Desk Pod: connects only after the operator turns Bluetooth on in Desk Pod.
                 deskPod.start()
+                BtrxRc33Model.shared.resetDisplayed()
                 // Record locally for every flight; CurrentFlightPublicationGate alone gates publish.
                 ridTracks.configureFlightRecording { _ in true }
                 peerCoordinator.ownershipContextChanged = { remoteID in

@@ -17,7 +17,8 @@ object BtrxRc33 {
     const val NEW_TOAST_GAP_MS = 20_000L
     const val STRONG_US = 10_000_000L
     const val FRESH_US = 30_000_000L
-    const val OLD_US = 120_000_000L
+    const val OLD_US = BtrxFreshness.MAX_AGE_US
+    /** Unused. Nearby order no longer re-sorts on a timer (build 472). */
     const val RESORT_US = 3_000_000L
     const val TREND_GAP_US = 10_000_000L
     const val TREND_DB = 3
@@ -305,7 +306,7 @@ object BtrxRc33 {
     fun heardSeconds(nowUs: Long, lastUs: Long): Long = ((nowUs - lastUs) / 1_000_000L).coerceAtLeast(0L)
 
     /**
-     * Current (last [BtrxRc34.LIVE_MS]) by RSSI, then older sources (up to 120 s) by last heard.
+     * Current (last [BtrxRc34.LIVE_MS]) by RSSI, then older sources (up to 60 s) by last heard.
      * Ignored, superseded, and rule-hidden keys stay out.
      */
     fun rankSignals(sources: List<BtrxBearingSource>, nowUs: Long, hiddenKeys: Set<Long> = emptySet()): List<BtrxBearingSource> {
@@ -446,25 +447,43 @@ object BtrxRc33 {
     }
 }
 
-/** Re-sorts the signals list at most every 3 s, and never while a finger is down. */
+/**
+ * Nearby-signals order. Frozen at the first arrange (panel open) until [refresh].
+ * Rows that age out drop in place. New sources are counted in [heldNewCount], not inserted.
+ */
 class BtrxSignalsOrder {
     private var keys: List<Long> = emptyList()
     private var sortedAtUs: Long? = null
+    var heldNewCount: Int = 0
+        private set
 
     fun arrange(sources: List<BtrxBearingSource>, nowUs: Long, holding: Boolean, hiddenKeys: Set<Long> = emptySet()): List<BtrxBearingSource> {
         val ranked = BtrxRc33.rankSignals(sources, nowUs, hiddenKeys)
         val byKey = ranked.associateBy { it.key }
-        val at = sortedAtUs
-        val due = at == null || nowUs < at || nowUs - at >= BtrxRc33.RESORT_US
-        if (due && (!holding || at == null)) {
+        if (sortedAtUs == null) {
             keys = ranked.map { it.key }
             sortedAtUs = nowUs
+            heldNewCount = 0
         } else {
-            val kept = keys.filter { it in byKey }
-            val keptSet = kept.toHashSet()
-            keys = kept + ranked.filter { it.key !in keptSet }.map { it.key }
+            val fresh = byKey.keys
+            keys = keys.filter { it in fresh }
+            val have = keys.toHashSet()
+            heldNewCount = ranked.count { it.key !in have }
         }
         return BtrxRc34.groupLinked(keys.mapNotNull { byKey[it] }, nowUs)
+    }
+
+    fun reset() {
+        keys = emptyList()
+        sortedAtUs = null
+        heldNewCount = 0
+    }
+
+    /** Refresh: adopt the current rank. [holding] is ignored; the list does not re-sort on a timer. */
+    fun refresh(sources: List<BtrxBearingSource>, nowUs: Long, holding: Boolean = false, hiddenKeys: Set<Long> = emptySet()): List<BtrxBearingSource> {
+        sortedAtUs = null
+        heldNewCount = 0
+        return arrange(sources, nowUs, holding, hiddenKeys)
     }
 }
 

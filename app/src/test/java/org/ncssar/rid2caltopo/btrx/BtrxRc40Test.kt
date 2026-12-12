@@ -10,12 +10,13 @@ import org.junit.Test
 class BtrxRc40Test {
     @Test fun order_merge_appends_new_at_end() {
         val order = BtrxRc39Display.SignalsOrder(listOf(1L, 2L))
-        assertEquals(listOf(1L, 2L, 4L), order.merge(listOf(2L, 1L, 4L)).keys)
+        assertEquals(listOf(1L, 2L), order.merge(listOf(2L, 1L, 4L)).keys)
+        assertEquals(1, order.heldNew(listOf(2L, 1L, 4L)))
     }
 
     @Test fun order_merge_keeps_aged_out_in_place() {
         val order = BtrxRc39Display.SignalsOrder(listOf(1L, 2L, 3L))
-        assertEquals(listOf(1L, 2L, 3L), order.merge(listOf(1L, 3L)).keys)
+        assertEquals(listOf(1L, 3L), order.merge(listOf(1L, 3L)).keys)
         assertTrue(BtrxRc39Display.rowStale(2L, setOf(1L, 3L), 0L))
         assertTrue(BtrxRc39Display.rowStale(1L, setOf(1L, 3L), BtrxRc34.LIVE_MS + 1))
         assertFalse(BtrxRc39Display.rowStale(1L, setOf(1L, 3L), BtrxRc34.LIVE_MS))

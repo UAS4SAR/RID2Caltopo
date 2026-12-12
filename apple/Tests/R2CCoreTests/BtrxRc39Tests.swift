@@ -58,7 +58,7 @@ final class BtrxRc39Tests: XCTestCase {
 
     func testFrozenOrder_keeps_existing_order_and_appends_new() {
         XCTAssertEqual(
-            [UInt64(1), 3, 4],
+            [UInt64(1), 3],
             BtrxRc39Display.frozenOrder(previous: [1, 2, 3], current: [3, 1, 4])
         )
     }

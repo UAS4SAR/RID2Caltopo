@@ -304,7 +304,7 @@ object BtrxPinpoint {
      * new, strongest, not in bearing.
      */
     fun rank(sources: List<RankSource>, nowUs: Long): List<PickerRow> {
-        val sorted = sources.sortedWith(
+        val sorted = sources.filter { listable(it, nowUs) }.sortedWith(
             compareByDescending<RankSource> { latestStrength(it) }
                 .thenByDescending { it.maxRssiDbm ?: Int.MIN_VALUE }
                 .thenByDescending { it.lastHeardUs }
@@ -338,6 +338,14 @@ object BtrxPinpoint {
                 tags = tags,
             )
         }
+    }
+
+    /** Heard-ago is 0..60 s. An unknown age (`heard —`) is not a live report. */
+    private fun listable(s: RankSource, nowUs: Long): Boolean {
+        val age = s.heardAgoS
+        if (age != null) return age in 0..BtrxFreshness.MAX_AGE_S
+        if (s.lastHeardUs <= 0L) return nowUs == 0L
+        return BtrxFreshness.freshUs(nowUs, s.lastHeardUs)
     }
 
     /**
@@ -599,8 +607,9 @@ object BtrxPinpoint {
             lastLogAt = Long.MIN_VALUE
         }
 
-        fun ingest(report: Report, nowMs: Long): Feed {
+        fun ingest(report: Report, nowMs: Long, live: Boolean = true): Feed {
             if (!opened) return Feed(null, emptyList())
+            if (!live) return Feed(evaluate(podNow(nowMs)), emptyList())
             podT = report.tMs
             wallAtPod = nowMs
             clocked = true

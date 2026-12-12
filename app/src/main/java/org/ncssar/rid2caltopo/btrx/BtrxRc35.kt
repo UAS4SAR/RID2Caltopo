@@ -788,6 +788,27 @@ object BtrxRc35 {
         /** True once after a switch to Scan, so the caller can reset the bearing engine. */
         fun consumeScanReset(): Boolean = scanReset.also { scanReset = false }
 
+        /** Process start. Drops queued cards and heard-source counts. Mode returns to Ignore. */
+        fun clearForLaunch() {
+            mode = ListenMode.IGNORE
+            broadcasts = 0
+            distinct.clear()
+            perSrc.clear()
+            reports.clear()
+            shownKeys.clear()
+            sinceScan.clear()
+            queue.clear()
+            labels.clear()
+            closed.clear()
+            lookedAt = Long.MIN_VALUE
+            seeded = false
+            rssi.clear()
+            trendWas.clear()
+            focusKey = 0L
+            scanReset = false
+            publish()
+        }
+
         fun setMode(next: ListenMode, nowMs: Long): List<String> {
             if (next == mode) return emptyList()
             mode = next

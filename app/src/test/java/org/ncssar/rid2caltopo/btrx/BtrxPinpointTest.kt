@@ -208,7 +208,7 @@ class BtrxPinpointTest {
         assertEquals(-1L, BtrxPinpoint.heardAgoS(0L, 5_000L))
         assertEquals(0L, BtrxPinpoint.heardAgoS(5_000L, 5_000L))
         assertEquals(12L, BtrxPinpoint.heardAgoS(1_000L, 13_000L))
-        val bearing = picked(10, port = -50)
+        val bearing = picked(10, port = -50, heard = 90_000_000L)
         val same = picked(10, port = -20).copy(inBearing = false)
         val outside = picked(11, port = -30, muted = true).copy(
             inBearing = false,
@@ -245,7 +245,7 @@ class BtrxPinpointTest {
         )
         val dropped = seen.copy(srcId = 0, name = "drop")
         val rows = BtrxPinpoint.rowsWithoutBearing(listOf(seen, dropped), setOf(0x00CD), setOf(0x00AB), 13_000L)
-        assertEquals(listOf(0x00AB, 0x00CD), rows.map { it.srcId })
+        assertEquals(listOf(0x00AB), rows.map { it.srcId })
         val pod = rows[0]
         assertEquals("Pod", pod.uiName)
         assertEquals("00ab", pod.srcHex)
@@ -257,13 +257,6 @@ class BtrxPinpointTest {
         assertEquals(4L, pod.heardAgoS)
         assertEquals(4, pod.reportsInWindow)
         assertEquals(listOf("muted", "new", "strongest", "not in bearing"), pod.tags)
-        val mute = rows[1]
-        assertEquals("00cd", mute.uiName)
-        assertEquals(null, mute.rssiPortDbm)
-        assertEquals(null, mute.rssiStbdDbm)
-        assertEquals(null, mute.maxRssiDbm)
-        assertEquals(-1L, mute.heardAgoS)
-        assertEquals(listOf("muted", "not in bearing"), mute.tags)
         assertTrue(BtrxPinpoint.rowsWithoutBearing(emptyList(), emptySet(), emptySet(), 0L).isEmpty())
     }
 

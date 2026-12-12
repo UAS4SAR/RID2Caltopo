@@ -66,15 +66,12 @@ object BtrxOwnResolve {
 
 /** Focus picker and "BTRX sources here": sources the map may already have faded. */
 object BtrxRecentSources {
-    const val HEARD_US = 120_000_000L
-    const val NEW_US = 180_000_000L
+    const val HEARD_US = BtrxFreshness.MAX_AGE_US
     const val DIM_AFTER_S = 5L
 
     fun list(sources: List<BtrxBearingSource>, nowUs: Long): List<BtrxBearingSource> =
         sources.filter { s ->
-            !s.ignored && !s.superseded && (
-                nowUs - s.lastHeardUs <= HEARD_US || nowUs - s.firstHeardUs <= NEW_US
-                )
+            !s.ignored && !s.superseded && BtrxFreshness.freshUs(nowUs, s.lastHeardUs)
         }.sortedWith(compareByDescending<BtrxBearingSource> { it.lastHeardUs }.thenBy { it.key })
 
     /** `heard <n> s ago`, and whether it should be dimmed (last heard more than 5 s ago). */

@@ -339,6 +339,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public private(set) var reportMissed = 0
     public private(set) var sawSrcReport = false
     private let signals = BtrxSignalBook()
+    private let backlogBurst = BtrxBacklogBurst()
     private let srcTarget = BtrxSrcTarget()
     public var onPodRestart: (() -> Void)?
     public var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Int64) -> Void)?
@@ -592,7 +593,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         case BtrxProtocol.SRC_REPORT where fromPairedPod:
             onSrcReport(frame, meta: meta, arrivalUs: arrival, nowUs: now, dropReports: dropReports)
         case BtrxProtocol.NEW_SIGNAL where fromPairedPod:
-            onNewSignal(frame, arrivalUs: arrival)
+            onNewSignal(frame, arrivalUs: arrival, backlog: meta.backlog)
         case BtrxProtocol.STEER, BtrxProtocol.DETECT2:
             if fromPairedPod { podBuild.onRetired(type: frame.type, nowMs: wallMs()) }
         case BtrxProtocol.TIME_PONG where fromPairedPod:
@@ -640,6 +641,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             podBuild.onSrcReportOrNewSignal(nowMs: wallMs())
             return
         }
+        if meta.backlog { backlogBurst.note(podTMs: Int64(st.tMs), recordCount: st.records.count) }
+        else { finishBacklog() }
         if st.flags & BtrxProtocol.srcFStbdGap != 0 {
             log("SRC_REPORT stbd_gap: starboard readings thin")
         }
@@ -682,7 +685,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             stateLock.unlock()
         }
         if restarted { onPodRestart?() }
-        feedPinpoint(st)
+        feedPinpoint(st, live: !meta.backlog)
         if dropReports {
             for r in st.records { noteListenDrop(r.srcId) }
             return
@@ -743,7 +746,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
     }
 
-    private func onNewSignal(_ frame: BtrxProtocol.Frame, arrivalUs: Int64) {
+    private func onNewSignal(_ frame: BtrxProtocol.Frame, arrivalUs: Int64, backlog: Bool) {
         podBuild.onSrcReportOrNewSignal(nowMs: wallMs())
         guard let msg = try? BtrxProtocol.parseNewSignal(frame.payload) else { return }
         let result = signals.onNewSignal(msg, nowMs: wallMs())
@@ -775,7 +778,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             info.serialNumber = e.serial
             info.firmwareRevision = e.firmware
             info.hardwareRevision = e.hardware
-            if e.hasDevInfoTags || info.name != nil {
+            if !backlog && (e.hasDevInfoTags || info.name != nil) {
                 let changed = deviceInfo.update(srcId: e.srcId, info: info, nowMs: wallMs())
                 if changed, let stored = deviceInfo.lookup(srcIds: [e.srcId]) {
                     log(BtrxDeviceInfoText.logLine(srcId: e.srcId, info: stored))
@@ -891,13 +894,65 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         "BBCLOCK src=pong ignored reason=\(reason) src_id=- ping_seq=\(pingSeq)"
     }
 
-    /// BTRX queue: the app (re)connected to the Desk Pod.
+    /// Log the connect backlog once, when the queued SRC_REPORT burst ends.
+    public func finishBacklog() {
+        if let line = backlogBurst.finish() { log(line) }
+    }
+
+    /// BTRX queue: the app (re)connected to the Desk Pod. Drops sources carried in this process.
     public func onConnected() {
+        finishBacklog()
+        clearDisplayedSession()
         guard isRunning else { return }
         podBuild.reset()
         let now = monoUs()
         withHandle(()) { h in _ = btrx_bearing_note_connected(h, now) }
         startBurst(now)
+    }
+
+    /// Drop in-memory sources, the signal book, device-info rows, pinpoint, and session mutes.
+    /// Paired pod, saved keys, and own-aircraft answers stay.
+    public func clearDisplayedSession() {
+        signals.clear()
+        deviceInfo.clear()
+        srcTarget.reset()
+        pinpoint.close()
+        appIgnored.removeAll()
+        userMutedKeys.removeAll()
+        userMutedSrc.removeAll()
+        userMutedLogical.removeAll()
+        rc33Hidden.removeAll()
+        stateLock.lock()
+        _ignoredByAll.removeAll()
+        rayObs.removeAll()
+        explicitFocusKey = 0
+        d2Obs.removeAll()
+        d2Seen.removeAll()
+        d2UncMs.removeAll()
+        stateLock.unlock()
+        rayObsAddr.removeAll()
+        rayStamp.removeAll()
+        ellLogAt.removeAll()
+        ellLogLine.removeAll()
+        BtrxEllipseCache.shared.clear()
+        BtrxTrendCache.shared.clear()
+        backlogBurst.reset()
+        if isRunning { reset() }
+        snapLock.lock()
+        var published: BtrxBearingSnapshot?
+        if var snap = current {
+            snap.sources = []
+            snap.focusKey = 0
+            snap.focusActive = false
+            snap.trail = []
+            current = snap
+            published = snap
+        }
+        snapLock.unlock()
+        if let published {
+            onSnapshot?(published)
+            onPublished?(published)
+        }
     }
 
     private func sameDrone(_ designator: String) -> Bool {
@@ -1546,14 +1601,16 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     /// SRC_REPORT RSSI for pinpoint and the per-side store. Runs in Scan and Ignore, before
     /// Ignore drops the report. Mutes do not gate this.
-    private func feedPinpoint(_ st: BtrxRc37Wire.SrcReport) {
+    private func feedPinpoint(_ st: BtrxRc37Wire.SrcReport, live: Bool) {
         let now = wallMs()
-        for r in st.records where r.srcId != 0 {
-            let peak = [r.rssiPort, r.rssiStbd].compactMap { $0 }.max()
-            deviceInfo.updateSignal(srcId: r.srcId, rssiPortDbm: r.rssiPort, rssiStbdDbm: r.rssiStbd,
-                                    peakRssiDbm: peak, hits: r.nPort + r.nStbd, nowMs: now)
+        if live {
+            for r in st.records where r.srcId != 0 {
+                let peak = [r.rssiPort, r.rssiStbd].compactMap { $0 }.max()
+                deviceInfo.updateSignal(srcId: r.srcId, rssiPortDbm: r.rssiPort, rssiStbdDbm: r.rssiStbd,
+                                        peakRssiDbm: peak, hits: r.nPort + r.nStbd, nowMs: now, live: true)
+            }
         }
-        let fed = pinpoint.ingest(BtrxPinpoint.Report(st), nowMs: now)
+        let fed = pinpoint.ingest(BtrxPinpoint.Report(st), nowMs: now, live: live)
         onReportFed?(pinpoint.isOpen ? fed.view : nil, fed.logs)
     }
 
@@ -1588,32 +1645,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// The listen-session epoch makes a second caller (the next tick) a no-op.
     public func resetForScan() {
         guard BtrxListenSession.shared.takeScanReset() else { return }
-        reset()
-        stateLock.lock()
-        rayObs.removeAll()
-        explicitFocusKey = 0
-        stateLock.unlock()
-        rayObsAddr.removeAll()
-        rayStamp.removeAll()
-        stateLock.lock(); d2Obs.removeAll(); d2Seen.removeAll(); d2UncMs.removeAll(); stateLock.unlock()
-        ellLogAt.removeAll()
-        ellLogLine.removeAll()
-        BtrxEllipseCache.shared.clear()
-        snapLock.lock()
-        var published: BtrxBearingSnapshot?
-        if var snap = current {
-            snap.sources = []
-            snap.focusKey = 0
-            snap.focusActive = false
-            snap.trail = []
-            current = snap
-            published = snap
-        }
-        snapLock.unlock()
-        if let published {
-            onSnapshot?(published)
-            onPublished?(published)
-        }
+        clearDisplayedSession()
     }
 
     private func applyListenReset() {

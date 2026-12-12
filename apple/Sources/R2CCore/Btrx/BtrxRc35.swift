@@ -592,6 +592,9 @@ public final class BtrxTrendCache: @unchecked Sendable {
     public func get(_ key: UInt64) -> BtrxTrend {
         lock.lock(); defer { lock.unlock() }; return values[key] ?? .unknown
     }
+    public func clear() {
+        lock.lock(); values.removeAll(); lock.unlock()
+    }
 }
 
 /// IMU trust the bearing layer reads when it logs BBHEAD. The Desk Pod model publishes it.

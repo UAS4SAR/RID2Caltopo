@@ -210,12 +210,15 @@ public final class BtrxDeviceInfoStore {
     /// Digest, or the signal half of a full record. Nil RSSI or hits means that sample was absent
     /// (a sentinel, or not carried) and the last value stays. Does not touch name, TX power,
     /// appearance or service data. An unknown src id gets a signal-only row.
-    public func updateSignal(srcId: Int, rssiPortDbm: Int?, rssiStbdDbm: Int?, peakRssiDbm: Int?, hits: Int?, nowMs: Int64) {
+    public func updateSignal(srcId: Int, rssiPortDbm: Int?, rssiStbdDbm: Int?, peakRssiDbm: Int?, hits: Int?, nowMs: Int64, live: Bool = true) {
+        if !live { return }
         lock.lock(); defer { lock.unlock() }
-        var next = entries[srcId] ?? Self.empty(nowMs)
+        let previous = entries[srcId]?.seenMs ?? 0
+        let heard = BtrxFreshness.nextLastHeardHostMs(previousHostMs: previous, hostNowMs: nowMs, backlog: false)
+        var next = entries[srcId] ?? Self.empty(heard)
         Self.mergeSignal(&next, rssiPortDbm: rssiPortDbm, rssiStbdDbm: rssiStbdDbm, peakRssiDbm: peakRssiDbm, hits: hits)
-        next.updatedMs = nowMs
-        next.seenMs = nowMs
+        next.updatedMs = heard
+        next.seenMs = heard
         entries[srcId] = next
         evictLocked()
     }

@@ -41,6 +41,11 @@ public enum BtrxRc39Display {
         deskConnected && droneConnected && reportsIgnored
     }
 
+    /// Next to Refresh on Nearby Signals and the Pinpoint picker. Nil when nothing is held.
+    public static func refreshHint(_ heldNew: Int) -> String? {
+        heldNew > 0 ? "\(heldNew) new - tap Refresh" : nil
+    }
+
     /// "Signals: active N, muted N".
     public static func signalsSummary(active: Int, muted: Int) -> String {
         "Signals: active \(active), muted \(muted)"
@@ -67,18 +72,33 @@ public enum BtrxRc39Display {
         }
     }
 
-    /// Frozen signals-list order. `merge` keeps every existing key, including ones that left
-    /// `current`, and appends keys new in `current`. `refresh` replaces the list with `current`.
+    /// Frozen signals-list order. An empty list adopts `current` (first open). Otherwise `merge`
+    /// keeps that order, drops ids that left `current`, and does not insert.
     public struct SignalsOrder: Equatable, Sendable {
         public var keys: [UInt64]
         public init(keys: [UInt64]) { self.keys = keys }
 
         public func merge(_ current: [UInt64]) -> SignalsOrder {
-            var seen = Set(keys)
-            return SignalsOrder(keys: keys + current.filter { seen.insert($0).inserted })
+            if keys.isEmpty {
+                var seen = Set<UInt64>()
+                return SignalsOrder(keys: current.filter { seen.insert($0).inserted })
+            }
+            let live = Set(current)
+            var seen = Set<UInt64>()
+            return SignalsOrder(keys: keys.filter { live.contains($0) && seen.insert($0).inserted })
         }
 
-        public func refresh(_ current: [UInt64]) -> SignalsOrder { SignalsOrder(keys: current) }
+        public func refresh(_ current: [UInt64]) -> SignalsOrder {
+            var seen = Set<UInt64>()
+            return SignalsOrder(keys: current.filter { seen.insert($0).inserted })
+        }
+
+        public func heldNew(_ current: [UInt64]) -> Int {
+            if keys.isEmpty { return 0 }
+            let have = Set(keys)
+            var seen = Set<UInt64>()
+            return current.reduce(0) { $0 + (seen.insert($1).inserted && !have.contains($1) ? 1 : 0) }
+        }
     }
 
     /// Grey a row that left the ranked list, or that is older than the live window.
@@ -121,14 +141,13 @@ public enum BtrxRc39Display {
         }
     }
 
-    /// Keeps `previous` order for ids still in `current`, drops vanished ids, and appends ids
-    /// new in `current` at the end in `current` order. An empty `previous` is a reopen: `current` order.
+    /// Keeps `previous` order for ids still in `current` and drops the rest. New ids wait for
+    /// Refresh. An empty `previous` is a reopen: `current` order.
     public static func frozenOrder(previous: [UInt64], current: [UInt64]) -> [UInt64] {
         if previous.isEmpty { return current }
         let live = Set(current)
-        let kept = previous.filter { live.contains($0) }
-        let seen = Set(kept)
-        return kept + current.filter { !seen.contains($0) }
+        var seen = Set<UInt64>()
+        return previous.filter { live.contains($0) && seen.insert($0).inserted }
     }
 
     /// Desk link READY, a paired Drone Pod, and the caller's Scan/Ignore flag.

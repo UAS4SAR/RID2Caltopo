@@ -455,7 +455,7 @@ class BtrxBearingLayer(
             }
             P.NEW_SIGNAL -> if (fromPairedPod) {
                 podBuildEvidence.onSrcReportOrNewSignal(wallMs())
-                onNewSignal(frame, arrivalUs)
+                onNewSignal(frame, arrivalUs, meta.backlog)
             }
             P.TIME_PONG -> if (fromPairedPod) onPong(frame.payload, arrivalUs)
             P.HEALTH -> if (fromPairedPod || fromDeskPod) withHandle(Unit) { h ->
@@ -510,8 +510,17 @@ class BtrxBearingLayer(
     /** Sends SIGNAL_ACK (op, pairs). True when it went out. */
     var sendSignalAck: (Int, List<BtrxRc37Wire.SignalPair>) -> Boolean = { _, _ -> false }
 
+    private val backlogBurst = BtrxBacklogBurst()
+
+    /** Log the connect backlog once, when the queued SRC_REPORT burst ends. */
+    fun finishBacklog() {
+        backlogBurst.finish()?.let { log(it) }
+    }
+
     private fun onSrcReport(frame: P.Frame, meta: BtrxClient.RadioMeta, arrivalUs: Long, nowUs: Long) {
         val parsed = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
+        if (meta.backlog) backlogBurst.note(parsed.tMs.toLong(), parsed.records.size)
+        else finishBacklog()
         if (!meta.backlog) lastSteerUs = nowUs
         sawSrcReport = true
         reportUnsent = parsed.unsent
@@ -552,7 +561,7 @@ class BtrxBearingLayer(
                 false,
             )
         }
-        feedPinpoint(parsed)
+        feedPinpoint(parsed, live = !meta.backlog)
         if (ignoringReports) {
             for (r in parsed.records) dropSrc(r.srcId)
             return
@@ -582,14 +591,16 @@ class BtrxBearingLayer(
      * SRC_REPORT RSSI for pinpoint and the per-side store. Runs in Scan and Ignore, before
      * Ignore drops the report. Mutes do not gate this.
      */
-    private fun feedPinpoint(parsed: BtrxRc37Wire.SrcReport) {
+    private fun feedPinpoint(parsed: BtrxRc37Wire.SrcReport, live: Boolean) {
         val now = wallMs()
-        for (rec in parsed.records) {
-            if (rec.srcId == 0) continue
-            val peak = listOfNotNull(rec.rssiPort, rec.rssiStbd).maxOrNull()
-            deviceInfo.updateSignal(rec.srcId, rec.rssiPort, rec.rssiStbd, peak, rec.nPort + rec.nStbd, now)
+        if (live) {
+            for (rec in parsed.records) {
+                if (rec.srcId == 0) continue
+                val peak = listOfNotNull(rec.rssiPort, rec.rssiStbd).maxOrNull()
+                deviceInfo.updateSignal(rec.srcId, rec.rssiPort, rec.rssiStbd, peak, rec.nPort + rec.nStbd, now, live = true)
+            }
         }
-        val fed = pinpoint.ingest(BtrxPinpoint.Report.from(parsed), now)
+        val fed = pinpoint.ingest(BtrxPinpoint.Report.from(parsed), now, live = live)
         onReportFed?.invoke(if (pinpoint.isOpen) fed.view else null, fed.logs)
     }
 
@@ -616,7 +627,7 @@ class BtrxBearingLayer(
         return srcTarget.pick(cands, focused, parsed.tMs)
     }
 
-    private fun onNewSignal(frame: P.Frame, arrivalUs: Long) {
+    private fun onNewSignal(frame: P.Frame, arrivalUs: Long, backlog: Boolean) {
         val parsed = runCatching { P.parseNewSignal(frame.payload) }.getOrNull() ?: return
         val nowMs = wallMs()
         refreshSignalDecisions()
@@ -644,7 +655,7 @@ class BtrxBearingLayer(
                     P.RSSI_NOT_HEARD, P.RSSI_NOT_HEARD, ad.name, ad.nameShortened,
                 )
                 val info = BtrxDeviceInfoParser.parse(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0))
-                if (deviceInfo.update(e.srcId, info, nowMs)) log(BtrxDeviceInfoText.logLine(e.srcId, info))
+                if (!backlog && deviceInfo.update(e.srcId, info, nowMs)) log(BtrxDeviceInfoText.logLine(e.srcId, info))
             }
         }
         if (result.have.isNotEmpty()) sendSignalAck(P.SACK_HAVE, result.have)
@@ -801,13 +812,45 @@ class BtrxBearingLayer(
         if (lagTrace) traceLog("BBv1 S $t1Us ${t.t2} ${t.t3} $t4Us")
     }
 
-    /** Worker: the app (re)connected to the Desk Pod. */
+    /** Worker: the app (re)connected to the Desk Pod. Drops sources carried in this process. */
     fun onConnected() {
+        finishBacklog()
+        clearDisplayedSession()
         podBuildEvidence.reset()
         if (handle == 0L) return
         val now = monoUs()
         withHandle(Unit) { h -> engine.noteConnected(h, now) }
         startBurst(now)
+    }
+
+    /**
+     * Drop in-memory sources, the signal book, device-info rows, pinpoint, session mutes,
+     * and list order inputs. Paired pod, saved keys, and own-aircraft answers stay.
+     * Engine sources clear on the next tick when the layer is running.
+     */
+    fun clearDisplayedSession() {
+        signals.clear()
+        deviceInfo.clear()
+        srcTarget.reset()
+        pinpoint.close()
+        appIgnored.clear()
+        userMutedKeys.clear()
+        userMutedSrc.clear()
+        userMutedLogical.clear()
+        rc33Hidden.clear()
+        _ignoredByAll.value = emptySet()
+        BtrxRc35.EllipseBook.clear()
+        detect2Rays.clearWindows()
+        explicitFocusKey = 0L
+        backlogBurst.reset()
+        if (handle != 0L) reset()
+        val published = synchronized(snapLock) {
+            val snap = _snapshot.value ?: return@synchronized null
+            val cleared = snap.revised(emptyList(), focusKey = 0L, focusActive = false)
+            _snapshot.value = cleared
+            cleared
+        }
+        published?.let { onPublished?.invoke(it) }
     }
 
     /**
@@ -1356,17 +1399,7 @@ class BtrxBearingLayer(
      * the pod mute list is cleared by STEER_MUTE op 0, not here.
      */
     fun resetForScan() {
-        reset()
-        BtrxRc35.EllipseBook.clear()
-        detect2Rays.clearWindows()
-        explicitFocusKey = 0L
-        val published = synchronized(snapLock) {
-            val snap = _snapshot.value ?: return@synchronized null
-            val cleared = snap.revised(emptyList(), focusKey = 0L, focusActive = false)
-            _snapshot.value = cleared
-            cleared
-        }
-        published?.let { onPublished?.invoke(it) }
+        clearDisplayedSession()
     }
 
     /** UI thread: "Focus this source" (0 = clear). Applied at the next tick, which publishes. */

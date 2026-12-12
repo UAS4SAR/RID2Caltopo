@@ -351,7 +351,8 @@ public final class BtrxPanelOrder {
     public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, showOlder: Bool, focusKey: UInt64 = 0) -> [BtrxBearingSource] {
         let byKey = Dictionary(sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = { (s: BtrxBearingSource) in showOlder || !BtrxStaleness.stale(s, nowUs: nowUs) || BtrxBearingView.keyFocused(s, focusKey: focusKey) }
-        let due = sortedAtUs.map { showOlder != older || nowUs < $0 || nowUs - $0 >= Int64(BtrxStaleness.panelResortS * 1e6) } ?? true
+        // No 12 s resort. Order changes on the first pass and when Show older flips.
+        let due = sortedAtUs.map { _ in showOlder != older } ?? true
         if due && (!holding || sortedAtUs == nil) {
             keys = BtrxStaleness.rank(sources.filter(shown), nowUs: nowUs).map(\.key)
             sortedAtUs = nowUs

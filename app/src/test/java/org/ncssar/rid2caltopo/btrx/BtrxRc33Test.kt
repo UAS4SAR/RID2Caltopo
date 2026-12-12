@@ -123,7 +123,9 @@ class BtrxRc33Test {
         val held = order.arrange(listOf(a.copy(lastRssiDbm = -90), b.copy(lastRssiDbm = -30)), now + 4_000_000L, holding = true)
         assertEquals(listOf(1L, 2L), held.map { it.key })
         val resorted = order.arrange(listOf(a.copy(lastRssiDbm = -90), b.copy(lastRssiDbm = -30)), now + 4_000_000L, holding = false)
-        assertEquals(listOf(2L, 1L), resorted.map { it.key })
+        assertEquals(listOf(1L, 2L), resorted.map { it.key })
+        val refreshed = order.refresh(listOf(a.copy(lastRssiDbm = -90), b.copy(lastRssiDbm = -30)), now + 4_000_000L)
+        assertEquals(listOf(2L, 1L), refreshed.map { it.key })
     }
 
     @Test fun hideRulesMatchCompanyNameServiceAndAppearanceCategory() {

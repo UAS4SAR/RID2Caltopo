@@ -592,13 +592,12 @@ public enum BtrxOwnResolve {
 
 /// Focus picker and "BTRX sources here": sources the map may already have faded.
 public enum BtrxRecentSources {
-    public static let heardUs: Int64 = 120_000_000
-    public static let newUs: Int64 = 180_000_000
+    public static let heardUs: Int64 = BtrxFreshness.maxAgeUs
     public static let title = "Recent"
 
     public static func list(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {
         sources.filter { s in
-            !s.ignored && !s.superseded && (nowUs - s.lastHeardUs <= heardUs || nowUs - s.firstHeardUs <= newUs)
+            !s.ignored && !s.superseded && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
         }.sorted { a, b in
             if a.lastHeardUs != b.lastHeardUs { return a.lastHeardUs > b.lastHeardUs }
             return a.key < b.key

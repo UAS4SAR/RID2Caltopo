@@ -918,6 +918,9 @@ private fun BtrxSignalsPanel(
         Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(BtrxRc33.nearbyTitle(listed.size), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                BtrxRc39Display.refreshHint(orderHolder.order.heldNew(currentIds))?.let { hint ->
+                    Text(hint, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                }
                 TextButton(onClick = { orderHolder.refresh = true; tick++ }) {
                     Text(BtrxRc39Display.REFRESH, color = Color.White, style = MaterialTheme.typography.bodySmall)
                 }
@@ -1079,6 +1082,10 @@ private fun BtrxNearbySignalsPanel(rows: List<BtrxPinpoint.PickerRow>, modifier:
             Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(BtrxRc33.nearbyTitle(rows.size), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    val heldNew by BtrxManager.nearbyHeldNew.collectAsState()
+                    BtrxRc39Display.refreshHint(heldNew)?.let { hint ->
+                        Text(hint, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                    }
                     TextButton(onClick = { BtrxManager.refreshNearbyRows() }) {
                         Text(BtrxRc39Display.REFRESH, color = Color.White, style = MaterialTheme.typography.bodySmall)
                     }
@@ -1155,8 +1162,8 @@ private fun BtrxPinpointPicker(onDismiss: () -> Unit, onPick: (BtrxPinpoint.Pick
                         Text(BtrxRc39Display.REFRESH)
                     }
                 }
-                if (pending > 0) {
-                    Text("$pending new", style = MaterialTheme.typography.labelSmall)
+                BtrxRc39Display.refreshHint(pending)?.let { hint ->
+                    Text(hint, style = MaterialTheme.typography.labelSmall)
                 }
                 if (rows.isEmpty()) {
                     Text("No sources", style = MaterialTheme.typography.bodySmall)

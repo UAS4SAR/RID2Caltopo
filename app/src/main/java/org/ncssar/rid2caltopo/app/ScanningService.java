@@ -220,6 +220,7 @@ public class ScanningService extends Service {
             serviceRunning = true;
             RunningInstance = this;
             TaskRemoval = new TaskRemovalShutdown();
+            org.ncssar.rid2caltopo.btrx.BtrxManager.INSTANCE.beginSession();
         } else {
             foregroundStartBlocked = true;
             serviceRunning = false;

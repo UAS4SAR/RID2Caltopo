@@ -6,12 +6,13 @@ import CBtrxBearing
 final class BtrxRc40Tests: XCTestCase {
     func testOrder_merge_appends_new_at_end() {
         let order = BtrxRc39Display.SignalsOrder(keys: [1, 2])
-        XCTAssertEqual([UInt64(1), 2, 4], order.merge([2, 1, 4]).keys)
+        XCTAssertEqual([UInt64(1), 2], order.merge([2, 1, 4]).keys)
+        XCTAssertEqual(1, order.heldNew([2, 1, 4]))
     }
 
     func testOrder_merge_keeps_aged_out_in_place() {
         let order = BtrxRc39Display.SignalsOrder(keys: [1, 2, 3])
-        XCTAssertEqual([UInt64(1), 2, 3], order.merge([1, 3]).keys)
+        XCTAssertEqual([UInt64(1), 3], order.merge([1, 3]).keys)
         XCTAssertTrue(BtrxRc39Display.rowStale(key: 2, current: [1, 3], ageMs: 0))
         XCTAssertTrue(BtrxRc39Display.rowStale(key: 1, current: [1, 3], ageMs: BtrxRc34.liveMs + 1))
         XCTAssertFalse(BtrxRc39Display.rowStale(key: 1, current: [1, 3], ageMs: BtrxRc34.liveMs))
