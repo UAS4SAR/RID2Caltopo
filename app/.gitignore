@@ -3,3 +3,4 @@
 /release
 client_secret.json
 *.json
+!src/main/assets/btrx-firmware/manifest.json

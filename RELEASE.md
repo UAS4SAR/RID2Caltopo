@@ -125,6 +125,15 @@ The hash-matched published 2.5.2 APK, AAB and IPA omitted the registration. Do n
 claim they contain this fix, move their tag, or replace their evidence. Ship a
 forward-fix candidate with a new build number through the normal release process.
 
+### Bundled btrx firmware
+
+Both apps carry the btrx LoRa firmware (`app/src/main/assets/btrx-firmware/`: the
+`-dfu.zip` and `manifest.json`) for a later Bluetooth update. Before each release run
+`tools/btrx-firmware/refresh.sh`. It bundles the newest `fw-v*` tag on GitHub, only if
+the zip's sha256 matches the one recorded in the tag, and never an untagged build. Commit
+the result. Builds only check the zip against the manifest (`refresh.sh --check`).
+Record the bundled tag in the release evidence.
+
 ### 3. Review and stabilize the candidate
 
 Before either store upload:
