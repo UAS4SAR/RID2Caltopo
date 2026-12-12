@@ -11,6 +11,8 @@ public enum BtrxReadiness {
     public static let yawStaleS = 3.0
     public static let linkWeakRssi = -110
     public static let cableStaleS = 10
+    /// Drone Pod HEALTH older than this makes `imu_ok` unknown. HEALTH is about once a minute.
+    public static let healthStaleS = 150.0
     public static let firmwareCal = 0x0102
     public static let firmwareHealth = 0x010F
     public static let deskFirmwareMin = 0x0100
@@ -29,7 +31,7 @@ public enum BtrxReadiness {
     public static let firmwareOldShort = "pod firmware older than 0x010f"
     public static let deskFirmwareShort = "Desk Pod firmware too old"
     public static let imuOkShort = "IMU not answering"
-    public static let imuOkText = "The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board and the cable between the two Drone Pod boards."
+    public static let imuOkText = "The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board."
     public static let imuMountShort = "IMU not calibrated"
     public static let imuMountText = "Drone Pod IMU is not calibrated (mount). Bearings will be less accurate. On the Desk Pod screen, set the pod level and still, tap Calibrate, then tip the starboard side down 15–30° when asked. Do this once after the lid goes on, and again if the IMU board is refitted. Motors off, on the bench — not in flight."
     public static let imuRemountShort = "repeat IMU mount cal"
@@ -209,6 +211,10 @@ public enum BtrxReadiness {
         public var deskConnected = false
         public var droneConnected = false
         public var reportsIgnored = false
+        /// Age of the chosen target's SRC_REPORT record, ms. Nil when that record is absent.
+        public var recAgeMs: Int64? = nil
+        /// Chosen-target record time minus the attitude sample time, ms. Nil when either is absent.
+        public var attGapMs: Int64? = nil
 
         public init() {}
 
@@ -290,15 +296,13 @@ public enum BtrxReadiness {
             note("desk_firmware", "unknown", "-")
         }
 
-        let steerBad = input.steerAgeS != nil && input.steerImuOk == false
-        let healthBad = input.healthImuOk == false || input.healthImuMissing
-        let steerGood = input.steerAgeS != nil && input.steerImuOk == true
-        let healthGood = input.healthImuOk == true && !input.healthImuMissing
         if !pod || input.graceNoSteer {
             note("imu_ok", "unknown", "-")
-        } else if steerBad || healthBad {
+        } else if !healthImuFresh(input) {
+            note("imu_ok", "unknown", "-")
+        } else if input.healthImuOk == false || input.healthImuMissing {
             fail("imu_ok", imuOkShort, imuOkText)
-        } else if steerGood || healthGood {
+        } else if input.healthImuOk == true {
             note("imu_ok", "pass", "-")
         } else {
             note("imu_ok", "unknown", "-")
@@ -437,6 +441,9 @@ public enum BtrxReadiness {
             let before = prev[check.id]
             if before == nil || before!.result != check.result || before!.text != check.text {
                 lines.append("BBREADY check=\(check.id) result=\(check.result) text=\(check.text)")
+                if check.id == "imu_ok" {
+                    lines.append(imuOkTrace(input, result: check.result))
+                }
             }
         }
         if previous == nil || previous!.ready != ready {
@@ -448,6 +455,23 @@ public enum BtrxReadiness {
         return Report(ready: ready, fails: fails, advisories: advisories, badge: badge,
                       bannerTitle: title, bannerBody: body, logTransitions: lines, checks: checks,
                       beforeFlight: beforeFlight(input, checks: checks, fails: fails), cardButton: button, airborne: input.airborne)
+    }
+
+    /// One line when `imu_ok` changes. Numbers only: no coordinates.
+    private static func imuOkTrace(_ input: Input, result: String) -> String {
+        let health: String
+        if let ok = input.healthImuOk { health = ok ? "1" : "0" } else { health = "-" }
+        let missing = input.healthImuMissing ? "1" : "0"
+        let age: String
+        if let seconds = input.droneHealthAgeS, seconds.isFinite { age = String(Int(seconds)) } else { age = "-" }
+        let rec = input.recAgeMs.map { String($0) } ?? "-"
+        let gap = input.attGapMs.map { String($0) } ?? "-"
+        return "BBREADY imu_ok=\(result) health_imu_ok=\(health) imu_missing=\(missing) health_age_s=\(age) rec_age_ms=\(rec) att_gap_ms=\(gap)"
+    }
+
+    private static func healthImuFresh(_ input: Input) -> Bool {
+        guard let age = input.droneHealthAgeS, age.isFinite else { return false }
+        return age <= healthStaleS
     }
 
     private static func cardButton(fails: [Item], advisories: [Item]) -> CardButton {

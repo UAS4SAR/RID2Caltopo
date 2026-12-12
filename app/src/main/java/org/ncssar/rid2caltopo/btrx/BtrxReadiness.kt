@@ -8,6 +8,8 @@ import java.util.Locale
  *
  * Grace: for [GRACE_MS] after pair or adopt, `imu_ok`, `imu_mount`, and `link` stay
  * unknown until a STEER arrives. A missing STEER after that is a `link` fail.
+ * `imu_ok` after that grace follows Drone Pod HEALTH only. A HEALTH older than
+ * [HEALTH_STALE_S] is unknown. Attitude freshness stays on the bearing path.
  * STEER bit 6 is ignored when the Drone Pod build is known and older than [BUILD_MOUNT].
  */
 object BtrxReadiness {
@@ -15,6 +17,8 @@ object BtrxReadiness {
     const val STEER_FRESH_S = 10f
     const val YAW_FRESH_S = 3f
     const val CABLE_AGE_S = 10
+    /** Drone Pod HEALTH older than this makes `imu_ok` unknown. HEALTH is about once a minute. */
+    const val HEALTH_STALE_S = 150f
     const val RSSI_WEAK_DBM = -110
     const val BUILD_DESK = 0x0100
     const val BUILD_MOUNT = 0x0102
@@ -73,7 +77,7 @@ object BtrxReadiness {
 
     const val TEXT_DESK = "Desk Pod not connected. Turn the Desk Pod on and wait until the link is ready."
     const val TEXT_POD = "No Drone Pod is paired. Pair or adopt the Drone Pod on the Desk Pod screen before flight."
-    const val TEXT_IMU_OK = "The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board and the cable between the two Drone Pod boards."
+    const val TEXT_IMU_OK = "The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board."
     const val TEXT_IMU_MOUNT = "Drone Pod IMU is not calibrated (mount). Bearings will be less accurate. On the Desk Pod screen, set the pod level and still, tap Calibrate, then tip the starboard side down 15\u201330\u00b0 when asked. Do this once after the lid goes on, and again if the IMU board is refitted. Motors off, on the bench \u2014 not in flight."
     const val TEXT_IMU_REMOUNT = "The Drone Pod asks you to repeat the level and starboard steps (the chip's accelerometer offsets moved). Use Calibrate on the Desk Pod screen."
     /** Uncalibrated-mount roll fail. The bearing status line uses [rollText] for all three. */
@@ -178,6 +182,10 @@ object BtrxReadiness {
         val deskConnected: Boolean = false,
         val droneConnected: Boolean = false,
         val reportsIgnored: Boolean = false,
+        /** Age of the chosen target's SRC_REPORT record, ms. Null when that record is absent. */
+        val recAgeMs: Long? = null,
+        /** Chosen-target record time minus the attitude sample time, ms. Null when either is absent. */
+        val attGapMs: Long? = null,
     ) {
         val steerFresh: Boolean get() = steerAgeS != null && steerAgeS <= STEER_FRESH_S
     }
@@ -199,6 +207,8 @@ object BtrxReadiness {
         val bannerBody: String?,
         val checks: List<Check>,
         val steps: List<FlightStep> = emptyList(),
+        /** Present on every [evaluate]. [logTransitions] prints it only when `imu_ok` changes. */
+        val imuOkTrace: String = "",
     ) {
         /**
          * Lines for checks whose result changed, including the first observation, then a
@@ -212,6 +222,7 @@ object BtrxReadiness {
                 if (before == null || before.result != c.result || before.text != c.text) {
                     val shown = if (c.result == RESULT_FAIL || c.result == RESULT_ADVISORY) c.text else "-"
                     lines += "BBREADY check=${c.id} result=${c.result} text=$shown"
+                    if (c.id == ID_IMU_OK && imuOkTrace.isNotEmpty()) lines += imuOkTrace
                 }
             }
             if (previous == null || previous.ready != ready) {
@@ -266,14 +277,11 @@ object BtrxReadiness {
             else -> pass(ID_DESK_FIRMWARE)
         }
 
-        val steerBad = input.steerAgeS != null && input.steerImuOk == false
-        val healthBad = input.healthImuOk == false || input.healthImuMissing
-        val steerGood = input.steerAgeS != null && input.steerImuOk == true
-        val healthGood = input.healthImuOk == true && !input.healthImuMissing
         outcomes[ID_IMU_OK] = when {
             !pod || grace -> unknown(ID_IMU_OK)
-            steerBad || healthBad -> fail(ID_IMU_OK, SHORT_IMU_OK, TEXT_IMU_OK)
-            steerGood || healthGood -> pass(ID_IMU_OK)
+            !healthImuFresh(input) -> unknown(ID_IMU_OK)
+            input.healthImuOk == false || input.healthImuMissing -> fail(ID_IMU_OK, SHORT_IMU_OK, TEXT_IMU_OK)
+            input.healthImuOk == true -> pass(ID_IMU_OK)
             else -> unknown(ID_IMU_OK)
         }
 
@@ -389,7 +397,29 @@ object BtrxReadiness {
             BtrxRc39Display.omitQuietBanner(it.text, input.deskConnected, input.droneConnected, input.reportsIgnored)
         }
         val body = bannerLines.joinToString("\n").ifEmpty { null }
-        return Report(ready, fails, advisories, badge, title, body, checks, beforeFlight(input, outcomes))
+        return Report(
+            ready, fails, advisories, badge, title, body, checks, beforeFlight(input, outcomes),
+            imuOkTrace(input, outcomes.getValue(ID_IMU_OK).result),
+        )
+    }
+
+    /** One line when `imu_ok` changes. Numbers only: no coordinates. */
+    private fun imuOkTrace(input: Input, result: String): String {
+        val health = when (input.healthImuOk) {
+            true -> "1"
+            false -> "0"
+            null -> "-"
+        }
+        val missing = if (input.healthImuMissing) "1" else "0"
+        val age = input.droneHealthAgeS?.takeIf { it.isFinite() }?.toLong()?.toString() ?: "-"
+        val rec = input.recAgeMs?.toString() ?: "-"
+        val gap = input.attGapMs?.toString() ?: "-"
+        return "BBREADY imu_ok=$result health_imu_ok=$health imu_missing=$missing health_age_s=$age rec_age_ms=$rec att_gap_ms=$gap"
+    }
+
+    private fun healthImuFresh(input: Input): Boolean {
+        val age = input.droneHealthAgeS ?: return false
+        return age.isFinite() && age <= HEALTH_STALE_S
     }
 
     /** Same three sentences as [ID_IMU_ROLL], for the bearing status line and the focus cue. */

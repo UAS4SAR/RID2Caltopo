@@ -158,12 +158,8 @@ public enum BtrxImuDropoutHold {
     }
 
     private static func imuGood(_ input: BtrxReadiness.Input) -> Bool {
-        let steerBad = input.steerAgeS != nil && input.steerImuOk == false
-        let healthBad = input.healthImuOk == false || input.healthImuMissing
-        if steerBad || healthBad { return false }
-        let steerGood = input.steerAgeS != nil && input.steerImuOk == true
-        let healthGood = input.healthImuOk == true && !input.healthImuMissing
-        return steerGood || healthGood
+        guard let age = input.droneHealthAgeS, age.isFinite, age <= BtrxReadiness.healthStaleS else { return false }
+        return input.healthImuOk == true && !input.healthImuMissing
     }
 }
 

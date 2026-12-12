@@ -377,6 +377,10 @@ class BtrxDeskPodModel(
     private var steerImuOk: Boolean? = null
     private var steerImuCal: Boolean? = null
     private var steerAtMs: Long? = null
+    /** Latest chosen-target SRC_REPORT record age, ms. Null when that report had no target record. */
+    private var steerRecAgeMs: Long? = null
+    /** Latest chosen-target record time minus attitude sample time, ms. */
+    private var steerAttGapMs: Long? = null
     /** Desk Pod HEALTH LoRa of the last packet that board heard. Null before one arrives. 0 = none. */
     private var deskLoraRssi: Int? = null
     private var deskLoraSnr: Int? = null
@@ -679,6 +683,8 @@ class BtrxDeskPodModel(
             steerImuOk = null
             steerImuCal = null
             steerAtMs = null
+            steerRecAgeMs = null
+            steerAttGapMs = null
             steerRollX2 = null
             steerPitchX2 = null
             resetPodBuildLocked()
@@ -796,6 +802,8 @@ class BtrxDeskPodModel(
         steerImuOk = null
         steerImuCal = null
         steerAtMs = null
+        steerRecAgeMs = null
+        steerAttGapMs = null
         steerRollX2 = null
         steerPitchX2 = null
     }
@@ -1599,6 +1607,8 @@ class BtrxDeskPodModel(
             droneHealthAgeS = lastHealth?.let { ((now - it.arrivalMs).coerceAtLeast(0L) / 1000f) },
             healthImuOk = health?.let { it.imuOk != 0 },
             healthImuMissing = health != null && health.flags and P.FLAG_IMU_MISSING != 0,
+            recAgeMs = steerRecAgeMs,
+            attGapMs = steerAttGapMs,
         )
     }
 
@@ -2312,6 +2322,8 @@ class BtrxDeskPodModel(
             steerImuOk = sample.imuOk
             steerImuCal = sample.imuCal
             steerAtMs = arrivalMs
+            steerRecAgeMs = sample.recAgeMs
+            steerAttGapMs = sample.attGapMs
             steerRollX2 = sample.rollX2
             steerPitchX2 = sample.pitchX2
         }
@@ -2890,6 +2902,8 @@ class BtrxDeskPodModel(
         steerImuOk = null
         steerImuCal = null
         steerAtMs = null
+        steerRecAgeMs = null
+        steerAttGapMs = null
         steerRollX2 = null
         steerPitchX2 = null
         savedIgnores.clear()

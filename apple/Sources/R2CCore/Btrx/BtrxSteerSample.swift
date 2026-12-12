@@ -21,15 +21,21 @@ public struct BtrxSteerSample: Equatable, Sendable {
     public let portBoardSilent: Bool
     public let devClass: Int
     public let companyId: Int
+    /// Age of the chosen target's SRC_REPORT record, ms. Nil when that record is absent.
+    public let recAgeMs: Int64?
+    /// Chosen-target record time minus the attitude sample time, ms. Nil when either is absent.
+    public let attGapMs: Int64?
 
     public init(seq: Int, windowEndMs: Int64, srcId: Int, rssiPort: Int, rssiStbd: Int, peakRssi: Int,
                 hitsPort: Int, hitsStbd: Int, rollX2: Int, pitchX2: Int, target: Bool, gated: Bool,
-                imuOk: Bool, imuCal: Bool, muted: Bool, portBoardSilent: Bool, devClass: Int = 0, companyId: Int = 0) {
+                imuOk: Bool, imuCal: Bool, muted: Bool, portBoardSilent: Bool, devClass: Int = 0, companyId: Int = 0,
+                recAgeMs: Int64? = nil, attGapMs: Int64? = nil) {
         self.seq = seq; self.windowEndMs = windowEndMs; self.srcId = srcId
         self.rssiPort = rssiPort; self.rssiStbd = rssiStbd; self.peakRssi = peakRssi
         self.hitsPort = hitsPort; self.hitsStbd = hitsStbd; self.rollX2 = rollX2; self.pitchX2 = pitchX2
         self.target = target; self.gated = gated; self.imuOk = imuOk; self.imuCal = imuCal
         self.muted = muted; self.portBoardSilent = portBoardSilent; self.devClass = devClass; self.companyId = companyId
+        self.recAgeMs = recAgeMs; self.attGapMs = attGapMs
     }
 
     public var portHeard: Bool { rssiPort != BtrxProtocol.RSSI_NOT_HEARD }
@@ -52,15 +58,18 @@ public struct BtrxSteerSample: Equatable, Sendable {
                                   hold: BtrxAttitudeHold? = nil, arrivalMs: Int64? = nil) -> BtrxSteerSample {
         let book = hold ?? BtrxAttitudeHold()
         let rec = report.records.first { targetId != 0 && $0.srcId == targetId }
+        let priorAttitude = hold?.attitudeMs
         let reading = rec?.readingMs(report.tMs) ?? report.tMs
         let fix = book.apply(report: report, arrivalMs: arrivalMs ?? report.tMs, readingMs: reading)
+        let ages = recordAges(report, rec, priorAttitude)
         if rec == nil {
             return none(seq: report.rseq, readingMs: reading, muted: report.muteCount > 0, imuOk: fix.trusted,
                         imuCal: report.imuCal, rollX2: fix.rollX2, pitchX2: fix.pitchX2, portSilent: report.portSilent)
         }
         return target(seq: report.rseq, readingMs: reading, srcId: rec!.srcId, rssiPort: rec!.rssiPort, rssiStbd: rec!.rssiStbd,
                       rollX2: fix.rollX2, pitchX2: fix.pitchX2, imuOk: fix.trusted, imuCal: report.imuCal,
-                      muted: report.muteCount > 0, portSilent: report.portSilent)
+                      muted: report.muteCount > 0, portSilent: report.portSilent,
+                      recAgeMs: ages.rec, attGapMs: ages.gap)
     }
 
     /// The app-picked target. `imuOk` means the attitude is trusted: ATT_OK and within 1 s of
@@ -70,7 +79,8 @@ public struct BtrxSteerSample: Equatable, Sendable {
     /// skips the correction, and the sample is not gated.
     public static func target(seq: Int, readingMs: Int64, srcId: Int, rssiPort: Int?, rssiStbd: Int?,
                               rollX2: Int, pitchX2: Int, imuOk: Bool, imuCal: Bool, muted: Bool, portSilent: Bool,
-                              devClass: Int = 0, companyId: Int = 0) -> BtrxSteerSample {
+                              devClass: Int = 0, companyId: Int = 0,
+                              recAgeMs: Int64? = nil, attGapMs: Int64? = nil) -> BtrxSteerSample {
         let port = rssiPort ?? BtrxProtocol.RSSI_NOT_HEARD
         let stbd = rssiStbd ?? BtrxProtocol.RSSI_NOT_HEARD
         let peak = [rssiPort, rssiStbd].compactMap { $0 }.max() ?? BtrxProtocol.RSSI_NOT_HEARD
@@ -81,6 +91,16 @@ public struct BtrxSteerSample: Equatable, Sendable {
                                hitsPort: rssiPort != nil ? 1 : 0, hitsStbd: rssiStbd != nil ? 1 : 0,
                                rollX2: rollX2, pitchX2: pitchX2,
                                target: true, gated: gated, imuOk: imuOk, imuCal: imuCal, muted: muted,
-                               portBoardSilent: portSilent, devClass: devClass, companyId: companyId)
+                               portBoardSilent: portSilent, devClass: devClass, companyId: companyId,
+                               recAgeMs: recAgeMs, attGapMs: attGapMs)
+    }
+
+    /// Record age, and record time minus attitude time. Either is nil when that time is absent.
+    private static func recordAges(_ report: BtrxRc37Wire.SrcReport, _ rec: BtrxRc37Wire.SrcRecord?,
+                                   _ priorAttitudeMs: Int64?) -> (rec: Int64?, gap: Int64?) {
+        guard let rec, rec.age != BtrxRc37Wire.ageNone else { return (nil, nil) }
+        let reading = rec.readingMs(report.tMs)
+        let attitude = (report.attOk && report.attAge != BtrxRc37Wire.ageNone) ? report.attitudeMs : priorAttitudeMs
+        return (Int64(rec.ageMs), attitude.map { reading - $0 })
     }
 }

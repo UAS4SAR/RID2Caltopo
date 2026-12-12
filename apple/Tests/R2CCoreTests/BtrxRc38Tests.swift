@@ -150,7 +150,7 @@ final class BtrxRc38Tests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(snaps.last).sources.count, 0)
         func result(_ id: String) -> String? { s.readiness.checks.first { $0.id == id }?.result }
         XCTAssertEqual(result("link"), "pass")
-        XCTAssertEqual(result("imu_ok"), "pass")
+        XCTAssertEqual(result("imu_ok"), "unknown")
         XCTAssertEqual(result("imu_mount"), "pass")
         XCTAssertEqual(result("imu_roll"), "pass")
         XCTAssertLessThanOrEqual(s.podAttitudeAgeS ?? 99, Int(BtrxReadiness.steerFreshS))

@@ -554,15 +554,17 @@ class BtrxImuDropoutHold {
     }
 
     private fun imuNotAnswering(input: BtrxReadiness.Input): Boolean {
-        val steerBad = input.steerAgeS != null && input.steerImuOk == false
-        val healthBad = input.healthImuOk == false || input.healthImuMissing
-        return steerBad || healthBad
+        if (!healthFresh(input)) return false
+        return input.healthImuOk == false || input.healthImuMissing
     }
 
     private fun imuOk(input: BtrxReadiness.Input): Boolean {
-        if (imuNotAnswering(input)) return false
-        val steerGood = input.steerAgeS != null && input.steerImuOk == true
-        val healthGood = input.healthImuOk == true && !input.healthImuMissing
-        return steerGood || healthGood
+        if (!healthFresh(input)) return false
+        return input.healthImuOk == true && !input.healthImuMissing
+    }
+
+    private fun healthFresh(input: BtrxReadiness.Input): Boolean {
+        val age = input.droneHealthAgeS ?: return false
+        return age.isFinite() && age <= BtrxReadiness.HEALTH_STALE_S
     }
 }

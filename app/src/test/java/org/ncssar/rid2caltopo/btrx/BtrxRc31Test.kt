@@ -88,7 +88,7 @@ class BtrxRc31Test {
             deskFw.text,
         )
 
-        val imu = fail(ready().copy(steerImuOk = false), BtrxReadiness.ID_IMU_OK)
+        val imu = fail(ready().copy(healthImuOk = false), BtrxReadiness.ID_IMU_OK)
         assertEquals(BtrxReadiness.SHORT_IMU_OK, imu.short)
         assertEquals(BtrxReadiness.TEXT_IMU_OK, imu.text)
         assertEquals(BtrxReadiness.TEXT_IMU_OK, fail(ready().copy(healthImuOk = false, healthImuMissing = true), BtrxReadiness.ID_IMU_OK).text)

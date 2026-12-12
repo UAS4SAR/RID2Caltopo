@@ -541,6 +541,10 @@ public final class BtrxDeskPodModel {
     private var lastSteerAtMs: Int64?
     private var lastSteerImuOk: Bool?
     private var lastSteerImuCal: Bool?
+    /// Latest chosen-target SRC_REPORT record age, ms. Nil when that report had no target record.
+    private var lastSteerRecAgeMs: Int64?
+    /// Latest chosen-target record time minus attitude sample time, ms.
+    private var lastSteerAttGapMs: Int64?
     /// Last accepted SCAN_CFG_ACK: true active, false passive, nil until one is accepted.
     private var scanAckedActive: Bool?
     private var lastReadiness: BtrxReadiness.Report?
@@ -1744,6 +1748,8 @@ public final class BtrxDeskPodModel {
         input.droneHealthAgeS = lastHealth.flatMap { pairedPod == nil ? nil : Double(max(Int64(0), now - $0.arrivalMs)) / 1000 }
         input.healthImuOk = health.map { $0.imuOk != 0 }
         input.healthImuMissing = health.map { ($0.flags & BtrxProtocol.FLAG_IMU_MISSING) != 0 } ?? false
+        input.recAgeMs = lastSteerRecAgeMs
+        input.attGapMs = lastSteerAttGapMs
         input.deskConnected = link.phase == .ready && !pausedForUSB
         input.droneConnected = pairedPod != nil
         input.reportsIgnored = BtrxListenSession.shared.mode == .ignore
@@ -1759,6 +1765,8 @@ public final class BtrxDeskPodModel {
         lastSteerAtMs = nil
         lastSteerImuOk = nil
         lastSteerImuCal = nil
+        lastSteerRecAgeMs = nil
+        lastSteerAttGapMs = nil
         lastSteerRollX2 = nil
         lastSteerPitchX2 = nil
     }
@@ -2547,6 +2555,8 @@ public final class BtrxDeskPodModel {
             lastSteerAtMs = arrivalMs
             lastSteerImuOk = sample.imuOk
             lastSteerImuCal = sample.imuCal
+            lastSteerRecAgeMs = sample.recAgeMs
+            lastSteerAttGapMs = sample.attGapMs
             lastSteerRollX2 = sample.rollX2
             lastSteerPitchX2 = sample.pitchX2
             mountSteer = BtrxTimedFlag(value: sample.imuCal, atMs: arrivalMs)

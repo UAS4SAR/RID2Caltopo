@@ -72,7 +72,7 @@ final class BtrxRc31Tests: XCTestCase {
              text: "Drone Pod firmware too old (build 0x0101). This app needs build 0x0111 or later.")
         only({ $0.deskBuild = 0x00FF }, id: "desk_firmware", short: BtrxReadiness.deskFirmwareShort,
              text: "Desk Pod firmware 0x00ff is older than this app supports. Update the Desk Pod to 0x0100 or later.")
-        only({ $0.steerImuOk = false }, id: "imu_ok", short: BtrxReadiness.imuOkShort, text: BtrxReadiness.imuOkText)
+        only({ $0.healthImuOk = false }, id: "imu_ok", short: BtrxReadiness.imuOkShort, text: BtrxReadiness.imuOkText)
         only({ $0.mountCalibrated = false }, id: "imu_mount", short: BtrxReadiness.imuMountShort, text: BtrxReadiness.imuMountText)
         only({ $0.rollDistrusted = true }, id: "imu_roll", short: BtrxReadiness.imuRollShort, text: BtrxReadiness.rollGroundText)
         only({ $0.liveStreams = 0; $0.yawAgeS = nil }, id: "heading", short: BtrxReadiness.headingShort, text: BtrxReadiness.headingNoVideo)
