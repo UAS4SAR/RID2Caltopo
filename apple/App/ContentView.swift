@@ -1544,6 +1544,7 @@ struct ContentView: View {
                         await ridTracks.setLocalDeviceMarkerPublishingEnabled(true)
                     }
                 case .background:
+                    deskPod.endPinpointTemp(BtrxPodMuteSync.reasonBackground)
                     // Android keeps the device marker while the display is off. Keep
                     // it too when background location will keep this session running;
                     // otherwise suspension risk forces immediate marker+map cleanup.
@@ -1559,6 +1560,9 @@ struct ContentView: View {
                 @unknown default:
                     break
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                deskPod.endPinpointTemp(BtrxPodMuteSync.reasonKilled)
             }
             .background {
                 PrimaryWindowSceneReader { scene in

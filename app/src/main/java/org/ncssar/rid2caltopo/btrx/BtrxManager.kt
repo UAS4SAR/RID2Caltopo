@@ -148,6 +148,7 @@ object BtrxManager {
     init {
         bearing.sendSignalAck = { op: Int, pairs: List<BtrxRc37Wire.SignalPair> -> model.sendSignalAck(op, pairs) }
         bearing.onSrcSample = { sample, report, arrival -> model.onSrcSample(sample, report, arrival) }
+        bearing.onFreshSrcId = { srcId -> model.notePinpointFresh(srcId, null) }
         bearing.onDeviceLink = { op, srcId -> model.carryDeviceLink(op, srcId) }
         model.enginePicksTarget = true
         model.onOwnOp3 = { srcId -> bearing.noteOwnOp3(srcId) }
@@ -375,7 +376,12 @@ object BtrxManager {
     private val modelListener = object : BtrxClient.Listener {
         override fun onConfigured(localNode: Long) {
             model.onConfigured(localNode)
-            worker.execute { bearing.onConnected() }
+            worker.execute {
+                model.endPinpointTemp(BtrxPodMuteSync.REASON_RESET)
+                bearing.onConnected()
+                _pinpoint.value = null
+                _pinpointOthersMuted.value = false
+            }
         }
         override fun onConnectBacklogDrained() {
             model.onConnectBacklogDrained()
@@ -695,6 +701,8 @@ object BtrxManager {
                 model.clearPodMutesForScan(sources)
                 bearing.clearSessionHides()
                 bearing.resetForScan()
+                _pinpoint.value = null
+                _pinpointOthersMuted.value = false
                 if (listGate.open) refreshPinpointLists(bearing.snapshot.value, resort = false)
             }
         } else if (reset) {
@@ -730,6 +738,9 @@ object BtrxManager {
     private val _pinpoint = MutableStateFlow<BtrxPinpoint.View?>(null)
     /** Open pinpoint panel. Null when the panel is closed. */
     val pinpoint: StateFlow<BtrxPinpoint.View?> = _pinpoint.asStateFlow()
+    private val _pinpointOthersMuted = MutableStateFlow(false)
+    /** True while other sources are temporarily muted for the open Pinpoint panel. */
+    val pinpointOthersMuted: StateFlow<Boolean> = _pinpointOthersMuted.asStateFlow()
     private val _pickerRows = MutableStateFlow<List<BtrxPinpoint.PickerRow>>(emptyList())
     /**
      * Picker rows. Order is frozen while the picker is open; Refresh and opening it re-rank.
@@ -812,7 +823,7 @@ object BtrxManager {
         val held = model.podMuteHeld()
         val ranked = BtrxPinpoint.rowsWithoutBearing(
             bearing.seenSignals(),
-            held.kept + held.acked,
+            (held.kept + held.acked) - model.pinpointTempSrcIds(),
             sessionSrcIds(_ignores.value),
             now,
         )
@@ -838,9 +849,20 @@ object BtrxManager {
             _nearbyHeldNew.value = 0
             _pinpoint.value = null
             listen.clearForLaunch()
+            model.endPinpointTemp(BtrxPodMuteSync.REASON_RESET)
             bearing.clearDisplayedSession()
+            _pinpointOthersMuted.value = false
         }
     }
+
+    /** The activity left the foreground. Ends Pinpoint's temporary mutes. */
+    fun onAppBackground() = finishPinpoint(BtrxPodMuteSync.REASON_BACKGROUND)
+
+    /** The service is stopping or the task was removed. Ends Pinpoint's temporary mutes. */
+    fun onAppKilled() = finishPinpoint(BtrxPodMuteSync.REASON_KILLED)
+
+    /** The open source was lost and the panel is closing. A lost panel that stays open does not call this. */
+    fun closePinpointLost() = finishPinpoint(BtrxPodMuteSync.REASON_LOST)
 
     private fun sessionSrcIds(state: BtrxRc33.IgnoreState): Set<Int> {
         val out = HashSet<Int>()
@@ -951,11 +973,18 @@ object BtrxManager {
     fun openPinpoint(key: Long, srcId: Int) = worker.execute { openPinpointNow(srcId, key) }
 
     /** Closes the panel, stops the BBPIN line, and lets category rules mute the source again. */
-    fun closePinpoint() = worker.execute {
+    fun closePinpoint() = finishPinpoint(BtrxPodMuteSync.REASON_CLOSED)
+
+    private fun finishPinpoint(reason: String) = worker.execute {
+        val open = bearing.pinpoint.isOpen || model.pinpointTempActive()
+        if (!open && reason != BtrxPodMuteSync.REASON_RESET) return@execute
         bearing.pinpoint.close().forEach { logger.debug(it) }
         _pinpoint.value = null
         applyPanelOpen(false)
+        model.setPinpointExempt(0)
+        model.endPinpointTemp(reason)
         syncSessionMutes()
+        _pinpointOthersMuted.value = model.pinpointTempActive()
     }
 
     private fun openPinpointNow(srcId: Int, key: Long) {
@@ -984,7 +1013,9 @@ object BtrxManager {
         }
         val ruleHit = source != null && snap != null && source.key != snap.focusKey && !source.focusMatch &&
             BtrxRc33.matchesAny(_ignores.value.rules, rc33Subjects(listOf(source), snap.focusKey).single())
+        model.armPinpointTemp(id)
         syncSessionMutes()
+        _pinpointOthersMuted.value = model.pinpointTempActive()
         val pod = model.takePinpointRemove(id)
         if (cleared || ruleHit || pod || wasPod) logger.debug(BtrxPinpoint.unmuteLog(id, pod))
         _pinpoint.value = bearing.pinpoint.view(System.currentTimeMillis())
@@ -1066,7 +1097,7 @@ object BtrxManager {
         val subjects = if (snap == null) emptyList() else rc33Subjects(snap)
         val byKey = subjects.associateBy { it.key }
         val held = model.podMuteHeld()
-        val podMuted = held.kept + held.acked
+        val podMuted = (held.kept + held.acked) - model.pinpointTempSrcIds()
         val bearingRows = sources.map { s ->
             val info = bearing.deviceInfoFor(s, sources)
             val sig = bearing.signalFor(s, sources)
@@ -1271,6 +1302,7 @@ object BtrxManager {
             else -> LinkStatus(LinkKind.NONE, LinkPhase.OFF, "Bluetooth link is off.")
         }
         model.setLink(status, arbiter.bluetoothPausedForUsb)
+        _pinpointOthersMuted.value = model.pinpointTempActive()
     }
 
     private fun bleLink(): BtrxBleLink = ble ?: BtrxBleLink(appContext, logger, object : BtrxBleLink.Events {

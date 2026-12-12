@@ -519,6 +519,7 @@ class BtrxDeskPodModel(
                     resendGattqLocked()
                 }
             } else if (previous.phase == LinkPhase.READY) {
+                endPinpointTempLocked(BtrxPodMuteSync.REASON_DISCONNECT)
                 scanLinkDownLocked()
                 resetPodBuildLocked()
             }
@@ -1720,6 +1721,7 @@ class BtrxDeskPodModel(
     fun clearPodMutesForScan(sources: List<BtrxPodMuteSync.Source>) {
         val sends = synchronized(this) {
             val now = clock()
+            endPinpointTempLocked(BtrxPodMuteSync.REASON_RESET)
             podMutes.setPodCap(pairedPod?.podId ?: 0L, pairedBuildLocked())
             val adjusted = applyOwnIgnoreLocked(now, sources)
             podMutes.remember(adjusted)
@@ -2082,13 +2084,46 @@ class BtrxDeskPodModel(
         synchronized(this) { podMutes.setExemptSrc(srcId) }
     }
 
+    /** Pinpoint opened or switched. The next mute push fills spare slots and logs the start line. */
+    fun armPinpointTemp(target: Int) {
+        synchronized(this) { podMutes.armPinpointTemp(target) }
+    }
+
+    fun pinpointTempActive(): Boolean = synchronized(this) { podMutes.tempActive }
+
+    /** Temporary mutes, including ones that did not fit on the pod. Hidden from user lists. */
+    fun pinpointTempSrcIds(): Set<Int> = synchronized(this) { podMutes.tempSrcIds() }
+
+    /** SRC_REPORT or NEW_SIGNAL id while Pinpoint's temporary mute is on. */
+    fun notePinpointFresh(srcId: Int, rssiDbm: Int?) {
+        val sends = synchronized(this) {
+            emitMuteStepLocked(podMutes.notePinpointFresh(srcId, rssiDbm, clock()))
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    /** Pinpoint ended. Restores the user's mute set. Disconnect keeps the open source exempt. */
+    fun endPinpointTemp(reason: String) {
+        val sends = synchronized(this) {
+            endPinpointTempLocked(reason)
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    private fun endPinpointTempLocked(reason: String) {
+        val send = scanLinkReadyLocked() && reason != BtrxPodMuteSync.REASON_DISCONNECT
+        emitMuteStepLocked(podMutes.endPinpointTemp(reason, clock(), send))
+    }
+
     /** Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send. */
     fun rebasePinpointExempt() {
         val sends = synchronized(this) {
             val now = clock()
             podMutes.setPodCap(pairedPod?.podId ?: 0L, pairedBuildLocked())
             if (scanLinkReadyLocked() && srcReportPodLocked()) emitMuteStepLocked(podMutes.rebaseExempt(now))
-            else podMutes.stageExempt()
+            else emitMuteStepLocked(podMutes.stageExempt(now))
             takeOutbox()
         }
         deliver(sends)
@@ -2264,6 +2299,13 @@ class BtrxDeskPodModel(
             resendGattqLocked()
         }
         noteGattqTargetLocked(arrivalMs)
+        if (podMutes.tempActive) {
+            for (r in report.records) {
+                if (r.srcId == 0) continue
+                val rssi = listOfNotNull(r.rssiPort, r.rssiStbd).maxOrNull()
+                emitMuteStepLocked(podMutes.notePinpointFresh(r.srcId, rssi, clock()))
+            }
+        }
         if (pairedPod != null) {
             notePodMuteSrcLocked(sample, report)
             imuCal.onSteer(sample.imuOk, sample.imuCal)

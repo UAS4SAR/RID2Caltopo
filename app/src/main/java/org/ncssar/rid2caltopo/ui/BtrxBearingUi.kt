@@ -86,6 +86,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxPinpoint
 import org.ncssar.rid2caltopo.btrx.BtrxOwnSuggestion
 import org.ncssar.rid2caltopo.btrx.BtrxRecentSources
 import org.ncssar.rid2caltopo.btrx.BtrxManager
+import org.ncssar.rid2caltopo.btrx.BtrxPodMuteSync
 import org.ncssar.rid2caltopo.btrx.BtrxRc33
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
@@ -1251,6 +1252,10 @@ private fun BtrxPinpointDialog() {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(shown.turnTag, style = MaterialTheme.typography.bodyMedium)
+                val othersMuted by BtrxManager.pinpointOthersMuted.collectAsState()
+                if (othersMuted) {
+                    Text(BtrxPodMuteSync.PINPOINT_TEMP_LINE, style = MaterialTheme.typography.bodyMedium)
+                }
                 Text(shown.caption, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         },

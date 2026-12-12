@@ -1,5 +1,7 @@
 package org.ncssar.rid2caltopo.btrx
 
+import java.util.Locale
+
 /**
  * Which app mutes the Drone Pod should hold (RC-30). Pure: the Desk Pod model sends the
  * frames this plans, on the same queue as SCAN_CFG. The pod keeps at most
@@ -7,8 +9,9 @@ package org.ncssar.rid2caltopo.btrx
  * after it, in memory, with no ack for op 1 / 2. A refused add can teach a lower cap.
  *
  * Priority, then first-heard order: own aircraft the user confirmed, then row ignores,
- * category rules, then the user's mutes. A rotation link follows the device's current src id
- * (op 2 on the old id). A DJI name or a launch-point tag is never a mute.
+ * category rules, then the user's mutes. While Pinpoint is open, [PRIO_TEMP] fills only the
+ * slots left after that set (loudest first). A rotation link follows the device's current
+ * src id (op 2 on the old id). A DJI name or a launch-point tag is never a mute.
  */
 object BtrxPodMuteSync {
     const val POD_MUTE_LIMIT_MAX = 32
@@ -41,6 +44,26 @@ object BtrxPodMuteSync {
     const val PRIO_USER = "user"
     /** RC-33 category rule. After row ignores, ahead of the user's other mutes. */
     const val PRIO_RULE = "rule"
+    /** Pinpoint-only. Lowest priority. Never a user mute, ignore, or saved setting. */
+    const val PRIO_TEMP = "temp"
+
+    const val REASON_CLOSED = "closed"
+    const val REASON_LOST = "lost"
+    const val REASON_SWITCH = "switch"
+    const val REASON_BACKGROUND = "background"
+    const val REASON_KILLED = "killed"
+    const val REASON_DISCONNECT = "disconnect"
+    const val REASON_RESET = "reset"
+    /** Shown on the Pinpoint panel while the temporary mute is in effect. */
+    const val PINPOINT_TEMP_LINE = "Other sources muted while pinpointing"
+
+    fun pinpointTempStart(target: Int, others: Int, sent: Int, appOnly: Int, limit: Int) =
+        "BBMUTE pinpoint_temp start target=${hex(target)} others=$others sent=$sent app_only=$appOnly limit=$limit"
+
+    fun pinpointTempEnd(reason: String, removed: Int, restored: Int) =
+        "BBMUTE pinpoint_temp end reason=$reason removed=$removed restored=$restored"
+
+    private fun hex(srcId: Int) = "%04x".format(Locale.US, srcId and 0xFFFF)
 
     const val REASON_NEW = "new"
     const val REASON_RESEND = "resend"
@@ -99,7 +122,11 @@ object BtrxPodMuteSync {
         val ranked = sources.filter { it.srcId != 0 && it.prio != null }
             .sortedWith(
                 compareBy<Source> { prioRank(it.prio) }
-                    .thenByDescending { if (it.prio == PRIO_ROW || it.prio == PRIO_RULE) it.rssiDbm ?: Int.MIN_VALUE else 0 }
+                    .thenByDescending {
+                        if (it.prio == PRIO_ROW || it.prio == PRIO_RULE || it.prio == PRIO_TEMP) {
+                            it.rssiDbm ?: Int.MIN_VALUE
+                        } else 0
+                    }
                     .thenBy { it.firstHeardUs }
                     .thenBy { it.srcId },
             )
@@ -115,7 +142,8 @@ object BtrxPodMuteSync {
         PRIO_ROW -> 1
         PRIO_RULE -> 2
         PRIO_USER -> 3
-        else -> 4
+        PRIO_TEMP -> 4
+        else -> 5
     }
 
     /**
@@ -187,10 +215,120 @@ class BtrxPodMutePlanner {
     /** Pinpoint's source. It is not a desired mute, and a taken mute is removed. 0 = none. */
     private var exemptSrc = 0
     private val removeAsked = HashSet<Int>()
+    /** Pinpoint is open and other fresh sources may use spare mute slots. */
+    private var tempOn = false
+    private var tempTarget = 0
+    /** Sticky temporary mutes. A source that goes stale stays until Pinpoint ends. */
+    private val tempHeld = LinkedHashMap<Int, BtrxPodMuteSync.Source>()
+    /** Previous target to mute on the next recompute when Pinpoint switches source. */
+    private val tempForce = HashSet<Int>()
+    private var tempSwitchFrom = 0
+    /** The next recompute logs one start line (and a switch end, when [tempSwitchFrom] is set). */
+    private var tempStartPending = false
 
     fun setExemptSrc(srcId: Int) { exemptSrc = srcId }
 
-    fun keptIds(): Set<Int> = desired.mapTo(HashSet()) { it.srcId }
+    /** User mutes only. Temporary Pinpoint mutes stay out of lists, counts, and row styling. */
+    fun keptIds(): Set<Int> = desired.filter { it.prio != BtrxPodMuteSync.PRIO_TEMP }.mapTo(HashSet()) { it.srcId }
+
+    /** Desired src ids in slot order, including temporary Pinpoint mutes. */
+    fun desiredIds(): List<Int> = desired.map { it.srcId }
+
+    val tempActive: Boolean get() = tempOn
+
+    fun tempSrcIds(): Set<Int> = tempHeld.keys.toSet()
+
+    /**
+     * Pinpoint opened on [target], or switched to it. The next [push] or [rebaseExempt]
+     * fills spare slots and writes the start line. Call after the open-time unmute of [target].
+     */
+    fun armPinpointTemp(target: Int) {
+        if (target == 0) return
+        if (tempOn && tempTarget == target) return
+        if (tempOn && tempTarget != 0) {
+            tempSwitchFrom = tempTarget
+            tempForce.add(tempTarget)
+        } else if (!tempOn) {
+            tempHeld.clear()
+            tempSwitchFrom = 0
+        }
+        tempOn = true
+        tempTarget = target
+        exemptSrc = target
+        tempStartPending = true
+    }
+
+    /**
+     * A live SRC_REPORT or NEW_SIGNAL id while Pinpoint is open. Fresh, not the target,
+     * and not already a user mute. Sticky after the first add.
+     */
+    fun notePinpointFresh(srcId: Int, rssiDbm: Int?, nowMs: Long): BtrxPodMuteSync.Step {
+        if (!tempOn || srcId == 0 || srcId == tempTarget || srcId == exemptSrc) {
+            return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        }
+        val row = present.firstOrNull { it.srcId == srcId }
+        if (row != null && row.prio != null) return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        val held = tempHeld[srcId]
+        if (held == null) {
+            tempHeld[srcId] = BtrxPodMuteSync.Source(
+                srcId, row?.logicalId ?: 0, row?.label ?: "", 0L, nowMs * 1_000L,
+                BtrxPodMuteSync.PRIO_TEMP, rssiDbm,
+            )
+        } else {
+            val next = rssiDbm ?: held.rssiDbm
+            if (next == held.rssiDbm) return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+            tempHeld[srcId] = held.copy(rssiDbm = next, ageMs = 0L)
+            if (tempStartPending || !tempRssiChangesSlots(next)) {
+                return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+            }
+        }
+        if (tempStartPending) return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        return apply(present, nowMs, queue = true)
+    }
+
+    /**
+     * Pinpoint ended. Drops the temporary class and diffs back to the user's desired set.
+     * [send] false forgets the class without frames (the link is down; reconnect clears).
+     * Disconnect keeps the pinpoint exempt so the open source stays unmuted.
+     */
+    fun endPinpointTemp(reason: String, nowMs: Long, send: Boolean): BtrxPodMuteSync.Step {
+        if (!tempOn) {
+            if (reason == BtrxPodMuteSync.REASON_RESET) exemptSrc = 0
+            return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
+        }
+        val logs = ArrayList<String>()
+        if (tempStartPending) {
+            val preview = apply(present, nowMs, queue = false)
+            logs += preview.logs
+        }
+        val before = desired.toList()
+        tempOn = false
+        tempHeld.clear()
+        tempForce.clear()
+        tempSwitchFrom = 0
+        tempStartPending = false
+        if (reason != BtrxPodMuteSync.REASON_DISCONNECT) exemptSrc = 0
+        val userPick = BtrxPodMuteSync.desired(visible(present), slotLimit())
+        desired = userPick.kept
+        val beforeIds = before.map { it.srcId }.toSet()
+        val afterIds = desired.map { it.srcId }.toSet()
+        val beforeTemp = before.filter { it.prio == BtrxPodMuteSync.PRIO_TEMP }.map { it.srcId }.toSet()
+        logs += BtrxPodMuteSync.pinpointTempEnd(
+            reason,
+            beforeTemp.count { it !in afterIds },
+            afterIds.count { it !in beforeIds },
+        )
+        noteOverflow(userPick.overflow, logs)
+        if (!send) {
+            val keep = ArrayDeque<BtrxPodMuteSync.Send>()
+            for (p in pending) if (p.prio != BtrxPodMuteSync.PRIO_TEMP) keep += p
+            pending.clear()
+            for (p in keep) pending += p
+            return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
+        }
+        queueDiff()
+        return finish(nowMs, logs)
+    }
 
     /** True once when this push queued a MUTE_REMOVE for [srcId]. */
     fun takeRemove(srcId: Int): Boolean = removeAsked.remove(srcId)
@@ -228,14 +366,8 @@ class BtrxPodMutePlanner {
     )
 
     /** Remember the set without queueing frames (the link is down; a reconnect sends it). */
-    fun remember(sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
-        present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(visible(sources), slotLimit())
-        desired = pick.kept
-        val logs = ArrayList<String>()
-        noteOverflow(pick.overflow, logs)
-        return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
-    }
+    fun remember(sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step =
+        apply(sources, nowMs = 0L, queue = false)
 
     /**
      * A fingerprint link: the old id was a user mute, so the new id is muted the same way.
@@ -245,6 +377,7 @@ class BtrxPodMutePlanner {
         if (srcId == 0 || (exemptSrc != 0 && srcId == exemptSrc)) {
             return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
         }
+        if (desired.none { it.srcId == srcId } && desired.size >= slotLimit()) dropWeakestTemp()
         if (desired.none { it.srcId == srcId }) {
             desired = desired + BtrxPodMuteSync.Source(srcId, 0, "", 0L, 0L, BtrxPodMuteSync.PRIO_USER)
         }
@@ -257,41 +390,27 @@ class BtrxPodMutePlanner {
     }
 
     /** Latest desired set, and any frames due at [nowMs] (at most 4 in the last second). */
-    fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step {
-        present = sources.filter { it.srcId != 0 }
-        val pick = BtrxPodMuteSync.desired(visible(sources), slotLimit())
-        desired = pick.kept
-        val logs = ArrayList<String>()
-        noteOverflow(pick.overflow, logs)
-        queueDiff()
-        return finish(nowMs, logs)
-    }
+    fun push(nowMs: Long, sources: List<BtrxPodMuteSync.Source>): BtrxPodMuteSync.Step =
+        apply(sources, nowMs, queue = true)
 
     /**
      * Recompute [desired] from the last set after [setExemptSrc], and queue the diff.
      * Used when pinpoint opens or closes with no fresh snapshot.
      */
-    fun rebaseExempt(nowMs: Long): BtrxPodMuteSync.Step {
-        val pick = BtrxPodMuteSync.desired(visible(present), slotLimit())
-        desired = pick.kept
-        val logs = ArrayList<String>()
-        noteOverflow(pick.overflow, logs)
-        queueDiff()
-        return finish(nowMs, logs)
-    }
+    fun rebaseExempt(nowMs: Long): BtrxPodMuteSync.Step = apply(present, nowMs, queue = true)
 
     /** Same desired-set update as [rebaseExempt], without queueing frames (the link cannot send). */
-    fun stageExempt() {
-        val pick = BtrxPodMuteSync.desired(visible(present), slotLimit())
-        desired = pick.kept
-    }
+    fun stageExempt(nowMs: Long = 0L): BtrxPodMuteSync.Step = apply(present, nowMs, queue = false)
 
     /**
      * Scan dropped the app's session mutes. Op 0, then whatever [desired] still holds
      * (own aircraft, user, launch). The caller updates that set with [remember] first.
      * Same drain, BBMUTE log line, and MUTE_ACK notes as [onSessionReset].
      */
-    fun onScanMuteReset(nowMs: Long): BtrxPodMuteSync.Step = onSessionReset(nowMs, "scan")
+    fun onScanMuteReset(nowMs: Long): BtrxPodMuteSync.Step {
+        clearTempClass()
+        return onSessionReset(nowMs, "scan")
+    }
 
     /**
      * Forget what the pod was told. Queue op 0, then the desired adds.
@@ -399,17 +518,15 @@ class BtrxPodMutePlanner {
     }
 
     private fun queueDiff() {
-        if (exemptSrc != 0) {
-            removeAsked.remove(exemptSrc)
-            val keptPending = ArrayDeque<BtrxPodMuteSync.Send>()
-            for (p in pending) {
-                if (p.srcId == exemptSrc && p.op == BtrxProtocol.MUTE_ADD) continue
-                keptPending += p
-            }
-            pending.clear()
-            for (p in keptPending) pending += p
-        }
+        if (exemptSrc != 0) removeAsked.remove(exemptSrc)
         val want = desired.associateBy { it.srcId }
+        val keptPending = ArrayDeque<BtrxPodMuteSync.Send>()
+        for (p in pending) {
+            if (p.op == BtrxProtocol.MUTE_ADD && p.srcId !in want) continue
+            keptPending += p
+        }
+        pending.clear()
+        for (p in keptPending) pending += p
         val removals = ArrayList<BtrxPodMuteSync.Send>()
         val silentTaken = ArrayList<Applied>()
         for (a in applied.values.toList()) {
@@ -470,6 +587,117 @@ class BtrxPodMutePlanner {
     private fun sendAdd(s: BtrxPodMuteSync.Source, reason: String) = BtrxPodMuteSync.Send(
         BtrxProtocol.MUTE_ADD, s.srcId, s.label, s.prio ?: BtrxPodMuteSync.PRIO_USER, reason,
     )
+
+    private fun clearTempClass() {
+        tempOn = false
+        tempHeld.clear()
+        tempForce.clear()
+        tempSwitchFrom = 0
+        tempStartPending = false
+        tempTarget = 0
+        if (desired.any { it.prio == BtrxPodMuteSync.PRIO_TEMP }) {
+            desired = desired.filter { it.prio != BtrxPodMuteSync.PRIO_TEMP }
+        }
+    }
+
+    /** User slots first. Temporary mutes take what is left, loudest RSSI then earliest first-heard. */
+    private fun apply(sources: List<BtrxPodMuteSync.Source>, nowMs: Long, queue: Boolean): BtrxPodMuteSync.Step {
+        present = sources.filter { it.srcId != 0 }
+        if (tempOn) absorbTemp()
+        val beforeIds = desired.map { it.srcId }.toSet()
+        val beforeTemp = desired.filter { it.prio == BtrxPodMuteSync.PRIO_TEMP }.map { it.srcId }.toSet()
+        val userPick = BtrxPodMuteSync.desired(visible(present), slotLimit())
+        val userUnique = visible(present).filter { it.srcId != 0 && it.prio != null }.map { it.srcId }.distinct().size
+        val temps = if (tempOn) selectTemps(userUnique) else emptyList()
+        desired = userPick.kept + temps
+        val logs = ArrayList<String>()
+        noteOverflow(userPick.overflow, logs)
+        if (tempStartPending) {
+            if (tempSwitchFrom != 0) {
+                val afterIds = desired.map { it.srcId }.toSet()
+                logs += BtrxPodMuteSync.pinpointTempEnd(
+                    BtrxPodMuteSync.REASON_SWITCH,
+                    beforeTemp.count { it !in afterIds },
+                    afterIds.count { it !in beforeIds },
+                )
+                tempSwitchFrom = 0
+            }
+            logs += startLine()
+            tempStartPending = false
+        }
+        if (!queue) return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
+        queueDiff()
+        return finish(nowMs, logs)
+    }
+
+    private fun absorbTemp() {
+        for (id in tempForce.toList()) {
+            if (id == tempTarget || id == exemptSrc) continue
+            val row = present.firstOrNull { it.srcId == id }
+            if (row != null && row.prio != null) tempHeld.remove(id)
+            else if (!tempHeld.containsKey(id)) {
+                val base = row ?: BtrxPodMuteSync.Source(id, 0, "", 0L, 0L, BtrxPodMuteSync.PRIO_TEMP, null)
+                tempHeld[id] = base.copy(prio = BtrxPodMuteSync.PRIO_TEMP)
+            }
+        }
+        tempForce.clear()
+        for (s in present) {
+            if (s.srcId == 0 || s.srcId == tempTarget || s.srcId == exemptSrc) {
+                tempHeld.remove(s.srcId)
+                continue
+            }
+            if (s.prio != null) {
+                tempHeld.remove(s.srcId)
+                continue
+            }
+            val held = tempHeld[s.srcId]
+            if (held != null) {
+                val first = minOf(held.firstHeardUs, s.firstHeardUs)
+                tempHeld[s.srcId] = s.copy(prio = BtrxPodMuteSync.PRIO_TEMP, firstHeardUs = first)
+            } else if (s.ageMs <= BtrxFreshness.MAX_AGE_MS) {
+                tempHeld[s.srcId] = s.copy(prio = BtrxPodMuteSync.PRIO_TEMP)
+            }
+        }
+    }
+
+    private fun selectTemps(userUnique: Int): List<BtrxPodMuteSync.Source> {
+        val free = (slotLimit() - userUnique).coerceAtLeast(0)
+        return tempHeld.values.sortedWith(tempOrder()).take(free).map { it.copy(prio = BtrxPodMuteSync.PRIO_TEMP) }
+    }
+
+    private fun tempOrder() = compareByDescending<BtrxPodMuteSync.Source> { it.rssiDbm ?: Int.MIN_VALUE }
+        .thenBy { it.firstHeardUs }
+        .thenBy { it.srcId }
+
+    private fun startLine(): String {
+        val sent = desired.count { it.prio == BtrxPodMuteSync.PRIO_TEMP }
+        val others = present.count { it.srcId != 0 && it.srcId != tempTarget && it.ageMs <= BtrxFreshness.MAX_AGE_MS }
+        return BtrxPodMuteSync.pinpointTempStart(
+            tempTarget, others, sent, (tempHeld.size - sent).coerceAtLeast(0), slotLimit(),
+        )
+    }
+
+    /** A louder report takes a full temporary list from the weakest slot. */
+    private fun tempRssiChangesSlots(rssi: Int?): Boolean {
+        if (rssi == null) return false
+        val sent = desired.filter { it.prio == BtrxPodMuteSync.PRIO_TEMP }
+        if (sent.isEmpty() || tempHeld.size <= sent.size) return false
+        val weakest = sent.minWithOrNull(tempOrder()) ?: return false
+        return tempOrder().compare(BtrxPodMuteSync.Source(0, 0, "", 0L, Long.MAX_VALUE, BtrxPodMuteSync.PRIO_TEMP, rssi), weakest) < 0
+    }
+
+    /** A user mute takes the slot of the weakest temporary mute. The victim stays app-only. */
+    private fun dropWeakestTemp() {
+        val weak = desired.filter { it.prio == BtrxPodMuteSync.PRIO_TEMP }.minWithOrNull(
+            compareBy<BtrxPodMuteSync.Source> { it.rssiDbm ?: Int.MIN_VALUE }
+                .thenByDescending { it.firstHeardUs }
+                .thenByDescending { it.srcId },
+        ) ?: return
+        desired = desired.filter { it.srcId != weak.srcId }
+        pending += BtrxPodMuteSync.Send(
+            BtrxProtocol.MUTE_REMOVE, weak.srcId, weak.label, BtrxPodMuteSync.PRIO_TEMP, BtrxPodMuteSync.REASON_UNMUTE,
+        )
+    }
 
     private fun noteOverflow(n: Int, logs: MutableList<String>) {
         if (n == lastOverflow) return

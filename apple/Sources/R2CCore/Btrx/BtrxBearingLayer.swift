@@ -344,6 +344,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public var onPodRestart: (() -> Void)?
     public var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Int64) -> Void)?
     public var onDeviceLink: ((Int, Int) -> Void)?
+    /// A live NEW_SIGNAL src id. Pinpoint's temporary mute uses it. Nil RSSI.
+    public var onFreshSrcId: ((Int) -> Void)?
     /// Sends SIGNAL_ACK (op, pairs). True when it went out.
     public var sendSignalAck: (Int, [BtrxRc37Wire.SignalPair]) -> Bool = { _, _ in false }
     private var ownOp3 = Set<Int>()
@@ -751,6 +753,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         guard let msg = try? BtrxProtocol.parseNewSignal(frame.payload) else { return }
         let result = signals.onNewSignal(msg, nowMs: wallMs())
         log(result.log)
+        if !backlog {
+            for e in msg.entries where e.srcId != 0 { onFreshSrcId?(e.srcId) }
+        }
         for id in result.remapped {
             d2Obs.removeValue(forKey: id)
             stateLock.lock()

@@ -499,6 +499,8 @@ class BtrxBearingLayer(
     private val unmappedCount = IntArray(1)
     var onPodRestart: (() -> Unit)? = null
     var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Long) -> Unit)? = null
+    /** A live NEW_SIGNAL src id. Pinpoint's temporary mute uses it. Null RSSI. */
+    var onFreshSrcId: ((Int) -> Unit)? = null
     /** Pinpoint state for the open source, and any BBPIN lines due. The manager logs them. */
     val pinpoint = BtrxPinpoint.Session()
     var onReportFed: ((BtrxPinpoint.View?, List<String>) -> Unit)? = null
@@ -633,6 +635,9 @@ class BtrxBearingLayer(
         refreshSignalDecisions()
         val result = signals.onNewSignal(parsed, nowMs)
         log(result.log)
+        if (!backlog) {
+            for (e in parsed.entries) if (e.srcId != 0) onFreshSrcId?.invoke(e.srcId)
+        }
         for (id in result.remapped) {
             log("BBSIG id=0x%04x remapped: old address gone, per-id state cleared".format(id))
             BtrxRc35.EllipseBook.drop(id)

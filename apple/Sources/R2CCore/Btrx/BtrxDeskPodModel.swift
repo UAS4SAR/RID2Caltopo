@@ -623,6 +623,7 @@ public final class BtrxDeskPodModel {
         pausedForUSB = bluetoothPausedForUSB
         if previous.phase == .ready && status.phase != .ready {
             podBuild.reset()
+            endPinpointTemp(BtrxPodMuteSync.reasonDisconnect)
             scanLinkLost()
         }
         if previous.phase != .ready && status.phase == .ready {
@@ -1878,6 +1879,7 @@ public final class BtrxDeskPodModel {
     /// then whatever desired remains (own aircraft, user, launch). Own-aircraft FILTER_LIST is not this list.
     /// A down link defers op 0 until it can send. `appCount` is the cleared app-mute count.
     public func clearPodMutesForScan(_ sources: [BtrxPodMuteSync.Source], appCount: Int) {
+        endPinpointTemp(BtrxPodMuteSync.reasonReset)
         log.debug("BBUI scan mute_reset app=\(appCount) pod=op0")
         let adjusted = sessionMuteSources(sources, blockedSrc: [])
         if steerMuteLinkReady && srcReportPod() {
@@ -2332,6 +2334,28 @@ public final class BtrxDeskPodModel {
     /// While pinpoint holds `srcId`, category and session mutes for it are not sent to the pod. 0 clears.
     public func setPinpointExempt(_ srcId: Int) { mutePlanner.setExemptSrc(srcId) }
 
+    /// Pinpoint opened or switched. The next mute push fills spare slots and logs the start line.
+    public func armPinpointTemp(target: Int) { mutePlanner.armPinpointTemp(target: target) }
+
+    public var pinpointTempActive: Bool { mutePlanner.tempActive }
+
+    /// Temporary mutes, including ones that did not fit on the pod. Hidden from user lists.
+    public func pinpointTempSrcIds() -> Set<Int> { mutePlanner.tempSrcIds() }
+
+    /// SRC_REPORT or NEW_SIGNAL id while Pinpoint's temporary mute is on.
+    public func notePinpointFresh(srcId: Int, rssiDbm: Int?) {
+        applyMuteStep(mutePlanner.notePinpointFresh(srcId: srcId, rssiDbm: rssiDbm, nowMs: clock()))
+    }
+
+    /// Pinpoint ended. Restores the user's mute set. Disconnect keeps the open source exempt.
+    @discardableResult
+    public func endPinpointTemp(_ reason: String) -> BtrxPodMuteSync.Step {
+        let send = steerMuteLinkReady && reason != BtrxPodMuteSync.reasonDisconnect
+        let step = mutePlanner.endPinpointTemp(reason: reason, nowMs: clock(), send: send)
+        applyMuteStep(step)
+        return step
+    }
+
     private let pinpointLists = BtrxPinpoint.Lists()
     /// Picker, pinpoint panel, or Mute… menu. Report feeds do no list work while this is false.
     public var pinpointListsOpen: Bool { pinpointLists.open }
@@ -2367,7 +2391,7 @@ public final class BtrxDeskPodModel {
         if steerMuteLinkReady && srcReportPod() {
             applyMuteStep(mutePlanner.rebaseExempt(nowMs: clock()))
         } else {
-            mutePlanner.stageExempt()
+            applyMuteStep(mutePlanner.stageExempt())
         }
     }
 
@@ -2510,6 +2534,12 @@ public final class BtrxDeskPodModel {
             resendGattq()
         } else {
             noteGattqTarget(now: arrivalMs)
+        }
+        if mutePlanner.tempActive {
+            for r in report.records where r.srcId != 0 {
+                let rssi = [r.rssiPort, r.rssiStbd].compactMap { $0 }.max()
+                applyMuteStep(mutePlanner.notePinpointFresh(srcId: r.srcId, rssiDbm: rssi, nowMs: clock()))
+            }
         }
         if pairedPod != nil {
             notePodMuteSrc(sample, report)

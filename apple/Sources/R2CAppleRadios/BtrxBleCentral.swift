@@ -171,6 +171,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             layer.sendSignalAck = { [weak m] op, pairs in m?.sendSignalAck(op: op, pairs: pairs) ?? false }
             layer.onSrcSample = { [weak m] sample, report, arrival in m?.onSrcSample(sample, report, arrivalMs: arrival) }
             layer.onDeviceLink = { [weak m] op, srcId in m?.carryDeviceLink(op: op, srcId: srcId) }
+            layer.onFreshSrcId = { [weak m] srcId in m?.notePinpointFresh(srcId: srcId, rssiDbm: nil) }
             m.enginePicksTarget = true
             m.onOwnOp3 = { [weak layer] srcId in layer?.noteOwnOp3(srcId) }
             m.onOwnSaved = { [weak layer] srcId in
@@ -212,9 +213,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                     self.model.clearPodMutesForScan(sources, appCount: appCount)
                     self.bearing.clearSessionHides()
                     self.bearing.resetForScan()
-                    if self.model.pinpointListsOpen {
-                        self.publishPinpoint(view: nil, updateView: false, rebuild: true, resort: false)
-                    }
+                    self.publishPinpoint(view: nil, updateView: true, rebuild: self.model.pinpointListsOpen, resort: false)
                     self.publish()
                 }
             }
@@ -421,6 +420,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             }
             store.setPinpointExempt(id)
             model.setPinpointExempt(id)
+            model.armPinpointTemp(target: id)
             if let snap {
                 bearing.applySessionHides()
                 let warnings = model.noteBearingMutes(bearing.podMuteSources(snap))
@@ -443,6 +443,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             bearing.logPinpoint(bearing.pinpoint.close())
             BtrxIgnoreStore.shared.clearPinpointExempt()
             model.setPinpointExempt(0)
+            model.endPinpointTemp(BtrxPodMuteSync.reasonClosed)
             if let snap = bearing.currentSnapshot() {
                 bearing.applySessionHides()
                 let warnings = model.noteBearingMutes(bearing.podMuteSources(snap))
@@ -504,7 +505,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         let held = model.podMuteHeld()
         let ranked = BtrxPinpoint.rowsWithoutBearing(
             seen: bearing.seenSignals(),
-            podMuted: held.kept.union(held.acked),
+            podMuted: held.kept.union(held.acked).subtracting(model.pinpointTempSrcIds()),
             sessionSrc: BtrxIgnoreStore.shared.sessionSrcIds(),
             wallMs: now)
         let ids = ranked.map(\.key)
@@ -518,7 +519,9 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         queue.async { [self] in
             _ = BtrxIgnoreStore.shared.clearAllForScan()
             nearbyOrder.reset()
+            model.endPinpointTemp(BtrxPodMuteSync.reasonReset)
             bearing.clearDisplayedSession()
+            publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
         }
     }
 
@@ -567,7 +570,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         }
         let nowUs = snap?.tUs ?? 0
         let held = model.podMuteHeld()
-        let podMuted = held.kept.union(held.acked)
+        let podMuted = held.kept.union(held.acked).subtracting(model.pinpointTempSrcIds())
         let bearingRows = sources.map { s -> BtrxPinpoint.RankSource in
             let info = bearing.deviceInfoFor(source: s, sources: sources)
             let subject = byKey[s.key]
@@ -1130,7 +1133,30 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         if let reason { log.debug("watched source quiet: \(reason)") }
     }
 
-    private func publish() { events.snapshot(model.snapshot()) }
+    private func publish() {
+        events.snapshot(model.snapshot())
+        onPinpointTemp?(model.pinpointTempActive)
+    }
+
+    /// The app left the foreground, or is being terminated. Ends Pinpoint's temporary mutes.
+    func endPinpointTemp(_ reason: String) {
+        queue.async { [self] in
+            let open = bearing.pinpoint.isOpen || model.pinpointTempActive
+            if !open && reason != BtrxPodMuteSync.reasonReset { return }
+            if reason != BtrxPodMuteSync.reasonDisconnect {
+                bearing.logPinpoint(bearing.pinpoint.close())
+                BtrxIgnoreStore.shared.clearPinpointExempt()
+                model.setPinpointExempt(0)
+            }
+            model.endPinpointTemp(reason)
+            if reason != BtrxPodMuteSync.reasonDisconnect {
+                publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
+            }
+            publish()
+        }
+    }
+
+    var onPinpointTemp: ((Bool) -> Void)?
 }
 
 // MARK: - CBCentralManagerDelegate
@@ -1233,8 +1259,11 @@ extension BtrxBleCentral: CBPeripheralDelegate {
 
 extension BtrxBleCentral: BtrxClientListener {
     func onConfigured(localNode: UInt32) {
+        model.endPinpointTemp(BtrxPodMuteSync.reasonReset)
         model.onConfigured(localNode: localNode)
         bearing.onConnected()
+        publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
+        onPinpointTemp?(false)
         onReady()
     }
 
@@ -1419,6 +1448,9 @@ public final class BtrxDeskPodCenter: ObservableObject {
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
         let activeScan = BtrxScan.readActiveScan(defaults)
         central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores, activeScan: activeScan)
+        central.onPinpointTemp = { [weak self] on in
+            Task { @MainActor in self?.pinpointOthersMuted = on }
+        }
         central.onPinpointUi = { [weak self] view, updateView, rows, pending, bulk in
             Task { @MainActor in
                 guard let self else { return }
@@ -1620,6 +1652,9 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// Closes the panel, stops the BBPIN line, and lets category rules mute the source again.
     public func closePinpoint() { central.closePinpoint() }
 
+    /// Background, termination, or a lost source closing the panel. Restores temporary mutes.
+    public func endPinpointTemp(_ reason: String) { central.endPinpointTemp(reason) }
+
     /// Picker opened or closed. Opening ranks once. Reports while it stays open keep that order.
     public func setPinpointPickerOpen(_ open: Bool) { central.setPinpointPickerOpen(open) }
 
@@ -1711,6 +1746,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public var bearing: BtrxBearingLayer { central.bearing }
     /// Open pinpoint panel. Nil when the panel is closed.
     @Published public private(set) var pinpoint: BtrxPinpoint.View?
+    /// True while other sources are temporarily muted for the open Pinpoint panel.
+    @Published public private(set) var pinpointOthersMuted = false
     /// Bearing sources unioned with signal, name, and pod-mute src ids. Order freezes while the picker is open.
     @Published public private(set) var pickerRows: [BtrxPinpoint.PickerRow] = []
     /// Seen-signal rows when the bearing engine has no view. At most one rebuild a second while shown.
@@ -1742,7 +1779,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 guard let self else { return }
                 if on && !running { self.bearingOn = false }
                 self.bearingError = error
-                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
+                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pinpointOthersMuted = false; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
             } })
     }
 

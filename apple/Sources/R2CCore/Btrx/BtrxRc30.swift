@@ -34,6 +34,26 @@ public enum BtrxPodMuteSync {
     public static let prioUser = "user"
     /// RC-33 category rule. After the user's mutes.
     public static let prioRule = "rule"
+    /// Pinpoint-only. Lowest priority. Never a user mute, ignore, or saved setting.
+    public static let prioTemp = "temp"
+
+    public static let reasonClosed = "closed"
+    public static let reasonLost = "lost"
+    public static let reasonSwitch = "switch"
+    public static let reasonBackground = "background"
+    public static let reasonKilled = "killed"
+    public static let reasonDisconnect = "disconnect"
+    public static let reasonReset = "reset"
+    /// Shown on the Pinpoint panel while the temporary mute is in effect.
+    public static let pinpointTempLine = "Other sources muted while pinpointing"
+
+    public static func pinpointTempStart(target: Int, others: Int, sent: Int, appOnly: Int, limit: Int) -> String {
+        "BBMUTE pinpoint_temp start target=\(BtrxPinpoint.srcHex(target)) others=\(others) sent=\(sent) app_only=\(appOnly) limit=\(limit)"
+    }
+
+    public static func pinpointTempEnd(reason: String, removed: Int, restored: Int) -> String {
+        "BBMUTE pinpoint_temp end reason=\(reason) removed=\(removed) restored=\(restored)"
+    }
 
     public static let reasonNew = "new"
     public static let reasonResend = "resend"
@@ -115,7 +135,8 @@ public enum BtrxPodMuteSync {
         let ranked = sources.filter { $0.srcId != 0 && $0.prio != nil }.sorted { a, b in
             let pa = rank(a.prio), pb = rank(b.prio)
             if pa != pb { return pa < pb }
-            if (a.prio == prioRow || a.prio == prioRule), a.rssiDbm != b.rssiDbm { return a.rssiDbm > b.rssiDbm }
+            let loud = a.prio == prioRow || a.prio == prioRule || a.prio == prioTemp
+            if loud, a.rssiDbm != b.rssiDbm { return a.rssiDbm > b.rssiDbm }
             if a.firstHeardUs != b.firstHeardUs { return a.firstHeardUs < b.firstHeardUs }
             return a.srcId < b.srcId
         }
@@ -132,7 +153,8 @@ public enum BtrxPodMuteSync {
         case prioRow: return 1
         case prioUser: return 2
         case prioRule: return 3
-        default: return 4
+        case prioTemp: return 4
+        default: return 5
         }
     }
 
@@ -184,6 +206,16 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     /// Pinpoint's source. It is not a desired mute, and a taken mute is removed. 0 = none.
     private var exemptSrc = 0
     private var removeAsked = Set<Int>()
+    /// Pinpoint is open and other fresh sources may use spare mute slots.
+    private var tempOn = false
+    private var tempTarget = 0
+    /// Sticky temporary mutes. A source that goes stale stays until Pinpoint ends.
+    private var tempHeld: [Int: BtrxPodMuteSync.Source] = [:]
+    /// Previous target to mute on the next recompute when Pinpoint switches source.
+    private var tempForce = Set<Int>()
+    private var tempSwitchFrom = 0
+    /// The next recompute logs one start line (and a switch end, when `tempSwitchFrom` is set).
+    private var tempStartPending = false
     private var lastOverflow = -1
     private var clearStreak = 0
     private var noMutesResent = false
@@ -227,18 +259,14 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     /// Remember the set without queueing frames (the link is down; a later reset sends it).
     public mutating func remember(_ sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
-        present = sources.filter { $0.srcId != 0 }
-        let pick = BtrxPodMuteSync.desired(visible(sources), limit: limit)
-        desired = pick.kept
-        var logs: [String] = []
-        noteOverflow(pick.overflow, &logs)
-        return BtrxPodMuteSync.Step(frames: [], logs: logs, warnings: warnings())
+        apply(sources, nowMs: 0, queue: false)
     }
 
     /// Scan dropped the app's session mutes. Install `sources` (the set after that drop),
     /// forget pending and applied adds, then op 0 and only what `sources` still desires.
     /// A cleared row is not re-added. Own aircraft, user, and launch stay when the caller kept them.
     public mutating func onScanMuteReset(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
+        clearTempClass()
         present = sources.filter { $0.srcId != 0 }
         desired = BtrxPodMuteSync.desired(visible(sources), limit: limit).kept
         return onSessionReset(nowMs: nowMs, reason: "scan")
@@ -247,7 +275,8 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     /// Scan op 0 using the set last installed by ``remember`` or ``onScanMuteReset(_:sources:)``.
     /// Pending and applied adds are dropped; only the current desired set is re-added.
     public mutating func onScanMuteReset(nowMs: Int64) -> BtrxPodMuteSync.Step {
-        onSessionReset(nowMs: nowMs, reason: "scan")
+        clearTempClass()
+        return onSessionReset(nowMs: nowMs, reason: "scan")
     }
 
     /// Forget what the pod was told. Queue op 0, then the desired adds. `reason` is on the clear and each add.
@@ -268,6 +297,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     /// A fingerprint link: the old id was a user mute, so the new id is muted the same way.
     public mutating func carryUserMute(srcId: Int, nowMs: Int64) -> BtrxPodMuteSync.Step {
         if srcId == 0 || srcId == exemptSrc { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: []) }
+        if !desired.contains(where: { $0.srcId == srcId }) && desired.count >= limit { dropWeakestTemp() }
         if !desired.contains(where: { $0.srcId == srcId }) {
             desired.append(BtrxPodMuteSync.Source(srcId: srcId, logicalId: 0, label: "", ageMs: 0, firstHeardUs: 0, prio: BtrxPodMuteSync.prioUser))
         }
@@ -279,11 +309,8 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     }
 
     public mutating func push(nowMs: Int64, sources: [BtrxPodMuteSync.Source]) -> BtrxPodMuteSync.Step {
-        present = sources.filter { $0.srcId != 0 }
-        let pick = BtrxPodMuteSync.desired(visible(sources), limit: limit)
-        desired = pick.kept
-        var logs: [String] = []
-        noteOverflow(pick.overflow, &logs)
+        let staged = apply(sources, nowMs: nowMs, queue: false)
+        var logs = staged.logs
         if let reason = sessionReason {
             sessionReason = nil
             graceFromMs = nowMs
@@ -384,24 +411,100 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public mutating func setExemptSrc(_ srcId: Int) { exemptSrc = srcId }
 
-    public func keptIds() -> Set<Int> { Set(desired.map(\.srcId)) }
+    /// User mutes only. Temporary Pinpoint mutes stay out of lists, counts, and row styling.
+    public func keptIds() -> Set<Int> { Set(desired.filter { $0.prio != BtrxPodMuteSync.prioTemp }.map(\.srcId)) }
+
+    /// Desired src ids in slot order, including temporary Pinpoint mutes.
+    public func desiredIds() -> [Int] { desired.map(\.srcId) }
+
+    public var tempActive: Bool { tempOn }
+
+    public func tempSrcIds() -> Set<Int> { Set(tempHeld.keys) }
+
+    /// Pinpoint opened or switched. The next push or rebase fills spare slots and logs the start line.
+    public mutating func armPinpointTemp(target: Int) {
+        if target == 0 { return }
+        if tempOn && tempTarget == target { return }
+        if tempOn && tempTarget != 0 {
+            tempSwitchFrom = tempTarget
+            tempForce.insert(tempTarget)
+        } else if !tempOn {
+            tempHeld.removeAll()
+            tempSwitchFrom = 0
+        }
+        tempOn = true
+        tempTarget = target
+        exemptSrc = target
+        tempStartPending = true
+    }
+
+    /// A live SRC_REPORT or NEW_SIGNAL id while Pinpoint is open.
+    public mutating func notePinpointFresh(srcId: Int, rssiDbm: Int?, nowMs: Int64) -> BtrxPodMuteSync.Step {
+        if !tempOn || srcId == 0 || srcId == tempTarget || srcId == exemptSrc {
+            return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings())
+        }
+        let row = present.first { $0.srcId == srcId }
+        if row?.prio != nil { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings()) }
+        if tempHeld[srcId] == nil {
+            tempHeld[srcId] = BtrxPodMuteSync.Source(
+                srcId: srcId, logicalId: row?.logicalId ?? 0, label: row?.label ?? "", ageMs: 0,
+                firstHeardUs: nowMs * 1_000, prio: BtrxPodMuteSync.prioTemp, rssiDbm: rssiDbm ?? -128)
+        } else if let rssiDbm, var held = tempHeld[srcId], held.rssiDbm != rssiDbm {
+            held.rssiDbm = rssiDbm
+            held.ageMs = 0
+            tempHeld[srcId] = held
+            if tempStartPending || !tempRssiChangesSlots(rssiDbm) {
+                return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings())
+            }
+        } else {
+            return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings())
+        }
+        if tempStartPending { return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings()) }
+        return push(nowMs: nowMs, sources: present)
+    }
+
+    /// Pinpoint ended. Disconnect keeps the pinpoint exempt so the open source stays unmuted.
+    public mutating func endPinpointTemp(reason: String, nowMs: Int64, send: Bool) -> BtrxPodMuteSync.Step {
+        if !tempOn {
+            if reason == BtrxPodMuteSync.reasonReset { exemptSrc = 0 }
+            return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings())
+        }
+        var logs: [String] = []
+        if tempStartPending {
+            let preview = apply(present, nowMs: nowMs, queue: false)
+            logs.append(contentsOf: preview.logs)
+        }
+        let before = desired
+        clearTempClass()
+        if reason != BtrxPodMuteSync.reasonDisconnect { exemptSrc = 0 }
+        let userPick = BtrxPodMuteSync.desired(visible(present), limit: limit)
+        desired = userPick.kept
+        let beforeIds = Set(before.map(\.srcId))
+        let afterIds = Set(desired.map(\.srcId))
+        let beforeTemp = Set(before.filter { $0.prio == BtrxPodMuteSync.prioTemp }.map(\.srcId))
+        logs.append(BtrxPodMuteSync.pinpointTempEnd(
+            reason: reason, removed: beforeTemp.filter { !afterIds.contains($0) }.count,
+            restored: afterIds.filter { !beforeIds.contains($0) }.count))
+        noteOverflow(userPick.overflow, &logs)
+        if !send {
+            pending.removeAll { $0.prio == BtrxPodMuteSync.prioTemp }
+            return BtrxPodMuteSync.Step(frames: [], logs: logs, warnings: warnings())
+        }
+        queueDiff()
+        return finish(nowMs, &logs)
+    }
 
     /// True once when this push queued a MUTE_REMOVE for `srcId`.
     public mutating func takeRemove(_ srcId: Int) -> Bool { removeAsked.remove(srcId) != nil }
 
     /// Recompute desired from the last set after ``setExemptSrc``, and queue the diff.
     public mutating func rebaseExempt(nowMs: Int64) -> BtrxPodMuteSync.Step {
-        let pick = BtrxPodMuteSync.desired(visible(present), limit: limit)
-        desired = pick.kept
-        var logs: [String] = []
-        noteOverflow(pick.overflow, &logs)
-        queueDiff()
-        return finish(nowMs, &logs)
+        push(nowMs: nowMs, sources: present)
     }
 
     /// Same desired-set update as ``rebaseExempt``, without queueing frames (the link cannot send).
-    public mutating func stageExempt() {
-        desired = BtrxPodMuteSync.desired(visible(present), limit: limit).kept
+    public mutating func stageExempt() -> BtrxPodMuteSync.Step {
+        apply(present, nowMs: 0, queue: false)
     }
 
     private func visible(_ sources: [BtrxPodMuteSync.Source]) -> [BtrxPodMuteSync.Source] {
@@ -415,11 +518,9 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     }
 
     private mutating func queueDiff() {
-        if exemptSrc != 0 {
-            removeAsked.remove(exemptSrc)
-            pending.removeAll { $0.srcId == exemptSrc && $0.op == BtrxProtocol.MUTE_ADD }
-        }
+        if exemptSrc != 0 { removeAsked.remove(exemptSrc) }
         let want = Dictionary(uniqueKeysWithValues: desired.map { ($0.srcId, $0) })
+        pending.removeAll { $0.op == BtrxProtocol.MUTE_ADD && want[$0.srcId] == nil }
         var removals: [BtrxPodMuteSync.Send] = []
         var silentTaken: [Applied] = []
         for id in appliedOrder {
@@ -471,7 +572,8 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         case BtrxPodMuteSync.prioRow: return 1
         case BtrxPodMuteSync.prioUser: return 2
         case BtrxPodMuteSync.prioRule: return 3
-        default: return 4
+        case BtrxPodMuteSync.prioTemp: return 4
+        default: return 5
         }
     }
 
@@ -481,6 +583,125 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     private func source(_ a: Applied) -> BtrxPodMuteSync.Source {
         BtrxPodMuteSync.Source(srcId: a.srcId, logicalId: a.logicalId, label: a.label, ageMs: 0, firstHeardUs: 0, prio: a.prio)
+    }
+
+    private mutating func clearTempClass() {
+        tempOn = false
+        tempHeld.removeAll()
+        tempForce.removeAll()
+        tempSwitchFrom = 0
+        tempStartPending = false
+        tempTarget = 0
+        if desired.contains(where: { $0.prio == BtrxPodMuteSync.prioTemp }) {
+            desired.removeAll { $0.prio == BtrxPodMuteSync.prioTemp }
+        }
+    }
+
+    /// User slots first. Temporary mutes take what is left, loudest RSSI then earliest first-heard.
+    private mutating func apply(_ sources: [BtrxPodMuteSync.Source], nowMs: Int64, queue: Bool) -> BtrxPodMuteSync.Step {
+        _ = nowMs
+        _ = queue
+        present = sources.filter { $0.srcId != 0 }
+        if tempOn { absorbTemp() }
+        let beforeIds = Set(desired.map(\.srcId))
+        let beforeTemp = Set(desired.filter { $0.prio == BtrxPodMuteSync.prioTemp }.map(\.srcId))
+        let userPick = BtrxPodMuteSync.desired(visible(present), limit: limit)
+        let userUnique = Set(visible(present).filter { $0.srcId != 0 && $0.prio != nil }.map(\.srcId)).count
+        let temps = tempOn ? selectTemps(userUnique) : []
+        desired = userPick.kept + temps
+        var logs: [String] = []
+        noteOverflow(userPick.overflow, &logs)
+        if tempStartPending {
+            if tempSwitchFrom != 0 {
+                let afterIds = Set(desired.map(\.srcId))
+                logs.append(BtrxPodMuteSync.pinpointTempEnd(
+                    reason: BtrxPodMuteSync.reasonSwitch,
+                    removed: beforeTemp.filter { !afterIds.contains($0) }.count,
+                    restored: afterIds.filter { !beforeIds.contains($0) }.count))
+                tempSwitchFrom = 0
+            }
+            logs.append(startLine())
+            tempStartPending = false
+        }
+        return BtrxPodMuteSync.Step(frames: [], logs: logs, warnings: warnings())
+    }
+
+    private mutating func absorbTemp() {
+        for id in tempForce {
+            if id == tempTarget || id == exemptSrc { continue }
+            let row = present.first { $0.srcId == id }
+            if row?.prio != nil { tempHeld.removeValue(forKey: id) }
+            else if tempHeld[id] == nil {
+                var base = row ?? BtrxPodMuteSync.Source(srcId: id, logicalId: 0, label: "", ageMs: 0, firstHeardUs: 0, prio: BtrxPodMuteSync.prioTemp)
+                base.prio = BtrxPodMuteSync.prioTemp
+                tempHeld[id] = base
+            }
+        }
+        tempForce.removeAll()
+        for s in present {
+            if s.srcId == 0 || s.srcId == tempTarget || s.srcId == exemptSrc {
+                tempHeld.removeValue(forKey: s.srcId)
+                continue
+            }
+            if s.prio != nil {
+                tempHeld.removeValue(forKey: s.srcId)
+                continue
+            }
+            if var held = tempHeld[s.srcId] {
+                var copy = s
+                copy.prio = BtrxPodMuteSync.prioTemp
+                copy.firstHeardUs = min(held.firstHeardUs, s.firstHeardUs)
+                tempHeld[s.srcId] = copy
+            } else if s.ageMs <= BtrxFreshness.maxAgeMs {
+                var copy = s
+                copy.prio = BtrxPodMuteSync.prioTemp
+                tempHeld[s.srcId] = copy
+            }
+        }
+    }
+
+    private func selectTemps(_ userUnique: Int) -> [BtrxPodMuteSync.Source] {
+        let free = max(0, limit - userUnique)
+        let ranked = tempHeld.values.sorted { a, b in
+            if a.rssiDbm != b.rssiDbm { return a.rssiDbm > b.rssiDbm }
+            if a.firstHeardUs != b.firstHeardUs { return a.firstHeardUs < b.firstHeardUs }
+            return a.srcId < b.srcId
+        }
+        return ranked.prefix(free).map { s in
+            var copy = s
+            copy.prio = BtrxPodMuteSync.prioTemp
+            return copy
+        }
+    }
+
+    private func startLine() -> String {
+        let sent = desired.filter { $0.prio == BtrxPodMuteSync.prioTemp }.count
+        let others = present.filter { $0.srcId != 0 && $0.srcId != tempTarget && $0.ageMs <= BtrxFreshness.maxAgeMs }.count
+        return BtrxPodMuteSync.pinpointTempStart(
+            target: tempTarget, others: others, sent: sent, appOnly: max(0, tempHeld.count - sent), limit: limit)
+    }
+
+    private func tempRssiChangesSlots(_ rssi: Int) -> Bool {
+        let sent = desired.filter { $0.prio == BtrxPodMuteSync.prioTemp }
+        if sent.isEmpty || tempHeld.count <= sent.count { return false }
+        guard let weakest = sent.min(by: { a, b in
+            if a.rssiDbm != b.rssiDbm { return a.rssiDbm < b.rssiDbm }
+            if a.firstHeardUs != b.firstHeardUs { return a.firstHeardUs > b.firstHeardUs }
+            return a.srcId > b.srcId
+        }) else { return false }
+        if rssi != weakest.rssiDbm { return rssi > weakest.rssiDbm }
+        return false
+    }
+
+    /// A user mute takes the slot of the weakest temporary mute. The victim stays app-only.
+    private mutating func dropWeakestTemp() {
+        guard let weak = desired.filter({ $0.prio == BtrxPodMuteSync.prioTemp }).min(by: { a, b in
+            if a.rssiDbm != b.rssiDbm { return a.rssiDbm < b.rssiDbm }
+            if a.firstHeardUs != b.firstHeardUs { return a.firstHeardUs > b.firstHeardUs }
+            return a.srcId > b.srcId
+        }) else { return }
+        desired.removeAll { $0.srcId == weak.srcId }
+        pending.append(BtrxPodMuteSync.Send(op: 2, srcId: weak.srcId, label: weak.label, prio: BtrxPodMuteSync.prioTemp, reason: BtrxPodMuteSync.reasonUnmute))
     }
 
     private mutating func noteOverflow(_ n: Int, _ logs: inout [String]) {

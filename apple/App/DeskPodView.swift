@@ -1995,6 +1995,9 @@ private struct BtrxPinpointPanel: View {
                     .font(.body)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(view?.turnTag ?? "—").font(.body).frame(maxWidth: .infinity, alignment: .leading)
+                if center.pinpointOthersMuted {
+                    Text(BtrxPodMuteSync.pinpointTempLine).font(.body).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Text(view?.caption ?? BtrxPinpoint.CAPTION)
                     .font(.caption2)
                     .foregroundStyle(.secondary)

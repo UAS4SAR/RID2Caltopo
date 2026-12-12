@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 473 (December 11, 2026): Android `versionCode` 473; Apple `CURRENT_PROJECT_VERSION` 473 (Debug and Release). While Pinpoint is open, other fresh sources are temporarily muted in the Drone Pod's spare slots and restored when Pinpoint ends.
+
 ### Unreleased — build 472 (December 11, 2026): Android `versionCode` 472; Apple `CURRENT_PROJECT_VERSION` 472 (Debug and Release). Sources older than 60 s leave every list; a Desk Pod backlog does not refresh last-heard; list order stays until Refresh.
 
 ### Unreleased — build 471 (December 11, 2026): Android `versionCode` 471; Apple `CURRENT_PROJECT_VERSION` 471 (Debug and Release). BTRX logs omit coordinates.

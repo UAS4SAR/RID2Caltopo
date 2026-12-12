@@ -72,6 +72,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.savedstate.SavedStateRegistryOwner
 import com.google.android.material.snackbar.Snackbar
 import org.ncssar.rid2caltopo.BuildConfig
+import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.data.CaltopoClient
 import org.ncssar.rid2caltopo.data.CaltopoPersonalSession
 import org.ncssar.rid2caltopo.mapping.MappingWorkRuntime
@@ -1378,6 +1379,7 @@ class R2CActivity :
 
     override fun onStop() {
         if (!settingsReadyActivityCreated) { super.onStop(); return }
+        if (!isChangingConfigurations) BtrxManager.onAppBackground()
         systemUnlockPresentationJob?.cancel()
         ScanningService.setDisplayActive(applicationContext, false, externalDisplayConnected)
         // App stop: copy pending session log lines to the Archive Dir (background, no wait).

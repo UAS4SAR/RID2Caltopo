@@ -239,6 +239,7 @@ public class ScanningService extends Service {
 
     @Override
     public void onDestroy() {
+        org.ncssar.rid2caltopo.btrx.BtrxManager.INSTANCE.onAppKilled();
         settingsServiceStopped = true;
         pendingSettingsCommands.clear();
         CTDebug(TAG, String.format(Locale.US,
@@ -372,6 +373,7 @@ public class ScanningService extends Service {
      */
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        org.ncssar.rid2caltopo.btrx.BtrxManager.INSTANCE.onAppKilled();
         CTDebug(TAG, "onTaskRemoved(): running the clean shutdown before stopping.");
         startTaskRemovalShutdown("task removed from Recents");
         super.onTaskRemoved(rootIntent);
