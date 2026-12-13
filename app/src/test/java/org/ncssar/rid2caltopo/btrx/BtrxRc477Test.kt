@@ -2,6 +2,7 @@ package org.ncssar.rid2caltopo.btrx
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.ncssar.rid2caltopo.data.DisplayUnits
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -185,7 +186,7 @@ class BtrxRc477Test {
         assertFalse(lowerSparse.contains("life"))
         assertFalse(lowerSparse.contains("proximity alert"))
         BtrxSigTables.install("S\tBEEF\tBeacon\n")
-        val full = BtrxRc477.clueDescription(BtrxRc477.ClueText(
+        val text = BtrxRc477.ClueText(
             maker = "Garmin",
             category = BtrxCategory.WATCH,
             advertisedName = "  Ada  ",
@@ -197,7 +198,8 @@ class BtrxRc477Test {
             reports = 4,
             plusMinus2sM = 3.2f,
             timeText = "noon",
-        ))
+        )
+        val full = BtrxRc477.clueDescription(text, DisplayUnits.METRIC)
         assertTrue(full.contains("Maker: Garmin"))
         assertTrue(full.contains("Category: watch"))
         assertTrue(full.contains("Advertised name: Ada"))
@@ -210,9 +212,15 @@ class BtrxRc477Test {
         assertFalse(full.lowercase().contains("life"))
         assertFalse(full.lowercase().contains("proximity alert"))
         assertFalse(full.contains("latitude"))
-        val wide = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM = 2500f))
+        val wide = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM = 2500f), DisplayUnits.METRIC)
         assertTrue(wide.contains("±2500 m (2 sigma)"))
         assertTrue(wide.contains("accuracy ring ±2000 m"))
+        val imperial = BtrxRc477.clueDescription(text, DisplayUnits.IMPERIAL)
+        assertTrue(imperial.contains("estimated, accuracy about ±10 ft (2 sigma)"))
+        assertTrue(imperial.contains("accuracy ring ±16 ft"))
+        val wideFeet = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM = 2500f), DisplayUnits.IMPERIAL)
+        assertTrue(wideFeet.contains("±8202 ft (2 sigma)"))
+        assertTrue(wideFeet.contains("accuracy ring ±6562 ft"))
         assertEquals(5.0, BtrxRc477.ringRadiusM(0f), 0.0)
         assertEquals(5.0, BtrxRc477.ringRadiusM(4.9f), 0.0)
         assertEquals(15.24, BtrxRc477.ringRadiusM(15.24f), 0.001)

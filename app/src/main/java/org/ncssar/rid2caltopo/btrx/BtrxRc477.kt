@@ -1,6 +1,8 @@
 package org.ncssar.rid2caltopo.btrx
 
 import java.util.Locale
+import org.ncssar.rid2caltopo.data.DisplayUnits
+import org.ncssar.rid2caltopo.data.Units
 
 /**
  * Build 477 display helpers. Category comes from [BtrxCategory] (appearance, then
@@ -182,7 +184,7 @@ object BtrxRc477 {
      * Prefill body. Skips anything that is not known. Service names come from [BtrxSigTables],
      * otherwise `0x` hex. The accuracy ring uses [ringRadiusM]. Never a life-safety or proximity sentence.
      */
-    fun clueDescription(text: ClueText): String {
+    fun clueDescription(text: ClueText, units: DisplayUnits = Units.current): String {
         val lines = ArrayList<String>()
         knownName(text.maker)?.let { lines += "Maker: $it" }
         knownCategory(text.category)?.let { lines += "Category: $it" }
@@ -195,9 +197,9 @@ object BtrxRc477 {
         rssiLine(text.lastRssiDbm, text.maxRssiDbm, text.reports)?.let { lines += it }
         val raw = text.plusMinus2sM
         if (raw != null && raw.isFinite() && raw >= 0f) {
-            lines += "estimated, accuracy about ±${wholeMeters(raw.toDouble())} m (2 sigma)"
+            lines += "estimated, accuracy about ±${units.length(raw.toDouble())} (2 sigma)"
             val ring = ringRadiusM(raw)
-            if (ring.isFinite()) lines += "accuracy ring ±${wholeMeters(ring)} m"
+            if (ring.isFinite()) lines += "accuracy ring ±${units.length(ring)}"
         }
         lines += NOT_A_GPS_FIX
         text.timeText.trim().takeIf { it.isNotEmpty() }?.let { lines += "Time: $it" }
@@ -264,8 +266,6 @@ object BtrxRc477 {
         val cleaned = raw?.let { BtrxSourceLabel.sanitize(it) }?.trim().orEmpty()
         return cleaned.ifEmpty { null }
     }
-
-    private fun wholeMeters(m: Double): String = kotlin.math.round(m).toInt().toString()
 
     private fun advertised(source: BtrxBearingSource, info: BtrxDeviceInfo?): String? {
         info?.name?.let { BtrxSourceLabel.sanitize(it) }?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -338,6 +338,8 @@ object BtrxDeviceClue {
         /** Raw ±2σ at submit. The CalTopo ring uses this; [ringRadiusM] is the clamped map ring. */
         val plusMinus2sM: Float = Float.NaN,
         val keepIgnored: Boolean = false,
+        /** Map-label name (`labelName`) captured at submit. The ring title uses this, not the dialog name. */
+        val mapLabel: String = "",
     )
 
     sealed class Result {

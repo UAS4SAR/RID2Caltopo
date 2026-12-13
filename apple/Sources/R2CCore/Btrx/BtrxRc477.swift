@@ -189,7 +189,7 @@ public enum BtrxRc477 {
 
     /// Prefill body. Skips anything that is not known. Service names come from `BtrxSigTables`,
     /// otherwise `0x` hex. The accuracy ring uses `ringRadiusM`.
-    public static func clueDescription(_ text: ClueText) -> String {
+    public static func clueDescription(_ text: ClueText, units: DisplayUnits = .current) -> String {
         var lines: [String] = []
         if let maker = knownName(text.maker) { lines.append("Maker: \(maker)") }
         if let category = knownCategory(text.category) { lines.append("Category: \(category)") }
@@ -201,9 +201,9 @@ public enum BtrxRc477 {
         }
         if let rssi = rssiLine(text.lastRssiDbm, text.maxRssiDbm, text.reports) { lines.append(rssi) }
         if let raw = text.plusMinus2sM, raw.isFinite, raw >= 0 {
-            lines.append("estimated, accuracy about ±\(wholeMeters(Double(raw))) m (2 sigma)")
+            lines.append("estimated, accuracy about ±\(units.length(Double(raw))) (2 sigma)")
             let ring = ringRadiusM(raw)
-            if ring.isFinite { lines.append("accuracy ring ±\(wholeMeters(ring)) m") }
+            if ring.isFinite { lines.append("accuracy ring ±\(units.length(ring))") }
         }
         lines.append(notAGpsFix)
         let time = text.timeText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,8 +271,6 @@ public enum BtrxRc477 {
         let cleaned = BtrxSourceLabel.sanitize(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : cleaned
     }
-
-    private static func wholeMeters(_ m: Double) -> String { String(Int(m.rounded())) }
 
     private static func advertised(_ source: BtrxBearingSource, info: BtrxDeviceInfo?) -> String? {
         if let name = info?.name {

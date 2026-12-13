@@ -23,16 +23,51 @@ public enum BtrxAccuracyRing {
         publish && known(plusMinus2sM)
     }
 
-    /// Whole feet, for example "50ft". Call only when `known` is true.
-    public static func title(_ radiusM: Double) -> String {
-        let feet = (radiusM * metersToFeet).rounded()
-        guard feet.isFinite else { return "" }
-        return "\(Int64(feet))ft"
+    /// `BTRX range: <label> 75'` or `BTRX range: <label> 23 m`.
+    /// `units` is read by the caller at POST time. The stored radius stays metres.
+    public static func title(_ labelName: String, radiusM: Double, units: DisplayUnits = .current) -> String {
+        guard radiusM.isFinite else { return "" }
+        return "BTRX range: \(labelName) \(radiusLabel(radiusM, units: units))"
     }
 
-    public static func titleIfKnown(_ plusMinus2sM: Double) -> String? {
+    public static func titleIfKnown(_ labelName: String, plusMinus2sM: Double, units: DisplayUnits = .current) -> String? {
         guard known(plusMinus2sM) else { return nil }
-        return title(plusMinus2sM)
+        return title(labelName, radiusM: plusMinus2sM, units: units)
+    }
+
+    /// Imperial whole feet with an apostrophe, metric whole metres from `DisplayUnits.length`.
+    public static func radiusLabel(_ radiusM: Double, units: DisplayUnits) -> String {
+        let shown = units.length(radiusM)
+        if units == .metric { return shown }
+        let number = shown.split(separator: " ").first.map(String.init) ?? shown
+        return number + "'"
+    }
+
+    /// First 8 characters of the marker id sent as `r2c-clue-id`, lowercased.
+    public static func shortClueID(_ markerID: String) -> String {
+        String(markerID.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8))
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
+    }
+
+    public static func description(_ clueTitle: String, markerID: String) -> String {
+        "Accuracy ring for clue \(clueTitle) (\(shortClueID(markerID)))"
+    }
+
+    /// Stored map label, else the clue title with a leading "BTRX: " removed.
+    public static func mapLabel(_ storedLabel: String?, clueTitle: String, recordTitle: String) -> String {
+        let stored = storedLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !stored.isEmpty { return stored }
+        let picked = clueTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = picked.isEmpty ? recordTitle.trimmingCharacters(in: .whitespacesAndNewlines) : picked
+        let prefix = "BTRX: "
+        if title.hasPrefix(prefix) { return String(title.dropFirst(prefix.count)) }
+        return title
+    }
+
+    public static func clueTitleForRing(_ stored: String?, _ recordTitle: String) -> String {
+        let trimmed = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return trimmed }
+        return recordTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func failureText(statusCode: Int) -> String {
@@ -56,18 +91,32 @@ public enum BtrxAccuracyRing {
         return points
     }
 
-    /// Feature posted to `/api/v1/map/<mapId>/Shape/<ringId>`. No folder and no parent.
-    public static func feature(ringID: String, lat: Double, lon: Double, radiusM: Double) -> [String: Any] {
-        [
+    /// Feature posted to `/api/v1/map/<mapId>/Shape/<ringId>`. No parent link. `folderId` only when known.
+    public static func feature(
+        ringID: String,
+        lat: Double,
+        lon: Double,
+        radiusM: Double,
+        labelName: String,
+        clueTitle: String,
+        markerID: String,
+        folderID: String? = nil,
+        units: DisplayUnits = .current
+    ) -> [String: Any] {
+        var properties: [String: Any] = [
+            "class": "Shape",
+            "title": title(labelName, radiusM: radiusM, units: units),
+            "description": description(clueTitle, markerID: markerID),
+            "stroke": "#000000",
+            "stroke-width": 2,
+            "stroke-opacity": 1,
+        ]
+        let folder = folderID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !folder.isEmpty { properties["folderId"] = folder }
+        return [
             "id": ringID,
             "type": "Feature",
-            "properties": [
-                "class": "Shape",
-                "title": title(radiusM),
-                "stroke": "#000000",
-                "stroke-width": 2,
-                "stroke-opacity": 1,
-            ] as [String: Any],
+            "properties": properties,
             "geometry": [
                 "type": "LineString",
                 "coordinates": circle(lat: lat, lon: lon, radiusM: radiusM),
@@ -113,6 +162,10 @@ public struct BtrxAccuracyRingRequest: Codable, Equatable, Sendable {
     public var lon: Double
     public var radiusM: Double
     public var title: String
+    /// Clue marker title captured at submit. Missing on sidecars written before build 479.
+    public var clueTitle: String?
+    /// Map-label name captured at submit. Missing on sidecars written before build 479.
+    public var labelName: String?
     public var state: String
     public var lastError: String
     public var attempts: Int
@@ -134,14 +187,23 @@ public struct BtrxAccuracyRingRequest: Codable, Equatable, Sendable {
         return copy
     }
 
-    public static func pending(clueId: String, lat: Double, lon: Double, radiusM: Double) -> BtrxAccuracyRingRequest {
+    public static func pending(
+        clueId: String,
+        lat: Double,
+        lon: Double,
+        radiusM: Double,
+        clueTitle: String = "",
+        labelName: String = ""
+    ) -> BtrxAccuracyRingRequest {
         BtrxAccuracyRingRequest(
             clueId: clueId,
             ringId: BtrxAccuracyRing.ringID(clueId),
             lat: lat,
             lon: lon,
             radiusM: radiusM,
-            title: BtrxAccuracyRing.title(radiusM),
+            title: "",
+            clueTitle: clueTitle,
+            labelName: labelName,
             state: BtrxAccuracyRing.pending,
             lastError: "",
             attempts: 0

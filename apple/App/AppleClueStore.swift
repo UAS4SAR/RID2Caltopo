@@ -95,6 +95,10 @@ final class AppleClueStore: ObservableObject {
     /// Accuracy-ring Shape uploads, one task per clue. Ticket keeps a finished task from clearing a replacement.
     private var ringTasks: [UUID: Task<Void, Never>] = [:]
     private var ringTickets: [UUID: Int] = [:]
+    /// Clue ids whose marker folder move has not finished. The ring waits, then posts into that folder.
+    private var clueFolderMoves: Set<UUID> = []
+    /// Folder the clue marker was sent with, or landed in after the move. Empty means settled with none.
+    private var settledClueFolders: [UUID: String] = [:]
     private var ringTicketSerial = 0
     /// Pending ring rows: attempts and the text shown in the pending-uploads list.
     private var accuracyRingNotes: [UUID: (attempts: Int, error: String)] = [:]
@@ -999,6 +1003,9 @@ final class AppleClueStore: ObservableObject {
                         break
                     }
                     self.permanentFailureStreak.removeValue(forKey: id)
+                    self.clueFolderMoves.insert(id)
+                    defer { self.clueFolderMoves.remove(id) }
+                    if let folderID, !folderID.isEmpty { self.settledClueFolders[id] = folderID }
                     self.mutate(id) { value in
                         value.uploadState = .published
                         value.caltopoMarkerID = markerID
@@ -1007,13 +1014,15 @@ final class AppleClueStore: ObservableObject {
                     }
                     try? await self.persistIndex()
                     self.updateStatus()
-                    self.enqueueAccuracyRingUploads()
                     AppleLog.info(
                         "Clue",
                         "Clue upload success id=\(id) attempt=\(attempt) status=200 marker=\(markerID)"
                     )
                     // Best-effort folder move when folders were created after a folder-less send.
+                    // The ring is posted only after this returns, into the same folder.
                     await self.movePublishedClueToTrackFolderIfNeeded(id: id)
+                    self.clueFolderMoves.remove(id)
+                    self.enqueueAccuracyRingUploads()
                     // Terrain may have refined local coords while the flat POST was in flight.
                     // Link now exists; update Marker and MapMediaObject together.
                     if self.pendingCaltopoTerrainEdits.remove(id) != nil,
@@ -1213,6 +1222,8 @@ final class AppleClueStore: ObservableObject {
             ) else { return false }
             if deletedIds.contains(id) { return true }
             permanentFailureStreak.removeValue(forKey: id)
+            clueFolderMoves.insert(id)
+            defer { clueFolderMoves.remove(id) }
             mutate(id) { value in
                 value.uploadState = .published
                 value.caltopoMarkerID = result.featureID
@@ -1221,16 +1232,18 @@ final class AppleClueStore: ObservableObject {
             }
             try? await persistIndex()
             updateStatus()
-            enqueueAccuracyRingUploads()
             AppleLog.info("Clue", result.partsLog)
             AppleLog.info(
                 "Clue",
                 "Clue upload reconciled id=\(id) featureId=\(result.featureID)"
             )
+            if let sent = folderID, !sent.isEmpty { settledClueFolders[id] = sent }
             if let latest = records.first(where: { $0.id == id }) {
                 await repairDriftedCluePhotoGeometry(latest)
             }
             await movePublishedClueToTrackFolderIfNeeded(id: id)
+            clueFolderMoves.remove(id)
+            enqueueAccuracyRingUploads()
             return true
         } catch let CaltopoLiveClientError.httpStatus(code, message)
             where CluePhotoUploadPolicy.isAmbiguousMediaState(statusCode: code, message: message)
@@ -1401,9 +1414,11 @@ final class AppleClueStore: ObservableObject {
                     "Clue",
                     "Clue folder move skipped id=\(id) error=\(error.localizedDescription)"
                 )
+                if settledClueFolders[id] == nil { settledClueFolders[id] = "" }
                 return
             }
         } else {
+            if settledClueFolders[id] == nil { settledClueFolders[id] = "" }
             return
         }
         do {
@@ -1416,8 +1431,10 @@ final class AppleClueStore: ObservableObject {
                 folderID: folderID,
                 createdMilliseconds: Int64(record.capturedAt.timeIntervalSince1970 * 1_000)
             )
+            settledClueFolders[id] = folderID
             AppleLog.info("Clue", "Clue folder move ok id=\(id) folder=\(folderID)")
         } catch {
+            if settledClueFolders[id] == nil { settledClueFolders[id] = "" }
             AppleLog.warning(
                 "Clue",
                 "Clue folder move failed id=\(id) error=\(error.localizedDescription)"
@@ -1630,11 +1647,19 @@ final class AppleClueStore: ObservableObject {
     }
 
     /// Writes the ring sidecar for a BTRX clue that will be published. Unknown ±2σ and local-only clues are skipped.
-    func noteBtrxAccuracyRing(record: OperationalClueRecord, lat: Double, lon: Double, plusMinus2sM: Float) async {
+    func noteBtrxAccuracyRing(
+        record: OperationalClueRecord,
+        lat: Double,
+        lon: Double,
+        plusMinus2sM: Float,
+        clueTitle: String,
+        labelName: String
+    ) async {
         let radius = Double(plusMinus2sM)
         guard record.uploadState != .localOnly, BtrxAccuracyRing.shouldQueue(plusMinus2sM: radius, publish: true) else { return }
         let clueId = record.id.uuidString.lowercased()
-        let request = BtrxAccuracyRingRequest.pending(clueId: clueId, lat: lat, lon: lon, radiusM: radius)
+        let request = BtrxAccuracyRingRequest.pending(
+            clueId: clueId, lat: lat, lon: lon, radiusM: radius, clueTitle: clueTitle, labelName: labelName)
         let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
         do {
             try await disk.run { try BtrxAccuracyRingFile.write(request, to: file) }
@@ -1722,9 +1747,31 @@ final class AppleClueStore: ObservableObject {
                 updateStatus()
                 return
             }
+            if clueFolderMoves.contains(id) {
+                try? await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            let clueTitle = BtrxAccuracyRing.clueTitleForRing(side.clueTitle, record.title)
+            let label = BtrxAccuracyRing.mapLabel(side.labelName, clueTitle: clueTitle, recordTitle: record.title)
+            let markerID = Self.publishMarkerID(for: record).uuidString.lowercased()
+            let folderID: String?
+            if let settled = settledClueFolders[id] {
+                folderID = settled.isEmpty ? nil : settled
+            } else {
+                folderID = await resolveFolderIDForClueSend()
+            }
+            if clueFolderMoves.contains(id) { continue }
             do {
                 try await client.postAccuracyRing(
-                    ringID: side.ringId, latitude: side.lat, longitude: side.lon, radiusM: side.radiusM)
+                    ringID: side.ringId,
+                    latitude: side.lat,
+                    longitude: side.lon,
+                    radiusM: side.radiusM,
+                    labelName: label,
+                    clueTitle: clueTitle,
+                    markerID: markerID,
+                    folderID: folderID
+                )
                 if deletedIds.contains(id) || ringTickets[id] != ticket { return }
                 let done = side.markedPublished()
                 try? await disk.run { try BtrxAccuracyRingFile.write(done, to: file) }

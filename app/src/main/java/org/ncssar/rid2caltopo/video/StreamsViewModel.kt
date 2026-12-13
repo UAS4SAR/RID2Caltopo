@@ -3479,6 +3479,8 @@ class StreamsViewModel(
     private val clueUploadStaleAfterMs = 180_000L
     private val clueRetryLoggedAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val clueUploadBackoff = org.ncssar.rid2caltopo.data.ClueUploadBackoffTable()
+    /** Folder the clue marker was sent with, or landed in after the move. Blank means settled with none. */
+    private val settledClueFolders = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var clueUploadOwner: kotlinx.coroutines.Job? = null
     private val clueUploadWakeRequested = java.util.concurrent.atomic.AtomicBoolean(false)
     /** One auto re-verify pass per map+team connect; Retry clears this. */
@@ -3600,7 +3602,19 @@ class StreamsViewModel(
                 continue
             }
             try {
-                val feature = BtrxAccuracyRing.feature(request.ringId, request.lat, request.lon, request.radiusM)
+                val folder = settledClueFolders[record.id] ?: clueTrackFolderForSend()
+                val clueTitle = BtrxAccuracyRing.clueTitleForRing(request.clueTitle, record.title)
+                val label = BtrxAccuracyRing.mapLabel(request.labelName, clueTitle, record.title)
+                val feature = BtrxAccuracyRing.feature(
+                    request.ringId,
+                    request.lat,
+                    request.lon,
+                    request.radiusM,
+                    label,
+                    clueTitle,
+                    record.resolvedMarkerId(),
+                    folder,
+                )
                 val result = org.ncssar.rid2caltopo.data.CaltopoSession.PostAccuracyRing(
                     mapId, teamId, request.ringId, feature,
                 )
@@ -3840,22 +3854,14 @@ class StreamsViewModel(
             android.util.Log.i(tag, clueUploadPositionLogLineForRecord(latest))
             // Wait for connect adoption (bounded), then use/create Drone Tracks folders.
             // Timed-out wait without a folder still sends; movePublishedClue repairs later.
-            val folder = withContext(Dispatchers.IO) {
-                val readDone = CaltopoMap.awaitInitialFullReadForClue(
-                    org.ncssar.rid2caltopo.data.ClueTrackFolderSend.INITIAL_READ_WAIT_MS,
-                )
-                org.ncssar.rid2caltopo.data.ClueTrackFolderSend.folderIdForSend(
-                    initialReadCompleted = readDone,
-                    cachedFolderId = CaltopoMap.GetFolderId(),
-                    ensureFolderId = { CaltopoMap.ensureMapArtifacts("clue") },
-                ).orEmpty()
-            }
+            val folder = clueTrackFolderForSend()
             // Startup and retries: complete any partial prior POST (marker/media/link).
             if (reconcilePendingClue(mapId, teamId, folder, latest, jpeg)) {
                 endClueUpload(record.id)
                 clueUploadBackoff.reset(record.id)
                 permanentClueFailureStreak.remove(record.id)
                 flushPendingClueTerrainMarkerEdit(latest.id, latest.mapKey)
+                if (folder.isNotBlank()) settledClueFolders[record.id] = folder
                 movePublishedClueToTrackFolderIfNeeded(mapId, teamId, latest)
                 return
             }
@@ -3957,6 +3963,7 @@ class StreamsViewModel(
                     "Clue upload success id=${record.id} attempt=$attempt status=${result.responseCode}",
                 )
                 flushPendingClueTerrainMarkerEdit(record.id, record.mapKey)
+                if (folder.isNotBlank()) settledClueFolders[record.id] = folder
                 movePublishedClueToTrackFolderIfNeeded(mapId, teamId, latest)
                 return
             }
@@ -4187,35 +4194,59 @@ class StreamsViewModel(
         return true
     }
 
-    /** Best-effort folder move after a folder-less send. Never fails the clue. */
-    private fun movePublishedClueToTrackFolderIfNeeded(
+    /**
+     * Best-effort folder move after a folder-less send. Never fails the clue.
+     * Awaited so the accuracy-ring drain on the next pass sees the settled folder.
+     */
+    private suspend fun movePublishedClueToTrackFolderIfNeeded(
         mapId: String,
         teamId: String,
         record: AndroidClueRecord,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
                 var folder = CaltopoMap.GetFolderId()
                 if (folder.isNullOrBlank()) {
                     folder = CaltopoMap.ensureMapArtifacts("first-track")
                 }
-                if (folder.isNullOrBlank()) return@launch
+                if (folder.isNullOrBlank()) {
+                    settledClueFolders.putIfAbsent(record.id, "")
+                    return@withContext
+                }
                 val done = kotlinx.coroutines.CompletableDeferred<org.ncssar.rid2caltopo.data.CaltopoOp>()
                 org.ncssar.rid2caltopo.data.CaltopoSession.UpdateStoredPhotoMarker(
                     mapId, teamId, record.resolvedMarkerId(), record.lat, record.lng, record.title,
                     record.publishedDescription, folder, record.createdAtMs,
                 ) { result -> done.complete(result) }
                 val result = done.await()
-                if (!result.success()) {
+                if (result.success()) {
+                    settledClueFolders[record.id] = folder
+                } else {
+                    settledClueFolders.putIfAbsent(record.id, "")
                     android.util.Log.w(
                         tag,
                         "Clue folder move failed id=${record.id} status=${result.responseCode}",
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
+                settledClueFolders.putIfAbsent(record.id, "")
                 android.util.Log.w(tag, "Clue folder move skipped id=${record.id}: ${error.message}")
             }
         }
+    }
+
+    /** Same folder lookup the clue marker POST uses. Blank means send the ring with no folderId. */
+    private suspend fun clueTrackFolderForSend(): String = withContext(Dispatchers.IO) {
+        val readDone = CaltopoMap.awaitInitialFullReadForClue(
+            org.ncssar.rid2caltopo.data.ClueTrackFolderSend.INITIAL_READ_WAIT_MS,
+        )
+        org.ncssar.rid2caltopo.data.ClueTrackFolderSend.folderIdForSend(
+            initialReadCompleted = readDone,
+            cachedFolderId = CaltopoMap.GetFolderId(),
+            ensureFolderId = { CaltopoMap.ensureMapArtifacts("clue") },
+        ).orEmpty()
     }
 
     private suspend fun markClueUploadTimeout(
@@ -4655,7 +4686,12 @@ class StreamsViewModel(
                             BtrxAccuracyRingFiles.write(
                                 image,
                                 BtrxAccuracyRing.Request.pending(
-                                    saved.id, draft.lat, draft.lon, draft.plusMinus2sM.toDouble(),
+                                    saved.id,
+                                    draft.lat,
+                                    draft.lon,
+                                    draft.plusMinus2sM.toDouble(),
+                                    saved.title,
+                                    draft.mapLabel,
                                 ),
                             )
                         }.onFailure { error ->

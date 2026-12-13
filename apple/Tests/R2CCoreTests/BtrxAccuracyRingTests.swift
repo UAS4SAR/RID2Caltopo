@@ -9,16 +9,31 @@ final class BtrxAccuracyRingTests: XCTestCase {
         }
     }
 
-    func testTitleRoundsFeet() {
-        XCTAssertEqual(BtrxAccuracyRing.title(15.24), "50ft")
-        XCTAssertEqual(BtrxAccuracyRing.title(50), "164ft")
-        XCTAssertEqual(BtrxAccuracyRing.titleIfKnown(15.24), "50ft")
+    func testTitleFollowsUnits() {
+        XCTAssertEqual(
+            BtrxAccuracyRing.title("Garmin/0x11-1", radiusM: 22.86, units: .imperial),
+            "BTRX range: Garmin/0x11-1 75'"
+        )
+        XCTAssertEqual(
+            BtrxAccuracyRing.title("Garmin/0x11-1", radiusM: 22.86, units: .metric),
+            "BTRX range: Garmin/0x11-1 23 m"
+        )
+        XCTAssertNil(BtrxAccuracyRing.titleIfKnown("Garmin/0x11-1", plusMinus2sM: .nan, units: .imperial))
+    }
+
+    func testDescriptionUsesClueTitleAndShortId() {
+        let marker = "AbCdEf12-1111-1111-1111-111111111111"
+        XCTAssertEqual(BtrxAccuracyRing.shortClueID(marker), "abcdef12")
+        XCTAssertEqual(
+            BtrxAccuracyRing.description("BTRX: Ada", markerID: marker),
+            "Accuracy ring for clue BTRX: Ada (abcdef12)"
+        )
     }
 
     func testUnknownSigmaSkipsAndHasNoTitle() {
         for value in [Double.nan, Double.infinity, -Double.infinity, -1.0, -0.01] {
             XCTAssertFalse(BtrxAccuracyRing.known(value))
-            XCTAssertNil(BtrxAccuracyRing.titleIfKnown(value))
+            XCTAssertNil(BtrxAccuracyRing.titleIfKnown("Garmin/0x11-1", plusMinus2sM: value))
             XCTAssertFalse(BtrxAccuracyRing.shouldQueue(plusMinus2sM: value, publish: true))
         }
         XCTAssertFalse(BtrxAccuracyRing.known(Float.nan))
@@ -37,21 +52,56 @@ final class BtrxAccuracyRingTests: XCTestCase {
     }
 
     func testFeatureIsASeparateClosedShape() {
-        let feature = BtrxAccuracyRing.feature(ringID: "ring-1", lat: 40, lon: -105, radiusM: 50)
+        let feature = BtrxAccuracyRing.feature(
+            ringID: "ring-1", lat: 40, lon: -105, radiusM: 22.86,
+            labelName: "Garmin/0x11-1", clueTitle: "BTRX: Ada",
+            markerID: "ABCDEF12-1111-1111-1111-111111111111",
+            folderID: "folder-1", units: .imperial
+        )
         XCTAssertEqual(feature["type"] as? String, "Feature")
         XCTAssertNil(feature["folderId"])
         let properties = feature["properties"] as? [String: Any]
         XCTAssertEqual(properties?["class"] as? String, "Shape")
-        XCTAssertEqual(properties?["title"] as? String, "164ft")
+        XCTAssertEqual(properties?["title"] as? String, "BTRX range: Garmin/0x11-1 75'")
+        XCTAssertEqual(properties?["description"] as? String, "Accuracy ring for clue BTRX: Ada (abcdef12)")
+        XCTAssertEqual(properties?["folderId"] as? String, "folder-1")
         XCTAssertEqual(properties?["stroke"] as? String, "#000000")
         XCTAssertEqual(properties?["stroke-width"] as? Int, 2)
         XCTAssertEqual(properties?["stroke-opacity"] as? Int, 1)
-        XCTAssertNil(properties?["folderId"])
+        let bare = BtrxAccuracyRing.feature(
+            ringID: "ring-1", lat: 40, lon: -105, radiusM: 22.86,
+            labelName: "Garmin/0x11-1", clueTitle: "BTRX: Ada", markerID: "ABCDEF12-rest",
+            folderID: "  ", units: .metric
+        )
+        let bareProperties = bare["properties"] as? [String: Any]
+        XCTAssertNil(bareProperties?["folderId"])
+        XCTAssertEqual(bareProperties?["title"] as? String, "BTRX range: Garmin/0x11-1 23 m")
         let geometry = feature["geometry"] as? [String: Any]
         let coordinates = geometry?["coordinates"] as? [[Double]]
         XCTAssertEqual(coordinates?.count, 73)
         XCTAssertEqual(coordinates?.first, coordinates?.last)
         XCTAssertEqual(coordinates?.first?.count, 2)
+        let pending = BtrxAccuracyRingRequest.pending(
+            clueId: "c", lat: 1, lon: 2, radiusM: 15.24, clueTitle: "BTRX: Ada", labelName: "Ada #2")
+        let encoded = try! JSONEncoder().encode(pending)
+        let roundTrip = try! JSONDecoder().decode(BtrxAccuracyRingRequest.self, from: encoded)
+        XCTAssertEqual(roundTrip.clueTitle, "BTRX: Ada")
+        XCTAssertEqual(roundTrip.labelName, "Ada #2")
+        XCTAssertEqual(roundTrip.ringId, BtrxAccuracyRing.ringID("c"))
+        XCTAssertEqual(roundTrip.state, BtrxAccuracyRing.pending)
+    }
+
+    func testOldSidecarLoadsWithoutNewFields() throws {
+        let json = """
+        {"clueId":"c","ringId":"r","lat":1,"lon":2,"radiusM":22.86,"title":"75ft","state":"pending","lastError":"","attempts":1}
+        """.data(using: .utf8)!
+        let loaded = try JSONDecoder().decode(BtrxAccuracyRingRequest.self, from: json)
+        XCTAssertNil(loaded.clueTitle)
+        XCTAssertNil(loaded.labelName)
+        XCTAssertEqual(loaded.title, "75ft")
+        XCTAssertEqual(BtrxAccuracyRing.mapLabel(nil, clueTitle: "BTRX: Garmin/0x11-1", recordTitle: "BTRX: other"), "Garmin/0x11-1")
+        XCTAssertEqual(BtrxAccuracyRing.clueTitleForRing(nil, "BTRX: Ada"), "BTRX: Ada")
+        XCTAssertEqual(loaded.ringId, "r")
     }
 
     private func checkCircle(lat: Double, lon: Double, radiusM: Double) {

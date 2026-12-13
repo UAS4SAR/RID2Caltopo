@@ -202,10 +202,11 @@ final class BtrxRc477Tests: XCTestCase {
         XCTAssertFalse(sparse.lowercased().contains("life"))
         XCTAssertFalse(sparse.lowercased().contains("proximity alert"))
         BtrxSigTables.install("S\tBEEF\tBeacon\n")
-        let full = BtrxRc477.clueDescription(BtrxRc477.ClueText(
+        let text = BtrxRc477.ClueText(
             maker: "Garmin", category: BtrxCategory.watch, advertisedName: "  Ada  ",
             serviceUuids: [0xBEEF, 0xBEE0, 0], appearance: 0x00C0, addressChanges: 2,
-            lastRssiDbm: -61, maxRssiDbm: -40, reports: 4, plusMinus2sM: 3.2, timeText: "noon"))
+            lastRssiDbm: -61, maxRssiDbm: -40, reports: 4, plusMinus2sM: 3.2, timeText: "noon")
+        let full = BtrxRc477.clueDescription(text, units: .metric)
         XCTAssertTrue(full.contains("Maker: Garmin"))
         XCTAssertTrue(full.contains("Category: watch"))
         XCTAssertTrue(full.contains("Advertised name: Ada"))
@@ -218,9 +219,15 @@ final class BtrxRc477Tests: XCTestCase {
         XCTAssertFalse(full.lowercased().contains("life"))
         XCTAssertFalse(full.lowercased().contains("proximity alert"))
         XCTAssertFalse(full.contains("latitude"))
-        let wide = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM: 2500))
+        let wide = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM: 2500), units: .metric)
         XCTAssertTrue(wide.contains("±2500 m (2 sigma)"))
         XCTAssertTrue(wide.contains("accuracy ring ±2000 m"))
+        let imperial = BtrxRc477.clueDescription(text, units: .imperial)
+        XCTAssertTrue(imperial.contains("estimated, accuracy about ±10 ft (2 sigma)"))
+        XCTAssertTrue(imperial.contains("accuracy ring ±16 ft"))
+        let wideFeet = BtrxRc477.clueDescription(BtrxRc477.ClueText(plusMinus2sM: 2500), units: .imperial)
+        XCTAssertTrue(wideFeet.contains("±8202 ft (2 sigma)"))
+        XCTAssertTrue(wideFeet.contains("accuracy ring ±6562 ft"))
         XCTAssertEqual(BtrxRc477.ringRadiusM(0), 5)
         XCTAssertEqual(BtrxRc477.ringRadiusM(4.9), 5)
         XCTAssertEqual(BtrxRc477.ringRadiusM(15.24), 15.24, accuracy: 0.001)

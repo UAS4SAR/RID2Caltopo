@@ -2,6 +2,7 @@ package org.ncssar.rid2caltopo.btrx
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.ncssar.rid2caltopo.data.DisplayUnits
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -22,16 +23,31 @@ class BtrxAccuracyRingTest {
         }
     }
 
-    @Test fun titleRoundsFeet() {
-        assertEquals("50ft", BtrxAccuracyRing.title(15.24))
-        assertEquals("164ft", BtrxAccuracyRing.title(50.0))
-        assertEquals("50ft", BtrxAccuracyRing.titleIfKnown(15.24))
+    @Test fun titleFollowsUnits() {
+        assertEquals(
+            "BTRX range: Garmin/0x11-1 75'",
+            BtrxAccuracyRing.title("Garmin/0x11-1", 22.86, DisplayUnits.IMPERIAL),
+        )
+        assertEquals(
+            "BTRX range: Garmin/0x11-1 23 m",
+            BtrxAccuracyRing.title("Garmin/0x11-1", 22.86, DisplayUnits.METRIC),
+        )
+        assertNull(BtrxAccuracyRing.titleIfKnown("Garmin/0x11-1", Double.NaN, DisplayUnits.IMPERIAL))
+    }
+
+    @Test fun descriptionUsesClueTitleAndShortId() {
+        val marker = "AbCdEf12-1111-1111-1111-111111111111"
+        assertEquals("abcdef12", BtrxAccuracyRing.shortClueId(marker))
+        assertEquals(
+            "Accuracy ring for clue BTRX: Ada (abcdef12)",
+            BtrxAccuracyRing.description("BTRX: Ada", marker),
+        )
     }
 
     @Test fun unknownSigmaSkipsAndHasNoTitle() {
         for (value in doubleArrayOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -1.0, -0.01)) {
             assertFalse(BtrxAccuracyRing.known(value))
-            assertNull(BtrxAccuracyRing.titleIfKnown(value))
+            assertNull(BtrxAccuracyRing.titleIfKnown("Garmin/0x11-1", value))
             assertFalse(BtrxAccuracyRing.shouldQueue(value, publish = true))
         }
         assertFalse(BtrxAccuracyRing.known(Float.NaN))
@@ -50,16 +66,28 @@ class BtrxAccuracyRingTest {
     }
 
     @Test fun featureIsASeparateClosedShape() {
-        val feature = BtrxAccuracyRing.feature("ring-1", 40.0, -105.0, 50.0)
+        val feature = BtrxAccuracyRing.feature(
+            "ring-1", 40.0, -105.0, 22.86,
+            "Garmin/0x11-1", "BTRX: Ada", "ABCDEF12-1111-1111-1111-111111111111",
+            "folder-1", DisplayUnits.IMPERIAL,
+        )
         assertEquals("Feature", feature.getString("type"))
         assertFalse(feature.has("folderId"))
         val properties = feature.getJSONObject("properties")
         assertEquals("Shape", properties.getString("class"))
-        assertEquals("164ft", properties.getString("title"))
+        assertEquals("BTRX range: Garmin/0x11-1 75'", properties.getString("title"))
+        assertEquals("Accuracy ring for clue BTRX: Ada (abcdef12)", properties.getString("description"))
+        assertEquals("folder-1", properties.getString("folderId"))
         assertEquals("#000000", properties.getString("stroke"))
         assertEquals(2, properties.getInt("stroke-width"))
         assertEquals(1, properties.getInt("stroke-opacity"))
-        assertFalse(properties.has("folderId"))
+        val bare = BtrxAccuracyRing.feature(
+            "ring-1", 40.0, -105.0, 22.86,
+            "Garmin/0x11-1", "BTRX: Ada", "ABCDEF12-rest",
+            "  ", DisplayUnits.METRIC,
+        )
+        assertFalse(bare.getJSONObject("properties").has("folderId"))
+        assertEquals("BTRX range: Garmin/0x11-1 23 m", bare.getJSONObject("properties").getString("title"))
         val coordinates = feature.getJSONObject("geometry").getJSONArray("coordinates")
         assertEquals(73, coordinates.length())
         val first = coordinates.getJSONArray(0)
@@ -67,9 +95,25 @@ class BtrxAccuracyRingTest {
         assertEquals(2, first.length())
         assertEquals(first.getDouble(0), last.getDouble(0), 0.0)
         assertEquals(first.getDouble(1), last.getDouble(1), 0.0)
-        val roundTrip = BtrxAccuracyRing.Request.fromJson(JSONObject(BtrxAccuracyRing.Request.pending("c", 1.0, 2.0, 15.24).toJson().toString()))
-        assertEquals("50ft", roundTrip?.title)
+        val roundTrip = BtrxAccuracyRing.Request.fromJson(
+            JSONObject(BtrxAccuracyRing.Request.pending("c", 1.0, 2.0, 15.24, "BTRX: Ada", "Ada #2").toJson().toString()),
+        )
+        assertEquals("BTRX: Ada", roundTrip?.clueTitle)
+        assertEquals("Ada #2", roundTrip?.labelName)
+        assertEquals(BtrxAccuracyRing.ringId("c"), roundTrip?.ringId)
         assertEquals(BtrxAccuracyRing.PENDING, roundTrip?.state)
+    }
+
+    @Test fun oldSidecarLoadsWithoutNewFields() {
+        val old = JSONObject(
+            """{"clueId":"c","ringId":"r","lat":1,"lon":2,"radiusM":22.86,"title":"75ft","state":"pending","lastError":"","attempts":1}""",
+        )
+        val loaded = BtrxAccuracyRing.Request.fromJson(old)
+        assertEquals("", loaded?.clueTitle)
+        assertEquals("", loaded?.labelName)
+        assertEquals("75ft", loaded?.title)
+        assertEquals("Garmin/0x11-1", BtrxAccuracyRing.mapLabel("", "BTRX: Garmin/0x11-1", "BTRX: other"))
+        assertEquals("BTRX: Ada", BtrxAccuracyRing.clueTitleForRing("", "BTRX: Ada"))
     }
 
     private fun checkCircle(lat: Double, lon: Double, radiusM: Double) {
