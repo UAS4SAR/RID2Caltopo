@@ -2342,6 +2342,10 @@ public final class BtrxDeskPodModel {
     /// While pinpoint holds `srcId`, category and session mutes for it are not sent to the pod. 0 clears.
     public func setPinpointExempt(_ srcId: Int) { mutePlanner.setExemptSrc(srcId) }
 
+    /// Went-quiet card candidates stay off the Pinpoint temp mute. User mutes stay.
+    @discardableResult
+    public func setRotateExempt(_ ids: Set<Int>) -> Bool { mutePlanner.setRotateExempt(ids) }
+
     /// Pinpoint opened or switched. The next mute push fills spare slots and logs the start line.
     public func armPinpointTemp(target: Int) { mutePlanner.armPinpointTemp(target: target) }
 

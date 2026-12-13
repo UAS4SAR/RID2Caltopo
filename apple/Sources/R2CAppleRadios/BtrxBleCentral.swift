@@ -190,6 +190,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 let exempt = self.bearing.pinpoint.exemptSrc().first ?? 0
                 BtrxIgnoreStore.shared.setPinpointExempt(exempt)
                 self.model.setPinpointExempt(exempt)
+                self.refreshQuiet(snap, rebase: false)
                 let warnings = self.model.noteBearingMutes(self.bearing.podMuteSources(snap))
                 self.bearing.setStatusNotices(warnings)
                 if self.model.pinpointListsOpen {
@@ -422,6 +423,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             model.setPinpointExempt(id)
             model.armPinpointTemp(target: id)
             if let snap {
+                refreshQuiet(snap, rebase: false)
                 bearing.applySessionHides()
                 let warnings = model.noteBearingMutes(bearing.podMuteSources(snap))
                 bearing.setStatusNotices(warnings)
@@ -1106,6 +1108,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private func tick() {
         model.tick()
         noteQuietReason()
+        refreshQuiet(bearing.currentSnapshot(), rebase: true)
         publish()
     }
 
@@ -1149,6 +1152,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 model.setPinpointExempt(0)
             }
             model.endPinpointTemp(reason)
+            refreshQuiet(bearing.currentSnapshot(), rebase: false)
             if reason != BtrxPodMuteSync.reasonDisconnect {
                 publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
             }
@@ -1157,6 +1161,61 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     }
 
     var onPinpointTemp: ((Bool) -> Void)?
+    var onQuietCards: ((BtrxRc475.QuietCard?, BtrxRc475.QuietCard?) -> Void)?
+
+    private let rssiRecent = BtrxRc475.Recent()
+    private let focusWatch = BtrxRc475.Watch()
+    private let pinWatch = BtrxRc475.Watch()
+
+    /// Re-rank went-quiet replacements. Pinpoint candidates are exempt from the temp mute
+    /// on the next planner push. `rebase` pushes immediately when that set changes.
+    private func refreshQuiet(_ snap: BtrxBearingSnapshot?, rebase: Bool) {
+        guard let snap else {
+            focusWatch.clear()
+            pinWatch.clear()
+            if model.setRotateExempt([]) && rebase && model.pinpointTempActive { model.rebasePinpointExempt() }
+            onQuietCards?(nil, nil)
+            return
+        }
+        rssiRecent.note(snap.sources)
+        let held = model.podMuteHeld().kept
+        let temp = model.pinpointTempSrcIds()
+        let pinSrc = bearing.pinpoint.srcId
+        var audible = Set<UInt64>()
+        var blocked = Set<UInt64>()
+        for s in snap.sources {
+            if s.srcId != 0 && (temp.contains(s.srcId) || s.srcId == pinSrc) { audible.insert(s.key) }
+            let userMute = s.srcId != 0 && held.contains(s.srcId)
+            if s.ignored || userMute || (s.muted && !audible.contains(s.key)) { blocked.insert(s.key) }
+        }
+        var recent: [UInt64: [Int]] = [:]
+        for s in snap.sources { recent[s.key] = rssiRecent.of(s.key) }
+        let focus = snap.sources.first { $0.key == snap.focusKey }
+        let focusCard = quietCard(focus, snap: snap, recent: recent, blocked: blocked, audible: audible, watch: focusWatch)
+        let pinSource: BtrxBearingSource? = (bearing.pinpoint.isOpen && pinSrc != 0) ? snap.sources.first { $0.srcId == pinSrc } : nil
+        if pinSource == nil { pinWatch.clear() }
+        let pinCard = quietCard(pinSource, snap: snap, recent: recent, blocked: blocked, audible: audible, watch: pinWatch)
+        let ids = bearing.pinpoint.isOpen ? Set(pinCard?.candidates.map(\.srcId) ?? []) : []
+        if model.setRotateExempt(ids) && rebase && model.pinpointTempActive { model.rebasePinpointExempt() }
+        onQuietCards?(focusCard, pinCard)
+    }
+
+    private func quietCard(_ source: BtrxBearingSource?, snap: BtrxBearingSnapshot, recent: [UInt64: [Int]],
+                           blocked: Set<UInt64>, audible: Set<UInt64>, watch: BtrxRc475.Watch) -> BtrxRc475.QuietCard? {
+        guard let source else { watch.clear(); return nil }
+        let age = BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: source.lastHeardUs)
+        if !BtrxRc34.dropped(ageMs: age) { watch.clear(); return nil }
+        let ranked = BtrxRc475.rank(source, sources: snap.sources, nowUs: snap.tUs, recentRssi: recent,
+                                    blockedKeys: blocked, tempAudibleKeys: audible)
+        if let line = watch.note(quiet: source.uiName, ranked: ranked) { log.debug(line) }
+        let others = snap.sources.contains { other in
+            other.key != source.key && !other.superseded && !other.ignored
+                && BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: other.lastHeardUs) <= BtrxRc34.liveMs
+        }
+        return BtrxRc475.QuietCard(quietKey: source.key, quietSrc: source.srcId, quietLabel: source.uiName,
+                                   sentence: BtrxRc475.sentence(label: source.uiName, quietMs: age, othersLive: others, candidates: ranked),
+                                   candidates: ranked)
+    }
 }
 
 // MARK: - CBCentralManagerDelegate
@@ -1451,6 +1510,13 @@ public final class BtrxDeskPodCenter: ObservableObject {
         central.onPinpointTemp = { [weak self] on in
             Task { @MainActor in self?.pinpointOthersMuted = on }
         }
+        central.onQuietCards = { [weak self] focus, pin in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.focusQuiet != focus { self.focusQuiet = focus }
+                if self.pinpointQuiet != pin { self.pinpointQuiet = pin }
+            }
+        }
         central.onPinpointUi = { [weak self] view, updateView, rows, pending, bulk in
             Task { @MainActor in
                 guard let self else { return }
@@ -1649,6 +1715,15 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// Row "Pinpoint this". Same as ``openPinpoint(key:)``.
     public func selectPinpoint(_ source: BtrxBearingSource) { openPinpoint(key: source.key) }
 
+    /// Focus on a went-quiet replacement. `via` is `focus` or `pinpoint`. Only a tap calls this.
+    public func followQuiet(key: UInt64, via: String) {
+        let card = via == BtrxRc475.VIA_PINPOINT ? pinpointQuiet : focusQuiet
+        guard let card, let c = card.candidates.first(where: { $0.key == key }) else { return }
+        bearing.logDebug(BtrxRc475.followLog(quiet: card.quietLabel, to: c.label, rank: c.rank, via: via))
+        if via == BtrxRc475.VIA_PINPOINT { openPinpoint(key: c.key, srcId: c.srcId) }
+        else { bearing.setFocus(c.key) }
+    }
+
     /// Closes the panel, stops the BBPIN line, and lets category rules mute the source again.
     public func closePinpoint() { central.closePinpoint() }
 
@@ -1748,6 +1823,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
     @Published public private(set) var pinpoint: BtrxPinpoint.View?
     /// True while other sources are temporarily muted for the open Pinpoint panel.
     @Published public private(set) var pinpointOthersMuted = false
+    /// Went-quiet replacements for the focused source. Nil while that source is still heard.
+    @Published public private(set) var focusQuiet: BtrxRc475.QuietCard?
+    /// Went-quiet replacements for the pinpointed source. Nil while it is still heard or Pinpoint is closed.
+    @Published public private(set) var pinpointQuiet: BtrxRc475.QuietCard?
     /// Bearing sources unioned with signal, name, and pod-mute src ids. Order freezes while the picker is open.
     @Published public private(set) var pickerRows: [BtrxPinpoint.PickerRow] = []
     /// Seen-signal rows when the bearing engine has no view. At most one rebuild a second while shown.
@@ -1779,7 +1858,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 guard let self else { return }
                 if on && !running { self.bearingOn = false }
                 self.bearingError = error
-                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pinpointOthersMuted = false; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
+                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pinpointOthersMuted = false; self.focusQuiet = nil; self.pinpointQuiet = nil; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
             } })
     }
 

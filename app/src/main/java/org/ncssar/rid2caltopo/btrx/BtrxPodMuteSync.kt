@@ -222,11 +222,30 @@ class BtrxPodMutePlanner {
     private val tempHeld = LinkedHashMap<Int, BtrxPodMuteSync.Source>()
     /** Previous target to mute on the next recompute when Pinpoint switches source. */
     private val tempForce = HashSet<Int>()
+    /**
+     * Went-quiet replacement candidates. Exempt from the temp mute the way the pinpoint
+     * target is. Not removed from the user mute set.
+     */
+    private var rotateExempt = emptySet<Int>()
     private var tempSwitchFrom = 0
     /** The next recompute logs one start line (and a switch end, when [tempSwitchFrom] is set). */
     private var tempStartPending = false
 
     fun setExemptSrc(srcId: Int) { exemptSrc = srcId }
+
+    /**
+     * Sources the went-quiet card is offering. They stay off the temp-mute list.
+     * A user mute on the same id is left alone. Returns true when the set changes.
+     */
+    fun setRotateExempt(ids: Set<Int>): Boolean {
+        val next = HashSet<Int>()
+        for (id in ids) if (id != 0 && id != tempTarget && id != exemptSrc) next += id
+        if (next == rotateExempt) return false
+        rotateExempt = next
+        return true
+    }
+
+    private fun spared(srcId: Int) = srcId == tempTarget || srcId == exemptSrc || srcId in rotateExempt
 
     /** User mutes only. Temporary Pinpoint mutes stay out of lists, counts, and row styling. */
     fun keptIds(): Set<Int> = desired.filter { it.prio != BtrxPodMuteSync.PRIO_TEMP }.mapTo(HashSet()) { it.srcId }
@@ -255,6 +274,7 @@ class BtrxPodMutePlanner {
         tempOn = true
         tempTarget = target
         exemptSrc = target
+        rotateExempt = rotateExempt - target
         tempStartPending = true
     }
 
@@ -263,7 +283,7 @@ class BtrxPodMutePlanner {
      * and not already a user mute. Sticky after the first add.
      */
     fun notePinpointFresh(srcId: Int, rssiDbm: Int?, nowMs: Long): BtrxPodMuteSync.Step {
-        if (!tempOn || srcId == 0 || srcId == tempTarget || srcId == exemptSrc) {
+        if (!tempOn || srcId == 0 || spared(srcId)) {
             return BtrxPodMuteSync.Step(emptyList(), emptyList(), warnings())
         }
         val row = present.firstOrNull { it.srcId == srcId }
@@ -595,6 +615,7 @@ class BtrxPodMutePlanner {
         tempSwitchFrom = 0
         tempStartPending = false
         tempTarget = 0
+        rotateExempt = emptySet()
         if (desired.any { it.prio == BtrxPodMuteSync.PRIO_TEMP }) {
             desired = desired.filter { it.prio != BtrxPodMuteSync.PRIO_TEMP }
         }
@@ -631,8 +652,9 @@ class BtrxPodMutePlanner {
     }
 
     private fun absorbTemp() {
+        for (id in rotateExempt) tempHeld.remove(id)
         for (id in tempForce.toList()) {
-            if (id == tempTarget || id == exemptSrc) continue
+            if (spared(id)) continue
             val row = present.firstOrNull { it.srcId == id }
             if (row != null && row.prio != null) tempHeld.remove(id)
             else if (!tempHeld.containsKey(id)) {
@@ -642,7 +664,7 @@ class BtrxPodMutePlanner {
         }
         tempForce.clear()
         for (s in present) {
-            if (s.srcId == 0 || s.srcId == tempTarget || s.srcId == exemptSrc) {
+            if (s.srcId == 0 || spared(s.srcId)) {
                 tempHeld.remove(s.srcId)
                 continue
             }
@@ -671,7 +693,9 @@ class BtrxPodMutePlanner {
 
     private fun startLine(): String {
         val sent = desired.count { it.prio == BtrxPodMuteSync.PRIO_TEMP }
-        val others = present.count { it.srcId != 0 && it.srcId != tempTarget && it.ageMs <= BtrxFreshness.MAX_AGE_MS }
+        val others = present.count {
+            it.srcId != 0 && it.srcId != tempTarget && it.srcId !in rotateExempt && it.ageMs <= BtrxFreshness.MAX_AGE_MS
+        }
         return BtrxPodMuteSync.pinpointTempStart(
             tempTarget, others, sent, (tempHeld.size - sent).coerceAtLeast(0), slotLimit(),
         )

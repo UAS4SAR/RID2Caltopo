@@ -2094,6 +2094,9 @@ class BtrxDeskPodModel(
         synchronized(this) { podMutes.setExemptSrc(srcId) }
     }
 
+    /** Went-quiet card candidates stay off the Pinpoint temp mute. User mutes stay. */
+    fun setRotateExempt(ids: Set<Int>): Boolean = synchronized(this) { podMutes.setRotateExempt(ids) }
+
     /** Pinpoint opened or switched. The next mute push fills spare slots and logs the start line. */
     fun armPinpointTemp(target: Int) {
         synchronized(this) { podMutes.armPinpointTemp(target) }

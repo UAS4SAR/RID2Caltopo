@@ -141,7 +141,8 @@ final class BtrxRc34Tests: XCTestCase {
         var born = src(60811, first: now - 500_000, last: now, rssi: -77, company: 0x0075, model: 0x42, addr: 0)
         born.shortLabel = "Samsung/0x42-4"
         let line = BtrxRc34.quietLine(watched, sources: [watched, other, born], nowUs: now, ageMs: 9_000)
-        XCTAssertEqual(line, "Samsung/0x42-1 went quiet (0:09). Others are still heard — it may have changed address. New since: Samsung/0x42-4")
+        XCTAssertEqual(line, "Samsung/0x42-1 went quiet (0:09). Others are still heard — it may have changed address. No likely new address yet")
+        XCTAssertFalse(line.contains("New since"))
         let alone = BtrxRc34.quietLine(watched, sources: [watched], nowUs: now, ageMs: 11_000)
         XCTAssertEqual(alone, "Samsung/0x42-1 went quiet (0:11). Nothing else is being heard.")
         var ignored = src(200, last: now, rssi: -60, company: 0x004C)

@@ -213,6 +213,9 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     private var tempHeld: [Int: BtrxPodMuteSync.Source] = [:]
     /// Previous target to mute on the next recompute when Pinpoint switches source.
     private var tempForce = Set<Int>()
+    /// Went-quiet replacement candidates. Exempt from the temp mute the way the pinpoint
+    /// target is. Not removed from the user mute set.
+    private var rotateExempt = Set<Int>()
     private var tempSwitchFrom = 0
     /// The next recompute logs one start line (and a switch end, when `tempSwitchFrom` is set).
     private var tempStartPending = false
@@ -411,6 +414,20 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     public mutating func setExemptSrc(_ srcId: Int) { exemptSrc = srcId }
 
+    /// Sources the went-quiet card is offering. They stay off the temp-mute list.
+    /// A user mute on the same id is left alone. True when the set changes.
+    @discardableResult
+    public mutating func setRotateExempt(_ ids: Set<Int>) -> Bool {
+        let next = Set(ids.filter { $0 != 0 && $0 != tempTarget && $0 != exemptSrc })
+        if next == rotateExempt { return false }
+        rotateExempt = next
+        return true
+    }
+
+    private func spared(_ id: Int) -> Bool {
+        id == tempTarget || id == exemptSrc || rotateExempt.contains(id)
+    }
+
     /// User mutes only. Temporary Pinpoint mutes stay out of lists, counts, and row styling.
     public func keptIds() -> Set<Int> { Set(desired.filter { $0.prio != BtrxPodMuteSync.prioTemp }.map(\.srcId)) }
 
@@ -435,12 +452,13 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         tempOn = true
         tempTarget = target
         exemptSrc = target
+        rotateExempt.remove(target)
         tempStartPending = true
     }
 
     /// A live SRC_REPORT or NEW_SIGNAL id while Pinpoint is open.
     public mutating func notePinpointFresh(srcId: Int, rssiDbm: Int?, nowMs: Int64) -> BtrxPodMuteSync.Step {
-        if !tempOn || srcId == 0 || srcId == tempTarget || srcId == exemptSrc {
+        if !tempOn || srcId == 0 || spared(srcId) {
             return BtrxPodMuteSync.Step(frames: [], logs: [], warnings: warnings())
         }
         let row = present.first { $0.srcId == srcId }
@@ -592,6 +610,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         tempSwitchFrom = 0
         tempStartPending = false
         tempTarget = 0
+        rotateExempt.removeAll()
         if desired.contains(where: { $0.prio == BtrxPodMuteSync.prioTemp }) {
             desired.removeAll { $0.prio == BtrxPodMuteSync.prioTemp }
         }
@@ -627,8 +646,9 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
     }
 
     private mutating func absorbTemp() {
+        for id in rotateExempt { tempHeld.removeValue(forKey: id) }
         for id in tempForce {
-            if id == tempTarget || id == exemptSrc { continue }
+            if spared(id) { continue }
             let row = present.first { $0.srcId == id }
             if row?.prio != nil { tempHeld.removeValue(forKey: id) }
             else if tempHeld[id] == nil {
@@ -639,7 +659,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         }
         tempForce.removeAll()
         for s in present {
-            if s.srcId == 0 || s.srcId == tempTarget || s.srcId == exemptSrc {
+            if s.srcId == 0 || spared(s.srcId) {
                 tempHeld.removeValue(forKey: s.srcId)
                 continue
             }
@@ -676,7 +696,9 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
 
     private func startLine() -> String {
         let sent = desired.filter { $0.prio == BtrxPodMuteSync.prioTemp }.count
-        let others = present.filter { $0.srcId != 0 && $0.srcId != tempTarget && $0.ageMs <= BtrxFreshness.maxAgeMs }.count
+        let others = present.filter {
+            $0.srcId != 0 && $0.srcId != tempTarget && !rotateExempt.contains($0.srcId) && $0.ageMs <= BtrxFreshness.maxAgeMs
+        }.count
         return BtrxPodMuteSync.pinpointTempStart(
             target: tempTarget, others: others, sent: sent, appOnly: max(0, tempHeld.count - sent), limit: limit)
     }

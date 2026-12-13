@@ -192,10 +192,8 @@ public enum BtrxRc34 {
             other.key != source.key && !other.superseded && !other.ignored && ageMs(nowUs: nowUs, thenUs: other.lastHeardUs) <= liveMs
         }
         if !others { return "\(label) went quiet (\(q)). Nothing else is being heard." }
-        var text = "\(label) went quiet (\(q)). Others are still heard — it may have changed address."
-        let since = newSinceLabels(source, sources: sources, nowUs: nowUs)
-        if !since.isEmpty { text += " New since: " + since.joined(separator: ", ") }
-        return text
+        let ranked = BtrxRc475.rank(source, sources: sources, nowUs: nowUs)
+        return BtrxRc475.sentence(label: label, quietMs: heard, othersLive: true, candidates: ranked)
     }
 
     private static func otherLastMs(_ source: BtrxBearingSource, sources: [BtrxBearingSource], nowMs: Int64, nowUs: Int64) -> Int64? {
