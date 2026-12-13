@@ -1300,7 +1300,6 @@ struct BtrxFocusChip: View {
             let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             // Read the frozen order only. A hidden list keeps an empty holder, so the next open merges from rank order.
             let ordered = ui.signalsHidden ? signalHolder.order : signalHolder.order.retarget(center.trackAlias)
-            signalHolder.order = ordered
             let kept = ui.signalsHidden ? [] : ordered.merge(currentIds).keys
             let rows = kept.compactMap { byKey[$0] }
             let mutedCount = mutedSummaryCount(snap)
