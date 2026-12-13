@@ -269,6 +269,38 @@ final class BtrxSteeringTests: XCTestCase {
         tick(); XCTAssertFalse(st.onSteer(plain(2, src: 2, windowEndMs: podMs), nowMs: now))
     }
 
+    func testAgedTargetRecordIsNotAPodRestart() {
+        func report(_ tMs: Int64, _ age: Int) -> BtrxRc37Wire.SrcReport {
+            BtrxRc37Wire.SrcReport(rseq: 1, tMs: tMs, flags: 0, rollX2: 0, pitchX2: 0, yawX10: nil, attAge: 0,
+                                   muteCount: 0, unsent: 0, lost: 0,
+                                   records: [BtrxRc37Wire.SrcRecord(srcId: 7, rssiPort: -60, rssiStbd: -60, age: age)])
+        }
+        let first = BtrxSteerSample.fromReport(report(10_000, 0), targetId: 7)
+        XCTAssertEqual(first.podTMs, 10_000)
+        XCTAssertFalse(st.onSteer(first, nowMs: now))
+        let aged = BtrxSteerSample.fromReport(report(10_200, 31), targetId: 7)
+        XCTAssertEqual(aged.podTMs, 10_200)
+        XCTAssertLessThan(aged.windowEndMs, first.windowEndMs)
+        XCTAssertFalse(st.onSteer(aged, nowMs: now))
+        XCTAssertEqual(st.restarts, 0)
+        XCTAssertTrue(st.onSteer(BtrxSteerSample.fromReport(report(9_000, 0), targetId: 7), nowMs: now))
+        XCTAssertEqual(st.restarts, 1)
+    }
+
+    func testMuteCountLowIsPodClearedAndRestartKeepsItsLabel() {
+        XCTAssertEqual(BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.triggerMuteCount), BtrxPodMuteSync.reasonPodCleared)
+        XCTAssertEqual(BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.triggerSrcT), BtrxPodMuteSync.reasonPodRestart)
+        XCTAssertEqual(BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.triggerHealth), BtrxPodMuteSync.reasonPodRestart)
+        XCTAssertEqual(
+            BtrxPodMuteSync.resetLog(reason: BtrxPodMuteSync.reasonPodCleared, trigger: BtrxPodMuteSync.triggerMuteCount,
+                                     podTMs: 1200, prevTMs: nil, podMute: 0, held: 2),
+            "BBMUTE reset reason=pod_cleared trigger=mute_count_low pod_t=1200 prev_t=- pod_mute=0 held=2")
+        XCTAssertEqual(
+            BtrxPodMuteSync.resetLog(reason: BtrxPodMuteSync.reasonPodRestart, trigger: BtrxPodMuteSync.triggerSrcT,
+                                     podTMs: 1000, prevTMs: 5000, podMute: 2, held: 2),
+            "BBMUTE reset reason=pod_restart trigger=srcreport_t_back pod_t=1000 prev_t=5000 pod_mute=2 held=2")
+    }
+
     func testColorsAreStableAndWrapAfterEight() {
         let ids = [5, 9, 11, 12, 40, 41, 42, 43, 44]
         let first = ids.map { st.colorFor($0) }

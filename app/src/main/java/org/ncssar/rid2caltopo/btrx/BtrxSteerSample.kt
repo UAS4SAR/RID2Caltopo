@@ -27,17 +27,22 @@ data class BtrxSteerSample(
     val recAgeMs: Long? = null,
     /** Chosen-target record time minus the attitude sample time, ms. Null when either is absent. */
     val attGapMs: Long? = null,
+    /**
+     * SRC_REPORT pod clock (`tMs`). Restart detection uses this, not [windowEndMs]: the reading
+     * time steps backwards when a target record's age exceeds the gap since the previous sample.
+     */
+    val podTMs: Long = windowEndMs,
 ) {
     val portHeard: Boolean get() = rssiPort != BtrxProtocol.RSSI_NOT_HEARD
     val stbdHeard: Boolean get() = rssiStbd != BtrxProtocol.RSSI_NOT_HEARD
 
     companion object {
         /** No candidate this report: fade, keep the last hint. */
-        fun none(seq: Int, readingMs: Long, muted: Boolean, imuOk: Boolean, imuCal: Boolean, rollX2: Int, pitchX2: Int, portSilent: Boolean) =
+        fun none(seq: Int, readingMs: Long, muted: Boolean, imuOk: Boolean, imuCal: Boolean, rollX2: Int, pitchX2: Int, portSilent: Boolean, podTMs: Long = readingMs) =
             BtrxSteerSample(
                 seq, readingMs, 0, BtrxProtocol.RSSI_NOT_HEARD, BtrxProtocol.RSSI_NOT_HEARD, BtrxProtocol.RSSI_NOT_HEARD,
                 0, 0, rollX2, pitchX2, target = false, gated = false, imuOk = imuOk, imuCal = imuCal,
-                muted = muted, portBoardSilent = portSilent,
+                muted = muted, portBoardSilent = portSilent, podTMs = podTMs,
             )
 
         /**
@@ -60,13 +65,13 @@ data class BtrxSteerSample(
             if (rec == null) {
                 return none(
                     report.rseq, reading, report.muteCount > 0, fix.trusted, report.imuCal,
-                    fix.rollX2, fix.pitchX2, report.portSilent,
+                    fix.rollX2, fix.pitchX2, report.portSilent, podTMs = report.tMs,
                 )
             }
             return target(
                 report.rseq, reading, rec.srcId, rec.rssiPort, rec.rssiStbd, fix.rollX2, fix.pitchX2,
                 fix.trusted, report.imuCal, report.muteCount > 0, report.portSilent,
-                recAgeMs = recAge, attGapMs = attGap,
+                recAgeMs = recAge, attGapMs = attGap, podTMs = report.tMs,
             )
         }
 
@@ -82,6 +87,7 @@ data class BtrxSteerSample(
             seq: Int, readingMs: Long, srcId: Int, rssiPort: Int?, rssiStbd: Int?,
             rollX2: Int, pitchX2: Int, imuOk: Boolean, imuCal: Boolean, muted: Boolean, portSilent: Boolean,
             devClass: Int = 0, companyId: Int = 0, recAgeMs: Long? = null, attGapMs: Long? = null,
+            podTMs: Long = readingMs,
         ): BtrxSteerSample {
             val port = rssiPort ?: BtrxProtocol.RSSI_NOT_HEARD
             val stbd = rssiStbd ?: BtrxProtocol.RSSI_NOT_HEARD
@@ -97,7 +103,7 @@ data class BtrxSteerSample(
                 pitchX2 = pitchX2,
                 target = true, gated = gated, imuOk = imuOk, imuCal = imuCal,
                 muted = muted, portBoardSilent = portSilent, devClass = devClass, companyId = companyId,
-                recAgeMs = recAgeMs, attGapMs = attGapMs,
+                recAgeMs = recAgeMs, attGapMs = attGapMs, podTMs = podTMs,
             )
         }
 

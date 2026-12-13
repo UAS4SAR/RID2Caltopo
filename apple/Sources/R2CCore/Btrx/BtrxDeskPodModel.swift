@@ -474,8 +474,16 @@ public final class BtrxDeskPodModel {
     private var podListStored: Int?
     /// Ignore -> Scan asked for STEER_MUTE op 0 before the link could send it.
     private var scanMuteResetPending = false
+    private struct MuteReset {
+        var trigger: String
+        var podTMs: Int64?
+        var prevTMs: Int64?
+        var podMute: Int
+        var held: Int
+    }
     /// Reconnect or pod restart asked for op 0 before the link could send it.
-    private var sessionResetPending: String?
+    private var sessionResetPending: MuteReset?
+    private var lastPodMuteCount = 0
     private var muteResetAtMs: Int64?
     /// The Desk Pod's own latest live HEALTH this session: uptime_s and arrival (logged when the link drops).
     private var deskUptimeS: UInt32?
@@ -1115,7 +1123,7 @@ public final class BtrxDeskPodModel {
         case BtrxProtocol.HEALTH:
             let h = try BtrxProtocol.parseHealth(frame.payload)
             if pairedPod != nil, let previous = dronePodUptimeS, h.uptimeS < previous {
-                noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+                noteMuteSession(BtrxPodMuteSync.triggerHealth)
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
@@ -1902,6 +1910,7 @@ public final class BtrxDeskPodModel {
             sessionResetPending = nil
             muteResetAtMs = clock()
             applyMuteStep(mutePlanner.onScanMuteReset(nowMs: clock(), sources: adjusted))
+            log.debug(BtrxPodMuteSync.resetLog(reason: BtrxPodMuteSync.reasonScan, trigger: BtrxPodMuteSync.triggerScan, podTMs: lastSrcTMs, prevTMs: nil, podMute: lastPodMuteCount, held: muteAcks.heldIds().count))
         } else {
             _ = mutePlanner.remember(adjusted)
             scanMuteResetPending = true
@@ -1925,6 +1934,7 @@ public final class BtrxDeskPodModel {
         scanMuteResetPending = false
         muteResetAtMs = clock()
         applyMuteStep(mutePlanner.onScanMuteReset(nowMs: clock()))
+        log.debug(BtrxPodMuteSync.resetLog(reason: BtrxPodMuteSync.reasonScan, trigger: BtrxPodMuteSync.triggerScan, podTMs: lastSrcTMs, prevTMs: nil, podMute: lastPodMuteCount, held: muteAcks.heldIds().count))
     }
 
     private var podListFull: Bool {
@@ -2057,7 +2067,7 @@ public final class BtrxDeskPodModel {
     private func noteScanPodAdopted() {
         scanAckRetries = 0
         sendScan(reason: "pod adopted")
-        noteMuteSession(BtrxPodMuteSync.reasonReconnect)
+        noteMuteSession(BtrxPodMuteSync.triggerLink)
     }
 
     /// Each time the link to the paired Drone Pod becomes READY.
@@ -2065,7 +2075,7 @@ public final class BtrxDeskPodModel {
         guard pairedPod != nil else { return }
         scanAckRetries = 0
         sendScan(reason: "link ready")
-        noteMuteSession(BtrxPodMuteSync.reasonReconnect)
+        noteMuteSession(BtrxPodMuteSync.triggerLink)
     }
 
     /// A send still in flight is sent again on the next READY. No warning.
@@ -2548,9 +2558,9 @@ public final class BtrxDeskPodModel {
     private func applySteer(_ sample: BtrxSteerSample, _ report: BtrxRc37Wire.SrcReport, _ arrivalMs: Int64) {
         let restarted = pairedPod != nil && steering.onSteer(sample, nowMs: arrivalMs)
         if restarted {
-            log.info("steering: reading time went back to \(sample.windowEndMs): the Drone Pod restarted; src ids, colors and mutes reset")
+            let held = muteAcks.heldIds().count
             muteAcks.resetHeld()
-            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+            noteMuteSession(BtrxPodMuteSync.triggerSrcT, podTMs: sample.podTMs, podMute: report.muteCount, held: held)
             // Adopt the target onSteer just took, then send it. A held previous id is not the one to protect.
             _ = gattqProtect.onTarget(steering.currentSrc, nowMs: arrivalMs)
             resendGattq()
@@ -2607,12 +2617,14 @@ public final class BtrxDeskPodModel {
         srcUnsent = st.unsent
         if let prev = prevLost { srcLost += (st.lost - prev) & 0xFF }
         prevLost = st.lost
+        lastPodMuteCount = st.muteCount
         if let last = lastSrcTMs, st.tMs < last {
+            let held = muteAcks.heldIds().count
             lastSrcRseq = nil
             steerTarget.reset()
             attitudeHold.reset()
             muteAcks.resetHeld()
-            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+            noteMuteSession(BtrxPodMuteSync.triggerSrcT, podTMs: st.tMs, prevTMs: last, podMute: st.muteCount, held: held)
         }
         lastSrcTMs = st.tMs
         if st.n > 0 {
@@ -2626,9 +2638,10 @@ public final class BtrxDeskPodModel {
             applySteer(BtrxSteerSample.fromReport(st, targetId: localTargetId(st), hold: attitudeHold, arrivalMs: meta.arrivalMs), st, meta.arrivalMs)
         }
         if srcReportPod() && muteAcks.noteMuteCount(st.muteCount, nowMs: meta.arrivalMs) {
-            log.debug(BtrxMuteAckTrack.clearedLine(podCount: st.muteCount, held: muteAcks.heldIds().count))
+            let held = muteAcks.heldIds().count
+            log.debug(BtrxMuteAckTrack.clearedLine(podCount: st.muteCount, held: held))
             muteAcks.resetHeld()
-            noteMuteSession(BtrxPodMuteSync.reasonPodRestart)
+            noteMuteSession(BtrxPodMuteSync.triggerMuteCount, podTMs: st.tMs, prevTMs: lastSrcTMs, podMute: st.muteCount, held: held)
         }
         let due = muteAcks.due(nowMs: meta.arrivalMs)
         for g in due.gaveUp { log.debug(BtrxMuteAckTrack.giveUpLine(op: g.op, srcId: g.srcId)) }
@@ -2658,21 +2671,30 @@ public final class BtrxDeskPodModel {
     /// Reconnect or pod restart. Op 0, then the desired adds, as soon as the link can send.
     /// A later bearing snapshot must not carry this clear: that would re-add sources the
     /// snapshot just named. A down link keeps the reason until ``flushSessionReset``.
-    private func noteMuteSession(_ reason: String) {
+    private func noteMuteSession(_ trigger: String, podTMs: Int64? = nil, prevTMs: Int64? = nil, podMute: Int? = nil, held: Int? = nil) {
+        let reason = BtrxPodMuteSync.reasonForTrigger(trigger)
+        let pod = podTMs ?? lastSrcTMs
+        let count = podMute ?? lastPodMuteCount
+        let heldCount = held ?? muteAcks.heldIds().count
         guard steerMuteLinkReady else {
-            sessionResetPending = reason
+            sessionResetPending = MuteReset(trigger: trigger, podTMs: pod, prevTMs: prevTMs, podMute: count, held: heldCount)
             return
         }
         let now = clock()
         if BtrxTime.muteResetBlocked(now: now, at: muteResetAtMs) { return }
         sessionResetPending = nil
         muteResetAtMs = now
-        applyMuteStep(mutePlanner.onSessionReset(nowMs: now, reason: reason))
+        log.debug(BtrxPodMuteSync.resetLog(reason: reason, trigger: trigger, podTMs: pod, prevTMs: prevTMs, podMute: count, held: heldCount))
+        if trigger == BtrxPodMuteSync.triggerScan {
+            applyMuteStep(mutePlanner.onScanMuteReset(nowMs: now))
+        } else {
+            applyMuteStep(mutePlanner.onSessionReset(nowMs: now, reason: reason))
+        }
     }
 
     private func flushSessionReset() {
-        guard let reason = sessionResetPending else { return }
-        noteMuteSession(reason)
+        guard let pending = sessionResetPending else { return }
+        noteMuteSession(pending.trigger, podTMs: pending.podTMs, prevTMs: pending.prevTMs, podMute: pending.podMute, held: pending.held)
     }
 
     private func applyMuteStep(_ step: BtrxPodMuteSync.Step) {

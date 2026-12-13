@@ -41,6 +41,14 @@ final class BtrxAccuracyRingTests: XCTestCase {
         XCTAssertFalse(BtrxAccuracyRing.known(Float(-1)))
         XCTAssertFalse(BtrxAccuracyRing.shouldQueue(plusMinus2sM: 15.24, publish: false))
         XCTAssertTrue(BtrxAccuracyRing.shouldQueue(plusMinus2sM: 15.24, publish: true))
+        XCTAssertEqual(BtrxAccuracyRing.skipReason(publish: false, plusMinus2sM: 15.24, btrxClue: true), BtrxAccuracyRing.skipLocalOnly)
+        XCTAssertEqual(BtrxAccuracyRing.skipReason(publish: true, plusMinus2sM: .nan, btrxClue: true), BtrxAccuracyRing.skipNo2Sigma)
+        XCTAssertNil(BtrxAccuracyRing.skipReason(publish: true, plusMinus2sM: 15.24, btrxClue: true))
+        XCTAssertEqual(BtrxAccuracyRing.skipReason(publish: true, plusMinus2sM: 15.24, btrxClue: false), BtrxAccuracyRing.skipNotBtrx)
+        XCTAssertEqual(BtrxAccuracyRing.ringLine(clueID: "AbCdEf12-rest", publish: true, plusMinus2sM: 15.24, btrxClue: true),
+                       "BTRX ring queued clue=abcdef12")
+        XCTAssertEqual(BtrxAccuracyRing.ringLine(clueID: "AbCdEf12-rest", publish: true, plusMinus2sM: 15.24, btrxClue: false),
+                       "BTRX ring skipped clue=abcdef12 reason=not_btrx_clue")
     }
 
     func testRingIdIsDeterministicAndNotTheClueId() {

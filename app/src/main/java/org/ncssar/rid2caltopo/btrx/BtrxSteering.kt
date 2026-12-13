@@ -165,7 +165,7 @@ class BtrxSteering {
 
     /** Returns true when this report showed the pod restarted (state was reset first). */
     fun onSteer(s: BtrxSteerSample, nowMs: Long): Boolean {
-        val restarted = last?.let { s.windowEndMs < it.windowEndMs } == true
+        val restarted = last?.let { s.podTMs < it.podTMs } == true
         if (restarted) {
             reset()
             restarts++

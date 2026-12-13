@@ -476,7 +476,15 @@ class BtrxDeskPodModel(
     private val bit5Kept = HashSet<Int>()
     private var podMuteWarnings: List<String> = emptyList()
     private var muteResetAtMs: Long? = null
-    private var muteResetPending: String? = null
+    private data class MuteReset(
+        val trigger: String,
+        val podTMs: Long? = null,
+        val prevTMs: Long? = null,
+        val podMute: Int = 0,
+        val held: Int = 0,
+    )
+    private var muteResetPending: MuteReset? = null
+    private var lastPodMuteCount = 0
     private val imuCal = BtrxImuCal()
     private val compassTrust = BtrxCompassTrust(clock)
     private val uiGateLog = BtrxUiGateLog()
@@ -520,7 +528,7 @@ class BtrxDeskPodModel(
                 considerAdoption()
                 if (previous.phase != LinkPhase.READY && had != null && pairedPod != null) {
                     sendScanLocked("link ready")
-                    muteSessionResetLocked(BtrxPodMuteSync.REASON_RECONNECT)
+                    muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_LINK)
                     resendGattqLocked()
                 }
             } else if (previous.phase == LinkPhase.READY) {
@@ -607,7 +615,7 @@ class BtrxDeskPodModel(
             // A Desk Pod connect whose phase is already READY (the session started after the link).
             if (link.phase == LinkPhase.READY && pairedPod != null) {
                 sendScanLocked("link ready")
-                muteSessionResetLocked(BtrxPodMuteSync.REASON_RECONNECT)
+                muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_LINK)
                 resendGattqLocked()
             }
             takeOutbox()
@@ -952,7 +960,7 @@ class BtrxDeskPodModel(
                 val h = P.parseHealth(frame.payload)
                 val prevUp = lastHealth?.takeIf { it.node == meta.fromNode }?.health?.uptimeS
                 if (prevUp != null && h.uptimeS < prevUp && pairedPod != null) {
-                    muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+                    muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_HEALTH)
                 }
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
                 refreshWaitNodMessageLocked()
@@ -1750,8 +1758,12 @@ class BtrxDeskPodModel(
                 muteResetAtMs = now
                 bit5Kept.clear()
                 emitMuteStepLocked(podMutes.onScanMuteReset(now))
+                BtrxFieldLog.debug(log, BtrxPodMuteSync.resetLog(
+                    BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.TRIGGER_SCAN),
+                    BtrxPodMuteSync.TRIGGER_SCAN, lastSrcTMs, null, lastPodMuteCount, muteAcks.heldIds().size,
+                ))
             } else {
-                muteResetPending = "scan"
+                muteResetPending = MuteReset(BtrxPodMuteSync.TRIGGER_SCAN, lastSrcTMs, null, lastPodMuteCount, muteAcks.heldIds().size)
             }
             takeOutbox()
         }
@@ -1945,7 +1957,7 @@ class BtrxDeskPodModel(
         scanArmHealth = false
         scanInFlight = false
         if (scanLinkReadyLocked()) sendScanLocked("pod adopted") else scanWantSend = true
-        muteSessionResetLocked(BtrxPodMuteSync.REASON_RECONNECT)
+        muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_LINK)
     }
 
     private fun sendScanLocked(reason: String) {
@@ -2317,8 +2329,7 @@ class BtrxDeskPodModel(
 
     private fun applySteerLocked(sample: BtrxSteerSample, report: BtrxRc37Wire.SrcReport, arrivalMs: Long) {
         if (pairedPod != null && steering.onSteer(sample, arrivalMs)) {
-            log.info("steering: reading time went back to ${sample.windowEndMs}: the Drone Pod restarted; src ids, colors and mutes reset")
-            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+            muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_SRC_T, sample.podTMs, null, report.muteCount)
             resendGattqLocked()
         }
         noteGattqTargetLocked(arrivalMs)
@@ -2368,12 +2379,15 @@ class BtrxDeskPodModel(
         srcUnsent = st.unsent
         prevLost?.let { srcLost += (st.lost - it) and 0xFF }
         prevLost = st.lost
+        lastPodMuteCount = st.muteCount
         if (lastSrcTMs != null && st.tMs < lastSrcTMs!!) {
+            val prev = lastSrcTMs
+            val held = muteAcks.heldIds().size
             lastSrcRseq = null
             steerTarget.reset()
             attitudeHold.reset()
             muteAcks.resetHeld()
-            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+            muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_SRC_T, st.tMs, prev, st.muteCount, held)
         }
         lastSrcTMs = st.tMs
         if (st.n > 0) {
@@ -2388,9 +2402,10 @@ class BtrxDeskPodModel(
             applySteerLocked(BtrxSteerSample.fromReport(st, localTargetId(st), attitudeHold, meta.arrivalMs), st, meta.arrivalMs)
         }
         if (srcReportPodLocked() && muteAcks.noteMuteCount(st.muteCount, meta.arrivalMs)) {
-            log.debug(BtrxMuteAckTrack.clearedLine(st.muteCount, muteAcks.heldIds().size))
+            val held = muteAcks.heldIds().size
+            log.debug(BtrxMuteAckTrack.clearedLine(st.muteCount, held))
             muteAcks.resetHeld()
-            muteSessionResetLocked(BtrxPodMuteSync.REASON_POD_RESTART)
+            muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_MUTE_COUNT, st.tMs, lastSrcTMs, st.muteCount, held)
         }
         val (resend, gaveUp) = muteAcks.due(meta.arrivalMs)
         for (g in gaveUp) log.debug(BtrxMuteAckTrack.giveUpLine(g.op, g.srcId))
@@ -2427,17 +2442,24 @@ class BtrxDeskPodModel(
     }
 
     private fun flushMuteResetLocked() {
-        val reason = muteResetPending ?: return
+        val pending = muteResetPending ?: return
         if (!scanLinkReadyLocked()) return
         if (BtrxTime.muteResetBlocked(clock(), muteResetAtMs)) return
         muteResetPending = null
-        muteSessionResetLocked(reason)
+        muteSessionResetLocked(pending.trigger, pending.podTMs, pending.prevTMs, pending.podMute, pending.held)
     }
 
-    /** Reconnect or pod restart. Op 0, then the desired adds. Deferred until the link can send. */
-    private fun muteSessionResetLocked(reason: String) {
+    /** Reconnect, pod restart, or a pod that cleared its own mutes. Op 0, then the desired adds. */
+    private fun muteSessionResetLocked(
+        trigger: String,
+        podTMs: Long? = lastSrcTMs,
+        prevTMs: Long? = null,
+        podMute: Int = lastPodMuteCount,
+        held: Int = muteAcks.heldIds().size,
+    ) {
+        val reason = BtrxPodMuteSync.reasonForTrigger(trigger)
         if (!scanLinkReadyLocked()) {
-            muteResetPending = reason
+            muteResetPending = MuteReset(trigger, podTMs, prevTMs, podMute, held)
             return
         }
         val now = clock()
@@ -2445,7 +2467,10 @@ class BtrxDeskPodModel(
         muteResetAtMs = now
         muteResetPending = null
         bit5Kept.clear()
-        emitMuteStepLocked(podMutes.onSessionReset(now, reason))
+        BtrxFieldLog.debug(log, BtrxPodMuteSync.resetLog(reason, trigger, podTMs, prevTMs, podMute, held))
+        val step = if (trigger == BtrxPodMuteSync.TRIGGER_SCAN) podMutes.onScanMuteReset(now)
+        else podMutes.onSessionReset(now, reason)
+        emitMuteStepLocked(step)
     }
 
     private fun emitMuteStepLocked(step: BtrxPodMuteSync.Step) {

@@ -1,13 +1,164 @@
 import Foundation
 
+public enum CameraFootprintHeightSource: String, Sendable, Equatable {
+    case demAgl = "dem_agl"
+    case atoFallback = "ato_fallback"
+    public var token: String { rawValue }
+}
+
+/// DEM AGL at the current aircraft position, else launch-relative ATO, else no drawable height.
+public enum CameraFootprintHeightChoice: Sendable, Equatable {
+    case ready(latitude: Double, longitude: Double, heightMeters: Double, source: CameraFootprintHeightSource)
+    case nonPositive(meters: Double, source: CameraFootprintHeightSource)
+    case unavailable
+
+    public var loggedMeters: Double? {
+        switch self {
+        case let .ready(_, _, height, _): return height
+        case let .nonPositive(meters, _): return meters
+        case .unavailable: return nil
+        }
+    }
+    public var loggedSource: String? {
+        switch self {
+        case let .ready(_, _, _, source): return source.token
+        case let .nonPositive(_, source): return source.token
+        case .unavailable: return nil
+        }
+    }
+}
+
+public func selectCameraFootprintHeight(
+    positionStale: Bool,
+    currentLatitude: Double,
+    currentLongitude: Double,
+    aglUsesDem: Bool,
+    aglAvailable: Bool,
+    aglStale: Bool,
+    aglMeters: Double?,
+    atoAvailable: Bool,
+    anchorLatitude: Double?,
+    anchorLongitude: Double?,
+    atoMeters: Double?
+) -> CameraFootprintHeightChoice {
+    let currentOk = currentLatitude.isFinite && currentLongitude.isFinite
+        && (-85...85).contains(currentLatitude) && (-180...180).contains(currentLongitude)
+    let demMeters = aglMeters
+    let demUsable = !positionStale && aglUsesDem && aglAvailable && !aglStale && currentOk
+    if demUsable, let demMeters, demMeters.isFinite, demMeters > 0 {
+        return .ready(latitude: currentLatitude, longitude: currentLongitude, heightMeters: demMeters, source: .demAgl)
+    }
+    if demUsable, let demMeters, demMeters.isFinite, demMeters <= 0 {
+        return .nonPositive(meters: demMeters, source: .demAgl)
+    }
+    if positionStale { return .unavailable }
+    let anchorOk = anchorLatitude?.isFinite == true && anchorLongitude?.isFinite == true
+    if atoAvailable, anchorOk, let atoMeters, atoMeters.isFinite, atoMeters > 0,
+       let anchorLatitude, let anchorLongitude {
+        return .ready(latitude: anchorLatitude, longitude: anchorLongitude, heightMeters: atoMeters, source: .atoFallback)
+    }
+    if let atoMeters, atoMeters.isFinite, atoMeters <= 0 {
+        return .nonPositive(meters: atoMeters, source: .atoFallback)
+    }
+    return .unavailable
+}
+
+public struct CameraFootprintAttempt: Sendable, Equatable {
+    public let id: String
+    public let input: CameraFootprintInput?
+    public let hideReason: String?
+    public let aglMeters: Double?
+    public let source: String?
+    public init(id: String, input: CameraFootprintInput?, hideReason: String?, aglMeters: Double?, source: String?) {
+        self.id = id; self.input = input; self.hideReason = hideReason; self.aglMeters = aglMeters; self.source = source
+    }
+}
+
+public func cameraFootprintAttempt(
+    id: String,
+    choice: CameraFootprintHeightChoice,
+    hasTelemetry: Bool,
+    latitude: Double,
+    longitude: Double,
+    frameHeight: Double,
+    currentHeight: Double,
+    azimuth: Double,
+    tilt: Double,
+    horizontalFov: Double,
+    verticalFov: Double,
+    scanZone: Double?
+) -> CameraFootprintAttempt {
+    if !hasTelemetry {
+        return CameraFootprintAttempt(id: id, input: nil, hideReason: "no_telemetry",
+                                       aglMeters: choice.loggedMeters, source: choice.loggedSource)
+    }
+    switch choice {
+    case .unavailable:
+        return CameraFootprintAttempt(id: id, input: nil, hideReason: "no_height", aglMeters: nil, source: nil)
+    case let .nonPositive(meters, source):
+        return CameraFootprintAttempt(id: id, input: nil, hideReason: "agl<=0", aglMeters: meters, source: source.token)
+    case let .ready(refLat, refLon, height, source):
+        let adjusted = height + frameHeight - currentHeight
+        if !adjusted.isFinite || adjusted <= 0 {
+            return CameraFootprintAttempt(id: id, input: nil, hideReason: "agl<=0",
+                                           aglMeters: adjusted.isFinite ? adjusted : nil, source: source.token)
+        }
+        let input = cameraFootprintApplyingAdScanZone(CameraFootprintInput(
+            latitude: latitude, longitude: longitude, launchLatitude: refLat, launchLongitude: refLon,
+            height: adjusted, azimuth: azimuth, tilt: tilt, horizontalFov: horizontalFov, verticalFov: verticalFov,
+            heightSource: source.token), scanZoneFraction: scanZone)
+        return CameraFootprintAttempt(id: id, input: input, hideReason: nil, aglMeters: adjusted, source: source.token)
+    }
+}
+
+public func cameraFootprintHideLine(reason: String, aglMeters: Double?, source: String?) -> String {
+    let agl = (aglMeters?.isFinite == true) ? String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), aglMeters!) : "-"
+    return "footprint hide reason=\(reason) agl_m=\(agl) src=\(source ?? "-")"
+}
+
+public func cameraFootprintShowLine(source: String, aglMeters: Double) -> String {
+    String(format: "footprint show src=%@ agl_m=%.1f", locale: Locale(identifier: "en_US_POSIX"), source, aglMeters)
+}
+
+public final class CameraFootprintTransitionLog: @unchecked Sendable {
+    private let sink: (String) -> Void
+    private struct Prior: Equatable { var footprint: String; var crosshair: String? }
+    private var prior: [String: Prior] = [:]
+    public init(sink: @escaping (String) -> Void) { self.sink = sink }
+
+    public func note(aircraft: String, shown: Bool, hideReason: String?, aglMeters: Double?, source: String?, crosshairShown: Bool?) {
+        let footprint = shown
+            ? cameraFootprintShowLine(source: source ?? "-", aglMeters: aglMeters ?? .nan)
+            : cameraFootprintHideLine(reason: hideReason ?? "no_height", aglMeters: aglMeters, source: source)
+        let crosshair: String? = (shown && crosshairShown != nil)
+            ? (crosshairShown! ? "crosshair show" : "crosshair hide reason=centre_at_max_range") : nil
+        let previous = prior[aircraft]
+        if previous?.footprint != footprint { sink("\(footprint) aircraft=\(aircraft)") }
+        if let crosshair, previous?.crosshair != crosshair { sink("\(crosshair) aircraft=\(aircraft)") }
+        prior[aircraft] = Prior(footprint: footprint, crosshair: crosshair)
+    }
+
+    public func retain(_ active: Set<String>) {
+        for id in prior.keys where !active.contains(id) {
+            let wasShown = prior[id]?.footprint.hasPrefix("footprint show") == true
+            prior[id] = nil
+            if wasShown { sink("\(cameraFootprintHideLine(reason: "no_telemetry", aglMeters: nil, source: nil)) aircraft=\(id)") }
+        }
+    }
+}
+
 public struct CameraFootprintInput: Sendable, Equatable {
     public let latitude, longitude, launchLatitude, launchLongitude, height: Double
     public let azimuth, tilt, horizontalFov, verticalFov: Double
+    /// `dem_agl` or `ato_fallback`.
+    public let heightSource: String
     public init(latitude: Double, longitude: Double, launchLatitude: Double, launchLongitude: Double,
-                height: Double, azimuth: Double, tilt: Double, horizontalFov: Double, verticalFov: Double) {
+                height: Double, azimuth: Double, tilt: Double, horizontalFov: Double, verticalFov: Double,
+                heightSource: String = CameraFootprintHeightSource.atoFallback.token) {
         self.latitude=latitude; self.longitude=longitude; self.launchLatitude=launchLatitude
         self.launchLongitude=launchLongitude; self.height=height; self.azimuth=azimuth
         self.tilt=tilt; self.horizontalFov=horizontalFov; self.verticalFov=verticalFov
+        self.heightSource=heightSource
     }
 }
 public struct CameraFootprintVertex: Sendable, Equatable {
@@ -403,10 +554,13 @@ public func cameraFootprintDebugLine(
     aglMeters: Double,
     nearGroundMeters: Double,
     farGroundMeters: Double,
-    clamped: Bool
+    clamped: Bool,
+    heightSource: String = CameraFootprintHeightSource.atoFallback.token
 ) -> String {
-    String(format: "CameraFootprint source=%@ gimbalTiltDeg=%.1f headingDeg=%.1f aglM=%.1f nearM=%.0f farM=%.0f clamped=%@",
-           source, gimbalTiltDeg, headingDeg, aglMeters, nearGroundMeters, farGroundMeters, clamped ? "true" : "false")
+    String(format: "CameraFootprint source=%@ gimbalTiltDeg=%.1f headingDeg=%.1f aglM=%.1f nearM=%.0f farM=%.0f clamped=%@ src=%@",
+           locale: Locale(identifier: "en_US_POSIX"),
+           source, gimbalTiltDeg, headingDeg, aglMeters, nearGroundMeters, farGroundMeters,
+           clamped ? "true" : "false", heightSource)
 }
 
 /// At most one debug line per drone per `cameraFootprintDebugIntervalMs`.
@@ -484,7 +638,7 @@ public func cameraFootprintApplyingAdScanZone(
         latitude: input.latitude, longitude: input.longitude,
         launchLatitude: input.launchLatitude, launchLongitude: input.launchLongitude,
         height: input.height, azimuth: input.azimuth, tilt: input.tilt,
-        horizontalFov: horizontal, verticalFov: vertical
+        horizontalFov: horizontal, verticalFov: vertical, heightSource: input.heightSource
     )
 }
 

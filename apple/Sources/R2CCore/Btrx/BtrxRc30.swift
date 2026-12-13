@@ -59,6 +59,30 @@ public enum BtrxPodMuteSync {
     public static let reasonResend = "resend"
     public static let reasonReconnect = "reconnect"
     public static let reasonPodRestart = "pod_restart"
+    /// Pod mute_count dropped with nothing in flight. The pod did not restart.
+    public static let reasonPodCleared = "pod_cleared"
+    public static let reasonScan = "scan"
+    public static let triggerSrcT = "srcreport_t_back"
+    public static let triggerHealth = "health_uptime_back"
+    public static let triggerMuteCount = "mute_count_low"
+    public static let triggerLink = "link"
+    public static let triggerScan = "scan"
+
+    public static func reasonForTrigger(_ trigger: String) -> String {
+        switch trigger {
+        case triggerMuteCount: return reasonPodCleared
+        case triggerLink: return reasonReconnect
+        case triggerScan: return reasonScan
+        default: return reasonPodRestart
+        }
+    }
+
+    public static func resetLog(reason: String, trigger: String, podTMs: Int64?, prevTMs: Int64?, podMute: Int, held: Int) -> String {
+        let pod = podTMs.map(String.init) ?? "-"
+        let prev = prevTMs.map(String.init) ?? "-"
+        return "BBMUTE reset reason=\(reason) trigger=\(trigger) pod_t=\(pod) prev_t=\(prev) pod_mute=\(podMute) held=\(held)"
+    }
+
     public static let reasonUnmute = "unmute"
     public static let reasonGone = "gone"
     public static let reasonLink = "link"
@@ -272,14 +296,14 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         clearTempClass()
         present = sources.filter { $0.srcId != 0 }
         desired = BtrxPodMuteSync.desired(visible(sources), limit: limit).kept
-        return onSessionReset(nowMs: nowMs, reason: "scan")
+        return onSessionReset(nowMs: nowMs, reason: BtrxPodMuteSync.reasonScan)
     }
 
     /// Scan op 0 using the set last installed by ``remember`` or ``onScanMuteReset(_:sources:)``.
     /// Pending and applied adds are dropped; only the current desired set is re-added.
     public mutating func onScanMuteReset(nowMs: Int64) -> BtrxPodMuteSync.Step {
         clearTempClass()
-        return onSessionReset(nowMs: nowMs, reason: "scan")
+        return onSessionReset(nowMs: nowMs, reason: BtrxPodMuteSync.reasonScan)
     }
 
     /// Forget what the pod was told. Queue op 0, then the desired adds. `reason` is on the clear and each add.

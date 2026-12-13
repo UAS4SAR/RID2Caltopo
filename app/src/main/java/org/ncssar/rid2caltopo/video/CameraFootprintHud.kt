@@ -37,38 +37,47 @@ internal class CameraFootprintProjectionClock {
     fun bump() { onChange?.invoke() }
 }
 
+internal fun cameraFootprintAttempts(
+    viewModel: StreamsViewModel,
+    nowMs: Long = System.currentTimeMillis(),
+): List<CameraFootprintAttempt> {
+    val result = ArrayList<CameraFootprintAttempt>()
+    viewModel.droneStates.forEach { (designator, state) ->
+        if (!viewModel.cameraFootprintEnabled(state.remoteId)) return@forEach
+        val choice = viewModel.altitudeCoordinator.cameraFootprintReference(designator)
+        val designators = viewModel.cameraTelemetryDesignatorsFor(state.remoteId, state.mappedId)
+        val camera = designators.firstNotNullOfOrNull { viewModel.cameraFootprintTelemetryFor(it) }
+        val current = designators.firstNotNullOfOrNull {
+            org.ncssar.rid2caltopo.video.ffmpeg.StreamCameraTelemetryRegistry.freshOperationalPosition(it, nowMs)
+        }
+        val azimuth = camera?.fovAzimuthDeg
+        val cameraLat = camera?.latitudeDeg
+        val cameraLng = camera?.longitudeDeg
+        val frameHeight = camera?.relativeUpMeters
+        val currentHeight = current?.relativeUpMeters
+        val hasTelemetry = azimuth != null && cameraLat != null && cameraLng != null &&
+            frameHeight != null && currentHeight != null
+        val scanZone = designators.firstNotNullOfOrNull { id ->
+            viewModel.anomalyConfigFor(id).takeIf { it.enabled }?.scanZone?.toDouble()
+        }
+        result += cameraFootprintAttempt(
+            designator, choice, hasTelemetry,
+            cameraLat ?: 0.0, cameraLng ?: 0.0, frameHeight ?: 0.0, currentHeight ?: 0.0,
+            azimuth ?: 0.0, camera?.tiltDeg ?: 0.0, camera?.horizontalFovDeg ?: 0.0, camera?.verticalFovDeg ?: 0.0,
+            scanZone,
+        )
+    }
+    return result
+}
+
 internal fun currentCameraFootprintInputs(
     viewModel: StreamsViewModel,
     nowMs: Long = System.currentTimeMillis(),
 ): Map<String, CameraFootprintInput> {
     val result = LinkedHashMap<String, CameraFootprintInput>()
-    viewModel.droneStates.forEach { (designator, state) ->
-        if (!viewModel.cameraFootprintEnabled(state.remoteId)) return@forEach
-        val designators = viewModel.cameraTelemetryDesignatorsFor(state.remoteId, state.mappedId)
-        val camera = designators.firstNotNullOfOrNull { viewModel.cameraFootprintTelemetryFor(it) } ?: return@forEach
-        val current = designators.firstNotNullOfOrNull {
-            org.ncssar.rid2caltopo.video.ffmpeg.StreamCameraTelemetryRegistry.freshOperationalPosition(it, nowMs)
-        }
-        val reference = viewModel.altitudeCoordinator.cameraFootprintReference(designator) ?: return@forEach
-        val azimuth = camera.fovAzimuthDeg
-        val cameraLat = camera.latitudeDeg
-        val cameraLng = camera.longitudeDeg
-        val frameHeight = camera.relativeUpMeters
-        val currentHeight = current?.relativeUpMeters
-        if (azimuth == null || cameraLat == null || cameraLng == null || frameHeight == null || currentHeight == null) {
-            return@forEach
-        }
-        val scanZone = designators.firstNotNullOfOrNull { id ->
-            viewModel.anomalyConfigFor(id).takeIf { it.enabled }?.scanZone?.toDouble()
-        }
-        result[designator] = cameraFootprintApplyingAdScanZone(
-            CameraFootprintInput(
-                cameraLat, cameraLng, reference.first, reference.second,
-                reference.third + frameHeight - currentHeight,
-                azimuth, camera.tiltDeg, camera.horizontalFovDeg, camera.verticalFovDeg,
-            ),
-            scanZone,
-        )
+    for (attempt in cameraFootprintAttempts(viewModel, nowMs)) {
+        val input = attempt.input ?: continue
+        result[attempt.id] = input
     }
     return result
 }
@@ -89,6 +98,11 @@ internal fun CameraFootprintHud(
     val drawingsState = remember { mutableStateOf<List<CameraFootprintDrawing>>(emptyList()) }
     val overlayBook = remember { CameraFootprintOverlayBook() }
     val debugThrottle = remember { CameraFootprintDebugThrottle() }
+    val transitionLog = remember {
+        CameraFootprintTransitionLog { line ->
+            org.ncssar.rid2caltopo.data.CaltopoClient.CTDebug("CameraFootprint", line)
+        }
+    }
     var projectionTick by remember { mutableIntStateOf(0) }
     DisposableEffect(projectionClock) {
         projectionClock.onChange = {
@@ -98,17 +112,32 @@ internal fun CameraFootprintHud(
     }
     LaunchedEffect(viewModel, terrain) {
         while (isActive) {
-            val inputs = currentCameraFootprintInputs(viewModel)
+            val attempts = cameraFootprintAttempts(viewModel)
+            val inputs = LinkedHashMap<String, CameraFootprintInput>()
+            for (attempt in attempts) {
+                val input = attempt.input ?: continue
+                inputs[attempt.id] = input
+            }
             val cached = terrain.value
             // Replace-in-place per aircraft; empty inputs (toggle off / stream end) remove overlays.
             overlayBook.sync(inputs, cached)
             val nowMs = System.currentTimeMillis()
             debugThrottle.retain(inputs.keys)
+            val active = attempts.map { it.id }.toSet()
+            for (attempt in attempts) {
+                if (attempt.input != null) continue
+                transitionLog.note(attempt.id, false, attempt.hideReason, attempt.aglMeters, attempt.source, null)
+            }
             drawingsState.value = inputs.mapNotNull { (id, input) ->
                 val terrain = cameraFootprintTerrainForDisplay(cached[id], input)
                 val drawing = cameraFootprintLiveDrawing(input, terrain)
                 val outline = cameraFootprintDisplayOutline(drawing)
-                if (outline.size < 3) return@mapNotNull null
+                val shown = outline.size >= 3
+                transitionLog.note(
+                    id, shown, if (shown) null else "empty_outline", input.height, input.heightSource,
+                    if (shown) outline.center != null else null,
+                )
+                if (!shown) return@mapNotNull null
                 if (debugThrottle.shouldLog(id, nowMs)) {
                     org.ncssar.rid2caltopo.data.CaltopoClient.CTDebug(
                         "CameraFootprint",
@@ -120,11 +149,13 @@ internal fun CameraFootprintHud(
                             nearGroundMeters = outline.nearGroundMeters,
                             farGroundMeters = outline.farGroundMeters,
                             clamped = outline.clamped,
+                            heightSource = input.heightSource,
                         ),
                     )
                 }
                 drawing
             }
+            transitionLog.retain(active)
             delay(CAMERA_FOOTPRINT_FRAME_MS)
         }
     }

@@ -34,6 +34,30 @@ object BtrxAccuracyRing {
     /** Publish a Shape only when the clue is going to CalTopo and ±2σ is known. */
     fun shouldQueue(plusMinus2sM: Double, publish: Boolean): Boolean = publish && known(plusMinus2sM)
 
+    const val SKIP_LOCAL_ONLY = "local_only"
+    const val SKIP_NO_2SIGMA = "no_2sigma"
+    const val SKIP_NOT_BTRX = "not_btrx_clue"
+    const val SKIP_MAP = "map_mismatch"
+    const val SKIP_TEAM = "team_mismatch"
+    const val SKIP_SETTLED_FOLDER = "settled_folder"
+
+    /** Null when a ring should be queued. [btrxClue] false is the ordinary video clue path. */
+    fun skipReason(publish: Boolean, plusMinus2sM: Double, btrxClue: Boolean): String? {
+        if (!btrxClue) return SKIP_NOT_BTRX
+        if (!publish) return SKIP_LOCAL_ONLY
+        if (!known(plusMinus2sM)) return SKIP_NO_2SIGMA
+        return null
+    }
+
+    fun ringLine(clueId: String, publish: Boolean, plusMinus2sM: Double, btrxClue: Boolean): String {
+        val short = shortClueId(clueId)
+        val reason = skipReason(publish, plusMinus2sM, btrxClue) ?: return "BTRX ring queued clue=$short"
+        return "BTRX ring skipped clue=$short reason=$reason"
+    }
+
+    fun ringSkipped(clueId: String, reason: String): String =
+        "BTRX ring skipped clue=${shortClueId(clueId)} reason=$reason"
+
     /**
      * `BTRX range: <label> 75'` or `BTRX range: <label> 23 m`.
      * [units] is read by the caller at POST time. The stored radius stays metres.

@@ -1,4 +1,6 @@
+import org.ncssar.rid2caltopo.video.CameraFootprintHeightChoice
 import org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry
+import org.ncssar.rid2caltopo.video.selectCameraFootprintHeight
 import org.ncssar.rid2caltopo.video.surface.MeasurementStatus
 import org.ncssar.rid2caltopo.video.surface.AolState
 import org.ncssar.rid2caltopo.video.surface.SurfaceStore
@@ -366,14 +368,28 @@ internal class DroneAltitudeCoordinator(
         return result.takeIf { droneStates[entry.key]?.flightStartMsec == flight && aolAnchors[remoteId] == anchor && System.currentTimeMillis() - entry.value.source.mostRecentMsecTimestamp in 0..4999 }
     }
 
-    /** Same launch anchor and calibrated ATO used by the altitude/surface display. */
-    fun cameraFootprintReference(designator: String): Triple<Double, Double, Double>? {
-        val state = droneStates[designator] ?: return null
-        val display = displayStateByDesignator[designator] ?: return null
-        if (display.positionStale || display.atoStatus != MeasurementStatus.Available) return null
-        val anchor = aolAnchors[state.remoteId] ?: return null
-        val height = display.atoFt?.times(FT_TO_METERS)?.takeIf { it.isFinite() && it > 0 } ?: return null
-        return Triple(anchor.first, anchor.second, height)
+    /**
+     * Ground reference for the camera footprint. DEM AGL at the current aircraft position when
+     * that is the height the altitude panel is showing; otherwise the launch anchor and ATO.
+     */
+    fun cameraFootprintReference(designator: String): CameraFootprintHeightChoice {
+        val state = droneStates[designator] ?: return CameraFootprintHeightChoice.Unavailable
+        val display = displayStateByDesignator[designator] ?: return CameraFootprintHeightChoice.Unavailable
+        val point = latestLocalPointByDesignator[designator]
+        val anchor = aolAnchors[state.remoteId]
+        return selectCameraFootprintHeight(
+            positionStale = display.positionStale,
+            currentLatitude = point?.lat ?: state.lastLat,
+            currentLongitude = point?.lng ?: state.lastLng,
+            aglUsesDem = display.aglUsesDem,
+            aglAvailable = display.aglStatus == org.ncssar.rid2caltopo.video.surface.MeasurementStatus.Available,
+            aglStale = display.aglStale,
+            aglMeters = display.aglFt?.times(FT_TO_METERS),
+            atoAvailable = display.atoStatus == org.ncssar.rid2caltopo.video.surface.MeasurementStatus.Available,
+            anchorLatitude = anchor?.first,
+            anchorLongitude = anchor?.second,
+            atoMeters = display.atoFt?.times(FT_TO_METERS),
+        )
     }
 
     fun canCalibrateOverLaunch(designator: String): Boolean {

@@ -1074,12 +1074,23 @@ final class RIDTrackViewModel: ObservableObject {
         }
     }
 
-    func cameraFootprintReference(remoteID: String) -> OperationalAltitudeCoordinator.AOLInput? {
-        guard let coordinator = altitudeCoordinatorByAircraftID[remoteID],
-              coordinator.hasFreshAOLTelemetry, coordinator.display.atoStatus == .available,
-              let height = coordinator.aolInput.height, height.isFinite, height > 0,
-              coordinator.aolInput.takeoff != nil else { return nil }
-        return coordinator.aolInput
+    func cameraFootprintReference(remoteID: String) -> CameraFootprintHeightChoice {
+        guard let coordinator = altitudeCoordinatorByAircraftID[remoteID] else { return .unavailable }
+        let display = coordinator.display
+        let anchor = coordinator.aolInput.takeoff
+        return selectCameraFootprintHeight(
+            positionStale: display.positionStale || !coordinator.hasFreshAOLTelemetry,
+            currentLatitude: coordinator.currentCoordinate?.latitude ?? .nan,
+            currentLongitude: coordinator.currentCoordinate?.longitude ?? .nan,
+            aglUsesDem: display.aglUsesTerrain,
+            aglAvailable: display.aglStatus == .available,
+            aglStale: display.aglStale,
+            aglMeters: display.aglFeet.map { $0 * 0.3048 },
+            atoAvailable: display.atoStatus == .available,
+            anchorLatitude: anchor?.latitude,
+            anchorLongitude: anchor?.longitude,
+            atoMeters: coordinator.aolInput.height
+        )
     }
 
     func canCalibrateAltitude(remoteID: String) -> Bool {

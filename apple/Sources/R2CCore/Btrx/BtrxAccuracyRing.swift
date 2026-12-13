@@ -23,6 +23,33 @@ public enum BtrxAccuracyRing {
         publish && known(plusMinus2sM)
     }
 
+    public static let skipLocalOnly = "local_only"
+    public static let skipNo2Sigma = "no_2sigma"
+    public static let skipNotBtrx = "not_btrx_clue"
+    public static let skipMap = "map_mismatch"
+    public static let skipTeam = "team_mismatch"
+    public static let skipSettledFolder = "settled_folder"
+
+    /// Nil when a ring should be queued. `btrxClue` false is the ordinary video clue path.
+    public static func skipReason(publish: Bool, plusMinus2sM: Double, btrxClue: Bool) -> String? {
+        if !btrxClue { return skipNotBtrx }
+        if !publish { return skipLocalOnly }
+        if !known(plusMinus2sM) { return skipNo2Sigma }
+        return nil
+    }
+
+    public static func ringLine(clueID: String, publish: Bool, plusMinus2sM: Double, btrxClue: Bool) -> String {
+        let short = shortClueID(clueID)
+        guard let reason = skipReason(publish: publish, plusMinus2sM: plusMinus2sM, btrxClue: btrxClue) else {
+            return "BTRX ring queued clue=\(short)"
+        }
+        return "BTRX ring skipped clue=\(short) reason=\(reason)"
+    }
+
+    public static func ringSkipped(_ clueID: String, reason: String) -> String {
+        "BTRX ring skipped clue=\(shortClueID(clueID)) reason=\(reason)"
+    }
+
     /// `BTRX range: <label> 75'` or `BTRX range: <label> 23 m`.
     /// `units` is read by the caller at POST time. The stored radius stays metres.
     public static func title(_ labelName: String, radiusM: Double, units: DisplayUnits = .current) -> String {

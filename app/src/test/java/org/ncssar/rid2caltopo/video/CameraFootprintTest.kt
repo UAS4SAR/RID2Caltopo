@@ -321,7 +321,74 @@ class CameraFootprintTest {
         assertTrue(line.contains("nearM=141"))
         assertTrue(line.contains("farM=3000"))
         assertTrue(line.contains("clamped=true"))
+        assertTrue(line.contains("src=ato_fallback"))
         assertFalse(line.contains("39."))
         assertFalse(line.contains("-121"))
+    }
+
+    @Test fun demAglIsPreferredAndStillDrawsBelowTakeoff() {
+        val dem = selectCameraFootprintHeight(
+            positionStale = false, currentLatitude = 39.0, currentLongitude = -121.0,
+            aglUsesDem = true, aglAvailable = true, aglStale = false, aglMeters = 25.0,
+            atoAvailable = true, anchorLatitude = 39.2, anchorLongitude = -121.2, atoMeters = -11.0,
+        )
+        val ready = dem as CameraFootprintHeightChoice.Ready
+        assertEquals(CameraFootprintHeightSource.DEM_AGL, ready.source)
+        assertEquals(39.0, ready.latitude, 0.0)
+        assertEquals(-121.0, ready.longitude, 0.0)
+        val stale = selectCameraFootprintHeight(
+            false, 39.0, -121.0, true, true, aglStale = true, aglMeters = 25.0,
+            true, 39.2, -121.2, atoMeters = 40.0,
+        ) as CameraFootprintHeightChoice.Ready
+        assertEquals(CameraFootprintHeightSource.ATO_FALLBACK, stale.source)
+        assertEquals(39.2, stale.latitude, 0.0)
+        val noDem = selectCameraFootprintHeight(
+            false, 39.0, -121.0, false, false, false, null, true, 39.2, -121.2, 40.0,
+        ) as CameraFootprintHeightChoice.Ready
+        assertEquals(CameraFootprintHeightSource.ATO_FALLBACK, noDem.source)
+        assertTrue(selectCameraFootprintHeight(
+            false, 39.0, -121.0, false, false, false, null, true, 39.2, -121.2, null,
+        ) is CameraFootprintHeightChoice.Unavailable)
+        assertTrue(selectCameraFootprintHeight(
+            false, 39.0, -121.0, true, true, true, 25.0, true, 39.2, -121.2, -11.0,
+        ) is CameraFootprintHeightChoice.NonPositive)
+        val attempt = cameraFootprintAttempt(
+            "A5", dem, true, 39.0, -121.0, 25.0, 25.0, 90.0, -45.0, 60.0, 40.0, null,
+        )
+        assertEquals(39.0, attempt.input!!.launchLatitude, 0.0)
+        assertEquals("dem_agl", attempt.input!!.heightSource)
+        val outline = CameraFootprintGeometry.project(attempt.input!!, elevation = { _, _ -> 100.0 })
+        assertTrue(outline.size >= 3)
+        assertNotNull(outline.center)
+        assertTrue(CameraFootprintGeometry.project(attempt.input!!.copy(height = 0.0)).isEmpty())
+        val shallow = CameraFootprintGeometry.project(
+            CameraFootprintInput(39.0, -121.0, 39.0, -121.0, 25.0, 0.0, -5.0, 60.0, 40.0),
+        )
+        assertTrue(shallow.clamped)
+        assertEquals(CameraFootprintGeometry.MAX_RANGE, shallow.farGroundMeters, 1.0)
+        val line = cameraFootprintDebugLine("SEI", -45.0, 90.0, 25.0, 10.0, 20.0, false, "dem_agl")
+        assertTrue(line.contains("src=dem_agl"))
+        assertFalse(line.contains("39."))
+    }
+
+    @Test fun footprintTransitionsLogOnlyOnChange() {
+        val lines = mutableListOf<String>()
+        val log = CameraFootprintTransitionLog { lines += it }
+        log.note("A5", false, "agl<=0", -11.0, "ato_fallback", null)
+        log.note("A5", false, "agl<=0", -11.0, "ato_fallback", null)
+        assertEquals(1, lines.size)
+        assertTrue(lines[0].startsWith("footprint hide reason=agl<=0 agl_m=-11.0 src=ato_fallback"))
+        log.note("A5", false, "no_height", null, null, null)
+        assertEquals(2, lines.size)
+        assertTrue(lines[1].contains("reason=no_height agl_m=- src=-"))
+        log.note("A5", true, null, 25.0, "dem_agl", false)
+        assertTrue(lines.any { it.startsWith("footprint show src=dem_agl agl_m=25.0") })
+        assertTrue(lines.any { it.startsWith("crosshair hide reason=centre_at_max_range") })
+        val afterShow = lines.size
+        log.note("A5", true, null, 25.0, "dem_agl", false)
+        assertEquals(afterShow, lines.size)
+        log.note("A5", true, null, 25.0, "dem_agl", true)
+        assertTrue(lines.last().startsWith("crosshair show"))
+        assertTrue(lines.none { it.contains("39.") || it.contains("-121") })
     }
 }

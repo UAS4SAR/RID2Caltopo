@@ -329,8 +329,80 @@ final class CameraFootprintTests: XCTestCase {
         XCTAssertTrue(line.contains("nearM=141"))
         XCTAssertTrue(line.contains("farM=3000"))
         XCTAssertTrue(line.contains("clamped=true"))
+        XCTAssertTrue(line.contains("src=ato_fallback"))
         XCTAssertFalse(line.contains("39."))
         XCTAssertFalse(line.contains("-121"))
+    }
+
+    func testDemAglIsPreferredAndStillDrawsBelowTakeoff() {
+        let dem = selectCameraFootprintHeight(
+            positionStale: false, currentLatitude: 39, currentLongitude: -121,
+            aglUsesDem: true, aglAvailable: true, aglStale: false, aglMeters: 25,
+            atoAvailable: true, anchorLatitude: 39.2, anchorLongitude: -121.2, atoMeters: -11)
+        guard case let .ready(lat, lon, _, source) = dem else { return XCTFail("\(dem)") }
+        XCTAssertEqual(source, .demAgl)
+        XCTAssertEqual(lat, 39)
+        XCTAssertEqual(lon, -121)
+        guard case let .ready(anchorLat, _, _, staleSource) = selectCameraFootprintHeight(
+            positionStale: false, currentLatitude: 39, currentLongitude: -121,
+            aglUsesDem: true, aglAvailable: true, aglStale: true, aglMeters: 25,
+            atoAvailable: true, anchorLatitude: 39.2, anchorLongitude: -121.2, atoMeters: 40)
+        else { return XCTFail("stale") }
+        XCTAssertEqual(staleSource, .atoFallback)
+        XCTAssertEqual(anchorLat, 39.2)
+        guard case .ready(_, _, _, let noDem) = selectCameraFootprintHeight(
+            positionStale: false, currentLatitude: 39, currentLongitude: -121,
+            aglUsesDem: false, aglAvailable: false, aglStale: false, aglMeters: nil,
+            atoAvailable: true, anchorLatitude: 39.2, anchorLongitude: -121.2, atoMeters: 40)
+        else { return XCTFail("ato") }
+        XCTAssertEqual(noDem, .atoFallback)
+        if case .unavailable = selectCameraFootprintHeight(
+            positionStale: false, currentLatitude: 39, currentLongitude: -121,
+            aglUsesDem: false, aglAvailable: false, aglStale: false, aglMeters: nil,
+            atoAvailable: true, anchorLatitude: 39.2, anchorLongitude: -121.2, atoMeters: nil) {} else { XCTFail("none") }
+        if case .nonPositive = selectCameraFootprintHeight(
+            positionStale: false, currentLatitude: 39, currentLongitude: -121,
+            aglUsesDem: true, aglAvailable: true, aglStale: true, aglMeters: 25,
+            atoAvailable: true, anchorLatitude: 39.2, anchorLongitude: -121.2, atoMeters: -11) {} else { XCTFail("nonpositive") }
+        let attempt = cameraFootprintAttempt(
+            id: "A5", choice: dem, hasTelemetry: true, latitude: 39, longitude: -121,
+            frameHeight: 25, currentHeight: 25, azimuth: 90, tilt: -45, horizontalFov: 60, verticalFov: 40, scanZone: nil)
+        XCTAssertEqual(attempt.input?.launchLatitude, 39)
+        XCTAssertEqual(attempt.input?.heightSource, "dem_agl")
+        let outline = CameraFootprintGeometry.project(attempt.input!, elevation: { _, _ in 100 })
+        XCTAssertGreaterThanOrEqual(outline.count, 3)
+        XCTAssertNotNil(outline.center)
+        XCTAssertTrue(CameraFootprintGeometry.project(attempt.input!.height(0)).isEmpty)
+        let shallow = CameraFootprintGeometry.project(CameraFootprintInput(
+            latitude: 39, longitude: -121, launchLatitude: 39, launchLongitude: -121,
+            height: 25, azimuth: 0, tilt: -5, horizontalFov: 60, verticalFov: 40))
+        XCTAssertTrue(shallow.clamped)
+        XCTAssertEqual(shallow.farGroundMeters, CameraFootprintGeometry.maximumRange, accuracy: 1)
+        let line = cameraFootprintDebugLine(source: "SEI", gimbalTiltDeg: -45, headingDeg: 90, aglMeters: 25,
+                                             nearGroundMeters: 10, farGroundMeters: 20, clamped: false, heightSource: "dem_agl")
+        XCTAssertTrue(line.contains("src=dem_agl"))
+        XCTAssertFalse(line.contains("39."))
+    }
+
+    func testFootprintTransitionsLogOnlyOnChange() {
+        var lines: [String] = []
+        let log = CameraFootprintTransitionLog { lines.append($0) }
+        log.note(aircraft: "A5", shown: false, hideReason: "agl<=0", aglMeters: -11, source: "ato_fallback", crosshairShown: nil)
+        log.note(aircraft: "A5", shown: false, hideReason: "agl<=0", aglMeters: -11, source: "ato_fallback", crosshairShown: nil)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines[0].hasPrefix("footprint hide reason=agl<=0 agl_m=-11.0 src=ato_fallback"))
+        log.note(aircraft: "A5", shown: false, hideReason: "no_height", aglMeters: nil, source: nil, crosshairShown: nil)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[1].contains("reason=no_height agl_m=- src=-"))
+        log.note(aircraft: "A5", shown: true, hideReason: nil, aglMeters: 25, source: "dem_agl", crosshairShown: false)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("footprint show src=dem_agl agl_m=25.0") })
+        XCTAssertTrue(lines.contains { $0.hasPrefix("crosshair hide reason=centre_at_max_range") })
+        let afterShow = lines.count
+        log.note(aircraft: "A5", shown: true, hideReason: nil, aglMeters: 25, source: "dem_agl", crosshairShown: false)
+        XCTAssertEqual(lines.count, afterShow)
+        log.note(aircraft: "A5", shown: true, hideReason: nil, aglMeters: 25, source: "dem_agl", crosshairShown: true)
+        XCTAssertTrue(lines.last?.hasPrefix("crosshair show") == true)
+        XCTAssertFalse(lines.contains { $0.contains("39.") || $0.contains("-121") })
     }
 }
 

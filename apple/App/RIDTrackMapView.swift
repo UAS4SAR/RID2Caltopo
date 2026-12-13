@@ -887,7 +887,10 @@ struct RIDTrackMapView: View {
         )
         do {
             let saved = try await clueStore.save(draft, jpegData: jpeg, publishToCaltopo: publish)
-            if publish {
+            let radius = Double(box.plusMinus2sM)
+            AppleLog.info("Clue", BtrxAccuracyRing.ringLine(
+                clueID: saved.id.uuidString, publish: publish, plusMinus2sM: radius, btrxClue: true))
+            if BtrxAccuracyRing.shouldQueue(plusMinus2sM: radius, publish: publish) {
                 await clueStore.noteBtrxAccuracyRing(
                     record: saved, lat: box.lat, lon: box.lon, plusMinus2sM: box.plusMinus2sM,
                     clueTitle: box.title, labelName: box.mapLabel)
@@ -1274,6 +1277,8 @@ struct RIDTrackMapView: View {
                 onSubmit: { draft, jpeg, publish in
                     do {
                         let record = try await clueStore.save(draft, jpegData: jpeg, publishToCaltopo: publish)
+                        AppleLog.info("Clue", BtrxAccuracyRing.ringLine(
+                            clueID: record.id.uuidString, publish: publish, plusMinus2sM: .nan, btrxClue: false))
                         model.schedulePostSaveClueTerrainRefine(
                             recordID: record.id,
                             draft: draft,
@@ -1760,7 +1765,7 @@ struct RIDTrackMapView: View {
                 aircraftDisplay: aircraftDisplay,
                 altitudeDisplay: model.altitudeDisplayByAircraftID,
                 cameraFovByAircraftID: cameraFovByAircraftID,
-                cameraFootprintInputProvider: { currentCameraFootprintInputs() },
+                cameraFootprintInputProvider: { currentCameraFootprintAttempts() },
                 clues: clueStore.records,
                 artifacts: renderedArtifacts,
                 airspaceState: airspace.enabled ? airspace.state : OperationalAirspaceState(),
@@ -2347,29 +2352,33 @@ struct RIDTrackMapView: View {
         return result
     }
 
-    private func currentCameraFootprintInputs() -> [String: CameraFootprintInput] {
-        var result: [String: CameraFootprintInput] = [:]
+    private func currentCameraFootprintAttempts() -> [CameraFootprintAttempt] {
+        var result: [CameraFootprintAttempt] = []
         for session in streamRegistry.sessions {
-            guard let id = aircraftID(for: session.id),
-                  pilotDisplay.cameraFootprintEnabled(for: id),
-                  let current = session.model.freshDJICameraTelemetry(),
-                  let telemetry = session.model.freshCameraFootprintTelemetry(),
-                  let azimuth = telemetry.cameraAzimuthDegrees,
-                  let reference = model.cameraFootprintReference(remoteID: id),
-                  let launch = reference.takeoff, let height = reference.height,
-                  let position = activeSEITrackPointsByAircraftID[id]?.last,
-                  Date().timeIntervalSince(position.receivedAt) < 3,
-                  let latitude = telemetry.latitudeDegrees, let longitude = telemetry.longitudeDegrees,
-                  let frameHeight = telemetry.relativeUpMeters, let currentHeight = current.relativeUpMeters
-            else { continue }
+            guard let id = aircraftID(for: session.id), pilotDisplay.cameraFootprintEnabled(for: id) else { continue }
+            let mapped = identityStore.identity(for: id)?.mappedID
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let designator = mapped.isEmpty ? id : mapped
+            let choice = model.cameraFootprintReference(remoteID: id)
+            let current = session.model.freshDJICameraTelemetry()
+            let telemetry = session.model.freshCameraFootprintTelemetry()
+            let position = activeSEITrackPointsByAircraftID[id]?.last
+            let freshPosition = position.map { Date().timeIntervalSince($0.receivedAt) < 3 } == true
+            let azimuth = telemetry?.cameraAzimuthDegrees
+            let latitude = telemetry?.latitudeDegrees
+            let longitude = telemetry?.longitudeDegrees
+            let frameHeight = telemetry?.relativeUpMeters
+            let currentHeight = current?.relativeUpMeters
+            let hasTelemetry = freshPosition && azimuth != nil && latitude != nil && longitude != nil
+                && frameHeight != nil && currentHeight != nil
             let scanZone = session.model.anomalyMode == .off ? nil : session.model.anomalyConfiguration.scanZone
-            result[id] = cameraFootprintApplyingAdScanZone(CameraFootprintInput(
-                latitude: latitude, longitude: longitude,
-                launchLatitude: launch.latitude, launchLongitude: launch.longitude,
-                height: height + frameHeight - currentHeight,
-                azimuth: azimuth, tilt: telemetry.tiltDegrees,
-                horizontalFov: telemetry.horizontalFovDegrees, verticalFov: telemetry.verticalFovDegrees),
-                scanZoneFraction: scanZone)
+            result.append(cameraFootprintAttempt(
+                id: designator, choice: choice, hasTelemetry: hasTelemetry,
+                latitude: latitude ?? 0, longitude: longitude ?? 0,
+                frameHeight: frameHeight ?? 0, currentHeight: currentHeight ?? 0,
+                azimuth: azimuth ?? 0, tilt: telemetry?.tiltDegrees ?? 0,
+                horizontalFov: telemetry?.horizontalFovDegrees ?? 0, verticalFov: telemetry?.verticalFovDegrees ?? 0,
+                scanZone: scanZone))
         }
         return result
     }
@@ -4631,8 +4640,10 @@ private struct AircraftMapDisplay: Equatable {
 private final class CameraFootprintMapView: UIView {
     private weak var map: MKMapView?
     private var inputs: [String: CameraFootprintInput] = [:]
+    private var attempts: [CameraFootprintAttempt] = []
     private var terrain: [String: (CameraFootprintInput, CameraFootprintOutline)] = [:]
-    private var inputProvider: () -> [String: CameraFootprintInput] = { [:] }
+    private var inputProvider: () -> [CameraFootprintAttempt] = { [] }
+    private let transitionLog = CameraFootprintTransitionLog { AppleLog.debug("CameraFootprint", $0) }
     private var worker: Task<Void, Never>?
     private var displayTimer: Timer?
     private var cacheGeneration = -1
@@ -4688,13 +4699,13 @@ private final class CameraFootprintMapView: UIView {
     func stop() {
         worker?.cancel(); worker = nil
         displayTimer?.invalidate(); displayTimer = nil
-        inputs = [:]; terrain = [:]; inputProvider = { [:] }
+        inputs = [:]; attempts = []; terrain = [:]; inputProvider = { [] }
         overlayBook.clear()
         clearPaths()
         removeFromSuperview()
     }
 
-    func bind(on map: MKMapView, inputs provider: @escaping () -> [String: CameraFootprintInput]) {
+    func bind(on map: MKMapView, inputs provider: @escaping () -> [CameraFootprintAttempt]) {
         self.map = map
         inputProvider = provider
         if superview !== map {
@@ -4737,13 +4748,20 @@ private final class CameraFootprintMapView: UIView {
             cacheGeneration = AppleUnifiedMapCache.generation
             terrain = [:]
         }
-        let next = inputProvider()
+        let nextAttempts = inputProvider()
+        attempts = nextAttempts
+        var next: [String: CameraFootprintInput] = [:]
+        for attempt in nextAttempts {
+            if let input = attempt.input { next[attempt.id] = input }
+        }
         if Set(inputs.keys) != Set(next.keys) {
             worker?.cancel(); worker = nil
         }
         inputs = next
         if next.isEmpty {
-            worker?.cancel(); worker = nil; terrain = [:]; overlayBook.clear(); clearPaths(); return
+            worker?.cancel(); worker = nil; terrain = [:]; overlayBook.clear()
+            logFootprintTransitions(outlines: [:])
+            clearPaths(); return
         }
         ensureWorker()
         rebuildPaths()
@@ -4791,8 +4809,33 @@ private final class CameraFootprintMapView: UIView {
         }
     }
 
+    private func logFootprintTransitions(outlines: [String: CameraFootprintOutline]?) {
+        var active = Set<String>()
+        for attempt in attempts {
+            active.insert(attempt.id)
+            if let input = attempt.input {
+                guard let outlines else { continue }
+                if let outline = outlines[attempt.id], outline.count >= 3 {
+                    transitionLog.note(aircraft: attempt.id, shown: true, hideReason: nil,
+                                       aglMeters: input.height, source: input.heightSource,
+                                       crosshairShown: outline.center != nil)
+                } else {
+                    transitionLog.note(aircraft: attempt.id, shown: false, hideReason: "empty_outline",
+                                       aglMeters: input.height, source: input.heightSource, crosshairShown: nil)
+                }
+            } else {
+                transitionLog.note(aircraft: attempt.id, shown: false, hideReason: attempt.hideReason,
+                                   aglMeters: attempt.aglMeters, source: attempt.source, crosshairShown: nil)
+            }
+        }
+        transitionLog.retain(active)
+    }
+
     private func rebuildPaths() {
-        guard let map, bounds.width > 0, bounds.height > 0 else { clearPaths(); return }
+        guard let map, bounds.width > 0, bounds.height > 0 else {
+            logFootprintTransitions(outlines: nil)
+            clearPaths(); return
+        }
         let solid = UIBezierPath()
         func strokeOutline(_ outline: CameraFootprintOutline) {
             let vertices = outline.vertices
@@ -4844,7 +4887,8 @@ private final class CameraFootprintMapView: UIView {
                             aglMeters: input.height,
                             nearGroundMeters: outline.nearGroundMeters,
                             farGroundMeters: outline.farGroundMeters,
-                            clamped: outline.clamped
+                            clamped: outline.clamped,
+                            heightSource: input.heightSource
                         )
                     )
                 }
@@ -4852,6 +4896,7 @@ private final class CameraFootprintMapView: UIView {
                 crosshair(outline)
             }
         }
+        logFootprintTransitions(outlines: outlines)
         solidHalo.path = solid.cgPath
         solidStroke.path = solid.cgPath
     }
@@ -5205,7 +5250,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
     let aircraftDisplay: [String: AircraftMapDisplay]
     let altitudeDisplay: [String: OperationalAircraftAltitudeDisplay]
     let cameraFovByAircraftID: [String: CameraFovBoundaryBearings]
-    let cameraFootprintInputProvider: () -> [String: CameraFootprintInput]
+    let cameraFootprintInputProvider: () -> [CameraFootprintAttempt]
     let clues: [OperationalClueRecord]
     let artifacts: CaltopoArtifactSnapshot
     let airspaceState: OperationalAirspaceState

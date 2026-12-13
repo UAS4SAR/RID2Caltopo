@@ -1139,9 +1139,11 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.onFrame(steerFrame(src: 6, port: -50), meta: meta(pod))
         model.onFrame(steerFrame(src: 6, port: -50), meta: meta(pod))
         XCTAssertEqual(1, model.snapshot().steerOverlay?.colorIndex)
+        advance(2_000)
         model.onFrame(steerFrame(src: 6, tMs: 1_000, port: -50), meta: meta(pod))
         XCTAssertEqual(0, model.snapshot().steerOverlay?.colorIndex)
-        XCTAssertTrue(log.infos.contains { $0.hasPrefix("steering: reading time went back to 1000: the Drone Pod restarted") })
+        XCTAssertFalse(log.infos.contains { $0.contains("reading time went back") })
+        XCTAssertTrue(log.debugs.contains { $0.contains("BBMUTE reset reason=pod_restart trigger=srcreport_t_back") }, "\(log.debugs)")
     }
 
     func testRollCorrectionIsOffUntilSwitchedOn() {

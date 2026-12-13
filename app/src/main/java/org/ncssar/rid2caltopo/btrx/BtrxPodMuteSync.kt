@@ -69,6 +69,28 @@ object BtrxPodMuteSync {
     const val REASON_RESEND = "resend"
     const val REASON_RECONNECT = "reconnect"
     const val REASON_POD_RESTART = "pod_restart"
+    /** Pod mute_count dropped with nothing in flight. The pod did not restart. */
+    const val REASON_POD_CLEARED = "pod_cleared"
+    const val REASON_SCAN = "scan"
+    const val TRIGGER_SRC_T = "srcreport_t_back"
+    const val TRIGGER_HEALTH = "health_uptime_back"
+    const val TRIGGER_MUTE_COUNT = "mute_count_low"
+    const val TRIGGER_LINK = "link"
+    const val TRIGGER_SCAN = "scan"
+
+    fun reasonForTrigger(trigger: String): String = when (trigger) {
+        TRIGGER_MUTE_COUNT -> REASON_POD_CLEARED
+        TRIGGER_LINK -> REASON_RECONNECT
+        TRIGGER_SCAN -> REASON_SCAN
+        else -> REASON_POD_RESTART
+    }
+
+    fun resetLog(reason: String, trigger: String, podTMs: Long?, prevTMs: Long?, podMute: Int, held: Int): String {
+        val pod = podTMs?.toString() ?: "-"
+        val prev = prevTMs?.toString() ?: "-"
+        return "BBMUTE reset reason=$reason trigger=$trigger pod_t=$pod prev_t=$prev pod_mute=$podMute held=$held"
+    }
+
     const val REASON_UNMUTE = "unmute"
     const val REASON_GONE = "gone"
     const val REASON_LINK = "link"
@@ -429,7 +451,7 @@ class BtrxPodMutePlanner {
      */
     fun onScanMuteReset(nowMs: Long): BtrxPodMuteSync.Step {
         clearTempClass()
-        return onSessionReset(nowMs, "scan")
+        return onSessionReset(nowMs, BtrxPodMuteSync.REASON_SCAN)
     }
 
     /**

@@ -3481,6 +3481,12 @@ class StreamsViewModel(
     private val clueUploadBackoff = org.ncssar.rid2caltopo.data.ClueUploadBackoffTable()
     /** Folder the clue marker was sent with, or landed in after the move. Blank means settled with none. */
     private val settledClueFolders = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val loggedAccuracyRingSkips = HashSet<String>()
+
+    private fun logAccuracyRingSkip(clueId: String, reason: String) {
+        if (!loggedAccuracyRingSkips.add("$clueId|$reason")) return
+        android.util.Log.i(tag, org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.ringSkipped(clueId, reason))
+    }
     private var clueUploadOwner: kotlinx.coroutines.Job? = null
     private val clueUploadWakeRequested = java.util.concurrent.atomic.AtomicBoolean(false)
     /** One auto re-verify pass per map+team connect; Retry clears this. */
@@ -3577,8 +3583,12 @@ class StreamsViewModel(
                     return@mapNotNull null
                 }
                 if (!record.uploadConfirmed()) return@mapNotNull null
-                if (record.mapKey != "map:$mapId") return@mapNotNull null
+                if (record.mapKey != "map:$mapId") {
+                    logAccuracyRingSkip(record.id, org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.SKIP_MAP)
+                    return@mapNotNull null
+                }
                 if (!org.ncssar.rid2caltopo.data.CluePublicationIdentity.sameTeam(record.destinationTeamId, teamId)) {
+                    logAccuracyRingSkip(record.id, org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.SKIP_TEAM)
                     return@mapNotNull null
                 }
                 Triple(record, image, request)
@@ -4679,6 +4689,12 @@ class StreamsViewModel(
                 )
                 val context = freezeClueDestination(accepted, clue, publish)
                 val saved = persistClueLocally(clue, draft.title, draft.description, publish, context) ?: return@launch
+                android.util.Log.i(
+                    tag,
+                    org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.ringLine(
+                        saved.id, publish, draft.plusMinus2sM.toDouble(), btrxClue = true,
+                    ),
+                )
                 if (BtrxAccuracyRing.shouldQueue(draft.plusMinus2sM.toDouble(), publish)) {
                     val image = localClueStore.imageFile(saved)
                     withContext(Dispatchers.IO) {
@@ -4850,6 +4866,12 @@ class StreamsViewModel(
                 } else description
                 val saved = persistClueLocally(bound, title, publishedDescription, mode == ClueSaveMode.PUBLISH, context)
                     ?: return@launch
+                android.util.Log.i(
+                    tag,
+                    org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.ringLine(
+                        saved.id, mode == ClueSaveMode.PUBLISH, Double.NaN, btrxClue = false,
+                    ),
+                )
                 if (!bound.terrainProjectionApplied && !isNadirGimbal(bound.gimbalAngleDeg)) {
                     schedulePostSaveClueTerrainRefine(saved, bound, mode == ClueSaveMode.PUBLISH)
                 }

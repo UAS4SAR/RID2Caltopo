@@ -166,7 +166,7 @@ public final class BtrxSteering {
     /// Returns true when this report showed the pod restarted (state was reset first).
     @discardableResult
     public func onSteer(_ s: BtrxSteerSample, nowMs: Int64) -> Bool {
-        let restarted = last.map { s.windowEndMs < $0.windowEndMs } ?? false
+        let restarted = last.map { s.podTMs < $0.podTMs } ?? false
         if restarted {
             reset()
             restarts += 1

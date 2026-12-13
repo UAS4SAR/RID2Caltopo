@@ -1,12 +1,83 @@
 package org.ncssar.rid2caltopo.video
 
+import java.util.Locale
 import kotlin.math.*
 
-/** Immutable launch-relative snapshot; no raw SEI altitude is treated as MSL. */
+internal enum class CameraFootprintHeightSource(val token: String) {
+    DEM_AGL("dem_agl"),
+    ATO_FALLBACK("ato_fallback"),
+}
+
+/** DEM AGL at the current aircraft position, else launch-relative ATO, else no drawable height. */
+internal sealed class CameraFootprintHeightChoice {
+    data class Ready(
+        val latitude: Double,
+        val longitude: Double,
+        val heightMeters: Double,
+        val source: CameraFootprintHeightSource,
+    ) : CameraFootprintHeightChoice()
+
+    data class NonPositive(val meters: Double, val source: CameraFootprintHeightSource) : CameraFootprintHeightChoice()
+    data object Unavailable : CameraFootprintHeightChoice()
+
+    val loggedMeters: Double?
+        get() = when (this) {
+            is Ready -> heightMeters
+            is NonPositive -> meters
+            Unavailable -> null
+        }
+    val loggedSource: String?
+        get() = when (this) {
+            is Ready -> source.token
+            is NonPositive -> source.token
+            Unavailable -> null
+        }
+}
+
+internal fun selectCameraFootprintHeight(
+    positionStale: Boolean,
+    currentLatitude: Double,
+    currentLongitude: Double,
+    aglUsesDem: Boolean,
+    aglAvailable: Boolean,
+    aglStale: Boolean,
+    aglMeters: Double?,
+    atoAvailable: Boolean,
+    anchorLatitude: Double?,
+    anchorLongitude: Double?,
+    atoMeters: Double?,
+): CameraFootprintHeightChoice {
+    val currentOk = currentLatitude.isFinite() && currentLongitude.isFinite() &&
+        currentLatitude in -85.0..85.0 && currentLongitude in -180.0..180.0
+    val demUsable = !positionStale && aglUsesDem && aglAvailable && !aglStale && currentOk
+    if (demUsable && aglMeters != null && aglMeters.isFinite() && aglMeters > 0.0) {
+        return CameraFootprintHeightChoice.Ready(currentLatitude, currentLongitude, aglMeters, CameraFootprintHeightSource.DEM_AGL)
+    }
+    if (demUsable && aglMeters != null && aglMeters.isFinite() && aglMeters <= 0.0) {
+        return CameraFootprintHeightChoice.NonPositive(aglMeters, CameraFootprintHeightSource.DEM_AGL)
+    }
+    if (positionStale) return CameraFootprintHeightChoice.Unavailable
+    val anchorOk = anchorLatitude != null && anchorLongitude != null &&
+        anchorLatitude.isFinite() && anchorLongitude.isFinite()
+    if (atoAvailable && anchorOk && atoMeters != null && atoMeters.isFinite() && atoMeters > 0.0) {
+        return CameraFootprintHeightChoice.Ready(anchorLatitude!!, anchorLongitude!!, atoMeters, CameraFootprintHeightSource.ATO_FALLBACK)
+    }
+    if (atoMeters != null && atoMeters.isFinite() && atoMeters <= 0.0) {
+        return CameraFootprintHeightChoice.NonPositive(atoMeters, CameraFootprintHeightSource.ATO_FALLBACK)
+    }
+    return CameraFootprintHeightChoice.Unavailable
+}
+
+/**
+ * Camera pose plus the ground reference. [launchLatitude]/[launchLongitude] are the point whose
+ * DEM elevation, plus [height], is the aircraft altitude: the current aircraft position for DEM
+ * AGL, or the launch anchor for the ATO fallback. [heightSource] is `dem_agl` or `ato_fallback`.
+ */
 internal data class CameraFootprintInput(
     val latitude: Double, val longitude: Double,
     val launchLatitude: Double, val launchLongitude: Double, val height: Double,
     val azimuth: Double, val tilt: Double, val horizontalFov: Double, val verticalFov: Double,
+    val heightSource: String = CameraFootprintHeightSource.ATO_FALLBACK.token,
 )
 internal data class CameraFootprintVertex(
     val latitude: Double, val longitude: Double, val clipped: Boolean, val corner: Boolean,
@@ -435,6 +506,95 @@ internal class CameraFootprintOverlayBook {
     fun clear() { byDrone.clear() }
 }
 
+internal data class CameraFootprintAttempt(
+    val id: String,
+    val input: CameraFootprintInput?,
+    val hideReason: String?,
+    val aglMeters: Double?,
+    val source: String?,
+)
+
+internal fun cameraFootprintAttempt(
+    id: String,
+    choice: CameraFootprintHeightChoice,
+    hasTelemetry: Boolean,
+    latitude: Double,
+    longitude: Double,
+    frameHeight: Double,
+    currentHeight: Double,
+    azimuth: Double,
+    tilt: Double,
+    horizontalFov: Double,
+    verticalFov: Double,
+    scanZone: Double?,
+): CameraFootprintAttempt {
+    if (!hasTelemetry) {
+        return CameraFootprintAttempt(id, null, "no_telemetry", choice.loggedMeters, choice.loggedSource)
+    }
+    return when (choice) {
+        CameraFootprintHeightChoice.Unavailable ->
+            CameraFootprintAttempt(id, null, "no_height", null, null)
+        is CameraFootprintHeightChoice.NonPositive ->
+            CameraFootprintAttempt(id, null, "agl<=0", choice.meters, choice.source.token)
+        is CameraFootprintHeightChoice.Ready -> {
+            val adjusted = choice.heightMeters + frameHeight - currentHeight
+            if (!adjusted.isFinite() || adjusted <= 0.0) {
+                CameraFootprintAttempt(id, null, "agl<=0", adjusted.takeIf { it.isFinite() }, choice.source.token)
+            } else {
+                val input = cameraFootprintApplyingAdScanZone(
+                    CameraFootprintInput(
+                        latitude, longitude, choice.latitude, choice.longitude, adjusted,
+                        azimuth, tilt, horizontalFov, verticalFov, choice.source.token,
+                    ),
+                    scanZone,
+                )
+                CameraFootprintAttempt(id, input, null, adjusted, choice.source.token)
+            }
+        }
+    }
+}
+
+internal fun cameraFootprintHideLine(reason: String, aglMeters: Double?, source: String?): String {
+    val agl = if (aglMeters != null && aglMeters.isFinite()) String.format(Locale.US, "%.1f", aglMeters) else "-"
+    return "footprint hide reason=$reason agl_m=$agl src=${source ?: "-"}"
+}
+
+internal fun cameraFootprintShowLine(source: String, aglMeters: Double): String =
+    String.format(Locale.US, "footprint show src=%s agl_m=%.1f", source, aglMeters)
+
+internal class CameraFootprintTransitionLog(private val sink: (String) -> Unit) {
+    private data class Prior(val footprint: String, val crosshair: String?)
+    private val prior = HashMap<String, Prior>()
+
+    fun note(
+        aircraft: String,
+        shown: Boolean,
+        hideReason: String?,
+        aglMeters: Double?,
+        source: String?,
+        crosshairShown: Boolean?,
+    ) {
+        val footprint = if (shown) cameraFootprintShowLine(source ?: "-", aglMeters ?: Double.NaN)
+        else cameraFootprintHideLine(hideReason ?: "no_height", aglMeters, source)
+        val crosshair = if (shown && crosshairShown != null) {
+            if (crosshairShown) "crosshair show" else "crosshair hide reason=centre_at_max_range"
+        } else null
+        val previous = prior[aircraft]
+        if (previous?.footprint != footprint) sink("$footprint aircraft=$aircraft")
+        if (crosshair != null && previous?.crosshair != crosshair) sink("$crosshair aircraft=$aircraft")
+        prior[aircraft] = Prior(footprint, crosshair)
+    }
+
+    fun retain(active: Set<String>) {
+        val gone = prior.keys.filter { it !in active }
+        for (id in gone) {
+            val wasShown = prior[id]?.footprint?.startsWith("footprint show") == true
+            prior.remove(id)
+            if (wasShown) sink("${cameraFootprintHideLine("no_telemetry", null, null)} aircraft=$id")
+        }
+    }
+}
+
 internal fun cameraFootprintDebugLine(
     source: String,
     gimbalTiltDeg: Double,
@@ -443,10 +603,11 @@ internal fun cameraFootprintDebugLine(
     nearGroundMeters: Double,
     farGroundMeters: Double,
     clamped: Boolean,
+    heightSource: String = CameraFootprintHeightSource.ATO_FALLBACK.token,
 ): String = java.lang.String.format(
-    java.util.Locale.US,
-    "CameraFootprint source=%s gimbalTiltDeg=%.1f headingDeg=%.1f aglM=%.1f nearM=%.0f farM=%.0f clamped=%s",
-    source, gimbalTiltDeg, headingDeg, aglMeters, nearGroundMeters, farGroundMeters, clamped,
+    Locale.US,
+    "CameraFootprint source=%s gimbalTiltDeg=%.1f headingDeg=%.1f aglM=%.1f nearM=%.0f farM=%.0f clamped=%s src=%s",
+    source, gimbalTiltDeg, headingDeg, aglMeters, nearGroundMeters, farGroundMeters, clamped, heightSource,
 )
 
 /** At most one debug line per drone per [CAMERA_FOOTPRINT_DEBUG_INTERVAL_MS]. */

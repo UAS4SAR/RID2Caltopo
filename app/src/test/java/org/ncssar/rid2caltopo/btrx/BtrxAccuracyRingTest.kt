@@ -55,6 +55,15 @@ class BtrxAccuracyRingTest {
         assertFalse(BtrxAccuracyRing.known(-1f))
         assertFalse(BtrxAccuracyRing.shouldQueue(15.24, publish = false))
         assertTrue(BtrxAccuracyRing.shouldQueue(15.24, publish = true))
+        assertEquals(BtrxAccuracyRing.SKIP_LOCAL_ONLY, BtrxAccuracyRing.skipReason(false, 15.24, true))
+        assertEquals(BtrxAccuracyRing.SKIP_NO_2SIGMA, BtrxAccuracyRing.skipReason(true, Double.NaN, true))
+        assertNull(BtrxAccuracyRing.skipReason(true, 15.24, true))
+        assertEquals(BtrxAccuracyRing.SKIP_NOT_BTRX, BtrxAccuracyRing.skipReason(true, 15.24, false))
+        assertEquals("BTRX ring queued clue=abcdef12", BtrxAccuracyRing.ringLine("AbCdEf12-rest", true, 15.24, true))
+        assertEquals(
+            "BTRX ring skipped clue=abcdef12 reason=not_btrx_clue",
+            BtrxAccuracyRing.ringLine("AbCdEf12-rest", true, 15.24, false),
+        )
     }
 
     @Test fun ringIdIsDeterministicAndNotTheClueId() {

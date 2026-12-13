@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 480 (December 13, 2026): Android `versionCode` 480; Apple `CURRENT_PROJECT_VERSION` 480 (Debug and Release). The camera footprint uses DEM AGL (the same height the altitude panel shows) and falls back to height above takeoff only when that AGL is missing; it stays hidden only when neither height is positive. Footprint and accuracy-ring skips are logged without coordinates. A target record older than the gap between reports no longer clears Drone Pod mutes as a restart.
+
 ### Unreleased — build 479 (December 13, 2026): Android `versionCode` 479; Apple `CURRENT_PROJECT_VERSION` 479 (Debug and Release). A BTRX accuracy ring is titled `BTRX range:` plus the map label and the radius in the current length units, its description names the clue, and the Shape is posted into the same CalTopo folder as that clue. BTRX clue accuracy lines use that same length preference. The radius stays stored in metres.
 
 ### Unreleased — build 478 (December 13, 2026): Android `versionCode` 478; Apple `CURRENT_PROJECT_VERSION` 478 (Debug and Release). A published BTRX clue also posts one CalTopo accuracy ring, a closed Shape at the raw ±2σ titled in feet, on the same map and through the same signed request as a clue marker. Unknown accuracy and a local-only clue skip the ring. The iPad recording warning restarts its 10 s grace when recorder preparation finishes, and a stream that is recording drops only its own "Video is not being recorded" prompt.

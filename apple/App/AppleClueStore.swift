@@ -99,6 +99,14 @@ final class AppleClueStore: ObservableObject {
     private var clueFolderMoves: Set<UUID> = []
     /// Folder the clue marker was sent with, or landed in after the move. Empty means settled with none.
     private var settledClueFolders: [UUID: String] = [:]
+    private var loggedRingSkips = Set<String>()
+
+    private func logRingSkip(_ clueID: String, _ reason: String) {
+        let key = clueID + "|" + reason
+        if loggedRingSkips.contains(key) { return }
+        loggedRingSkips.insert(key)
+        AppleLog.info("Clue", BtrxAccuracyRing.ringSkipped(clueID, reason: reason))
+    }
     private var ringTicketSerial = 0
     /// Pending ring rows: attempts and the text shown in the pending-uploads list.
     private var accuracyRingNotes: [UUID: (attempts: Int, error: String)] = [:]
@@ -1727,19 +1735,24 @@ final class AppleClueStore: ObservableObject {
         while !Task.isCancelled && generation == configurationGeneration && ringTickets[id] == ticket {
             if deletedIds.contains(id) { return }
             guard let record = records.first(where: { $0.id == id }) else { return }
+            let clueId = id.uuidString.lowercased()
             if record.uploadState == .localOnly || record.caltopoRemotelyDeleted == true {
-                let clueId = id.uuidString.lowercased()
                 let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
                 try? await disk.run { BtrxAccuracyRingFile.delete(file) }
                 accuracyRingNotes[id] = nil
                 updateStatus()
                 return
             }
-            guard record.uploadConfirmed,
-                  record.destinationMapID == mapID,
-                  record.destinationTeamID == teamID,
-                  let client else { return }
-            let clueId = id.uuidString.lowercased()
+            guard record.uploadConfirmed else { return }
+            if record.destinationMapID != mapID {
+                logRingSkip(clueId, BtrxAccuracyRing.skipMap)
+                return
+            }
+            if record.destinationTeamID != teamID {
+                logRingSkip(clueId, BtrxAccuracyRing.skipTeam)
+                return
+            }
+            guard let client else { return }
             let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
             guard let side = (try? await disk.run { BtrxAccuracyRingFile.read(file) }) ?? nil else { return }
             if side.state == BtrxAccuracyRing.published {

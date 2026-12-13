@@ -292,6 +292,37 @@ class BtrxSteeringTest {
         tick(); assertFalse(st.onSteer(BtrxSteerSample(2, podMs, 2, -62, -61, -61, 3, 3, 0, 0, true, false, false, false, false, false, 1), now))
     }
 
+    @Test fun agedTargetRecordIsNotAPodRestart() {
+        fun report(tMs: Long, age: Int) = BtrxRc37Wire.SrcReport(
+            1, tMs, 0, 0, 0, null, 0, 0, 0, 0,
+            listOf(BtrxRc37Wire.SrcRecord(7, -60, -60, age)),
+        )
+        val first = BtrxSteerSample.fromReport(report(10_000L, 0), 7)
+        assertEquals(10_000L, first.podTMs)
+        assertFalse(st.onSteer(first, now))
+        val aged = BtrxSteerSample.fromReport(report(10_200L, 31), 7)
+        assertEquals(10_200L, aged.podTMs)
+        assertTrue(aged.windowEndMs < first.windowEndMs)
+        assertFalse(st.onSteer(aged, now))
+        assertEquals(0, st.restarts)
+        assertTrue(st.onSteer(BtrxSteerSample.fromReport(report(9_000L, 0), 7), now))
+        assertEquals(1, st.restarts)
+    }
+
+    @Test fun muteCountLowIsPodClearedAndRestartKeepsItsLabel() {
+        assertEquals(BtrxPodMuteSync.REASON_POD_CLEARED, BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.TRIGGER_MUTE_COUNT))
+        assertEquals(BtrxPodMuteSync.REASON_POD_RESTART, BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.TRIGGER_SRC_T))
+        assertEquals(BtrxPodMuteSync.REASON_POD_RESTART, BtrxPodMuteSync.reasonForTrigger(BtrxPodMuteSync.TRIGGER_HEALTH))
+        assertEquals(
+            "BBMUTE reset reason=pod_cleared trigger=mute_count_low pod_t=1200 prev_t=- pod_mute=0 held=2",
+            BtrxPodMuteSync.resetLog(BtrxPodMuteSync.REASON_POD_CLEARED, BtrxPodMuteSync.TRIGGER_MUTE_COUNT, 1200L, null, 0, 2),
+        )
+        assertEquals(
+            "BBMUTE reset reason=pod_restart trigger=srcreport_t_back pod_t=1000 prev_t=5000 pod_mute=2 held=2",
+            BtrxPodMuteSync.resetLog(BtrxPodMuteSync.REASON_POD_RESTART, BtrxPodMuteSync.TRIGGER_SRC_T, 1000L, 5000L, 2, 2),
+        )
+    }
+
     @Test
     fun colorsAreStableAndWrapAfterEight() {
         val ids = listOf(5, 9, 11, 12, 40, 41, 42, 43, 44)
