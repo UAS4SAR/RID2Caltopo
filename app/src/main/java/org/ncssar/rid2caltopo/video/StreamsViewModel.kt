@@ -81,6 +81,8 @@ import org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn
 import org.ncssar.rid2caltopo.data.CaltopoMap
 import org.ncssar.rid2caltopo.data.CaltopoMap.MapStatusListener.mapStatus
 import org.ncssar.rid2caltopo.data.CaltopoNode
+import org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing
+import org.ncssar.rid2caltopo.btrx.BtrxAccuracyRingFiles
 import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
 import org.ncssar.rid2caltopo.data.CtDroneSpec
 import org.ncssar.rid2caltopo.data.DesignatorState
@@ -3102,7 +3104,7 @@ class StreamsViewModel(
                 if (it.startsWith("personal:")) "Personal" else "Team"
             }
             // Pending across ALL maps (including photo-missing). Local-only / Don't Publish never listed.
-            _pendingClueUploads.value = filtered
+            val markerRows = filtered
                 .map { it.first }
                 .filter {
                     it.publishToCaltopo &&
@@ -3117,6 +3119,10 @@ class StreamsViewModel(
                         credentialProfile = credential,
                     )
                 }
+            val markerIds = markerRows.map { it.id }.toSet()
+            val ringRows = accuracyRingRows(filtered.map { it.first }, connectedMapName, credential)
+                .filter { it.id !in markerIds }
+            _pendingClueUploads.value = (markerRows + ringRows).sortedByDescending { it.createdAtMs }
             activeLocalClueMapKey = mapKey
             CTDebug(tag, "Loaded ${localMapMarkers.size} local clue(s) for $mapKey")
         }
@@ -3135,6 +3141,8 @@ class StreamsViewModel(
         for (row in _pendingClueUploads.value) {
             clueUploadBackoff.reset(row.id)
             clueUploadBackoff.markDelayedUntil(row.id, 0L)
+            clueUploadBackoff.reset(BtrxAccuracyRing.backoffKey(row.id))
+            clueUploadBackoff.markDelayedUntil(BtrxAccuracyRing.backoffKey(row.id), 0L)
             permanentClueFailureStreak.remove(row.id)
             missingCluePhotoLogged.remove(row.id)
         }
@@ -3525,6 +3533,144 @@ class StreamsViewModel(
         }
     }
 
+    /**
+     * Confirmed clues with a pending accuracy ring, for the pending-uploads list.
+     * The row uses the sidecar error. Coordinates stay in the sidecar.
+     */
+    private suspend fun accuracyRingRows(
+        records: List<AndroidClueRecord>,
+        connectedMapName: String,
+        credential: String,
+    ): List<PendingClueUploadRow> {
+        val images = records.map { it to localClueStore.imageFile(it) }
+        return withContext(Dispatchers.IO) {
+            images.mapNotNull { (record, image) ->
+                if (!record.publishToCaltopo || record.caltopoRemotelyDeleted || !record.uploadConfirmed()) {
+                    return@mapNotNull null
+                }
+                val side = BtrxAccuracyRingFiles.read(image, record.id) ?: return@mapNotNull null
+                if (side.state == BtrxAccuracyRing.PUBLISHED) return@mapNotNull null
+                record.toPendingClueUploadRow(connectedMapName, credential).copy(
+                    uploadAttempts = side.attempts,
+                    lastErrorPlain = side.displayError(),
+                    photoMissing = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Posts pending accuracy-ring Shapes for clues already confirmed on this map.
+     * Same backoff table as clue markers, keyed per clue. Returns how long to wait when
+     * every remaining ring is in backoff. Failures stay visible on the pending-uploads list.
+     */
+    private suspend fun drainAccuracyRings(mapId: String, teamId: String): Long = withContext(Dispatchers.IO) {
+        val jobs = runCatching {
+            localClueStore.allRecords().mapNotNull { record ->
+                val image = localClueStore.imageFile(record)
+                val request = BtrxAccuracyRingFiles.read(image, record.id) ?: return@mapNotNull null
+                if (request.state == BtrxAccuracyRing.PUBLISHED) return@mapNotNull null
+                if (!record.publishToCaltopo || record.caltopoRemotelyDeleted || localClueStore.isUserDeleted(record.id)) {
+                    BtrxAccuracyRingFiles.delete(image, record.id)
+                    return@mapNotNull null
+                }
+                if (!record.uploadConfirmed()) return@mapNotNull null
+                if (record.mapKey != "map:$mapId") return@mapNotNull null
+                if (!org.ncssar.rid2caltopo.data.CluePublicationIdentity.sameTeam(record.destinationTeamId, teamId)) {
+                    return@mapNotNull null
+                }
+                Triple(record, image, request)
+            }
+        }.getOrElse { error ->
+            CTWarn(tag, "Accuracy ring scan failed: ${error.javaClass.simpleName}")
+            emptyList()
+        }
+        if (jobs.isEmpty()) return@withContext 0L
+        val now = android.os.SystemClock.elapsedRealtime()
+        var changed = false
+        for (job in jobs) {
+            val record = job.first
+            val image = job.second
+            val request = job.third
+            val key = BtrxAccuracyRing.backoffKey(record.id)
+            if (!clueUploadBackoff.isReady(key, now)) continue
+            if (localClueStore.isUserDeleted(record.id)) {
+                BtrxAccuracyRingFiles.delete(image, record.id)
+                changed = true
+                continue
+            }
+            try {
+                val feature = BtrxAccuracyRing.feature(request.ringId, request.lat, request.lon, request.radiusM)
+                val result = org.ncssar.rid2caltopo.data.CaltopoSession.PostAccuracyRing(
+                    mapId, teamId, request.ringId, feature,
+                )
+                if (result.success()) {
+                    if (localClueStore.isUserDeleted(record.id)) {
+                        BtrxAccuracyRingFiles.delete(image, record.id)
+                    } else {
+                        BtrxAccuracyRingFiles.write(
+                            image,
+                            request.copy(state = BtrxAccuracyRing.PUBLISHED, lastError = ""),
+                        )
+                    }
+                    clueUploadBackoff.reset(key)
+                    changed = true
+                    android.util.Log.i(
+                        tag,
+                        "Accuracy ring upload success id=${record.id} ring=${request.ringId} status=${result.responseCode} radiusM=${request.radiusM}",
+                    )
+                } else {
+                    val text = BtrxAccuracyRing.failureText(result.responseCode)
+                    BtrxAccuracyRingFiles.write(
+                        image,
+                        request.copy(
+                            state = BtrxAccuracyRing.PENDING,
+                            lastError = text,
+                            attempts = request.attempts + 1,
+                        ),
+                    )
+                    val delayMs = clueUploadBackoff.nextDelayMs(key)
+                    clueUploadBackoff.markDelayedUntil(key, android.os.SystemClock.elapsedRealtime() + delayMs)
+                    changed = true
+                    android.util.Log.w(
+                        tag,
+                        "Accuracy ring upload failed id=${record.id} ring=${request.ringId} status=${result.responseCode} radiusM=${request.radiusM} retry=${delayMs / 1000}s",
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val delayMs = clueUploadBackoff.nextDelayMs(key)
+                clueUploadBackoff.markDelayedUntil(key, android.os.SystemClock.elapsedRealtime() + delayMs)
+                runCatching {
+                    BtrxAccuracyRingFiles.write(
+                        image,
+                        request.copy(
+                            state = BtrxAccuracyRing.PENDING,
+                            lastError = BtrxAccuracyRing.failureText(0),
+                            attempts = request.attempts + 1,
+                        ),
+                    )
+                }
+                changed = true
+                android.util.Log.w(
+                    tag,
+                    "Accuracy ring upload failed id=${record.id} ring=${request.ringId} status=0 radiusM=${request.radiusM} retry=${delayMs / 1000}s error=${error.javaClass.simpleName}",
+                )
+            }
+        }
+        if (changed) hydrateLocalClues(currentLocalClueMapKey())
+        val still = jobs.mapNotNull { job ->
+            val latest = BtrxAccuracyRingFiles.read(job.second, job.first.id) ?: return@mapNotNull null
+            if (latest.state == BtrxAccuracyRing.PUBLISHED) null else BtrxAccuracyRing.backoffKey(job.first.id)
+        }
+        if (still.isEmpty()) return@withContext 0L
+        val after = android.os.SystemClock.elapsedRealtime()
+        val wakeAt = still.minOf { clueUploadBackoff.readyAt(it) }
+        if (wakeAt <= after) return@withContext 0L
+        (wakeAt - after).coerceIn(50L, 60_000L)
+    }
+
     private fun retryPendingClues() {
         val status = CaltopoMap.GetMapStatus()
         if (status != mapStatus.up) {
@@ -3593,10 +3739,15 @@ class StreamsViewModel(
                         return@launch
                     }
                     if (visibleIds != localMapMarkers.map { it.id }.toSet()) hydrateLocalClues(mapKey)
+                    val ringWaitMs = drainAccuracyRings(mapId, teamId)
                     if (pending.isEmpty()) {
                         // Geometry edits deferred while upload was in flight, or failed edits.
                         flushPendingPublishedClueTerrainEdits(mapKey)
                         if (clueUploadWakeRequested.get()) continue
+                        if (ringWaitMs > 0L) {
+                            kotlinx.coroutines.delay(ringWaitMs)
+                            continue
+                        }
                         clueUploadBackoff.clearAll()
                         val queryTeam = org.ncssar.rid2caltopo.data.CluePublicationIdentity.normalizeTeamId(teamId)
                         val message = "retryPendingClues: skip reason=no-matching-pending queryMap=map:$mapId queryTeam=$queryTeam pending=$pendingSummary"
@@ -4497,6 +4648,21 @@ class StreamsViewModel(
                 )
                 val context = freezeClueDestination(accepted, clue, publish)
                 val saved = persistClueLocally(clue, draft.title, draft.description, publish, context) ?: return@launch
+                if (BtrxAccuracyRing.shouldQueue(draft.plusMinus2sM.toDouble(), publish)) {
+                    val image = localClueStore.imageFile(saved)
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            BtrxAccuracyRingFiles.write(
+                                image,
+                                BtrxAccuracyRing.Request.pending(
+                                    saved.id, draft.lat, draft.lon, draft.plusMinus2sM.toDouble(),
+                                ),
+                            )
+                        }.onFailure { error ->
+                            android.util.Log.w(tag, "Accuracy ring sidecar failed id=${saved.id} error=${error.javaClass.simpleName}")
+                        }
+                    }
+                }
                 BtrxDeviceClue.rememberRing(draft.lat, draft.lon, draft.ringRadiusM)
                 if (publish) {
                     retryPendingClues()

@@ -92,6 +92,12 @@ final class AppleClueStore: ObservableObject {
     private var trackFolderID: String?
     private var folderResolver = CaltopoTrackFolderResolver()
     private var uploadTasks: [UUID: Task<Void, Never>] = [:]
+    /// Accuracy-ring Shape uploads, one task per clue. Ticket keeps a finished task from clearing a replacement.
+    private var ringTasks: [UUID: Task<Void, Never>] = [:]
+    private var ringTickets: [UUID: Int] = [:]
+    private var ringTicketSerial = 0
+    /// Pending ring rows: attempts and the text shown in the pending-uploads list.
+    private var accuracyRingNotes: [UUID: (attempts: Int, error: String)] = [:]
     private var integrityScanDone = false
     /// User-deleted ids — refuse resurrecting writes and drop them from reload/merge.
     private var deletedIds: Set<UUID> = []
@@ -136,6 +142,7 @@ final class AppleClueStore: ObservableObject {
                 if let message = loaded.migration { AppleLog.info("Clue", message) }
                 self.deletedIds = loaded.deleted
                 self.records = loaded.records
+                self.accuracyRingNotes = await self.loadAccuracyRingNotes()
                 self.updateStatus()
                 // Integrity scan must not block clue Submit. Run it after the index is ready.
                 Task { [weak self] in await self?.performDurabilityIntegrityScan() }
@@ -150,6 +157,7 @@ final class AppleClueStore: ObservableObject {
 
     deinit {
         uploadTasks.values.forEach { $0.cancel() }
+        ringTasks.values.forEach { $0.cancel() }
     }
 
     func configure(
@@ -160,6 +168,7 @@ final class AppleClueStore: ObservableObject {
     ) {
         uploadTasks.values.forEach { $0.cancel() }
         uploadTasks.removeAll()
+        cancelAccuracyRingUploads()
         permanentFailureStreak.removeAll()
         configurationGeneration += 1
         personalLogin = configuration.personalSessionID != nil
@@ -220,6 +229,7 @@ final class AppleClueStore: ObservableObject {
     /// Pending-chip Retry now: immediate, not throttled by backoff. Feedback is plain words.
     func retryPendingUploadsNow() {
         AppleLog.info("Clue", "retryPendingUploadsNow pending=\(pendingUploadCount)")
+        cancelAccuracyRingUploads()
         pendingUploadActionFeedback = "Retrying…"
         let pendingIDs = records
             .filter { $0.uploadState == .pending || $0.uploadState == .failed || $0.uploadState == .uploading }
@@ -365,6 +375,7 @@ final class AppleClueStore: ObservableObject {
         // Geometry edits deferred while upload was in flight, or failed edits.
         await flushPendingPublishedClueTerrainEdits()
         guard generation == configurationGeneration else { return }
+        enqueueAccuracyRingUploads()
         let decisions: [AwaitingMapFlight]
         do {
             decisions = try await disk.run {
@@ -764,19 +775,24 @@ final class AppleClueStore: ObservableObject {
         await initialLoad?.value
         // Cancel in-flight upload first; tombstone before index rewrite so late success cannot resurrect.
         uploadTasks.removeValue(forKey: id)?.cancel()
+        ringTasks.removeValue(forKey: id)?.cancel()
+        ringTickets.removeValue(forKey: id)
         permanentFailureStreak.removeValue(forKey: id)
         deletedIds.insert(id)
+        accuracyRingNotes.removeValue(forKey: id)
         let record = records.first(where: { $0.id == id })
         records.removeAll { $0.id == id }
         updateStatus()
         let image = record.map(imageURL(for:))
         let thumbnail = record.map(thumbnailURL(for:))
+        let ringFile = image.map { BtrxAccuracyRingFile.url(beside: $0, clueId: id.uuidString.lowercased()) }
         let root = self.root
         let tombs = deletedIds
         let removed = (try? await disk.run {
             try OperationalClueDeletionTombstone.persist(tombs, root: root)
             if let image { try? FileManager.default.removeItem(at: image) }
             if let thumbnail { try? FileManager.default.removeItem(at: thumbnail) }
+            if let ringFile { BtrxAccuracyRingFile.delete(ringFile) }
             return image.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
         }) ?? false
         try? await persistIndex()
@@ -991,6 +1007,7 @@ final class AppleClueStore: ObservableObject {
                     }
                     try? await self.persistIndex()
                     self.updateStatus()
+                    self.enqueueAccuracyRingUploads()
                     AppleLog.info(
                         "Clue",
                         "Clue upload success id=\(id) attempt=\(attempt) status=200 marker=\(markerID)"
@@ -1142,6 +1159,7 @@ final class AppleClueStore: ObservableObject {
                     }
                     try? await persistIndex()
                     updateStatus()
+                    enqueueAccuracyRingUploads()
                     if let latest = records.first(where: { $0.id == id }) {
                         await repairDriftedCluePhotoGeometry(latest)
                     }
@@ -1203,6 +1221,7 @@ final class AppleClueStore: ObservableObject {
             }
             try? await persistIndex()
             updateStatus()
+            enqueueAccuracyRingUploads()
             AppleLog.info("Clue", result.partsLog)
             AppleLog.info(
                 "Clue",
@@ -1610,13 +1629,136 @@ final class AppleClueStore: ObservableObject {
         }
     }
 
+    /// Writes the ring sidecar for a BTRX clue that will be published. Unknown ±2σ and local-only clues are skipped.
+    func noteBtrxAccuracyRing(record: OperationalClueRecord, lat: Double, lon: Double, plusMinus2sM: Float) async {
+        let radius = Double(plusMinus2sM)
+        guard record.uploadState != .localOnly, BtrxAccuracyRing.shouldQueue(plusMinus2sM: radius, publish: true) else { return }
+        let clueId = record.id.uuidString.lowercased()
+        let request = BtrxAccuracyRingRequest.pending(clueId: clueId, lat: lat, lon: lon, radiusM: radius)
+        let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
+        do {
+            try await disk.run { try BtrxAccuracyRingFile.write(request, to: file) }
+            accuracyRingNotes[record.id] = (0, BtrxAccuracyRing.pendingText)
+            updateStatus()
+        } catch {
+            AppleLog.warning("Clue", "Accuracy ring sidecar failed id=\(record.id)")
+            accuracyRingNotes[record.id] = (0, BtrxAccuracyRing.failureText(statusCode: 0))
+            updateStatus()
+        }
+    }
+
+    private func loadAccuracyRingNotes() async -> [UUID: (attempts: Int, error: String)] {
+        let snapshot = records
+        let root = self.root
+        let found = (try? await disk.run { () -> [(UUID, Int, String)] in
+            var rows: [(UUID, Int, String)] = []
+            for record in snapshot {
+                let clueId = record.id.uuidString.lowercased()
+                let file = BtrxAccuracyRingFile.url(
+                    beside: root.appendingPathComponent(record.imageFilename),
+                    clueId: clueId
+                )
+                guard let side = BtrxAccuracyRingFile.read(file), side.state != BtrxAccuracyRing.published else { continue }
+                rows.append((record.id, side.attempts, side.displayError))
+            }
+            return rows
+        }) ?? []
+        var notes: [UUID: (attempts: Int, error: String)] = [:]
+        for row in found { notes[row.0] = (row.1, row.2) }
+        return notes
+    }
+
+    private func cancelAccuracyRingUploads() {
+        ringTasks.values.forEach { $0.cancel() }
+        ringTasks.removeAll()
+        ringTickets.removeAll()
+    }
+
+    private func enqueueAccuracyRingUploads() {
+        let generation = configurationGeneration
+        for id in accuracyRingNotes.keys {
+            startAccuracyRingUpload(id, generation: generation)
+        }
+    }
+
+    private func startAccuracyRingUpload(_ id: UUID, generation: Int) {
+        guard ringTasks[id] == nil else { return }
+        ringTicketSerial += 1
+        let ticket = ringTicketSerial
+        ringTickets[id] = ticket
+        ringTasks[id] = Task { [weak self] in
+            await self?.uploadAccuracyRing(id, generation: generation, ticket: ticket)
+        }
+    }
+
+    /// Posts the sidecar Shape after the clue marker is confirmed. Retries with the marker backoff.
+    private func uploadAccuracyRing(_ id: UUID, generation: Int, ticket: Int) async {
+        defer {
+            if ringTickets[id] == ticket {
+                ringTasks[id] = nil
+                ringTickets[id] = nil
+            }
+        }
+        while !Task.isCancelled && generation == configurationGeneration && ringTickets[id] == ticket {
+            if deletedIds.contains(id) { return }
+            guard let record = records.first(where: { $0.id == id }) else { return }
+            if record.uploadState == .localOnly || record.caltopoRemotelyDeleted == true {
+                let clueId = id.uuidString.lowercased()
+                let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
+                try? await disk.run { BtrxAccuracyRingFile.delete(file) }
+                accuracyRingNotes[id] = nil
+                updateStatus()
+                return
+            }
+            guard record.uploadConfirmed,
+                  record.destinationMapID == mapID,
+                  record.destinationTeamID == teamID,
+                  let client else { return }
+            let clueId = id.uuidString.lowercased()
+            let file = BtrxAccuracyRingFile.url(beside: imageURL(for: record), clueId: clueId)
+            guard let side = (try? await disk.run { BtrxAccuracyRingFile.read(file) }) ?? nil else { return }
+            if side.state == BtrxAccuracyRing.published {
+                accuracyRingNotes[id] = nil
+                updateStatus()
+                return
+            }
+            do {
+                try await client.postAccuracyRing(
+                    ringID: side.ringId, latitude: side.lat, longitude: side.lon, radiusM: side.radiusM)
+                if deletedIds.contains(id) || ringTickets[id] != ticket { return }
+                let done = side.markedPublished()
+                try? await disk.run { try BtrxAccuracyRingFile.write(done, to: file) }
+                accuracyRingNotes[id] = nil
+                updateStatus()
+                AppleLog.info(
+                    "Clue",
+                    "Accuracy ring upload success id=\(id) ring=\(side.ringId) status=200 radiusM=\(side.radiusM)"
+                )
+                return
+            } catch {
+                let code: Int
+                if case let CaltopoLiveClientError.httpStatus(status, _) = error { code = status } else { code = 0 }
+                let text = BtrxAccuracyRing.failureText(statusCode: code)
+                let failed = side.markedFailed(text)
+                try? await disk.run { try BtrxAccuracyRingFile.write(failed, to: file) }
+                accuracyRingNotes[id] = (failed.attempts, text)
+                updateStatus()
+                let delay = min(60.0, 2.0 * pow(2.0, Double(max(failed.attempts - 1, 0))))
+                AppleLog.warning(
+                    "Clue",
+                    "Accuracy ring upload failed id=\(id) ring=\(side.ringId) status=\(code) radiusM=\(side.radiusM) retry=\(Int(delay))s"
+                )
+                try? await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
     private func updateStatus() {
         guard !indexLoadFailed else { return }
         let pendingRecords = ClueTrackDurabilityIntegrity.pendingListRecords(in: records)
-        let pending = pendingRecords.count
-        pendingUploadCount = pending
+        let pendingIDs = Set(pendingRecords.map(\.id))
         // Each row keeps its own destination map name — never stamp the connected map onto every row.
-        pendingUploadRows = pendingRecords.map {
+        var rows = pendingRecords.map {
             let mapID = ($0.destinationMapID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let mapName = ClueTrackDurabilityIntegrity.pendingRowMapName(
                 destinationMapTitle: $0.destinationMapTitle,
@@ -1635,6 +1777,34 @@ final class AppleClueStore: ObservableObject {
                 photoMissing: CluePhotoUploadPolicy.isPhotoMissing($0.lastUploadError)
             )
         }
+        for (id, note) in accuracyRingNotes {
+            guard !pendingIDs.contains(id),
+                  let record = records.first(where: { $0.id == id }),
+                  record.uploadConfirmed,
+                  record.uploadState != .localOnly,
+                  record.caltopoRemotelyDeleted != true else { continue }
+            let mapID = (record.destinationMapID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let mapName = ClueTrackDurabilityIntegrity.pendingRowMapName(
+                destinationMapTitle: record.destinationMapTitle,
+                destinationMapID: mapID.isEmpty ? nil : mapID
+            )
+            rows.append(PendingClueUploadRow(
+                id: record.id,
+                title: record.title.isEmpty ? "Untitled clue" : record.title,
+                designator: record.designator,
+                capturedAt: record.capturedAt,
+                uploadAttempts: note.attempts,
+                lastErrorPlain: note.error,
+                mapName: mapName,
+                mapID: mapID,
+                credentialProfile: credentialProfile,
+                photoMissing: false
+            ))
+        }
+        rows.sort { $0.capturedAt > $1.capturedAt }
+        let pending = rows.count
+        pendingUploadCount = pending
+        pendingUploadRows = rows
         status = records.isEmpty ? "No local clues" : "\(records.count) local clues\(pending > 0 ? "; \(pending) awaiting CalTopo" : "")"
     }
 

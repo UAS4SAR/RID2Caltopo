@@ -111,6 +111,7 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
                             lat = est.lat,
                             lon = est.lon,
                             ringRadiusM = BtrxRc477.ringRadiusM(est.plusMinus2sM),
+                            plusMinus2sM = est.plusMinus2sM,
                         )
                         when (val result = submitter(draft)) {
                             is BtrxDeviceClue.Result.AskIgnored -> {

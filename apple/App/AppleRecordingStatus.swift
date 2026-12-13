@@ -50,7 +50,7 @@ final class AppleRecordingStatus: ObservableObject {
         var inputs = snapshot.inputs
         transform(&inputs)
         guard inputs != snapshot.inputs else { return }
-        snapshot.update(inputs)
+        snapshot.update(inputs, now: clock)
         evaluate()
     }
 
@@ -97,8 +97,12 @@ final class AppleRecordingStatus: ObservableObject {
             RecordingConnectWarningPolicy.Stream(key: Self.key($0), designator: $0.id, marker: marker(for: $0))
         }
         let outcome = policy.evaluate(streams, now: clock)
-        let liveKeys = Set(streams.filter { $0.marker.state != .hidden }.map(\.key))
-        var next = prompts.filter { $0.fromTap || liveKeys.contains($0.key) }
+        let kept = RecordingConnectWarningPolicy.retainedPrompts(
+            prompts.map { RecordingPromptRetention(key: $0.key, fromTap: $0.fromTap) },
+            streams: streams
+        )
+        let keptKeys = Set(kept.map(\.key))
+        var next = prompts.filter { keptKeys.contains($0.key) }
         for warning in outcome.warnings {
             AppleLog.debug("MediaMTX", RecordingMarkerPolicy.notRecordingLog(designator: warning.designator, reason: warning.reason))
             guard warning.showPrompt else { continue }

@@ -65,7 +65,16 @@ public enum RecordingMarkerPolicy {
     /// The recorder normally starts within a second of a publish; wait this long before saying it did not.
     public static let startGraceSeconds: TimeInterval = 10
 
-    /// `waitingFor`: time since the stream went live or the recorder last stopped, whichever is later.
+    /// Time the not-started decision has been waiting. Preparation can take longer than
+    /// `startGraceSeconds`, so the window restarts when it finishes: the later of `waitStart`
+    /// (stream went live, or the recorder last stopped) and `recorderPreparedAt`.
+    public static func waitingFor(now: TimeInterval, waitStart: TimeInterval, recorderPreparedAt: TimeInterval?) -> TimeInterval {
+        let anchor = recorderPreparedAt.map { max(waitStart, $0) } ?? waitStart
+        return max(0, now - anchor)
+    }
+
+    /// `waitingFor`: time since the stream went live or the recorder last stopped, whichever is later,
+    /// and not before recorder preparation finished.
     public static func marker(live: Bool, localPlayback: Bool, recorderActive: Bool,
                               inputs: RecordingInputs, waitingFor: TimeInterval) -> RecordingMarker {
         guard live, !localPlayback else { return RecordingMarker(.hidden) }
@@ -127,13 +136,20 @@ public struct RecordingStatusSnapshot: Equatable, Sendable {
     public private(set) var inputs = RecordingInputs()
     public private(set) var recordingPaths: Set<String> = []
     public private(set) var waitingSince: [String: TimeInterval] = [:]
+    /// When recorder preparation last finished, per path that was already waiting.
+    public private(set) var recorderPreparedAt: [String: TimeInterval] = [:]
     public init() {}
 
     public static func key(_ path: String) -> String { path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }
 
-    public mutating func update(_ inputs: RecordingInputs) {
+    /// `now` is the clock used when preparation finishes (`recorderPreparing` true → false).
+    public mutating func update(_ inputs: RecordingInputs, now: TimeInterval = 0) {
+        let finishedPreparing = self.inputs.recorderPreparing && !inputs.recorderPreparing
         self.inputs = inputs
         if !inputs.serverRunning { recordingPaths.removeAll() }
+        if finishedPreparing {
+            for path in waitingSince.keys { recorderPreparedAt[path] = now }
+        }
     }
     public mutating func streamStarted(_ path: String, at now: TimeInterval) { waitingSince[Self.key(path)] = now }
     public mutating func recorderStarted(_ path: String) { recordingPaths.insert(Self.key(path)) }
@@ -148,9 +164,10 @@ public struct RecordingStatusSnapshot: Equatable, Sendable {
     public func marker(sourcePath: String, live: Bool, localPlayback: Bool = false, now: TimeInterval) -> RecordingMarker {
         let key = Self.key(sourcePath)
         let since = waitingSince[key] ?? now
+        let waiting = RecordingMarkerPolicy.waitingFor(now: now, waitStart: since, recorderPreparedAt: recorderPreparedAt[key])
         return RecordingMarkerPolicy.marker(live: live, localPlayback: localPlayback,
                                             recorderActive: recordingPaths.contains(key),
-                                            inputs: inputs, waitingFor: max(0, now - since))
+                                            inputs: inputs, waitingFor: waiting)
     }
 }
 
@@ -220,5 +237,25 @@ public struct RecordingConnectWarningPolicy: Sendable {
             }
         }
         return Outcome(warnings: warnings, started: started)
+    }
+
+    /// Prompts follow the current marker. A stream that is recording drops its prompt;
+    /// another stream's prompt stays. A tap explanation stays until that stream records or leaves.
+    public static func retainedPrompts(_ prompts: [RecordingPromptRetention], streams: [Stream]) -> [RecordingPromptRetention] {
+        let stateByKey = Dictionary(streams.map { ($0.key, $0.marker.state) }, uniquingKeysWith: { first, _ in first })
+        let liveKeys = Set(stateByKey.filter { $0.value != .hidden }.map(\.key))
+        return prompts.filter { prompt in
+            stateByKey[prompt.key] != .recording && (prompt.fromTap || liveKeys.contains(prompt.key))
+        }
+    }
+}
+
+/// Key and origin of a "Video is not being recorded" prompt. The app keeps the displayed row.
+public struct RecordingPromptRetention: Equatable, Sendable {
+    public var key: String
+    public var fromTap: Bool
+    public init(key: String, fromTap: Bool = false) {
+        self.key = key
+        self.fromTap = fromTap
     }
 }

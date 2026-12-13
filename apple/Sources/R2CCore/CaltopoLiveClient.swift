@@ -1369,6 +1369,21 @@ public actor CaltopoLiveClient {
         )
     }
 
+    /// One accuracy-ring Shape. Same signed POST as a photo marker (`makeSignedPostRequest`),
+    /// on the clue lane. Path is `/api/v1/map/<mapID>/Shape/<ringID>`. Not part of the marker feature.
+    public func postAccuracyRing(ringID: String, latitude: Double, longitude: Double, radiusM: Double, now: Date = Date()) async throws {
+        let path = "/api/v1/map/\(configuration.mapID)/Shape/\(ringID)"
+        let request = try makeSignedPostRequest(
+            path: path,
+            object: BtrxAccuracyRing.feature(ringID: ringID, lat: latitude, lon: longitude, radiusM: radiusM),
+            now: now
+        )
+        let data = try await perform(request, lane: clueLane, timeout: CluePhotoUploadPolicy.jsonTimeoutSeconds)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["status"] as? String == "ok", envelope["error"] == nil
+        else { throw CaltopoLiveClientError.httpStatus(502, "Accuracy ring was not acknowledged.") }
+    }
+
     private func makeSignedPostRequest(path: String, object: [String: Any], now: Date) throws -> URLRequest {
         let payloadData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         let payload = String(decoding: payloadData, as: UTF8.self)

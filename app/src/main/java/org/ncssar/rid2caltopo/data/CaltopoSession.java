@@ -1937,6 +1937,28 @@ public class CaltopoSession {
     }
 
     /**
+     * One accuracy-ring Shape. Same signed POST as a stored photo marker
+     * ({@link #PhotoOp}): personal or team credentials, blocking on the photo lane.
+     * Path is {@code /api/v1/map/<mapId>/Shape/<ringId>}. The feature is not the clue marker.
+     */
+    public static CaltopoOp PostAccuracyRing(String mapId, String teamId, String ringId, JSONObject feature) {
+        CTDebug(TAG, "PostAccuracyRing() start mapId='" + mapId + "' teamId='" + teamId + "' ringId='" + ringId + "'");
+        StoredPhotoProbe probe = storedPhotoProbeForTesting;
+        if (probe != null) {
+            probe.onPublish(mapId, teamId, ringId);
+            CaltopoOp outer = new CaltopoOp(null);
+            outer.responseCode = 200;
+            outer.response = "test-probe";
+            outer.setOperationIsDone(true);
+            return outer;
+        }
+        CaltopoPersonalSession.Authorization personal = CaltopoPersonalSession.capture("");
+        return PhotoOp(personal, teamId, CtsMethod_t.POST,
+                CALTOPO_MAP_API_V1 + mapId + "/Shape/" + ringId, feature, false,
+                null, CluePhotoUploadPolicy.JSON_TIMEOUT_SECONDS, "ring-post");
+    }
+
+    /**
      * Probe Marker + media readiness + MapMediaObject. Success only when all three are present.
      * Marker-only or link-only must not clear pending — the caller completes missing parts.
      * Response body is "marker=ok|missing media=ok|missing link=ok|missing".

@@ -335,6 +335,8 @@ object BtrxDeviceClue {
         val lat: Double,
         val lon: Double,
         val ringRadiusM: Double,
+        /** Raw ±2σ at submit. The CalTopo ring uses this; [ringRadiusM] is the clamped map ring. */
+        val plusMinus2sM: Float = Float.NaN,
         val keepIgnored: Boolean = false,
     )
 

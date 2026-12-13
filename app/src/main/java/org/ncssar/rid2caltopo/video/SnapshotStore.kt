@@ -239,13 +239,15 @@ class AndroidClueStore private constructor(
         }
         if (removed == null) return true
         return try {
+            val image = imageFile(removed)
             if (context != null) {
-                org.ncssar.rid2caltopo.storage.OperationalStorage.remove(imageFile(removed))
+                org.ncssar.rid2caltopo.storage.OperationalStorage.remove(image)
                 org.ncssar.rid2caltopo.storage.OperationalStorage.remove(thumbnailFile(removed))
             } else {
-                imageFile(removed).delete()
+                image.delete()
                 thumbnailFile(removed).delete()
             }
+            runCatching { org.ncssar.rid2caltopo.btrx.BtrxAccuracyRingFiles.delete(image, removed.id) }
             // Prune the flight folder once its last clue is gone (delete fails harmlessly if non-empty).
             imageFile(removed).parentFile?.takeIf { it != indexRoot }?.delete()
             true

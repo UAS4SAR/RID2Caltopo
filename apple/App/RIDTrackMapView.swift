@@ -680,6 +680,8 @@ private struct BtrxClueBox {
     var lat: Double
     var lon: Double
     var ringM: Double
+    /// Raw ±2σ. The CalTopo ring uses this; `ringM` is the clamped in-session ring.
+    var plusMinus2sM: Float
     var captured = Date()
 }
 
@@ -812,7 +814,8 @@ struct RIDTrackMapView: View {
             aircraftID: "",
             title: BtrxRc477.clueTitle(BtrxRc477.shownLabel(src, info: info)),
             body: BtrxRc477.clueDescription(text),
-            lat: est.lat, lon: est.lon, ringM: BtrxRc477.ringRadiusM(est.plusMinus2sM))
+            lat: est.lat, lon: est.lon, ringM: BtrxRc477.ringRadiusM(est.plusMinus2sM),
+            plusMinus2sM: est.plusMinus2sM)
         guard let aircraftID = btrxClueAircraftID() else {
             clueError = AppleClueSaveError.flightRequired.errorDescription
             btrxSourceAction = nil
@@ -881,7 +884,11 @@ struct RIDTrackMapView: View {
             binding: binding
         )
         do {
-            _ = try await clueStore.save(draft, jpegData: jpeg, publishToCaltopo: publish)
+            let saved = try await clueStore.save(draft, jpegData: jpeg, publishToCaltopo: publish)
+            if publish {
+                await clueStore.noteBtrxAccuracyRing(
+                    record: saved, lat: box.lat, lon: box.lon, plusMinus2sM: box.plusMinus2sM)
+            }
             if box.ringM.isFinite { BtrxClueRings.shared.add(lat: box.lat, lon: box.lon, radiusM: box.ringM) }
             AppleLog.info("Clue", "BTRX clue saved publish=\(publish)")
             if !publish { clueError = IgnoredFlightClue.localOnlySaved }
