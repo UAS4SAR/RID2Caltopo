@@ -106,10 +106,10 @@ public enum BtrxBearingView {
 
     /// One line for a ``BtrxBearingDrawMode/lastHeard`` marker. dBm is ``BtrxBearingSource/maxRssiDbm``,
     /// left off when there is none (-128).
-    public static func lastHeardLabel(_ s: BtrxBearingSource, nowUs: Int64) -> String {
+    public static func lastHeardLabel(_ s: BtrxBearingSource, nowUs: Int64, name: String? = nil) -> String {
         let clock = BtrxQuietReason.clockSeconds(BtrxStaleness.ageS(nowUs: nowUs, thenUs: s.lastHeardUs))
         let dbm = s.maxRssiDbm.map { " · \($0) dBm" } ?? ""
-        return "\(s.uiName) · last heard \(clock) ago\(dbm)"
+        return "\(name ?? s.uiName) · last heard \(clock) ago\(dbm)"
     }
 
     /// Ring position: strongest point, else the estimate, else the label point.
@@ -147,12 +147,14 @@ public enum BtrxBearingView {
 
     /// Label placement priority: focused, pinned, valid estimate, then more reports. Nov 23: a
     /// new source ranks with the focus matches (first billing), a fading one last.
-    public static func labelPriority(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> Int {
-        let base = labelPriority(s, focusKey: snap.focusKey, focusActive: snap.focusActive)
+    /// Inside a tier, `category` (phone first) outranks report count. Stale and fading stay
+    /// report-count only.
+    public static func labelPriority(_ s: BtrxBearingSource, _ snap: BtrxBearingSnapshot, category: String = BtrxCategory.unknown) -> Int {
+        let base = labelPriority(s, focusKey: snap.focusKey, focusActive: snap.focusActive, category: category)
         if keyFocused(s, focusKey: snap.focusKey) { return base }
         let reports = min(max(s.reportsInWindow, 0), 99_999)
         switch BtrxStaleness.tier(s, nowUs: snap.tUs) {
-        case BtrxStaleness.tierNew: return max(base, 3 * 100_000 + reports)
+        case BtrxStaleness.tierNew: return max(base, 3 * 1_000_000 + BtrxRc477.categorySlot(category) + reports)
         case BtrxStaleness.tierFading, BtrxStaleness.tierStale: return reports
         default: return base
         }
@@ -168,18 +170,18 @@ public enum BtrxBearingView {
     }
 
     /// Map label with the "new" tag for a source first heard within ``BtrxStaleness/newS``.
-    public static func mapLabel(_ s: BtrxBearingSource, nowUs: Int64) -> String {
-        (BtrxStaleness.isNew(s, nowUs: nowUs) ? "\(BtrxStaleness.newTag) · " : "") + BtrxBearingText.label(s)
+    public static func mapLabel(_ s: BtrxBearingSource, nowUs: Int64, name: String? = nil) -> String {
+        (BtrxStaleness.isNew(s, nowUs: nowUs) ? "\(BtrxStaleness.newTag) · " : "") + BtrxBearingText.label(s, name: name)
     }
 
-    public static func labelPriority(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool) -> Int {
+    public static func labelPriority(_ s: BtrxBearingSource, focusKey: UInt64, focusActive: Bool, category: String = BtrxCategory.unknown) -> Int {
         let tier: Int
         if keyFocused(s, focusKey: focusKey) { tier = 4 }
         else if focusActive && s.focusMatch { tier = 3 }
         else if s.pinned { tier = 2 }
         else if s.estimate != nil { tier = 1 }
         else { tier = 0 }
-        return tier * 100_000 + min(max(s.reportsInWindow, 0), 99_999)
+        return tier * 1_000_000 + BtrxRc477.categorySlot(category) + min(max(s.reportsInWindow, 0), 99_999)
     }
 
     /// Live (non-superseded) source for a key focus, preferring the tentative successor.
@@ -218,8 +220,10 @@ public enum BtrxBearingView {
 
 /// Greedy label placement on screen (Nov 20: labels piled on each other and on the drone
 /// telemetry label near takeoff). Highest priority first; each label tries 8 spots around its
-/// anchor and takes the first that overlaps no placed label and no obstacle (by `margin`);
-/// none free: hidden. Pure geometry in points; Android has the same (BtrxLabelLayout in
+/// anchor and takes the first that overlaps no placed label and no obstacle (by `margin`).
+/// A label that loses all 8 tries the same 8 at 2×, 3× and 4× the gap, and is hidden only
+/// when nothing inside 4× is free. A later, lower-priority label never moves one already
+/// placed. Pure geometry in points; Android has the same (BtrxLabelLayout in
 /// BtrxBearingView.kt) and both run test-fixtures/btrx/label-layout.tsv.
 public enum BtrxLabelLayout {
     public struct Box: Sendable, Equatable {
@@ -229,6 +233,14 @@ public enum BtrxLabelLayout {
         }
         public func overlaps(_ o: Box, margin: Float) -> Bool {
             left < o.right + margin && o.left < right + margin && top < o.bottom + margin && o.top < bottom + margin
+        }
+        /// Closest point of this box to (x, y). The point itself when it lies inside.
+        public func nearest(_ x: Float, _ y: Float) -> (Float, Float) {
+            (min(max(x, left), right), min(max(y, top), bottom))
+        }
+        public func distance(_ x: Float, _ y: Float) -> Float {
+            let (nx, ny) = nearest(x, y)
+            return hypot(nx - x, ny - y)
         }
     }
 
@@ -240,10 +252,12 @@ public enum BtrxLabelLayout {
     }
 
     public struct Placed: Sendable, Equatable {
-        public let id: Int64, spot: Int, box: Box
+        public let id: Int64, spot: Int, ring: Int, box: Box
     }
 
     public static let spots = 8
+    /// Gap multipliers. Ring 1 is the base gap.
+    public static let rings = 4
 
     /// Spot `k` of `it`: 0 right-above (the old fixed place), 1 right-below, 2 left-above, 3 left-below, 4 above, 5 below, 6 right, 7 left.
     public static func spot(_ it: Item, _ k: Int, gap: Float) -> Box {
@@ -262,18 +276,24 @@ public enum BtrxLabelLayout {
         return Box(left: l, top: t, right: l + w, bottom: t + h)
     }
 
-    /// Placed labels by id; ids missing from the result are hidden.
+    /// Placed labels by id; ids missing from the result are hidden. `ring` is 1...`rings`.
     public static func place(_ items: [Item], obstacles: [Box], gap: Float, margin: Float) -> [Int64: Placed] {
         let order = items.sorted { a, b in a.priority != b.priority ? a.priority > b.priority : a.id < b.id }
         var taken: [Box] = []
         var out: [Int64: Placed] = [:]
         for it in order {
-            for k in 0..<spots {
-                let b = spot(it, k, gap: gap)
-                if obstacles.contains(where: { b.overlaps($0, margin: margin) }) || taken.contains(where: { b.overlaps($0, margin: margin) }) { continue }
-                taken.append(b)
-                out[it.id] = Placed(id: it.id, spot: k, box: b)
-                break
+            var placed = false
+            for ring in 1...rings {
+                let g = gap * Float(ring)
+                for k in 0..<spots {
+                    let b = spot(it, k, gap: g)
+                    if obstacles.contains(where: { b.overlaps($0, margin: margin) }) || taken.contains(where: { b.overlaps($0, margin: margin) }) { continue }
+                    taken.append(b)
+                    out[it.id] = Placed(id: it.id, spot: k, ring: ring, box: b)
+                    placed = true
+                    break
+                }
+                if placed { break }
             }
         }
         return out

@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Point
+import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import java.nio.ByteBuffer
@@ -14,9 +15,12 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
+import org.ncssar.rid2caltopo.btrx.BtrxCategory
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
+import org.ncssar.rid2caltopo.btrx.BtrxRc477
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDisplay
 import org.ncssar.rid2caltopo.btrx.BtrxBearingDrawMode
 import org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot
@@ -64,7 +68,8 @@ class BtrxBearingMapOverlay(
     /** Developer Tools thresholds (hide wide estimates, thin labels). */
     @Volatile var display = BtrxBearingDisplay()
     private val labelItems = ArrayList<BtrxLabelLayout.Item>()
-    private val labelTexts = HashMap<Long, String>()
+    private val labelMeta = HashMap<Long, LabelMeta>()
+    private val ellipseLabels = ArrayList<LabelMeta>()
     private val labelHits = BtrxRc39Display.LabelHits()
 
     /** Source key of the topmost label box at this screen point, or null. */
@@ -86,11 +91,16 @@ class BtrxBearingMapOverlay(
     private val ellipsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * density }
     private val searchFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val searchStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * density }
-    private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 12f * density; color = android.graphics.Color.WHITE; textAlign = Paint.Align.CENTER
-    }
-    private val centerBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xB3000000.toInt() }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val leaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * density }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.25f * density; color = 0xCC6B4A12.toInt()
+    }
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.2f * density; color = 0xFF000000.toInt()
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val glyphFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF000000.toInt() }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * density; color = 0xCCFFFFFF.toInt() }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * density; color = 0xFF000000.toInt() }
     private val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9FFFFFF.toInt() }
@@ -132,9 +142,10 @@ class BtrxBearingMapOverlay(
 
     override fun draw(c: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow) return
+        val proj = mapView.projection
+        drawAccuracyRings(c, proj)
         labelHits.clear()
         val snap = snapshot ?: return
-        val proj = mapView.projection
         bitmap?.let { drawRaster(c, proj, it, snap.north, snap.south, snap.east, snap.west) }
         val fine = snap.fine
         fineBitmap?.let { if (fine != null) drawRaster(c, proj, it, fine.north, fine.south, fine.east, fine.west) }
@@ -143,13 +154,21 @@ class BtrxBearingMapOverlay(
         val d = display
         val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
         val ignoring = BtrxRc35.mapCueMode == BtrxRc35.ListenMode.IGNORE
-        labelItems.clear(); labelTexts.clear()
+        labelItems.clear(); labelMeta.clear(); ellipseLabels.clear()
+        val shownName = HashMap<Long, String>(snap.sources.size)
+        val shownCategory = HashMap<Long, String>(snap.sources.size)
+        val bearing = org.ncssar.rid2caltopo.btrx.BtrxManager.bearing
+        for (s in snap.sources) {
+            val info = bearing.deviceInfoFor(s, snap.sources)
+            shownCategory[s.key] = BtrxRc477.categoryOf(s, info)
+            shownName[s.key] = BtrxRc477.labelName(s, info)
+        }
         val ellipses = ArrayList<Pair<BtrxBearingSource, BtrxRc35.SearchEllipse>>()
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
             if (ignoring || mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
             if (mode == BtrxBearingDrawMode.LAST_HEARD) {
-                drawLastHeard(c, proj, s, snap)
+                drawLastHeard(c, proj, s, snap, shownName[s.key] ?: s.uiName, shownCategory[s.key] ?: org.ncssar.rid2caltopo.btrx.BtrxCategory.UNKNOWN)
                 continue
             }
             val dim = mode == BtrxBearingDrawMode.DIM
@@ -194,12 +213,11 @@ class BtrxBearingMapOverlay(
             }
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
             val trend = BtrxRc35.mapTrends[s.srcId] ?: BtrxRc35.Trend.UNKNOWN
-            val search = BtrxRc35.searchEllipse(s, snap.tUs, trend, focused, show = true)
+            val name = shownName[s.key] ?: s.uiName
+            val category = shownCategory[s.key] ?: BtrxCategory.UNKNOWN
+            val search = BtrxRc35.searchEllipse(s, snap.tUs, trend, focused, show = true, name = name)
             if (search != null) ellipses += s to search
             val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
-            // Own aircraft and own-suspect sources never get a map label (RC-30).
-            val wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
-            val labelText = BtrxBearingView.mapLabel(s, snap.tUs)
             if (est != null) {
                 for (k in 1..2) {
                     ellipsePath(proj, est.lat, est.lon, k * est.axisMajor1sM, k * est.axisMinor1sM, est.axisMajorDeg)
@@ -214,18 +232,28 @@ class BtrxBearingMapOverlay(
                     c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 4f * density, haloPaint)
                     c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 4f * density, dotPaint)
                 }
-                if (wantLabel && search == null) addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
-            } else if (search != null || !wantLabel) {
-                // The search ellipse carries the centered name. No separate offset label.
-            } else if (s.labelLat != null && s.labelLon != null) {
-                // Inside the shading (Nov 16: labels sat 240 m out along a fixed 400 m ray).
-                proj.toPixels(GeoPoint(s.labelLat, s.labelLon), pt)
-                addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
-            } else s.latestRay?.let { ray ->
-                val end = destination(ray.apexLat, ray.apexLon, ray.centreTrueDeg.toDouble(), ray.lengthM.toDouble() * 0.6)
-                proj.toPixels(end, pt)
-                addLabel(s.key, labelText, pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap))
             }
+            // Own aircraft and own-suspect sources never get a map label (RC-30).
+            // Ellipse-only labels stay capped at the focused source plus the three smallest.
+            val wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5f) && BtrxBearingView.labelShown(s, d, snap.focusKey)
+            if (!wantLabel) continue
+            val anchor = when {
+                est != null -> est.lat to est.lon
+                search != null -> search.lat to search.lon
+                s.labelLat != null && s.labelLon != null -> s.labelLat to s.labelLon
+                s.latestRay != null -> {
+                    val end = destination(s.latestRay.apexLat, s.latestRay.apexLon, s.latestRay.centreTrueDeg.toDouble(), s.latestRay.lengthM.toDouble() * 0.6)
+                    end.latitude to end.longitude
+                }
+                else -> null
+            } ?: continue
+            proj.toPixels(GeoPoint(anchor.first, anchor.second), pt)
+            val meta = LabelMeta(
+                s.key, BtrxRc477.mapLabelText(name, s.lastRssiDbm, trend), category, s.rgb,
+                pt.x.toFloat(), pt.y.toFloat(), BtrxBearingView.labelPriority(s, snap, category), focused,
+                estimate = est != null, ellipseOnly = est == null && search != null, plusMinus2sM = est?.plusMinus2sM ?: Float.NaN,
+            )
+            if (meta.ellipseOnly) ellipseLabels += meta else addLabel(meta)
         }
         val labelKeys = ellipses
             .filter { (s, _) -> !BtrxBearingView.keyFocused(s, snap.focusKey) }
@@ -233,9 +261,12 @@ class BtrxBearingMapOverlay(
             .take(3)
             .map { it.first.key }
             .toSet()
+        for (meta in ellipseLabels) {
+            if (meta.focused || meta.key in labelKeys) addLabel(meta)
+        }
         for ((s, ell) in ellipses) {
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
-            drawSearchEllipse(c, proj, ell, s.key, label = focused || s.key in labelKeys, thin = !focused)
+            drawSearchEllipse(c, proj, ell, thin = !focused)
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
@@ -255,17 +286,41 @@ class BtrxBearingMapOverlay(
             obstacles += BtrxLabelLayout.Box(x + r + 4f * density - pad, y + 4f * density - labelPaint.textSize - pad / 2,
                 x + r + 4f * density + labelPaint.measureText(text) + pad, y + 4f * density + pad)
         }
-        // Labels last, placed clear of each other and of the drone labels (Nov 20).
+        // Labels last, one style, placed clear of each other and of the drone labels.
         val placed = BtrxLabelLayout.place(labelItems, obstacles, 8f * density, 2f * density)
         for ((id, p) in placed) {
-            val pad = 3f * density
-            labelTexts[id]?.let { drawLabel(c, it, p.box.left + pad, p.box.top + labelPaint.textSize + pad / 2) }
+            val meta = labelMeta[id] ?: continue
+            val distanceDp = p.box.distance(meta.anchorX, meta.anchorY) / density
+            val lead = when {
+                meta.estimate -> BtrxRc477.estimateLeader(meta.plusMinus2sM, distanceDp)
+                meta.ellipseOnly -> BtrxRc477.ellipseLeader(distanceDp)
+                else -> false
+            }
+            if (lead) drawLeader(c, p.box, meta.anchorX, meta.anchorY, meta.rgb)
+            drawMapLabel(c, meta.text, meta.category, p.box)
             labelHits.add(id, p.box.left, p.box.top, p.box.right, p.box.bottom)
         }
     }
 
+    /** In-session clue accuracy rings. Not persisted and not uploaded as a CalTopo shape. */
+    private fun drawAccuracyRings(c: Canvas, proj: org.osmdroid.views.Projection) {
+        val rings = BtrxDeviceClue.rings()
+        if (rings.isEmpty()) return
+        for (ring in rings) {
+            ellipsePath(proj, ring.lat, ring.lon, ring.radiusM.toFloat(), ring.radiusM.toFloat(), 0f)
+            c.drawPath(path, ringPaint)
+        }
+    }
+
     /** Hollow ring at the strongest point. No ray and no change to the shading. */
-    private fun drawLastHeard(c: Canvas, proj: org.osmdroid.views.Projection, s: BtrxBearingSource, snap: BtrxBearingSnapshot) {
+    private fun drawLastHeard(
+        c: Canvas,
+        proj: org.osmdroid.views.Projection,
+        s: BtrxBearingSource,
+        snap: BtrxBearingSnapshot,
+        name: String,
+        category: String,
+    ) {
         val (lat, lon) = BtrxBearingView.lastHeardPoint(s) ?: return
         proj.toPixels(GeoPoint(lat, lon), pt)
         val x = pt.x.toFloat(); val y = pt.y.toFloat()
@@ -273,16 +328,23 @@ class BtrxBearingMapOverlay(
         lastHeardPaint.color = android.graphics.Color.argb(153, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         c.drawCircle(x, y, 14f * density, lastHeardPaint)
         if (!s.ownSuspect) {
-            val text = BtrxBearingView.lastHeardLabel(s, snap.tUs)
-            addLabel(s.key, text, x, y, BtrxBearingView.labelPriority(s, snap))
+            val text = BtrxBearingView.lastHeardLabel(s, snap.tUs, name)
+            addLabel(LabelMeta(
+                s.key, text, category, s.rgb, x, y, BtrxBearingView.labelPriority(s, snap, category),
+                focused = true, estimate = false, ellipseOnly = false, plusMinus2sM = Float.NaN,
+            ))
         }
     }
 
-    /** A label to place: its box is the text plus padding, as [drawLabel] draws it. */
-    private fun addLabel(id: Long, text: String, ax: Float, ay: Float, priority: Int) {
+    /** A label to place. The box includes the 12 dp category icon, as [drawMapLabel] draws it. */
+    private fun addLabel(meta: LabelMeta) {
         val pad = 3f * density
-        labelItems += BtrxLabelLayout.Item(id, ax, ay, labelPaint.measureText(text) + 2 * pad, labelPaint.textSize + 1.5f * pad, priority)
-        labelTexts[id] = text
+        val icon = ICON_DP * density
+        val gap = 2f * density
+        val textW = labelPaint.measureText(meta.text)
+        val height = maxOf(labelPaint.textSize, icon) + 1.5f * pad
+        labelItems += BtrxLabelLayout.Item(meta.key, meta.anchorX, meta.anchorY, textW + icon + gap + 2 * pad, height, meta.priority)
+        labelMeta[meta.key] = meta
     }
 
     /** Pinned source: a bold ring with a cross and a centre dot, distinct from the estimate dot. */
@@ -318,13 +380,11 @@ class BtrxBearingMapOverlay(
         c.drawText(text, x, y, labelPaint)
     }
 
-    /** Filled search ellipse. Unfocused strokes are 1.5 dp and more transparent. Labels are optional. */
+    /** Filled search ellipse. Unfocused strokes are 1.5 dp and more transparent. The name is a map label. */
     private fun drawSearchEllipse(
         c: Canvas,
         proj: org.osmdroid.views.Projection,
         ell: BtrxRc35.SearchEllipse,
-        key: Long,
-        label: Boolean,
         thin: Boolean,
     ) {
         ellipsePath(proj, ell.lat, ell.lon, ell.majorM.toFloat(), ell.minorM.toFloat(), ell.axisDeg.toFloat())
@@ -348,21 +408,54 @@ class BtrxBearingMapOverlay(
         c.drawPath(path, searchFill)
         c.drawPath(path, searchStroke)
         searchStroke.strokeWidth = previous
-        if (!label) return
-        proj.toPixels(GeoPoint(ell.lat, ell.lon), pt)
-        val cx = pt.x.toFloat()
-        var y = pt.y.toFloat() - (ell.lines.size - 1) * centerPaint.textSize / 2f
-        for (line in ell.lines) {
-            val w = centerPaint.measureText(line)
-            val pad = 3f * density
-            val left = cx - w / 2f - pad
-            val top = y - centerPaint.textSize
-            val right = cx + w / 2f + pad
-            val bottom = y + pad
-            c.drawRoundRect(left, top, right, bottom, pad, pad, centerBg)
-            c.drawText(line, cx, y, centerPaint)
-            labelHits.add(key, left, top, right, bottom)
-            y += centerPaint.textSize
+    }
+
+    /** Fine line from the nearest point of the label box to the anchor. Source colour, 60 percent alpha. */
+    private fun drawLeader(c: Canvas, box: BtrxLabelLayout.Box, ax: Float, ay: Float, rgb: Int) {
+        val (nx, ny) = box.nearest(ax, ay)
+        leaderPaint.color = android.graphics.Color.argb(153, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+        c.drawLine(nx, ny, ax, ay, leaderPaint)
+    }
+
+    /** Dark text on a light box, amber when the category is a priority one, with a 12 dp glyph. */
+    private fun drawMapLabel(c: Canvas, text: String, category: String, box: BtrxLabelLayout.Box) {
+        val pad = 3f * density
+        val icon = ICON_DP * density
+        val gap = 2f * density
+        labelBg.color = BtrxRc477.labelBackground(category)
+        c.drawRoundRect(box.left, box.top, box.right, box.bottom, pad, pad, labelBg)
+        drawGlyph(c, BtrxRc477.iconKey(category), box.left + pad, box.top + (box.bottom - box.top - icon) / 2f, icon)
+        val fm = labelPaint.fontMetrics
+        val textX = box.left + pad + icon + gap
+        val textY = (box.top + box.bottom) / 2f - (fm.ascent + fm.descent) / 2f
+        c.drawText(text, textX, textY, labelPaint)
+    }
+
+    /** Simple category glyph. Not a brand mark. Unknown is a question mark. */
+    private fun drawGlyph(c: Canvas, icon: BtrxRc477.Icon, left: Float, top: Float, s: Float) {
+        val cx = left + s / 2f
+        when (icon) {
+            BtrxRc477.Icon.PHONE -> c.drawRoundRect(RectF(left + s * 0.28f, top + s * 0.02f, left + s * 0.72f, top + s * 0.98f), s * 0.08f, s * 0.08f, glyphPaint)
+            BtrxRc477.Icon.TABLET -> c.drawRoundRect(RectF(left + s * 0.08f, top + s * 0.18f, left + s * 0.92f, top + s * 0.82f), s * 0.06f, s * 0.06f, glyphPaint)
+            BtrxRc477.Icon.WATCH -> {
+                c.drawLine(cx, top + s * 0.02f, cx, top + s * 0.22f, glyphPaint)
+                c.drawLine(cx, top + s * 0.78f, cx, top + s * 0.98f, glyphPaint)
+                c.drawCircle(cx, top + s / 2f, s * 0.28f, glyphPaint)
+            }
+            BtrxRc477.Icon.HEARING -> c.drawArc(RectF(left + s * 0.12f, top + s * 0.05f, left + s * 0.95f, top + s * 0.95f), 40f, 280f, false, glyphPaint)
+            BtrxRc477.Icon.EARPHONES -> {
+                c.drawArc(RectF(left + s * 0.08f, top, left + s * 0.92f, top + s * 0.72f), 200f, 140f, false, glyphPaint)
+                c.drawCircle(left + s * 0.22f, top + s * 0.62f, s * 0.12f, glyphFill)
+                c.drawCircle(left + s * 0.78f, top + s * 0.62f, s * 0.12f, glyphFill)
+            }
+            BtrxRc477.Icon.UNKNOWN -> {
+                val old = labelPaint.textSize
+                labelPaint.textSize = s * 0.9f
+                val w = labelPaint.measureText("?")
+                val fm = labelPaint.fontMetrics
+                c.drawText("?", left + (s - w) / 2f, top + s / 2f - (fm.ascent + fm.descent) / 2f, labelPaint)
+                labelPaint.textSize = old
+            }
         }
     }
 
@@ -414,11 +507,27 @@ class BtrxBearingMapOverlay(
         return true
     }
 
+    /** One map label. [estimate] and [ellipseOnly] choose the leader, after placement. */
+    private class LabelMeta(
+        val key: Long,
+        val text: String,
+        val category: String,
+        val rgb: Int,
+        val anchorX: Float,
+        val anchorY: Float,
+        val priority: Int,
+        val focused: Boolean,
+        val estimate: Boolean,
+        val ellipseOnly: Boolean,
+        val plusMinus2sM: Float,
+    )
+
     companion object {
         const val RAY_FADE_US = 5_000_000L
         /** Spec 5.2: a 24 pt touch radius, converted to metres at the current zoom. */
         const val TOUCH_RADIUS_DP = 24f
         const val PIN_RADIUS_DP = 9f
+        const val ICON_DP = 12f
 
         /** Off the main thread: the snapshot's premultiplied RGBA as an ARGB_8888 bitmap. */
         fun bitmapOf(snap: BtrxBearingSnapshot): Bitmap? {

@@ -7,10 +7,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Column
+import org.ncssar.rid2caltopo.btrx.BtrxBearingView
+import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
 import org.ncssar.rid2caltopo.btrx.BtrxManager
+import org.ncssar.rid2caltopo.btrx.BtrxRc33
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
+import org.ncssar.rid2caltopo.btrx.BtrxRc477
+import org.ncssar.rid2caltopo.data.CaltopoClient
+import org.ncssar.rid2caltopo.data.CluePhotoUploadPolicy
+import org.ncssar.rid2caltopo.data.IgnoredFlightClue
 
 /** Tap on "BTRX: Ignoring reports". Confirm uses the status-sheet Scan/Ignore toggle. Not now hides only. */
 @Composable
@@ -53,8 +63,15 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
     }
     val reports = maxOf(src.reportsUsed, src.reportsIn, 1)
     val nowUs = snap?.tUs ?: src.lastHeardUs
+    val shot = snap
+    val info = shot?.let { BtrxManager.bearing.deviceInfoFor(src, it.sources) }
+    val display by BtrxManager.bearingDisplay.collectAsState()
+    val focused = shot != null && BtrxBearingView.keyFocused(src, shot.focusKey)
+    val estimateShown = shot != null && BtrxBearingView.estimateShown(src, display, shot.focusKey)
+    var askIgnored by remember { mutableStateOf<String?>(null) }
+    var pendingDraft by remember { mutableStateOf<BtrxDeviceClue.Draft?>(null) }
     val lines = BtrxRc35.ellipseLines(
-        src.uiName,
+        BtrxRc477.shownLabel(src, info),
         listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN,
         src.lastRssiDbm,
         reports,
@@ -65,20 +82,70 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Column { lines.forEach { Text(it) } } },
         confirmButton = {
-            TextButton(onClick = {
-                val shot = snap
-                if (shot != null) BtrxManager.ignoreSignalRow(src, shot.sources)
-                onDismiss()
-            }) { Text(BtrxRc39Display.MUTE) }
-        },
-        dismissButton = {
             Row {
                 TextButton(onClick = {
-                    BtrxManager.bearing.setFocus(src.key)
+                    val shot = snap
+                    if (shot != null) BtrxManager.ignoreSignalRow(src, shot.sources)
                     onDismiss()
-                }) { Text(BtrxRc39Display.FOCUS) }
+                }) { Text(BtrxRc39Display.MUTE) }
+                TextButton(onClick = {
+                    if (focused) BtrxManager.bearing.clearFocus() else BtrxManager.bearing.setFocus(src.key)
+                    onDismiss()
+                }) { Text(if (focused) BtrxRc33.CLEAR_FOCUS else BtrxRc39Display.FOCUS) }
+                if (estimateShown) {
+                    TextButton(onClick = {
+                        val est = src.estimate
+                        if (est == null || !est.lat.isFinite() || !est.lon.isFinite()) return@TextButton
+                        val submitter = BtrxDeviceClue.submitter
+                        if (submitter == null) {
+                            CaltopoClient.ShowToast(BtrxRc39Display.CLUE_UNAVAILABLE)
+                            return@TextButton
+                        }
+                        val text = BtrxRc477.clueText(
+                            src, info, BtrxManager.bearing.addressChanges(src.key), est.plusMinus2sM,
+                            CluePhotoUploadPolicy.formatClueMarkerTime(System.currentTimeMillis()),
+                        )
+                        val draft = BtrxDeviceClue.Draft(
+                            title = BtrxRc477.clueTitle(BtrxRc477.shownLabel(src, info)),
+                            description = BtrxRc477.clueDescription(text),
+                            lat = est.lat,
+                            lon = est.lon,
+                            ringRadiusM = BtrxRc477.ringRadiusM(est.plusMinus2sM),
+                        )
+                        when (val result = submitter(draft)) {
+                            is BtrxDeviceClue.Result.AskIgnored -> {
+                                pendingDraft = draft
+                                askIgnored = result.remoteId
+                            }
+                            else -> onDismiss()
+                        }
+                    }) { Text(BtrxRc39Display.SUBMIT_CLUE) }
+                }
                 TextButton(onClick = onDismiss) { Text(BtrxRc39Display.CANCEL) }
             }
         },
     )
+    val remoteId = askIgnored
+    if (remoteId != null) {
+        AlertDialog(
+            onDismissRequest = { askIgnored = null },
+            title = { Text(IgnoredFlightClue.TITLE) },
+            text = { Text(IgnoredFlightClue.MESSAGE) },
+            confirmButton = {
+                TextButton(onClick = {
+                    BtrxDeviceClue.reviewIgnored?.invoke(remoteId)
+                    askIgnored = null
+                    onDismiss()
+                }) { Text(IgnoredFlightClue.YES) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val draft = pendingDraft?.copy(keepIgnored = true)
+                    askIgnored = null
+                    if (draft != null) BtrxDeviceClue.submitter?.invoke(draft)
+                    onDismiss()
+                }) { Text(IgnoredFlightClue.NO) }
+            },
+        )
+    }
 }

@@ -35,6 +35,8 @@ object BtrxRc39Display {
     const val DISMISS = "Dismiss"
     /** Nearby row, map ellipse sheet, and new-signal card. */
     const val MUTE = "Mute"
+    const val SUBMIT_CLUE = "Submit clue"
+    const val CLUE_UNAVAILABLE = "Clue unavailable: open the map first."
     const val SOURCE_GONE = "Source no longer heard"
 
     fun chipText(deskConnected: Boolean, droneConnected: Boolean, reportsIgnored: Boolean, fallback: String): String =

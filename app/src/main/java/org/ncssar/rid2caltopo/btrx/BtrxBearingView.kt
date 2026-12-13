@@ -1,5 +1,6 @@
 package org.ncssar.rid2caltopo.btrx
 
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -89,10 +90,10 @@ object BtrxBearingView {
      * One line for a [BtrxBearingDrawMode.LAST_HEARD] marker. dBm is [BtrxBearingSource.maxRssiDbm],
      * left off when there is none (-128).
      */
-    fun lastHeardLabel(s: BtrxBearingSource, nowUs: Long): String {
+    fun lastHeardLabel(s: BtrxBearingSource, nowUs: Long, name: String = s.uiName): String {
         val clock = BtrxQuietReason.clockSeconds(BtrxStaleness.ageS(nowUs, s.lastHeardUs))
         val dbm = s.maxRssiDbm?.let { " · $it dBm" } ?: ""
-        return "${s.uiName} · last heard $clock ago$dbm"
+        return "$name · last heard $clock ago$dbm"
     }
 
     /** Ring position: strongest point, else the estimate, else the label point. */
@@ -132,13 +133,15 @@ object BtrxBearingView {
     /**
      * Label placement priority: focused, pinned, valid estimate, then more reports. Nov 23: a
      * new source ranks with the focus matches (first billing), a fading one last.
+     * Inside a tier, [category] (phone first) outranks report count. Stale and fading stay
+     * report-count only.
      */
-    fun labelPriority(s: BtrxBearingSource, snap: BtrxBearingSnapshot): Int {
-        val base = labelPriority(s, snap.focusKey, snap.focusActive)
+    fun labelPriority(s: BtrxBearingSource, snap: BtrxBearingSnapshot, category: String = BtrxCategory.UNKNOWN): Int {
+        val base = labelPriority(s, snap.focusKey, snap.focusActive, category)
         if (keyFocused(s, snap.focusKey)) return base
         val reports = s.reportsInWindow.coerceIn(0, 99_999)
         return when (BtrxStaleness.tier(s, snap.tUs)) {
-            BtrxStaleness.TIER_NEW -> maxOf(base, 3 * 100_000 + reports)
+            BtrxStaleness.TIER_NEW -> maxOf(base, 3 * 1_000_000 + BtrxRc477.categorySlot(category) + reports)
             BtrxStaleness.TIER_FADING, BtrxStaleness.TIER_STALE -> reports
             else -> base
         }
@@ -153,10 +156,10 @@ object BtrxBearingView {
     }
 
     /** Map label with the "new" tag for a source first heard within [BtrxStaleness.NEW_S]. */
-    fun mapLabel(s: BtrxBearingSource, nowUs: Long): String =
-        (if (BtrxStaleness.isNew(s, nowUs)) "${BtrxStaleness.NEW_TAG} · " else "") + BtrxBearingText.label(s)
+    fun mapLabel(s: BtrxBearingSource, nowUs: Long, name: String = s.uiName): String =
+        (if (BtrxStaleness.isNew(s, nowUs)) "${BtrxStaleness.NEW_TAG} · " else "") + BtrxBearingText.label(s, name)
 
-    fun labelPriority(s: BtrxBearingSource, focusKey: Long, focusActive: Boolean): Int {
+    fun labelPriority(s: BtrxBearingSource, focusKey: Long, focusActive: Boolean, category: String = BtrxCategory.UNKNOWN): Int {
         val tier = when {
             keyFocused(s, focusKey) -> 4
             focusActive && s.focusMatch -> 3
@@ -164,7 +167,7 @@ object BtrxBearingView {
             s.estimate != null -> 1
             else -> 0
         }
-        return tier * 100_000 + s.reportsInWindow.coerceIn(0, 99_999)
+        return tier * 1_000_000 + BtrxRc477.categorySlot(category) + s.reportsInWindow.coerceIn(0, 99_999)
     }
 
     /** Live (non-superseded) source for a key focus, preferring the tentative successor. */
@@ -204,21 +207,33 @@ object BtrxBearingView {
 /**
  * Greedy label placement on screen (Nov 20: labels piled on each other and on the drone
  * telemetry label near takeoff). Highest priority first; each label tries 8 spots around its
- * anchor and takes the first that overlaps no placed label and no obstacle (by [margin]);
- * none free: hidden. Pure geometry in pixels; the iPad has the same (BtrxLabelLayout.swift)
- * and both run test-fixtures/btrx/label-layout.tsv.
+ * anchor and takes the first that overlaps no placed label and no obstacle (by [margin]).
+ * A label that loses all 8 tries the same 8 at 2×, 3× and 4× the gap, and is hidden only
+ * when nothing inside 4× is free. A later, lower-priority label never moves one already
+ * placed. Pure geometry in pixels; the iPad has the same (BtrxLabelLayout.swift) and both
+ * run test-fixtures/btrx/label-layout.tsv.
  */
 object BtrxLabelLayout {
     data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
         fun overlaps(o: Box, margin: Float): Boolean =
             left < o.right + margin && o.left < right + margin && top < o.bottom + margin && o.top < bottom + margin
+
+        /** Closest point of this box to (x, y). The point itself when it lies inside. */
+        fun nearest(x: Float, y: Float): Pair<Float, Float> = x.coerceIn(left, right) to y.coerceIn(top, bottom)
+
+        fun distance(x: Float, y: Float): Float {
+            val (nx, ny) = nearest(x, y)
+            return hypot(nx - x, ny - y)
+        }
     }
 
     data class Item(val id: Long, val anchorX: Float, val anchorY: Float, val width: Float, val height: Float, val priority: Int)
 
-    data class Placed(val id: Long, val spot: Int, val box: Box)
+    data class Placed(val id: Long, val spot: Int, val box: Box, val ring: Int)
 
     const val SPOTS = 8
+    /** Gap multipliers. Ring 1 is the base gap. */
+    const val RINGS = 4
 
     /** Spot [k] of [it]: 0 right-above (the old fixed place), 1 right-below, 2 left-above, 3 left-below, 4 above, 5 below, 6 right, 7 left. */
     fun spot(it: Item, k: Int, gap: Float): Box {
@@ -236,18 +251,24 @@ object BtrxLabelLayout {
         return Box(l, t, l + w, t + h)
     }
 
-    /** Placed labels by id; ids missing from the map are hidden. */
+    /** Placed labels by id; ids missing from the map are hidden. [Placed.ring] is 1..[RINGS]. */
     fun place(items: List<Item>, obstacles: List<Box>, gap: Float, margin: Float): Map<Long, Placed> {
         val order = items.sortedWith(compareByDescending<Item> { it.priority }.thenBy { it.id })
         val taken = ArrayList<Box>(items.size)
         val out = LinkedHashMap<Long, Placed>()
         for (it in order) {
-            for (k in 0 until SPOTS) {
-                val b = spot(it, k, gap)
-                if (obstacles.any { o -> b.overlaps(o, margin) } || taken.any { o -> b.overlaps(o, margin) }) continue
-                taken += b
-                out[it.id] = Placed(it.id, k, b)
-                break
+            var placed = false
+            for (ring in 1..RINGS) {
+                val g = gap * ring
+                for (k in 0 until SPOTS) {
+                    val b = spot(it, k, g)
+                    if (obstacles.any { o -> b.overlaps(o, margin) } || taken.any { o -> b.overlaps(o, margin) }) continue
+                    taken += b
+                    out[it.id] = Placed(it.id, k, b, ring)
+                    placed = true
+                    break
+                }
+                if (placed) break
             }
         }
         return out

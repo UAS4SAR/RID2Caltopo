@@ -62,10 +62,9 @@ object RecordingConnectWarning {
                 marker = status.marker(info.sourcePath, info.state == StreamState.LIVE, info.isLocalPlayback, nowMs, archiveWritable),
             )
         }
-        val liveKeys = candidates.filter { it.marker.state != RecordingMarkerState.HIDDEN }.map { it.key }.toSet()
         val warnings = policy.evaluate(candidates, nowMs)
         policy.takeDebugLines().forEach { CaltopoClient.CTDebug(TAG, it) }
-        val kept = _prompts.value.filter { it.fromTap || it.key in liveKeys }
+        val kept = retainedPrompts(_prompts.value, candidates)
         if (warnings.isEmpty()) {
             if (kept.size != _prompts.value.size) _prompts.value = kept
             return
@@ -107,5 +106,21 @@ object RecordingConnectWarning {
     internal fun resetForTests() {
         _prompts.value = emptyList()
         policy.evaluate(emptyList())
+    }
+
+    /**
+     * Prompts follow the current marker. A stream that is recording drops its prompt;
+     * another stream's prompt stays. A tap explanation stays until that stream records or leaves.
+     */
+    internal fun retainedPrompts(
+        prompts: List<RecordingPrompt>,
+        streams: List<RecordingConnectWarningPolicy.Stream>,
+    ): List<RecordingPrompt> {
+        val stateByKey = streams.associate { it.key to it.marker.state }
+        val liveKeys = stateByKey.filterValues { it != RecordingMarkerState.HIDDEN }.keys
+        return prompts.filter { prompt ->
+            stateByKey[prompt.key] != RecordingMarkerState.RECORDING &&
+                (prompt.fromTap || prompt.key in liveKeys)
+        }
     }
 }

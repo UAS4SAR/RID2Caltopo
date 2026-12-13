@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import org.ncssar.rid2caltopo.btrx.BtrxPopupPlacement
@@ -37,7 +40,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QuestionMark
+import androidx.compose.material.icons.filled.Tablet
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -563,8 +575,8 @@ fun BtrxPinnedInspectCard(
 
 /**
  * Map slot composed last among the BTRX overlays (MapPane TopCenter, padding top 48 dp).
- * RC-33: a centered focus line or new-signal toast, then the signals list at the left edge
- * below that so the two do not overlap. "Mute all except this" stays on the pinned card
+ * The signals list sits at the left edge. Focus is set from a list row or a label tap;
+ * there is no top-center focus panel. "Mute all except this" stays on the pinned card
  * and in each signals-list row menu.
  */
 @Composable
@@ -604,7 +616,6 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (s != null) BtrxRc33TopCenter(s, hidden, onClear, listen, Modifier.align(Alignment.TopCenter).padding(top = 40.dp))
         val cardSrc = s?.let { snap ->
             listen.cardKey?.let { key -> snap.sources.firstOrNull { it.key == key && !it.superseded } }
         }
@@ -618,7 +629,7 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
         }
         if (s != null && !hidden) {
             BtrxSignalsPanel(
-                s, ignores,
+                s, ignores, onClear,
                 Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 40.dp).width(320.dp).heightIn(max = cap),
             )
         } else if (s != null && hidden) {
@@ -663,55 +674,6 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissScanWarning() }, modifier = Modifier.align(Alignment.TopCenter).padding(top = 120.dp))
         }
         BtrxPinpointDialog()
-    }
-}
-
-@Composable
-private fun BtrxRc33TopCenter(
-    s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
-    listHidden: Boolean,
-    onClear: () -> Unit,
-    listen: BtrxRc35.ListenUi,
-    modifier: Modifier = Modifier,
-) {
-    val pod by BtrxManager.snapshot.collectAsState()
-    val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
-    Column(modifier.widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (src != null) {
-            Surface(Modifier.widthIn(max = 360.dp), shape = RoundedCornerShape(16.dp), color = Color(0xE6202020), contentColor = Color.White) {
-                Column {
-                    Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
-                        BtrxTrendMark(listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN)
-                        Text(
-                            " ${src.uiName} · ",
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        TextButton(onClick = onClear) { Text(BtrxRc33.CLEAR_FOCUS, color = Color.White, style = MaterialTheme.typography.bodySmall) }
-                    }
-                    Text(
-                        btrxDeviceKind(src, s.sources),
-                        Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (listHidden && listen.mode == BtrxRc35.ListenMode.SCAN) {
-                        btrxFocusLine(s, pod, listen)?.let { where ->
-                            Text(
-                                where.primary, Modifier.padding(start = 10.dp, end = 10.dp),
-                                style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                            )
-                            where.secondary?.let { secondary ->
-                                Text(
-                                    secondary, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                                    color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall, maxLines = 2,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -823,6 +785,15 @@ fun BtrxIgnoreAllExceptButton(src: BtrxBearingSource, color: Color = Color.Unspe
     }
 }
 
+private fun btrxCategoryIcon(key: org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon): ImageVector = when (key) {
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.PHONE -> Icons.Filled.PhoneAndroid
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.TABLET -> Icons.Filled.Tablet
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.WATCH -> Icons.Filled.Watch
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.HEARING -> Icons.Filled.Hearing
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.EARPHONES -> Icons.Filled.Headphones
+    org.ncssar.rid2caltopo.btrx.BtrxRc477.Icon.UNKNOWN -> Icons.Filled.QuestionMark
+}
+
 private fun btrxDeviceKind(src: BtrxBearingSource, sources: List<BtrxBearingSource>): String {
     val info = BtrxManager.bearing.deviceInfoFor(src, sources)
     return BtrxRc34.deviceKind(BtrxRc34.profile(src, info))
@@ -887,6 +858,7 @@ private class Rc40OrderHolder {
 private fun BtrxSignalsPanel(
     s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
     ignores: BtrxRc33.IgnoreState,
+    onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pod by BtrxManager.snapshot.collectAsState()
@@ -900,7 +872,9 @@ private fun BtrxSignalsPanel(
     val trackAlias by BtrxManager.trackAlias.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
-    val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys)
+    val deviceInfo = s.sources.associate { it.key to BtrxManager.bearing.deviceInfoFor(it, s.sources) }
+    val categories = s.sources.associate { it.key to org.ncssar.rid2caltopo.btrx.BtrxRc477.categoryOf(it, deviceInfo[it.key]) }
+    val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys, categories)
     val currentIds = ranked.map { it.key }
     orderHolder.order = orderHolder.order.retarget(trackAlias)
     val merged = if (tick >= 0 && orderHolder.refresh) {
@@ -973,13 +947,30 @@ private fun BtrxSignalsPanel(
                     var rowMenu by remember { mutableStateOf(false) }
                     val dim = BtrxRc39Display.rowStale(src.key, currentSet, BtrxRc34.ageMs(s.tUs, src.lastHeardUs))
                     val rc35Trend = listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN
+                    val category = categories[src.key] ?: org.ncssar.rid2caltopo.btrx.BtrxCategory.UNKNOWN
+                    val priorityRow = org.ncssar.rid2caltopo.btrx.BtrxRc477.highlighted(category)
+                    val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, s.focusKey)
                     Column(Modifier.fillMaxWidth().alpha(if (dim) 0.55f else 1f)) {
-                        Row(verticalAlignment = Alignment.Top) {
+                        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
+                            if (priorityRow) {
+                                Box(Modifier.padding(end = 4.dp).width(3.dp).fillMaxHeight().background(Color(0xFFFFC107)))
+                            }
                             Box(Modifier.padding(top = 3.dp).size(12.dp).background(Color(0xFF000000.toInt() or src.rgb), RoundedCornerShape(2.dp)))
                             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     BtrxTrendMark(rc35Trend)
-                                    Text(src.uiName, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Icon(
+                                        btrxCategoryIcon(org.ncssar.rid2caltopo.btrx.BtrxRc477.iconKey(category)),
+                                        contentDescription = null,
+                                        Modifier.padding(end = 4.dp).size(14.dp),
+                                        tint = Color.White,
+                                    )
+                                    Text(
+                                        org.ncssar.rid2caltopo.btrx.BtrxRc477.shownLabel(src, deviceInfo[src.key]),
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (priorityRow) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
                                     if (src.key == strongest) {
                                         Text(
                                             BtrxRc33.STRONGEST,
@@ -1018,7 +1009,11 @@ private fun BtrxSignalsPanel(
                             TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
                                 Text(BtrxRc39Display.MUTE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                             }
-                            TextButton(onClick = { BtrxManager.bearing.setFocus(src.key) }) { Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall) }
+                            TextButton(onClick = {
+                                if (rowFocused) onClear() else BtrxManager.bearing.setFocus(src.key)
+                            }) {
+                                Text(if (rowFocused) BtrxRc33.CLEAR_FOCUS else BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                            }
                             Box {
                                 TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
                                 DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {

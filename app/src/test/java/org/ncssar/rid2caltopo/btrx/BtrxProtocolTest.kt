@@ -841,4 +841,51 @@ class BtrxProtocolTest {
         assertFalse(encoders.any { it.contains("keyReset", ignoreCase = true) })
         assertEquals("KEY_RESET (retired)", P.typeName(P.KEY_RESET))
     }
+
+    /** Firmware 0x0119 appends port_build (u16) at bytes 70-71. Parsing stops at the 70-byte fields. */
+    @Test
+    fun health72ByteKeepsEarlierFields() {
+        val p70 = ByteArray(70)
+        p70[0] = 100
+        p70[4] = 0x11
+        p70[5] = 0x01
+        p70[11] = 0x34
+        p70[12] = 0x12
+        p70[65] = 0x2A
+        p70[66] = 0x01
+        p70[69] = 0x21
+        val base = P.parseHealth(p70)
+        val p72 = p70 + byteArrayOf(0x19, 0x01)
+        val h = P.parseHealth(p72)
+        assertEquals(base, h)
+        assertEquals(0x0111, h.buildHash)
+        assertEquals(0x1234, h.bLinkAgeS)
+        assertEquals(298, h.portScanLostPerS)
+        assertEquals(0x21, h.uartState)
+        val line = BtrxFrameLog.describe(P.HEALTH, p72)
+        assertTrue(line, line.contains("build_hash=0x0111"))
+        assertTrue(line, line.contains("b_link_age_s=4660"))
+        assertTrue(line, line.contains("portScanLost=298/s"))
+        val named = BtrxDeskPodModel.Snapshot(
+            nowMs = 0,
+            link = BtrxDeskPodModel.LinkStatus(deviceName = "BTRXDesk_1A2B"),
+            bluetoothPausedForUsb = false,
+            localNode = null,
+            role = null,
+            dronePodHealth = null,
+            otherPodNodes = 0,
+            detectsLastMinute = 0,
+            lastDetectMs = null,
+            lastPacketRssi = null,
+            lastPacketSnr = null,
+            liveCounts = emptyMap(),
+            backlogCounts = emptyMap(),
+            windowOpen = false,
+            windowSecondsLeft = 0,
+            windowFromBacklog = false,
+            pairing = BtrxDeskPodModel.Pairing(),
+            pairedPod = null,
+        )
+        assertEquals("BTRXDesk_1A2B", BtrxDeskPodText.deviceLine(named))
+    }
 }

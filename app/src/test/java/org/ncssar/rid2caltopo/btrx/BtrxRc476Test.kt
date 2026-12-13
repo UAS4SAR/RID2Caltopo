@@ -139,8 +139,11 @@ class BtrxRc476Test {
             samsung(1, "x").copy(companyId = 0x0089, make = 0x0089, modelKind = 0, model = 0, shortLabel = ""),
             BtrxDeviceInfo(null, false, null, null, emptyList(), 0L, uuid16 = listOf(0x1854)),
         )
-        assertTrue(aid.contains("GN Hearing"))
-        assertTrue(aid.contains("hearing aid"))
+        assertEquals("GN Hearing/#0001", aid)
+        assertEquals("GN Hearing hearing aid/#0001", BtrxCategory.logLabel(
+            samsung(1, "x").copy(companyId = 0x0089, make = 0x0089, modelKind = 0, model = 0, shortLabel = ""),
+            BtrxDeviceInfo(null, false, null, null, emptyList(), 0L, uuid16 = listOf(0x1854)),
+        ))
         val bareSrc = samsung(1, "plain").copy(companyId = 0, make = 0, modelKind = 0, model = 0, shortLabel = "plain")
         val bare = BtrxCategory.label(bareSrc, null)
         assertEquals(bareSrc.displayName, bare)

@@ -699,12 +699,18 @@ public final class BtrxSignalsOrder {
         return arrange(sources, nowUs: nowUs, holding: holding, hidden: hidden)
     }
 
-    public static func rank(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {
+    /// Fresh before older. Inside each group, category rank (phone first), then RSSI for fresh
+    /// or last heard for older. A missing category is unknown and does not move a row.
+    /// The frozen list keeps this order until Refresh.
+    public static func rank(_ sources: [BtrxBearingSource], nowUs: Int64, categories: [UInt64: String] = [:]) -> [BtrxBearingSource] {
         sources.sorted { a, b in
             // RC-34: the loudest-first "current" bucket is LIVE_MS, not the old 30 s window.
             let ar = BtrxRc34.current(ageMs: BtrxRc34.ageMs(nowUs: nowUs, thenUs: a.lastHeardUs))
             let br = BtrxRc34.current(ageMs: BtrxRc34.ageMs(nowUs: nowUs, thenUs: b.lastHeardUs))
             if ar != br { return ar }
+            let ca = BtrxRc477.categoryRank(categories[a.key] ?? BtrxCategory.unknown)
+            let cb = BtrxRc477.categoryRank(categories[b.key] ?? BtrxCategory.unknown)
+            if ca != cb { return ca < cb }
             if ar {
                 let ra = a.lastRssiDbm ?? Int.min
                 let rb = b.lastRssiDbm ?? Int.min

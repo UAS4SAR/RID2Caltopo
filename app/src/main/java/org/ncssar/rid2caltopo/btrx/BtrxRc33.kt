@@ -306,17 +306,33 @@ object BtrxRc33 {
     fun heardSeconds(nowUs: Long, lastUs: Long): Long = ((nowUs - lastUs) / 1_000_000L).coerceAtLeast(0L)
 
     /**
-     * Current (last [BtrxRc34.LIVE_MS]) by RSSI, then older sources (up to 60 s) by last heard.
-     * Ignored, superseded, and rule-hidden keys stay out.
+     * Current (last [BtrxRc34.LIVE_MS]) before older sources (up to 60 s). Inside each group,
+     * category rank (phone first), then RSSI for fresh or last heard for older. A missing
+     * category is unknown and does not move a row. Ignored, superseded, and rule-hidden keys stay out.
+     * The frozen list ([BtrxRc39Display.SignalsOrder]) keeps this order until Refresh.
      */
-    fun rankSignals(sources: List<BtrxBearingSource>, nowUs: Long, hiddenKeys: Set<Long> = emptySet()): List<BtrxBearingSource> {
+    fun rankSignals(
+        sources: List<BtrxBearingSource>,
+        nowUs: Long,
+        hiddenKeys: Set<Long> = emptySet(),
+        categories: Map<Long, String> = emptyMap(),
+    ): List<BtrxBearingSource> {
+        fun rank(s: BtrxBearingSource) = BtrxRc477.categoryRank(categories[s.key] ?: BtrxCategory.UNKNOWN)
         val eligible = sources.filter { s ->
             !s.ignored && !s.superseded && s.key !in hiddenKeys && heardSeconds(nowUs, s.lastHeardUs) * 1_000_000L <= OLD_US
         }
         val fresh = eligible.filter { BtrxRc34.ageMs(nowUs, it.lastHeardUs) <= BtrxRc34.LIVE_MS }
-            .sortedWith(compareByDescending<BtrxBearingSource> { it.lastRssiDbm ?: Int.MIN_VALUE }.thenBy { it.key })
+            .sortedWith(
+                compareBy<BtrxBearingSource> { rank(it) }
+                    .thenByDescending { it.lastRssiDbm ?: Int.MIN_VALUE }
+                    .thenBy { it.key },
+            )
         val older = eligible.filter { BtrxRc34.ageMs(nowUs, it.lastHeardUs) > BtrxRc34.LIVE_MS }
-            .sortedWith(compareByDescending<BtrxBearingSource> { it.lastHeardUs }.thenBy { it.key })
+            .sortedWith(
+                compareBy<BtrxBearingSource> { rank(it) }
+                    .thenByDescending { it.lastHeardUs }
+                    .thenBy { it.key },
+            )
         return fresh + older
     }
 

@@ -32,10 +32,31 @@ public enum BtrxCategory {
         return "\(maker) \(category)"
     }
 
+    /// Visible make/model label. A known category omits the category word (the icon carries it).
+    /// Unknown stays `displayName`. Logs use `logLabel`, which still includes the category word.
     public static func label(_ source: BtrxBearingSource, info: BtrxDeviceInfo?) -> String {
-        let company = source.companyId != 0 ? source.companyId : source.make
+        let company = companyOf(source)
+        let cat = of(appearance: info?.appearance, uuids: uuids(info), devClass: source.devClass)
+        if cat == unknown { return source.displayName }
+        let tail = modelSuffix(source)
+        guard let maker = BtrxMakers.named(company) else { return tail }
+        return "\(maker)/\(tail)"
+    }
+
+    /// `<maker> <category>/<model>` for logs and the stamped short label. Unknown stays `displayName`.
+    public static func logLabel(_ source: BtrxBearingSource, info: BtrxDeviceInfo?) -> String {
+        let company = companyOf(source)
         let cat = of(appearance: info?.appearance, uuids: uuids(info), devClass: source.devClass)
         guard let head = head(companyId: company, category: cat) else { return source.displayName }
+        return "\(head)/\(modelSuffix(source))"
+    }
+
+    private static func companyOf(_ source: BtrxBearingSource) -> Int {
+        source.companyId != 0 ? source.companyId : source.make
+    }
+
+    /// Model / source-id tail from `BtrxIdentText.formatName`: `0x10-1~`, `#0010`, never a maker.
+    public static func modelSuffix(_ source: BtrxBearingSource) -> String {
         let modelPart: String
         switch source.modelKind {
         case BtrxIdentText.modelService:
@@ -47,7 +68,7 @@ public enum BtrxCategory {
         }
         let inst = source.instance > 0 ? "-\(source.instance)" : ""
         let tilde = source.linkState == BtrxIdentText.linkTentative ? "~" : ""
-        return "\(head)/\(modelPart)\(inst)\(tilde)"
+        return "\(modelPart)\(inst)\(tilde)"
     }
 
     public static func uuids(_ info: BtrxDeviceInfo?) -> Set<Int> {

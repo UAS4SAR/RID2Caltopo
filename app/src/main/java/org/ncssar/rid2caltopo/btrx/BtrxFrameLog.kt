@@ -73,7 +73,7 @@ object BtrxFrameLog {
         P.HEALTH -> P.parseHealth(p).let {
             "uptime_s=%d build_hash=0x%04x role=%s source=%s confirmed=%d flags=%s b_link_age_s=%s imu_ok=%d die_temp_c=%d adv_port=%d adv_stbd=%d lora_rssi=%d lora_snr=%d clock_offset_ms=%d cfg_v=%d filter_v=%d tx=%s error_flags=0x%02x scanning=%d".format(
                 it.uptimeS, it.buildHash, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags),
-                if (it.bLinkAgeS == 0xFFFF) "never" else it.bLinkAgeS.toString(), it.imuOk, it.dieTempC,
+                BtrxRc477.linkAgeText(it.bLinkAgeS), it.imuOk, it.dieTempC,
                 it.advPerSPort, it.advPerSStbd, it.loraRssi, it.loraSnr, it.clockOffsetMs, it.cfgVersion,
                 it.filterVersion, P.txName(it.txPolicy), it.errorFlags, it.scanning) +
                 (it.phoneLost?.let { l -> " phone_lost=$l" } ?: "") +

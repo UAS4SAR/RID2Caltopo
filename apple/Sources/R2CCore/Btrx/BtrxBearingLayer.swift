@@ -311,6 +311,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// User mutes and the Pinpoint temp set. Read on the bearing queue before a snapshot copy.
     public var muteContext: () -> BtrxRc476.MuteContext = { BtrxRc476.MuteContext() }
     private let continuity = BtrxRc476.Book()
+    /// Carry counts for the live keys, replaced after each continuity pass. Read from the UI.
+    private var addressChangeByKey: [UInt64: Int] = [:]
     private var pendingContinuity: BtrxRc476.Step?
 
     /// The continuity step from the latest snapshot, if it logged or merged. Cleared on read.
@@ -542,6 +544,12 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     public func noteOwnOp3(_ srcId: Int) {
         if srcId != 0 { ownOp3.insert(srcId) }
+    }
+
+    /// Address carries from the 476 book that landed on `key`. Zero when this device did not continue.
+    public func addressChanges(_ key: UInt64) -> Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return addressChangeByKey[key] ?? 0
     }
 
     /// Name, TX power and appearance for `source`, also from rotation partners that share its
@@ -1448,7 +1456,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     private func stampLabels(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
         var snap = snap
         let names = BtrxSourceLabel.assign(snap.sources, unlabeled: {
-            BtrxCategory.label($0, info: self.deviceInfoFor(source: $0, sources: snap.sources))
+            BtrxCategory.logLabel($0, info: self.deviceInfoFor(source: $0, sources: snap.sources))
         }) { deviceInfoFor(source: $0, sources: snap.sources)?.name }
         if names.isEmpty { return snap }
         for i in snap.sources.indices {
@@ -1473,6 +1481,10 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             sources: snap.sources, nowUs: snap.tUs, focusKey: snap.focusKey, pinpointSrc: mute.pinpointSrc,
             userMutedSrc: mute.userMutedSrc, tempAudibleKeys: audible, blockedKeys: blocked, info: info
         )
+        let counts = BtrxRc477.addressChangeCounts(step.carries.map { ($0.oldKey, $0.newKey) })
+        stateLock.lock()
+        addressChangeByKey = counts
+        stateLock.unlock()
         if !step.logs.isEmpty || !step.fresh.isEmpty { pendingContinuity = step }
         for line in step.logs { log(line) }
         for c in step.fresh { carryRays(from: c.oldSrc, to: c.newSrc) }
@@ -2219,9 +2231,9 @@ public enum BtrxBearingText {
 
     /// Map label (ABI 4): `Apple/0x10-1 · 42 · -61 dBm · ±18 m`. No class word, no address hash.
     /// Superseded sources should not be labelled (``BtrxBearingView/labelShown``).
-    public static func label(_ s: BtrxBearingSource) -> String {
+    public static func label(_ s: BtrxBearingSource, name: String? = nil) -> String {
         let rssi = s.lastRssiDbm.map { " · \($0) dBm" } ?? ""
-        var base = "\(s.uiName) · \(s.logicalReportsInWindow)\(rssi)"
+        var base = "\(name ?? s.uiName) · \(s.logicalReportsInWindow)\(rssi)"
         if s.ownSuspect { base += " · \(ownSuspectTag)" }
         guard let est = s.estimate else { return base }
         return base + " · ±\(Int(est.plusMinus2sM.rounded())) m" + (est.ambiguous ? " · ambiguous" : "")

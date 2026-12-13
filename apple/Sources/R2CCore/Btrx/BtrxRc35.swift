@@ -461,7 +461,7 @@ public enum BtrxRc35 {
         return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), reportsText]
     }
 
-    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool) -> SearchEllipse? {
+    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool, name: String? = nil) -> SearchEllipse? {
         let rssi = source.lastRssiDbm.map { "\($0) dBm" } ?? ""
         let word: String
         switch trend {
@@ -470,7 +470,7 @@ public enum BtrxRc35 {
         case .steady: word = "steady"
         case .unknown: word = "rssi"
         }
-        let lines = [source.uiName, "\(word) \(rssi)".trimmingCharacters(in: .whitespaces),
+        let lines = [name ?? source.uiName, "\(word) \(rssi)".trimmingCharacters(in: .whitespaces),
                      reportsLine(max(source.reportsIn, source.reportsUsed), nowUs: nowUs, lastHeardUs: source.lastHeardUs)]
         var request = EllipseRequest(show: show, focused: focused, ageUs: max(Int64(0), nowUs - source.lastHeardUs),
                                      reports: max(source.reportsIn, source.reportsUsed, 1), rgb: source.rgb, lines: lines)

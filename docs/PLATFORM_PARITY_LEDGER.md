@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 477 (December 13, 2026): Android `versionCode` 477; Apple `CURRENT_PROJECT_VERSION` 477 (Debug and Release). The top focus panel is gone; Focus and Clear focus stay on the label dialog and each signals-list row. Map labels are one line — category icon, name, dBm and trend — spread onto outer rings when a cluster is tight, with a leader when the fix is within 50 ft. The name is the advertised name, else maker and category, else the @/# id; the model suffix stays on the list and the dialog. A known category orders list rows and map labels. HEALTH link age 0xFFFF reads "no cable frame in 3 s". A label with a drawn estimate can submit a clue through the existing clue store (generated card, current flight, in-session accuracy ring); no flight means nothing is saved.
+
 ### Unreleased — build 476 (December 12, 2026): Android `versionCode` 476; Apple `CURRENT_PROJECT_VERSION` 476 (Debug and Release). A quiet source continues on one clear new address of the same class, keeping its label and track. The pod-boards warning clears when the port board reports. Bundled Bluetooth SIG tables and a device category sit beside the maker.
 
 ### Unreleased — build 475 (December 12, 2026): Android `versionCode` 475; Apple `CURRENT_PROJECT_VERSION` 475 (Debug and Release). A source that goes quiet lists up to two likely replacement addresses, ranked by time, signal strength, and report rate. Focus moves only when that row is tapped. Pinpoint keeps those rows audible until one is chosen.

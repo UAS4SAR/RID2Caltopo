@@ -81,6 +81,7 @@ import org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn
 import org.ncssar.rid2caltopo.data.CaltopoMap
 import org.ncssar.rid2caltopo.data.CaltopoMap.MapStatusListener.mapStatus
 import org.ncssar.rid2caltopo.data.CaltopoNode
+import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
 import org.ncssar.rid2caltopo.data.CtDroneSpec
 import org.ncssar.rid2caltopo.data.DesignatorState
 import org.ncssar.rid2caltopo.app.MediaMTXService
@@ -2310,6 +2311,8 @@ class StreamsViewModel(
     }
 
     override fun onCleared() {
+        if (BtrxDeviceClue.submitter === btrxDeviceClueSubmitter) BtrxDeviceClue.submitter = null
+        if (BtrxDeviceClue.reviewIgnored === btrxDeviceClueReview) BtrxDeviceClue.reviewIgnored = null
         StreamRegistry.setAdmissionGuard(null)
         CaltopoMap.RemoveMapStatusListener(this)
         CaltopoMap.setPendingClueFlushHandler(null)
@@ -4390,6 +4393,155 @@ class StreamsViewModel(
         if (publish) onReviewIgnoredFlight?.invoke(clue.droneSpec.remoteId)
     }
 
+    private val btrxDeviceClueSubmitter: (BtrxDeviceClue.Draft) -> BtrxDeviceClue.Result = { draft ->
+        submitBtrxDeviceClue(draft)
+    }
+    private val btrxDeviceClueReview: (String) -> Unit = { remoteId ->
+        onReviewIgnoredFlight?.invoke(remoteId)
+    }
+
+    /**
+     * BTRX label "Submit clue". Binds the active aircraft's live flight the way a normal clue
+     * does, and refuses when that flight id is missing. The estimate centroid stays the clue
+     * location. The generated card is the clue image. Publication matches a normal Submit.
+     */
+    private fun submitBtrxDeviceClue(draft: BtrxDeviceClue.Draft): BtrxDeviceClue.Result {
+        if (!draft.lat.isFinite() || !draft.lon.isFinite()) {
+            CaltopoClient.ShowToast("Clue could not be saved locally; it was not submitted.")
+            return BtrxDeviceClue.Result.NoFlight
+        }
+        val spec = btrxClueAircraft()
+        val flightId = spec?.let { org.ncssar.rid2caltopo.data.WaypointTrack.GetLiveFlightId(it) }?.trim().orEmpty()
+        if (spec == null || flightId.isEmpty()) {
+            CaltopoClient.ShowToast(AndroidClueStore.NO_FLIGHT_MESSAGE)
+            return BtrxDeviceClue.Result.NoFlight
+        }
+        when (org.ncssar.rid2caltopo.data.IgnoredFlightClue.submitAction(isFlightIgnored(spec), draft.keepIgnored)) {
+            org.ncssar.rid2caltopo.data.IgnoredFlightClue.SubmitAction.ASK ->
+                return BtrxDeviceClue.Result.AskIgnored(spec.remoteId)
+            org.ncssar.rid2caltopo.data.IgnoredFlightClue.SubmitAction.LOCAL_ONLY ->
+                enqueueBtrxDeviceClue(spec, draft, publish = false)
+            org.ncssar.rid2caltopo.data.IgnoredFlightClue.SubmitAction.UPLOAD ->
+                enqueueBtrxDeviceClue(spec, draft, publish = true)
+        }
+        return BtrxDeviceClue.Result.Accepted
+    }
+
+    /** The focused aircraft when it has a live flight, otherwise the only live flight. Never a guessed one. */
+    private fun btrxClueAircraft(): CtDroneSpec? {
+        fun live(spec: CtDroneSpec) =
+            !org.ncssar.rid2caltopo.data.WaypointTrack.GetLiveFlightId(spec).isNullOrBlank()
+        val focused = _mapFocusedDesignator.value?.let { pairedDroneSpecStateFor(it)?.source }
+        if (focused != null && live(focused)) return focused
+        return _droneStates.values.map { it.source }.filter { live(it) }.distinctBy { it.remoteId }.singleOrNull()
+    }
+
+    private fun enqueueBtrxDeviceClue(spec: CtDroneSpec, draft: BtrxDeviceClue.Draft, publish: Boolean) {
+        if (clueSaveInProgress) {
+            CaltopoClient.ShowToast("Clue could not be saved locally; it was not submitted.")
+            return
+        }
+        clueSaveInProgress = true
+        viewModelScope.launch {
+            try {
+                val accepted = captureClueSaveContext()
+                val now = System.currentTimeMillis()
+                val points = withContext(Dispatchers.Default) {
+                    org.ncssar.rid2caltopo.data.WaypointTrack.GetBindingPointsSnapshot(spec)
+                }
+                val flightId = org.ncssar.rid2caltopo.data.WaypointTrack.GetLiveFlightId(spec)?.trim().orEmpty()
+                if (flightId.isEmpty()) {
+                    CaltopoClient.ShowToast(AndroidClueStore.NO_FLIGHT_MESSAGE)
+                    return@launch
+                }
+                val binding = withContext(Dispatchers.Default) {
+                    val bound = org.ncssar.rid2caltopo.data.ClueBinder.bind(
+                        aircraftId = spec.remoteId,
+                        flightId = flightId,
+                        captureTimeMs = now,
+                        captureTimeSource = "app-receive",
+                        captureReceivedAtMs = now,
+                        points = points,
+                        framePosition = null,
+                        originIsWaypoint = false,
+                    )
+                    org.ncssar.rid2caltopo.data.ClueBinder.refresh(bound, points)
+                }
+                if (binding.flightId.isNullOrBlank()) {
+                    CaltopoClient.ShowToast(AndroidClueStore.NO_FLIGHT_MESSAGE)
+                    return@launch
+                }
+                val bitmap = withContext(Dispatchers.Default) { btrxClueCard(draft.title, draft.description) }
+                val mapped = spec.mappedId?.trim().orEmpty()
+                val clue = PendingClue(
+                    droneSpec = spec,
+                    designator = if (mapped.isEmpty()) spec.remoteId else mapped,
+                    droneLat = spec.lastLat,
+                    droneLng = spec.lastLng,
+                    droneAlt = spec.lastAlt,
+                    lat = draft.lat,
+                    lng = draft.lon,
+                    alt = 0.0,
+                    headingDeg = null,
+                    headingSourceLabel = null,
+                    aglMeters = null,
+                    atoMeters = null,
+                    gimbalAngleDeg = -90.0,
+                    timestamp = now,
+                    bitmap = bitmap,
+                    showCrosshairCoordinates = false,
+                    preview = null,
+                    title = draft.title,
+                    description = draft.description,
+                    binding = binding,
+                )
+                val context = freezeClueDestination(accepted, clue, publish)
+                val saved = persistClueLocally(clue, draft.title, draft.description, publish, context) ?: return@launch
+                BtrxDeviceClue.rememberRing(draft.lat, draft.lon, draft.ringRadiusM)
+                if (publish) {
+                    retryPendingClues()
+                    CaltopoClient.ShowToast("Clue saved locally; map publication is pending.")
+                } else {
+                    CaltopoClient.ShowToast(org.ncssar.rid2caltopo.data.IgnoredFlightClue.LOCAL_ONLY_SAVED)
+                }
+                android.util.Log.i(tag, "BTRX clue saved id=${saved.id} publish=$publish")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                CTError(tag, "BTRX clue could not be saved", error)
+                CaltopoClient.ShowToast("Clue could not be saved locally; it was not submitted.")
+            } finally {
+                clueSaveInProgress = false
+            }
+        }
+    }
+
+    /** Plain card for the clue JPEG. No map tiles and no coordinates. */
+    private fun btrxClueCard(title: String, description: String): Bitmap {
+        val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.drawColor(0xFF1C1C1C.toInt())
+        val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 28f
+            isFakeBoldText = true
+        }
+        val bodyPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 20f
+        }
+        val shownTitle = if (title.length > 48) title.take(47) + "…" else title
+        canvas.drawText(shownTitle, 24f, 48f, titlePaint)
+        var y = 88f
+        for (line in description.split('\n')) {
+            if (y > 330f) break
+            val shown = if (line.length > 62) line.take(61) + "…" else line
+            canvas.drawText(shown, 24f, y, bodyPaint)
+            y += 26f
+        }
+        return bitmap
+    }
+
     fun submitClue() {
         if (clueSaveInProgress) return
         val clue = pendingClue ?: return
@@ -6234,6 +6386,8 @@ class StreamsViewModel(
     }
 
     init {
+        BtrxDeviceClue.submitter = btrxDeviceClueSubmitter
+        BtrxDeviceClue.reviewIgnored = btrxDeviceClueReview
         // Finish or roll back interrupted archive writes, retry queued KMZ rewrites, and resume
         // binding clues saved before the app stopped.
         viewModelScope.launch(Dispatchers.IO + StartupCoroutineSafety.handler) {

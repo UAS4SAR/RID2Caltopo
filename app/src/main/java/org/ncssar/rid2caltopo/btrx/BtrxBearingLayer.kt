@@ -506,6 +506,8 @@ class BtrxBearingLayer(
     /** User mutes and the Pinpoint temp set. Read on the BTRX worker before a snapshot copy. */
     var muteContext: () -> BtrxRc476.MuteContext = { BtrxRc476.MuteContext() }
     private val continuity = BtrxRc476.Book()
+    /** Carry counts for the live keys, replaced after each continuity pass. Read from the UI. */
+    @Volatile private var addressChangeByKey: Map<Long, Int> = emptyMap()
     private var pendingContinuity: BtrxRc476.Step? = null
 
     /** The continuity step from the latest snapshot, if it logged or merged. Cleared on read. */
@@ -725,6 +727,9 @@ class BtrxBearingLayer(
      */
     fun deviceInfoFor(source: BtrxBearingSource, sources: List<BtrxBearingSource>): BtrxDeviceInfo? =
         deviceInfo.lookupFor(source, sources)
+
+    /** Address carries from the 476 book that landed on [key]. Zero when this device did not continue. */
+    fun addressChanges(key: Long): Int = addressChangeByKey[key] ?: 0
 
     /**
      * Last-known DETECT2 RSSI and hit counts for [source], including rotation partners.
@@ -1062,7 +1067,7 @@ class BtrxBearingLayer(
     private fun stampLabels(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
         val names = BtrxSourceLabel.assign(
             snap.sources,
-            { BtrxCategory.label(it, deviceInfo.lookupFor(it, snap.sources)) },
+            { BtrxCategory.logLabel(it, deviceInfo.lookupFor(it, snap.sources)) },
         ) { advertisedName(it, snap.sources) }
         if (names.isEmpty()) return snap
         return snap.revised(snap.sources.map { it.copy(shortLabel = names[it.key] ?: it.uiName) })
@@ -1091,6 +1096,7 @@ class BtrxBearingLayer(
         step.logs.forEach { log(it) }
         for (c in step.fresh) BtrxRc35.EllipseBook.carry(c.oldSrc, c.newSrc)
         if (step.focusKey != snap.focusKey) pinFocus(step.focusKey)
+        addressChangeByKey = BtrxRc477.addressChangeCounts(step.carries.map { it.oldKey to it.newKey })
         val sources = BtrxRc476.apply(snap.sources, step.carries, step.revived)
         val focus = step.focusKey
         val active = focus != 0L || snap.focusActive
@@ -1783,9 +1789,9 @@ object BtrxBearingText {
      * Map label (ABI 4): `Apple/0x10-1 · 42 · -61 dBm · ±18 m`. No class word, no address hash.
      * Superseded sources should not be labelled ([BtrxBearingView.labelShown]).
      */
-    fun label(s: BtrxBearingSource): String {
+    fun label(s: BtrxBearingSource, name: String = s.uiName): String {
         val rssi = s.lastRssiDbm?.let { " · $it dBm" } ?: ""
-        var base = "${s.uiName} · ${s.logicalReportsInWindow}$rssi"
+        var base = "$name · ${s.logicalReportsInWindow}$rssi"
         if (s.ownSuspect) base += " · $OWN_SUSPECT_TAG"
         val est = s.estimate ?: return base
         return base + " · ±${est.plusMinus2sM.roundToInt()} m" + if (est.ambiguous) " · ambiguous" else ""

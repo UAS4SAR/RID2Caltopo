@@ -1268,8 +1268,8 @@ final class Rc40SignalOrder {
     var refresh = false
 }
 
-/// Map slot composed last among the BTRX overlays: a centered focus line and toast, and the
-/// nearby-signals panel at the leading edge (or the summary once the pilot hides it).
+/// Map slot composed last among the BTRX overlays: the nearby-signals panel at the leading
+/// edge (or the summary once the pilot hides it). Focus is set from a list row or a label tap.
 struct BtrxFocusChip: View {
     private static let linkBlue = Color(red: 0x8A / 255, green: 0xB4 / 255, blue: 0xF8 / 255)
     @ObservedObject var center: BtrxDeskPodCenter
@@ -1287,14 +1287,14 @@ struct BtrxFocusChip: View {
         let shown = BtrxTelemetryRoute.mapShows(bearingOn: center.bearingOn, window: center.telemetryWindow, deskPodReady: center.mapStatus?.active == true)
         let snap = shown ? center.bearingSnapshot : nil
         if let snap {
-            let src = ui.listen == .scan ? BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey) : nil
             let linkedAway = appLinkedAway(snap)
             let hiddenKeys = Set(snap.sources.filter { cueHidden($0, snap) || linkedAway.contains($0.key) }.map(\.key))
             let pool = snap.sources.filter { s in
                 !s.ignored && !s.superseded && !hiddenKeys.contains(s.key)
                     && snap.tUs >= s.lastHeardUs && snap.tUs - s.lastHeardUs <= BtrxRc33.keepUs
             }
-            let ranked = BtrxSignalsOrder.rank(pool, nowUs: snap.tUs)
+            let maps = signalLabelMaps(snap)
+            let ranked = BtrxSignalsOrder.rank(pool, nowUs: snap.tUs, categories: maps.categories)
             let currentIds = ranked.map(\.key)
             let currentSet = Set(currentIds)
             let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1310,7 +1310,6 @@ struct BtrxFocusChip: View {
             let heading = BtrxImuTrustFeed.read().decision(podHeadingUsed: false)
             GeometryReader { geo in
                 let wide = geo.size.width >= BtrxRc35.compactWidthPt
-                let column = min(BtrxRc33.panelWidthPt, max(160, geo.size.width - 16))
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 6) {
                         if let hint = center.snapshot.scanGate.hint {
@@ -1323,13 +1322,6 @@ struct BtrxFocusChip: View {
                                 .padding(.vertical, 3)
                                 .background(Color(red: 0x42 / 255, green: 0x42 / 255, blue: 0x42 / 255), in: Capsule())
                         }
-                        if let src {
-                            VStack(spacing: 4) {
-                                focusLine(src, kind: kindLine(src, snap), trend: ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm))
-                                focusCueBlock(src, snap, untrusted: !heading.imuTrusted)
-                            }
-                            .frame(maxWidth: column)
-                        }
                         if ui.signalsHidden {
                             Button(BtrxRc39Display.signalsSummary(active: ranked.count, muted: mutedCount)) {
                                 ui.signalsHidden = false
@@ -1340,7 +1332,7 @@ struct BtrxFocusChip: View {
                             .foregroundStyle(.white)
                             .background(Color(white: 0.125).opacity(0.92), in: Capsule())
                         } else {
-                            panel(snap, rows: rows, strongest: strongest, current: currentSet, currentIds: currentIds, maxHeight: geo.size.height * 0.45)
+                            panel(snap, rows: rows, strongest: strongest, current: currentSet, currentIds: currentIds, categories: maps.categories, names: maps.names, maxHeight: geo.size.height * 0.45)
                         }
                         if let warning = center.snapshot.ignoreWarning {
                             BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
@@ -1648,25 +1640,7 @@ struct BtrxFocusChip: View {
             .accessibilityIdentifier("btrx-new-signal")
     }
 
-    private func focusLine(_ src: BtrxBearingSource, kind: String, trend: BtrxTrend) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12)
-            BtrxTrendMark(trend: trend)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(src.uiName).font(.footnote).lineLimit(1)
-                if kind != BtrxRc34.kindUnknown {
-                    Text(kind).font(.caption2).lineLimit(1)
-                }
-            }
-            Text("·").font(.footnote)
-            Button(BtrxBearingText.clearFocus) { center.bearing.clearFocus() }.font(.footnote)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color(white: 0.125).opacity(0.9), in: Capsule())
-    }
-
-    private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, current: Set<UInt64>, currentIds: [UInt64], maxHeight: CGFloat) -> some View {
+    private func panel(_ snap: BtrxBearingSnapshot, rows: [BtrxBearingSource], strongest: UInt64?, current: Set<UInt64>, currentIds: [UInt64], categories: [UInt64: String], names: [UInt64: String], maxHeight: CGFloat) -> some View {
         let focused = BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1723,7 +1697,7 @@ struct BtrxFocusChip: View {
                         focusCueBlock(focused, snap, untrusted: !BtrxImuTrustFeed.read().decision(podHeadingUsed: false).imuTrusted)
                     }
                     ForEach(rows, id: \.key) { src in
-                        row(src, snap: snap, strongest: src.key == strongest, focused: focused?.key == src.key, stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)))
+                        row(src, snap: snap, strongest: src.key == strongest, focused: BtrxBearingView.keyFocused(src, focusKey: snap.focusKey), stale: BtrxRc39Display.rowStale(key: src.key, current: current, ageMs: BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: src.lastHeardUs)), category: categories[src.key] ?? BtrxCategory.unknown, name: names[src.key] ?? src.uiName)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1789,17 +1763,24 @@ struct BtrxFocusChip: View {
         }
     }
 
-    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool, focused: Bool, stale: Bool) -> some View {
+    private func row(_ src: BtrxBearingSource, snap: BtrxBearingSnapshot, strongest: Bool, focused: Bool, stale: Bool, category: String, name: String) -> some View {
         let age = max(Int64(0), (snap.tUs - src.lastHeardUs) / 1_000_000)
         let trend = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
         let kind = kindLine(src, snap)
+        let priorityRow = BtrxRc477.highlighted(category)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
+                if priorityRow {
+                    Color(red: 1, green: 0xC1 / 255, blue: 0x07 / 255).frame(width: 3)
+                }
                 RoundedRectangle(cornerRadius: 2).fill(Color(rgb: src.rgb)).frame(width: 12, height: 12).padding(.top, 3)
                 BtrxTrendMark(trend: trend)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(src.uiName).font(.caption.weight(.semibold))
+                        Image(systemName: BtrxRc477.symbol(BtrxRc477.iconKey(category)))
+                            .font(.system(size: 13))
+                            .frame(width: 14, height: 14)
+                        Text(name).font(.caption.weight(.semibold))
                         if strongest { Text(BtrxRc33.strongest).font(.caption2).foregroundStyle(.secondary) }
                     }
                     if kind != BtrxRc34.kindUnknown {
@@ -1818,7 +1799,9 @@ struct BtrxFocusChip: View {
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 Button(BtrxRc39Display.mute) { ignore(src, snap) }.font(.caption2)
-                Button(BtrxRc39Display.focus) { onFocus(src) }.font(.caption2)
+                Button(focused ? BtrxBearingText.clearFocus : BtrxRc39Display.focus) {
+                    if focused { center.bearing.clearFocus() } else { onFocus(src) }
+                }.font(.caption2)
                 Menu {
                     Button(BtrxRc33.pinpointThis) {
                         pinpointPicker = false
@@ -1849,6 +1832,18 @@ struct BtrxFocusChip: View {
             rays: rays.count,
             pm2sM: BtrxFixQuality.pm2sM(src.estimate),
             headingSource: heading)
+    }
+
+    /// Category and visible name for every source, once per snapshot. Memory only.
+    private func signalLabelMaps(_ snap: BtrxBearingSnapshot) -> (categories: [UInt64: String], names: [UInt64: String]) {
+        var categories: [UInt64: String] = [:]
+        var names: [UInt64: String] = [:]
+        for s in snap.sources {
+            let info = center.bearing.deviceInfoFor(source: s, sources: snap.sources)
+            categories[s.key] = BtrxCategory.of(appearance: info?.appearance, uuids: BtrxCategory.uuids(info), devClass: s.devClass)
+            names[s.key] = BtrxRc477.shownLabel(s, info: info)
+        }
+        return (categories, names)
     }
 
     private func kindLine(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot) -> String {

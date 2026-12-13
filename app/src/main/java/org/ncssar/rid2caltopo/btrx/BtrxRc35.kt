@@ -485,13 +485,14 @@ object BtrxRc35 {
         trend: Trend,
         focused: Boolean,
         show: Boolean,
+        name: String = source.uiName,
     ): SearchEllipse? {
         if (!show || source.superseded || source.ignored) return null
         val age = BtrxRc34.ageMs(nowUs, source.lastHeardUs)
         if (!focused && age > ELLIPSE_DROP_MS) return null
         val faint = !focused && age > ELLIPSE_DIM_MS
         val reports = maxOf(source.reportsUsed, source.reportsIn, 1)
-        val lines = ellipseLines(source.uiName, trend, source.lastRssiDbm, reports, nowUs, source.lastHeardUs)
+        val lines = ellipseLines(name, trend, source.lastRssiDbm, reports, nowUs, source.lastHeardUs)
         val estimate = source.estimate
         if (estimate != null) {
             return SearchEllipse(

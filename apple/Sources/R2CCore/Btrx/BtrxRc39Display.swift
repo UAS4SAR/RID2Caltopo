@@ -31,6 +31,8 @@ public enum BtrxRc39Display {
     public static let dismiss = "Dismiss"
     /// Nearby row, map ellipse sheet, and new-signal card.
     public static let mute = "Mute"
+    public static let submitClue = "Submit clue"
+    public static let clueUnavailable = "Clue unavailable: open the map first."
     public static let sourceGone = "Source no longer heard"
 
     public static func chipText(deskConnected: Bool, droneConnected: Bool, reportsIgnored: Bool, fallback: String) -> String {

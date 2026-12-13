@@ -15,11 +15,14 @@ object RecordingStatus {
         val recordingPaths: Set<String> = emptySet(),
         /** Elapsed-realtime ms since which each live path has been waiting for its recorder. */
         val waitingSince: Map<String, Long> = emptyMap(),
+        /** When recorder preparation last finished, per path that was already waiting. */
+        val recorderPreparedAt: Map<String, Long> = emptyMap(),
     ) {
         fun marker(sourcePath: String, live: Boolean, localPlayback: Boolean, nowMs: Long, archiveWritable: Boolean = inputs.archiveWritable): RecordingMarker {
             val active = sourcePath in recordingPaths
             val since = waitingSince[sourcePath] ?: nowMs
-            return RecordingMarkerPolicy.marker(live, localPlayback, active, inputs.copy(archiveWritable = archiveWritable), (nowMs - since).coerceAtLeast(0L))
+            val waiting = RecordingMarkerPolicy.waitingForMs(nowMs, since, recorderPreparedAt[sourcePath])
+            return RecordingMarkerPolicy.marker(live, localPlayback, active, inputs.copy(archiveWritable = archiveWritable), waiting)
         }
     }
 
@@ -31,7 +34,14 @@ object RecordingStatus {
     fun updateInputs(transform: (RecordingInputs) -> RecordingInputs) {
         _state.update { current ->
             val next = transform(current.inputs)
-            if (!next.serverRunning) current.copy(inputs = next, recordingPaths = emptySet()) else current.copy(inputs = next)
+            val prepared = if (current.inputs.recorderPreparing && !next.recorderPreparing) {
+                val now = clock()
+                current.recorderPreparedAt + current.waitingSince.keys.associateWith { now }
+            } else {
+                current.recorderPreparedAt
+            }
+            if (!next.serverRunning) current.copy(inputs = next, recordingPaths = emptySet(), recorderPreparedAt = prepared)
+            else current.copy(inputs = next, recorderPreparedAt = prepared)
         }
     }
 

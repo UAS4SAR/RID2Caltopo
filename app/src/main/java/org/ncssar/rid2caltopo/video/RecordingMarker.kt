@@ -48,8 +48,18 @@ object RecordingMarkerPolicy {
     const val START_GRACE_MS = 10_000L
 
     /**
+     * Time the not-started decision has been waiting. Preparation can take longer than
+     * [START_GRACE_MS], so the window restarts when it finishes: the later of [waitStartMs]
+     * (stream went live, or the recorder last stopped) and [recorderPreparedAtMs].
+     */
+    fun waitingForMs(nowMs: Long, waitStartMs: Long, recorderPreparedAtMs: Long?): Long {
+        val anchor = if (recorderPreparedAtMs == null) waitStartMs else maxOf(waitStartMs, recorderPreparedAtMs)
+        return (nowMs - anchor).coerceAtLeast(0L)
+    }
+
+    /**
      * [waitingForMs]: time since the stream went live or the recorder last stopped, whichever
-     * is later (a publisher hand-off restarts the recorder).
+     * is later (a publisher hand-off restarts the recorder), and not before recorder preparation finished.
      */
     fun marker(live: Boolean, localPlayback: Boolean, recorderActive: Boolean, inputs: RecordingInputs, waitingForMs: Long): RecordingMarker {
         if (!live || localPlayback) return RecordingMarker(RecordingMarkerState.HIDDEN)

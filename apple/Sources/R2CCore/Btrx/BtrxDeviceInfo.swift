@@ -207,6 +207,8 @@ public enum BtrxDeviceInfoText {
         return "BTRX name: " + parts.joined(separator: " ")
     }
 
+    public static func appearance(_ value: Int) -> String { appearanceText(value) }
+
     private static func appearanceText(_ value: Int) -> String {
         let hex = String(format: "%04X", value & 0xFFFF)
         let category = (value >> 6) << 6

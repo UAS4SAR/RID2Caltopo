@@ -43,11 +43,33 @@ object BtrxCategory {
         return if (maker != null) "$maker $category" else category
     }
 
-    /** Make/model label with [head] in place of the maker. The plain display name when the category is unknown. */
+    /**
+     * Visible make/model label. A known category omits the category word (the icon carries it):
+     * `<maker>/<model>`, or just the model when the maker is unknown. Unknown stays [BtrxBearingSource.displayName].
+     * Logs use [logLabel], which still includes the category word.
+     */
     fun label(source: BtrxBearingSource, info: BtrxDeviceInfo?): String {
-        val company = if (source.companyId != 0) source.companyId else source.make
+        val company = companyOf(source)
+        val cat = of(info?.appearance, uuids(info), source.devClass)
+        if (cat == UNKNOWN) return source.displayName
+        val tail = modelSuffix(source)
+        val maker = BtrxMakers.named(company)
+        return if (maker != null) "$maker/$tail" else tail
+    }
+
+    /** `<maker> <category>/<model>` for logs and the stamped short label. Unknown stays [BtrxBearingSource.displayName]. */
+    fun logLabel(source: BtrxBearingSource, info: BtrxDeviceInfo?): String {
+        val company = companyOf(source)
         val cat = of(info?.appearance, uuids(info), source.devClass)
         val head = head(company, cat) ?: return source.displayName
+        return "$head/${modelSuffix(source)}"
+    }
+
+    private fun companyOf(source: BtrxBearingSource): Int =
+        if (source.companyId != 0) source.companyId else source.make
+
+    /** Model / source-id tail from [BtrxIdentText.formatName]: `0x10-1~`, `#0010`, never a maker. */
+    fun modelSuffix(source: BtrxBearingSource): String {
         val modelPart = when (source.modelKind) {
             BtrxIdentText.MODEL_SERVICE -> "0x%04X".format(Locale.US, source.model and 0xFFFF)
             BtrxIdentText.MODEL_MFG_TYPE -> "0x%02X".format(Locale.US, source.model and 0xFF)
@@ -55,7 +77,7 @@ object BtrxCategory {
         }
         val inst = if (source.instance > 0) "-${source.instance}" else ""
         val tilde = if (source.linkState == BtrxIdentText.LINK_TENTATIVE) "~" else ""
-        return "$head/$modelPart$inst$tilde"
+        return "$modelPart$inst$tilde"
     }
 
     fun uuids(info: BtrxDeviceInfo?): Set<Int> {

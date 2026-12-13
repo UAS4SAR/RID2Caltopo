@@ -672,6 +672,59 @@ private struct BtrxMapShowsWatch: View {
     }
 }
 
+/// Clue prefill held while Submit runs or the ignored-flight question is open. Not persisted.
+private struct BtrxClueBox {
+    var aircraftID: String
+    var title: String
+    var body: String
+    var lat: Double
+    var lon: Double
+    var ringM: Double
+    var captured = Date()
+}
+
+/// In-session accuracy rings for BTRX clues. Cleared when the process ends. Not uploaded.
+/// The lock covers every read and write, so the shared instance is safe to use from the map draw.
+final class BtrxClueRings: @unchecked Sendable {
+    static let shared = BtrxClueRings()
+    private let lock = NSLock()
+    private var items: [(lat: Double, lon: Double, radiusM: Double)] = []
+
+    func add(lat: Double, lon: Double, radiusM: Double) {
+        guard lat.isFinite, lon.isFinite, radiusM.isFinite, radiusM > 0 else { return }
+        lock.lock()
+        items.append((lat, lon, radiusM))
+        lock.unlock()
+    }
+
+    func snapshot() -> [(lat: Double, lon: Double, radiusM: Double)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
+/// Dark card JPEG for a BTRX clue. No map tiles and no coordinates.
+private func btrxClueJPEG(title: String, body: String) -> Data {
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 360))
+    let image = renderer.image { context in
+        UIColor(white: 0.11, alpha: 1).setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 28),
+            .foregroundColor: UIColor.white,
+        ]
+        let shownTitle = title.count > 48 ? String(title.prefix(47)) + "…" : title
+        (shownTitle as NSString).draw(in: CGRect(x: 24, y: 20, width: 592, height: 40), withAttributes: titleAttrs)
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 18),
+            .foregroundColor: UIColor.white,
+        ]
+        (body as NSString).draw(in: CGRect(x: 24, y: 72, width: 592, height: 260), withAttributes: bodyAttrs)
+    }
+    return image.jpegData(compressionQuality: 0.9) ?? Data()
+}
+
 struct RIDTrackMapView: View {
     @AppStorage(DisplayUnits.storageKey) private var displayUnitsPreference = DisplayUnits.imperial.rawValue
     private static let splitDividerTouchThickness: CGFloat = 88
@@ -708,6 +761,10 @@ struct RIDTrackMapView: View {
     @State private var btrxPanel: BtrxBearingPanelRequest?
     /// Ellipse or make/model label tap: the bearing-layer source key. Nil = closed.
     @State private var btrxSourceAction: UInt64?
+    /// Clue built from a label tap, held while the ignored-flight question is open.
+    @State private var btrxClueBox: BtrxClueBox?
+    @State private var btrxIgnoredAsk = false
+    @State private var btrxIgnoredReview: ClueDroneConfirmationRequest?
     private var btrxActionSource: BtrxBearingSource? {
         guard let key = btrxSourceAction else { return nil }
         return btrxCenter?.bearingSnapshot?.sources.first { $0.key == key && !$0.superseded }
@@ -716,8 +773,122 @@ struct RIDTrackMapView: View {
         guard let src = btrxActionSource else { return [] }
         let reports = max(src.reportsUsed, src.reportsIn, 1)
         let nowUs = btrxCenter?.bearingSnapshot?.tUs ?? src.lastHeardUs
-        return BtrxRc35.ellipseLines(name: src.uiName, trend: BtrxTrendCache.shared.get(src.key), rssi: src.lastRssiDbm,
+        let snap = btrxCenter?.bearingSnapshot
+        let info = snap.flatMap { btrxCenter?.bearing.deviceInfoFor(source: src, sources: $0.sources) }
+        return BtrxRc35.ellipseLines(name: BtrxRc477.shownLabel(src, info: info), trend: BtrxTrendCache.shared.get(src.key), rssi: src.lastRssiDbm,
                                      reports: reports, nowUs: nowUs, lastHeardUs: src.lastHeardUs)
+    }
+
+    private var btrxActionFocused: Bool {
+        guard let src = btrxActionSource, let key = btrxCenter?.bearingSnapshot?.focusKey else { return false }
+        return BtrxBearingView.keyFocused(src, focusKey: key)
+    }
+
+    /// Submit clue is offered only when this source's estimate is actually drawn.
+    private var btrxCanSubmitClue: Bool {
+        guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot else { return false }
+        return BtrxBearingView.estimateShown(src, center.bearingDisplay, focusKey: snap.focusKey)
+    }
+
+    /// Focused aircraft when it has a live flight, otherwise the only live flight. Never a guessed one.
+    private func btrxClueAircraftID() -> String? {
+        if let id = focusedAircraftID, let flight = model.liveFlightID(aircraftID: id), !flight.isEmpty { return id }
+        let live = model.tracks.map(\.aircraftID).filter { id in
+            guard let flight = model.liveFlightID(aircraftID: id) else { return false }
+            return !flight.isEmpty
+        }
+        return live.count == 1 ? live[0] : nil
+    }
+
+    private func beginBtrxClue() {
+        guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot,
+              let est = src.estimate, est.lat.isFinite, est.lon.isFinite,
+              BtrxBearingView.estimateShown(src, center.bearingDisplay, focusKey: snap.focusKey) else { return }
+        let info = center.bearing.deviceInfoFor(source: src, sources: snap.sources)
+        let text = BtrxRc477.clueText(
+            src, info: info, addressChanges: center.bearing.addressChanges(src.key),
+            plusMinus2sM: est.plusMinus2sM, timeText: CluePhotoUploadPolicy.formatClueMarkerTime(Date()))
+        let box = BtrxClueBox(
+            aircraftID: "",
+            title: BtrxRc477.clueTitle(BtrxRc477.shownLabel(src, info: info)),
+            body: BtrxRc477.clueDescription(text),
+            lat: est.lat, lon: est.lon, ringM: BtrxRc477.ringRadiusM(est.plusMinus2sM))
+        guard let aircraftID = btrxClueAircraftID() else {
+            clueError = AppleClueSaveError.flightRequired.errorDescription
+            btrxSourceAction = nil
+            return
+        }
+        var ready = box
+        ready.aircraftID = aircraftID
+        btrxSourceAction = nil
+        switch IgnoredFlightClue.submitAction(flightIgnored: identityStore.isIgnored(aircraftID), keptIgnored: false) {
+        case .ask:
+            btrxClueBox = ready
+            btrxIgnoredAsk = true
+        case .localOnly:
+            Task { await saveBtrxClue(ready, publish: false) }
+        case .upload:
+            Task { await saveBtrxClue(ready, publish: true) }
+        }
+    }
+
+    /// Existing clue store. The estimate centroid is the clue location. No flight means nothing is written.
+    private func saveBtrxClue(_ box: BtrxClueBox, publish: Bool) async {
+        let aircraftID = box.aircraftID
+        let captureMs = Int64((box.captured.timeIntervalSince1970 * 1_000).rounded())
+        let flightID = model.liveFlightID(aircraftID: aircraftID)
+        let points = await model.bindingPoints(aircraftID: aircraftID, captureTimeMs: captureMs) ?? []
+        let binding = await Task.detached {
+            let bound = ClueBinder.bind(
+                aircraftID: aircraftID, flightID: flightID, captureTimeMs: captureMs,
+                captureTimeSource: "app-receive", captureReceivedAtMs: captureMs,
+                points: points, framePosition: nil, originIsWaypoint: false)
+            return ClueBinder.refresh(bound, points: points)
+        }.value
+        let flight = binding.flightID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !flight.isEmpty else {
+            clueError = AppleClueSaveError.flightRequired.errorDescription
+            return
+        }
+        let canonical = RidTrackStore.canonicalAircraftID(aircraftID)
+        guard let track = model.tracks.first(where: { RidTrackStore.canonicalAircraftID($0.aircraftID) == canonical }),
+              track.lastObservation.latitude.isFinite, track.lastObservation.longitude.isFinite else {
+            clueError = AppleClueSaveError.flightRequired.errorDescription
+            return
+        }
+        let observation = track.lastObservation
+        let jpeg = await Task.detached { btrxClueJPEG(title: box.title, body: box.body) }.value
+        guard !jpeg.isEmpty else {
+            clueError = "Clue could not be saved locally; it was not submitted."
+            return
+        }
+        let draft = AppleClueDraft(
+            capturedAt: box.captured,
+            aircraftID: aircraftID,
+            designator: identityStore.identity(for: aircraftID)?.mappedID ?? aircraftID,
+            droneLatitude: observation.latitude,
+            droneLongitude: observation.longitude,
+            droneAltitudeMeters: observation.altitudeMeters,
+            clueLatitude: box.lat,
+            clueLongitude: box.lon,
+            clueAltitudeMeters: nil,
+            headingDegrees: observation.headingDegrees,
+            aglMeters: nil,
+            atoMeters: nil,
+            gimbalAngleDegrees: -90,
+            title: box.title,
+            description: box.body,
+            binding: binding
+        )
+        do {
+            _ = try await clueStore.save(draft, jpegData: jpeg, publishToCaltopo: publish)
+            if box.ringM.isFinite { BtrxClueRings.shared.add(lat: box.lat, lon: box.lon, radiusM: box.ringM) }
+            AppleLog.info("Clue", "BTRX clue saved publish=\(publish)")
+            if !publish { clueError = IgnoredFlightClue.localOnlySaved }
+        } catch {
+            let refused = (error as? AppleClueSaveError)?.errorDescription
+            clueError = refused ?? "Clue could not be saved locally: \(error.localizedDescription)"
+        }
     }
     /// The video PiP over the map, in `Self.mapVideoSpace` (nil = none), so BTRX popups open clear of it (Nov 20).
     @State private var videoPipFrame: CGRect?
@@ -1734,10 +1905,6 @@ struct RIDTrackMapView: View {
                 titleVisibility: .visible
             ) {
                 if btrxActionSource != nil {
-                    Button(BtrxRc39Display.focus) {
-                        if let src = btrxActionSource { btrxFocusRequest = BtrxFocusRequest(source: src) }
-                        btrxSourceAction = nil
-                    }
                     Button(BtrxRc39Display.mute) {
                         guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
                         let subjects = snap.sources.map {
@@ -1748,6 +1915,17 @@ struct RIDTrackMapView: View {
                         }
                         btrxSourceAction = nil
                     }
+                    Button(btrxActionFocused ? BtrxBearingText.clearFocus : BtrxRc39Display.focus) {
+                        if btrxActionFocused {
+                            btrxCenter?.bearing.clearFocus()
+                        } else if let src = btrxActionSource {
+                            btrxFocusRequest = BtrxFocusRequest(source: src)
+                        }
+                        btrxSourceAction = nil
+                    }
+                    if btrxCanSubmitClue {
+                        Button(BtrxRc39Display.submitClue) { beginBtrxClue() }
+                    }
                     Button(BtrxRc39Display.cancel, role: .cancel) { btrxSourceAction = nil }
                 } else {
                     Button(BtrxRc39Display.dismiss, role: .cancel) { btrxSourceAction = nil }
@@ -1756,6 +1934,31 @@ struct RIDTrackMapView: View {
                 if btrxActionLines.count > 1 {
                     Text(btrxActionLines.dropFirst().joined(separator: "\n"))
                 }
+            }
+            .alert(IgnoredFlightClue.title, isPresented: $btrxIgnoredAsk) {
+                Button(IgnoredFlightClue.yes) {
+                    if let id = btrxClueBox?.aircraftID {
+                        btrxIgnoredReview = ClueDroneConfirmationRequest(id: id)
+                    }
+                    btrxClueBox = nil
+                }
+                Button(IgnoredFlightClue.no, role: .cancel) {
+                    if let box = btrxClueBox {
+                        Task { await saveBtrxClue(box, publish: false) }
+                    }
+                    btrxClueBox = nil
+                }
+            } message: {
+                Text(IgnoredFlightClue.message)
+            }
+            .sheet(item: $btrxIgnoredReview) { request in
+                DroneConfirmationView(
+                    remoteID: request.id,
+                    existing: identityStore.identity(for: request.id),
+                    identityStore: identityStore,
+                    onConfirm: onConfirmPairedDrone,
+                    onIgnore: { identityStore.ignore(request.id) }
+                )
             }
             // Only map-content taps expand a split pane. Settings controls must
             // not also change the layout and destroy their presenting view.
@@ -7754,6 +7957,9 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     private var snapshot: BtrxBearingSnapshot?
     private var image: CGImage?
     private var fineImage: CGImage?
+    /// Visible label names and categories, computed once per snapshot off the draw loop.
+    private var labelNames: [UInt64: String] = [:]
+    private var labelCategories: [UInt64: String] = [:]
     private let nowUs: () -> Int64
     static let pinRadiusPt: CGFloat = 9
     private var display = BtrxBearingDisplay()
@@ -7775,11 +7981,17 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         super.init(overlay: overlay)
     }
 
-    /// Main thread: show `snap` (nil clears).
-    func show(_ snap: BtrxBearingSnapshot?) {
+    /// Main thread: show `snap` (nil clears). `names` and `categories` are precomputed per source.
+    func show(_ snap: BtrxBearingSnapshot?, names: [UInt64: String] = [:], categories: [UInt64: String] = [:]) {
         let img = snap.flatMap(Self.image(of:))
         let fine = snap.flatMap(Self.fineImage(of:))
-        lock.lock(); snapshot = snap; image = img; fineImage = fine; lock.unlock()
+        lock.lock()
+        snapshot = snap
+        image = img
+        fineImage = fine
+        labelNames = names
+        labelCategories = categories
+        lock.unlock()
         setNeedsDisplay()
     }
 
@@ -7851,7 +8063,13 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         labelHits.clear()
         lock.lock(); let snap = snapshot; let img = image; lock.unlock()
         guard let snap else { return }
-        lock.lock(); let fineImg = fineImage; let display = self.display; let obstacleRects = obstacles; lock.unlock()
+        lock.lock()
+        let fineImg = fineImage
+        let display = self.display
+        let obstacleRects = obstacles
+        let names = labelNames
+        let categories = labelCategories
+        lock.unlock()
         let px = 1 / zoomScale // one screen point in map points
         if let img { drawRaster(img, north: snap.north, south: snap.south, east: snap.east, west: snap.west, mapRect: mapRect, in: ctx) }
         if let fineImg, let f = snap.fine {
@@ -7869,8 +8087,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             obstacleBoxes.append(box)
         }
         var items: [BtrxLabelLayout.Item] = []
-        var texts: [Int64: String] = [:]
-        var centers: [(UInt64, CGPoint, [String], Bool)] = []
+        var labelMeta: [Int64: LabelMeta] = [:]
         var ellipseAreas: [(UInt64, Double, Bool)] = []
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
@@ -7890,26 +8107,28 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         }
         let ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
             .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
-        func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint) {
-            let size = Self.labelSize(text, px: px)
+        func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint, estimate: Bool, ellipseOnly: Bool, plusMinus: Float) {
+            let size = Self.labelSize(text, px: px, icon: true)
             let id = Int64(bitPattern: s.key)
             items.append(BtrxLabelLayout.Item(id: id, anchorX: Float(a.x), anchorY: Float(a.y), width: Float(size.width),
-                                              height: Float(size.height), priority: BtrxBearingView.labelPriority(s, snap)))
-            texts[id] = text
+                                              height: Float(size.height), priority: BtrxBearingView.labelPriority(s, snap, category: categories[s.key] ?? BtrxCategory.unknown)))
+            labelMeta[id] = LabelMeta(text: text, category: categories[s.key] ?? BtrxCategory.unknown, rgb: s.rgb, anchor: a,
+                                      estimate: estimate, ellipseOnly: ellipseOnly, plusMinus: plusMinus)
         }
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden { continue }
             if mode == .lastHeard {
-                drawLastHeard(s, snap: snap, px: px, in: ctx, addLabel: addLabel)
+                drawLastHeard(s, snap: snap, px: px, name: names[s.key], in: ctx) { source, text, at in
+                    addLabel(source, text, at, estimate: false, ellipseOnly: false, plusMinus: .nan)
+                }
                 continue
             }
             let dim = mode == .dim
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let wantLabel = !s.ownSuspect && !dim && ellipseLabels.contains(s.key) && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
-            let labelText = BtrxBearingView.mapLabel(s, nowUs: snap.tUs)
+            let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key))
             ctx.saveGState()
             defer { ctx.restoreGState() }
             ctx.setAlpha(CGFloat(presence))
@@ -7917,7 +8136,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
             let ageMs = max(Int64(0), (snap.tUs - s.lastHeardUs) / 1_000)
             var search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
-                                                 focused: focused, show: mode == .full || mode == .dim)
+                                                 focused: focused, show: mode == .full || mode == .dim, name: names[s.key])
             if s.estimate == nil, let fit = BtrxEllipseCache.shared.get(s.key), focused || ageMs < BtrxRc35.ellipseGoneMs {
                 let faint = ageMs > BtrxRc35.ellipseDimMs
                 search = BtrxRc35.SearchEllipse(lat: fit.lat, lon: fit.lon, majorM: fit.majorM, minorM: fit.minorM,
@@ -7935,8 +8154,6 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : (thin ? 0.55 : 0.9)) * (dim ? 0.45 : 1)).cgColor)
                 ctx.setLineWidth((thin ? 1.5 : 2.5) * px)
                 ctx.strokePath()
-                let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
-                centers.append((s.key, c, search.lines, search.faint))
             }
             if BtrxRc39Display.showBearingRays, BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
@@ -7983,58 +8200,66 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                     ctx.setFillColor(color.cgColor); ctx.fillEllipse(in: dot)
                     ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(2 * px); ctx.strokeEllipse(in: dot)
                 }
-                if wantLabel && search == nil { addLabel(s, labelText, c) }
-            } else if search != nil {
-                // Name and stats sit in the search ellipse.
-            } else if !wantLabel {
-                // no label
-            } else if let lat = s.labelLat, let lon = s.labelLon {
-                // Inside the shading (Nov 16: labels sat 240 m out along a fixed 400 m ray).
-                addLabel(s, labelText, point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon))))
-            } else if let ray = s.latestRay {
-                let end = point(for: MKMapPoint(Self.destination(ray.apexLat, ray.apexLon, Double(ray.centreTrueDeg), Double(ray.lengthM) * 0.6)))
-                addLabel(s, labelText, end)
+            }
+            // Own-suspect sources never get a map label. Ellipse-only labels stay capped.
+            let drawnEstimate = s.estimate != nil && BtrxBearingView.estimateShown(s, display, focusKey: snap.focusKey)
+            let ellipseOnly = !drawnEstimate && search != nil
+            let wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
+                && (!ellipseOnly || ellipseLabels.contains(s.key))
+            if wantLabel {
+                let anchor: CGPoint?
+                if drawnEstimate, let est = s.estimate {
+                    anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: est.lat, longitude: est.lon)))
+                } else if let search {
+                    anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
+                } else if let lat = s.labelLat, let lon = s.labelLon {
+                    anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+                } else if let ray = s.latestRay {
+                    anchor = point(for: MKMapPoint(Self.destination(ray.apexLat, ray.apexLon, Double(ray.centreTrueDeg), Double(ray.lengthM) * 0.6)))
+                } else {
+                    anchor = nil
+                }
+                if let anchor {
+                    let pm = drawnEstimate ? (s.estimate?.plusMinus2sM ?? .nan) : Float.nan
+                    addLabel(s, labelText, anchor, estimate: drawnEstimate, ellipseOnly: ellipseOnly, plusMinus: pm)
+                }
             }
         }
-        // Labels last, placed clear of each other and of the drone labels (Nov 20). The layout
-        // covers every source, so each map tile places them the same way.
+        // In-session clue accuracy rings. Not a CalTopo shape and not stored.
+        for ring in BtrxClueRings.shared.snapshot() {
+            let path = ellipsePath(ring.lat, ring.lon, Float(ring.radiusM), Float(ring.radiusM), 0)
+            ctx.addPath(path)
+            ctx.setStrokeColor(UIColor(red: 0.42, green: 0.29, blue: 0.07, alpha: 0.8).cgColor)
+            ctx.setLineWidth(1.25 * px)
+            ctx.strokePath()
+        }
+        // One label style, placed clear of each other and of the drone labels. Each map tile
+        // places them the same way.
         let placed = BtrxLabelLayout.place(items, obstacles: obstacleBoxes, gap: Float(8 * px), margin: Float(2 * px))
         for (id, p) in placed {
-            if let text = texts[id] { drawLabelBox(text, at: CGPoint(x: CGFloat(p.box.left), y: CGFloat(p.box.top)), px: px) }
+            guard let meta = labelMeta[id] else { continue }
+            let distance = p.box.distance(Float(meta.anchor.x), Float(meta.anchor.y)) / Float(px)
+            let lead = meta.estimate
+                ? BtrxRc477.estimateLeader(plusMinus2sM: meta.plusMinus, distancePt: distance)
+                : (meta.ellipseOnly && BtrxRc477.ellipseLeader(distance))
+            if lead {
+                let (nx, ny) = p.box.nearest(Float(meta.anchor.x), Float(meta.anchor.y))
+                let rgb = meta.rgb
+                let line = UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                                   blue: CGFloat(rgb & 0xFF) / 255, alpha: 0.6)
+                ctx.setStrokeColor(line.cgColor)
+                ctx.setLineWidth(px)
+                ctx.move(to: CGPoint(x: CGFloat(nx), y: CGFloat(ny)))
+                ctx.addLine(to: meta.anchor)
+                ctx.strokePath()
+            }
+            drawLabelBox(meta.text, category: meta.category, at: CGPoint(x: CGFloat(p.box.left), y: CGFloat(p.box.top)), px: px)
             labelHits.add(key: UInt64(bitPattern: id), left: p.box.left, top: p.box.top, right: p.box.right, bottom: p.box.bottom)
-        }
-        for (key, at, lines, faint) in centers {
-            drawCenteredLines(lines, at: at, px: px, faint: faint, key: key, hits: labelHits)
-        }
-    }
-
-    /// Name and stats at the ellipse centre. The white box is a label hit for `key`.
-    private func drawCenteredLines(_ lines: [String], at c: CGPoint, px: CGFloat, faint: Bool, key: UInt64, hits: BtrxRc39Display.LabelHits) {
-        let font = UIFont.systemFont(ofSize: 12 * px, weight: .semibold)
-        let small = UIFont.systemFont(ofSize: 10 * px)
-        let attrs: (UIFont) -> [NSAttributedString.Key: Any] = { face in
-            [.font: face, .foregroundColor: UIColor.black]
-        }
-        let sizes = lines.enumerated().map { i, text -> CGSize in
-            (text as NSString).size(withAttributes: attrs(i == 0 ? font : small))
-        }
-        let width = (sizes.map(\.width).max() ?? 0) + 8 * px
-        let height = sizes.reduce(CGFloat(0)) { $0 + $1.height } + CGFloat(lines.count + 1) * 2 * px
-        let origin = CGPoint(x: c.x - width / 2, y: c.y - height / 2)
-        hits.add(key: key, left: Float(origin.x), top: Float(origin.y), right: Float(origin.x + width), bottom: Float(origin.y + height))
-        UIColor.white.withAlphaComponent(faint ? 0.55 : 0.88).setFill()
-        UIBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)), cornerRadius: 3 * px).fill()
-        var y = origin.y + 2 * px
-        for (i, text) in lines.enumerated() {
-            let face = i == 0 ? font : small
-            let size = sizes[i]
-            (text as NSString).draw(at: CGPoint(x: c.x - size.width / 2, y: y), withAttributes: attrs(face))
-            y += size.height + 2 * px
         }
     }
 
     /// Hollow ring at the strongest point. No ray and no change to the shading.
-    private func drawLastHeard(_ s: BtrxBearingSource, snap: BtrxBearingSnapshot, px: CGFloat, in ctx: CGContext,
+    private func drawLastHeard(_ s: BtrxBearingSource, snap: BtrxBearingSnapshot, px: CGFloat, name: String?, in ctx: CGContext,
                                addLabel: (BtrxBearingSource, String, CGPoint) -> Void) {
         guard let (lat, lon) = BtrxBearingView.lastHeardPoint(s) else { return }
         let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)))
@@ -8044,26 +8269,46 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(2.5 * px)
         ctx.strokeEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        addLabel(s, BtrxBearingView.lastHeardLabel(s, nowUs: snap.tUs), c)
+        addLabel(s, BtrxBearingView.lastHeardLabel(s, nowUs: snap.tUs, name: name), c)
     }
 
-    /// A label's box: the text plus padding, as `drawLabelBox` draws it.
-    static func labelSize(_ text: String, px: CGFloat) -> CGSize {
+    /// A label's box: the text plus padding, as `drawLabelBox` draws it. Map labels add a 12 pt icon.
+    static func labelSize(_ text: String, px: CGFloat, icon: Bool = false) -> CGSize {
         let font = UIFont.systemFont(ofSize: 12 * px)
         let size = (text as NSString).size(withAttributes: [.font: font])
         let pad = 3 * px
-        return CGSize(width: size.width + 2 * pad, height: size.height + pad)
+        let extra = icon ? (12 * px + 2 * px) : 0
+        return CGSize(width: size.width + extra + 2 * pad, height: max(size.height, icon ? 12 * px : 0) + pad)
     }
 
-    /// `at` is the top-left of the label box.
-    private func drawLabelBox(_ text: String, at o: CGPoint, px: CGFloat) {
+    /// `at` is the top-left of the label box. Priority categories use the amber box.
+    private func drawLabelBox(_ text: String, category: String, at o: CGPoint, px: CGFloat) {
         let font = UIFont.systemFont(ofSize: 12 * px)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
-        let size = Self.labelSize(text, px: px)
+        let size = Self.labelSize(text, px: px, icon: true)
         let pad = 3 * px
-        UIColor.white.withAlphaComponent(0.85).setFill()
+        let icon = 12 * px
+        let bg = BtrxRc477.labelBackground(category)
+        UIColor(red: CGFloat((bg >> 16) & 0xFF) / 255, green: CGFloat((bg >> 8) & 0xFF) / 255,
+                blue: CGFloat(bg & 0xFF) / 255, alpha: CGFloat((bg >> 24) & 0xFF) / 255).setFill()
         UIBezierPath(roundedRect: CGRect(origin: o, size: size), cornerRadius: pad).fill()
-        (text as NSString).draw(at: CGPoint(x: o.x + pad, y: o.y + pad / 2), withAttributes: attrs)
+        let symbol = BtrxRc477.symbol(BtrxRc477.iconKey(category))
+        let iconRect = CGRect(x: o.x + pad, y: o.y + (size.height - icon) / 2, width: icon, height: icon)
+        if let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: icon, weight: .regular))?
+            .withTintColor(.black, renderingMode: .alwaysOriginal) {
+            image.draw(in: iconRect)
+        }
+        (text as NSString).draw(at: CGPoint(x: o.x + pad + icon + 2 * px, y: o.y + pad / 2), withAttributes: attrs)
+    }
+
+    private struct LabelMeta {
+        let text: String
+        let category: String
+        let rgb: UInt32
+        let anchor: CGPoint
+        let estimate: Bool
+        let ellipseOnly: Bool
+        let plusMinus: Float
     }
 
     /// Pinned source: a bold ring with a cross and a centre dot, distinct from the estimate dot. Same as Android.
@@ -8244,9 +8489,22 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         let layer = center?.bearing
         let r = BtrxBearingMapRenderer(overlay: overlay, nowUs: { layer?.nowUs() ?? 0 })
         if let map { r.setLayout(display: center?.bearingDisplay ?? BtrxBearingDisplay(), obstacles: droneLabelRects(map)) }
-        r.show(snapshot)
+        if let snapshot { let maps = labelMaps(snapshot); r.show(snapshot, names: maps.names, categories: maps.categories) }
         renderer = r
         return r
+    }
+
+    /// One pass over the snapshot. The renderer draws from these maps and does not look up device info.
+    private func labelMaps(_ snap: BtrxBearingSnapshot) -> (names: [UInt64: String], categories: [UInt64: String]) {
+        guard let bearing = center?.bearing else { return ([:], [:]) }
+        var names: [UInt64: String] = [:]
+        var categories: [UInt64: String] = [:]
+        for s in snap.sources {
+            let info = bearing.deviceInfoFor(source: s, sources: snap.sources)
+            categories[s.key] = BtrxCategory.of(appearance: info?.appearance, uuids: BtrxCategory.uuids(info), devClass: s.devClass)
+            names[s.key] = BtrxRc477.labelName(s, info: info)
+        }
+        return (names, categories)
     }
 
     private func show(_ snap: BtrxBearingSnapshot?) {
@@ -8260,7 +8518,8 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         }
         ensureOnTop()
         renderer?.setLayout(display: center?.bearingDisplay ?? BtrxBearingDisplay(), obstacles: droneLabelRects(map))
-        renderer?.show(snap)
+        let maps = labelMaps(snap)
+        renderer?.show(snap, names: maps.names, categories: maps.categories)
         center?.bearing.noteRendered(snap.seq)
         updateFadeTimer()
     }

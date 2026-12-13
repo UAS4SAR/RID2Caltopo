@@ -131,8 +131,14 @@ final class BtrxRc476Tests: XCTestCase {
         source.shortLabel = ""
         let info = BtrxDeviceInfo(name: nil, nameShortened: false, txPower: nil, appearance: nil, serviceData: [], updatedMs: 0, uuid16: [0x1854])
         let aid = BtrxCategory.label(source, info: info)
-        XCTAssertTrue(aid.contains("GN Hearing"))
-        XCTAssertTrue(aid.contains("hearing aid"))
+        XCTAssertEqual(aid, "GN Hearing/#0001")
+        var logged = source
+        logged.companyId = 0x0089
+        logged.make = 0x0089
+        logged.modelKind = 0
+        logged.model = 0
+        logged.shortLabel = ""
+        XCTAssertEqual(BtrxCategory.logLabel(logged, info: info), "GN Hearing hearing aid/#0001")
     }
 
     func testAdWalkerDecodesBothBlocksAndStopsOnATruncatedTlv() {
