@@ -114,8 +114,8 @@ public struct BtrxBearingSource: Sendable, Equatable, Identifiable {
     public let shortID: String
     public let provisional: Bool
     public let devClass: Int
-    /// 0xRRGGBB.
-    public let rgb: UInt32
+    /// 0xRRGGBB. A carried track keeps the old colour on the new address.
+    public var rgb: UInt32
     public var flags: UInt32
     public let firstHeardUs: Int64, lastHeardUs: Int64
     public let reportsIn: Int, reportsUsed: Int, reportsInWindow: Int
@@ -308,6 +308,17 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public var onPublished: ((BtrxBearingSnapshot) -> Void)?
     /// Pinpoint state for the open source, and any BBPIN lines due. The caller logs them. BTRX queue only.
     public let pinpoint = BtrxPinpoint.Session()
+    /// User mutes and the Pinpoint temp set. Read on the bearing queue before a snapshot copy.
+    public var muteContext: () -> BtrxRc476.MuteContext = { BtrxRc476.MuteContext() }
+    private let continuity = BtrxRc476.Book()
+    private var pendingContinuity: BtrxRc476.Step?
+
+    /// The continuity step from the latest snapshot, if it logged or merged. Cleared on read.
+    public func takeContinuity() -> BtrxRc476.Step? {
+        let step = pendingContinuity
+        pendingContinuity = nil
+        return step
+    }
     public var onReportFed: ((BtrxPinpoint.View?, [String]) -> Void)?
     /// Called on the BTRX queue about once a second with the map status (nil when the layer stops).
     public var onStatus: ((BtrxBearingStatus?) -> Void)?
@@ -1229,6 +1240,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     }
 
     private func copySnapshot() {
+        BtrxSigTables.loadBundled()
         guard let rgbaBuf, let alphaBuf else { return }
         let snap: BtrxBearingSnapshot? = withHandle(nil) { h in
             guard let s = btrx_bearing_snapshot_acquire(h) else { return nil }
@@ -1248,6 +1260,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         }
         lastPodSession = Int64(snap.stats.podSession)
         snap = stampLabels(snap)
+        snap = noteContinuity(snap)
         snap = noteEllipses(snap)
         snap = guardFocus(snap)
         snap = applyRc33(snap)
@@ -1434,12 +1447,53 @@ public final class BtrxBearingLayer: @unchecked Sendable {
 
     private func stampLabels(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
         var snap = snap
-        let names = BtrxSourceLabel.assign(snap.sources) { deviceInfoFor(source: $0, sources: snap.sources)?.name }
+        let names = BtrxSourceLabel.assign(snap.sources, unlabeled: {
+            BtrxCategory.label($0, info: self.deviceInfoFor(source: $0, sources: snap.sources))
+        }) { deviceInfoFor(source: $0, sources: snap.sources)?.name }
         if names.isEmpty { return snap }
         for i in snap.sources.indices {
             snap.sources[i].shortLabel = names[snap.sources[i].key] ?? snap.sources[i].uiName
         }
         return snap
+    }
+
+    /// Carry a quiet source onto one clear new address. The central moves Pinpoint and the frozen list.
+    private func noteContinuity(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        var snap = snap
+        let mute = muteContext()
+        var audible = Set<UInt64>()
+        var blocked = Set<UInt64>()
+        for s in snap.sources {
+            if s.srcId != 0 && (mute.tempAudibleSrc.contains(s.srcId) || s.srcId == mute.pinpointSrc) { audible.insert(s.key) }
+            if s.ignored || (s.muted && !audible.contains(s.key)) { blocked.insert(s.key) }
+        }
+        var info: [UInt64: BtrxRc476.MatchInfo] = [:]
+        for s in snap.sources { info[s.key] = BtrxRc476.info(s, device: deviceInfoFor(source: s, sources: snap.sources)) }
+        let step = continuity.tick(
+            sources: snap.sources, nowUs: snap.tUs, focusKey: snap.focusKey, pinpointSrc: mute.pinpointSrc,
+            userMutedSrc: mute.userMutedSrc, tempAudibleKeys: audible, blockedKeys: blocked, info: info
+        )
+        if !step.logs.isEmpty || !step.fresh.isEmpty { pendingContinuity = step }
+        for line in step.logs { log(line) }
+        for c in step.fresh { carryRays(from: c.oldSrc, to: c.newSrc) }
+        BtrxRc476.apply(&snap.sources, carries: step.carries, revived: step.revived)
+        if step.focusKey != snap.focusKey {
+            pinFocus(step.focusKey)
+            snap.focusKey = step.focusKey
+            snap.focusActive = step.focusKey != 0 || snap.focusActive
+        }
+        return snap
+    }
+
+    private func carryRays(from: Int, to: Int) {
+        if from == 0 || to == 0 || from == to { return }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let old = rayObs[from] else { return }
+        var merged = old
+        merged.append(contentsOf: rayObs[to] ?? [])
+        if merged.count > 64 { merged.removeFirst(merged.count - 64) }
+        rayObs[to] = merged
     }
 
     /// Own aircraft and own-suspect sources never become the focus unless the user focused that device.

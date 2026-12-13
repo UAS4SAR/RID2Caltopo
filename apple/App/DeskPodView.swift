@@ -1299,7 +1299,9 @@ struct BtrxFocusChip: View {
             let currentSet = Set(currentIds)
             let byKey = Dictionary(snap.sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             // Read the frozen order only. A hidden list keeps an empty holder, so the next open merges from rank order.
-            let kept = ui.signalsHidden ? [] : signalHolder.order.merge(currentIds).keys
+            let ordered = ui.signalsHidden ? signalHolder.order : signalHolder.order.retarget(center.trackAlias)
+            signalHolder.order = ordered
+            let kept = ui.signalsHidden ? [] : ordered.merge(currentIds).keys
             let rows = kept.compactMap { byKey[$0] }
             let mutedCount = mutedSummaryCount(snap)
             let _ = orderEpoch
@@ -1600,6 +1602,7 @@ struct BtrxFocusChip: View {
             signalHolder.refresh = false
             return
         }
+        signalHolder.order = signalHolder.order.retarget(center.trackAlias)
         signalHolder.order = signalHolder.refresh ? signalHolder.order.refresh(currentIds) : signalHolder.order.merge(currentIds)
         signalHolder.refresh = false
     }
@@ -1870,21 +1873,10 @@ struct BtrxFocusChip: View {
     private func focusCueBlock(_ src: BtrxBearingSource, _ snap: BtrxBearingSnapshot, untrusted: Bool) -> some View {
         let trend = ui.trend(for: src.key, tUs: src.lastHeardUs, rssi: src.lastRssiDbm)
         let next = BtrxRc35.whereNext(classic: trustedCue(src, snap), imuTrusted: !untrusted, trend: trend, rssi: src.lastRssiDbm)
-        let card = center.focusQuiet
-        let showRows = card?.quietKey == src.key && next.primary.contains("went quiet") && !(card?.candidates.isEmpty ?? true)
-        let sentence = (card?.quietKey == src.key && next.primary.contains("went quiet")) ? (card?.sentence ?? next.primary) : next.primary
+        let sentence = next.primary.isEmpty || next.primary.contains("went quiet")
+            ? BtrxRc35.trendSentence(trend, rssi: src.lastRssiDbm) : next.primary
         return VStack(spacing: 2) {
             Text(sentence).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
-            if showRows, let card {
-                ForEach(card.candidates) { c in
-                    HStack(spacing: 4) {
-                        Text(BtrxRc475.rowText(c)).font(.caption2).frame(maxWidth: .infinity, alignment: .leading)
-                        Button(BtrxRc39Display.focus) { center.followQuiet(key: c.key, via: BtrxRc475.VIA_FOCUS) }
-                            .font(.caption2)
-                            .buttonStyle(.plain)
-                    }
-                }
-            }
             if let secondary = next.secondary {
                 Text(secondary).font(.caption2).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
             }
@@ -2015,17 +2007,6 @@ private struct BtrxPinpointPanel: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let card = center.pinpointQuiet, let view, card.quietSrc == view.srcId, view.srcId != 0 {
-                    Text(card.sentence).font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(card.candidates) { c in
-                        HStack(spacing: 4) {
-                            Text(BtrxRc475.rowText(c)).font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                            Button(BtrxRc39Display.focus) { center.followQuiet(key: c.key, via: BtrxRc475.VIA_PINPOINT) }
-                                .font(.caption)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                }
                 Spacer(minLength: 0)
             }
             .padding()

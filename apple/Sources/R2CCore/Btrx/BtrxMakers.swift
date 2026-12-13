@@ -54,10 +54,16 @@ public enum BtrxMakers {
         0x0CCB: "Nothing",
     ]
 
+    /// Short name, else the SIG name. Nil for 0 and for an id neither table knows.
+    public static func named(_ companyId: Int) -> String? {
+        if companyId == 0 { return nil }
+        return names[companyId] ?? BtrxSigTables.company(companyId)
+    }
+
     /// Maker for a company_id: the short name, "0x1234" when not in the table, nil for 0 (none).
     public static func maker(_ companyId: Int) -> String? {
         if companyId == 0 { return nil }
-        return names[companyId] ?? String(format: "0x%04x", UInt32(truncatingIfNeeded: companyId))
+        return named(companyId) ?? String(format: "0x%04x", UInt32(truncatingIfNeeded: companyId))
     }
 
     /// One short clue line from STEER company_id and dev_class: "Apple · wearable",

@@ -17,7 +17,6 @@ object BtrxRc475 {
     const val RATE_RATIO_MAX = 2.0
     const val MAX_CANDIDATES = 2
     const val MIN_SCORE = 0.35
-    const val NONE_YET = "No likely new address yet"
     const val VIA_FOCUS = "focus"
     const val VIA_PINPOINT = "pinpoint"
     private const val RECENT = 10
@@ -48,16 +47,31 @@ object BtrxRc475 {
     fun sentence(label: String, quietMs: Long, othersLive: Boolean, candidates: List<Candidate>): String {
         val q = BtrxQuietReason.clockMs(quietMs)
         if (!othersLive) return "$label went quiet ($q). Nothing else is being heard."
-        val base = "$label went quiet ($q). Others are still heard — it may have changed address."
-        if (candidates.isEmpty()) return "$base $NONE_YET"
-        return base
+        return "$label went quiet ($q). Others are still heard — it may have changed address."
     }
 
-    fun logLine(quiet: String, ranked: List<Candidate>): String {
+    data class Rejects(
+        val rejClass: Int = 0,
+        val rejWindow: Int = 0,
+        val rejRssi: Int = 0,
+        val rejRate: Int = 0,
+        val rejScore: Int = 0,
+    ) {
+        override fun toString() = "$rejClass,$rejWindow,$rejRssi,$rejRate,$rejScore"
+    }
+
+    data class Considered(val candidates: List<Candidate>, val rejects: Rejects, val line: String)
+
+    fun logLine(quiet: String, ranked: List<Candidate>, rejects: Rejects = Rejects()): String {
         val best = ranked.firstOrNull()
-            ?: return "BBROTATE quiet=$quiet n=0 best=- best_dt_s=- best_drssi=- best_rate_ratio=- best_score=-"
-        return "BBROTATE quiet=$quiet n=${ranked.size} best=${best.label} best_dt_s=${fmt(best.dtS)} " +
-            "best_drssi=${fmt(best.dRssi)} best_rate_ratio=${fmt(best.rateRatio)} best_score=${fmt(best.score)}"
+        val body = if (best == null) {
+            "BBROTATE quiet=$quiet n=0 best=- best_dt_s=- best_drssi=- best_rate_ratio=- best_score=-"
+        } else {
+            "BBROTATE quiet=$quiet n=${ranked.size} best=${best.label} best_dt_s=${fmt(best.dtS)} " +
+                "best_drssi=${fmt(best.dRssi)} best_rate_ratio=${fmt(best.rateRatio)} best_score=${fmt(best.score)}"
+        }
+        return "$body rej_class=${rejects.rejClass} rej_window=${rejects.rejWindow} " +
+            "rej_rssi=${rejects.rejRssi} rej_rate=${rejects.rejRate} rej_score=${rejects.rejScore}"
     }
 
     fun followLog(quiet: String, to: String, rank: Int, via: String) =
@@ -75,40 +89,90 @@ object BtrxRc475 {
         recentRssi: Map<Long, List<Int>> = emptyMap(),
         blockedKeys: Set<Long> = emptySet(),
         tempAudibleKeys: Set<Long> = emptySet(),
-    ): List<Candidate> {
-        val quietRate = perSecond(quiet) ?: return emptyList()
-        val quietMed = median(readings(quiet, recentRssi)) ?: return emptyList()
+    ): List<Candidate> = consider(quiet, sources, nowUs, recentRssi, blockedKeys, tempAudibleKeys)
+        .candidates.take(MAX_CANDIDATES)
+
+    /**
+     * Every candidate that passes the filters, plus reject counts. [conflicts] is
+     * an extra class reject (category, name, appearance, identifying UUIDs).
+     * The returned list is not truncated; [rank] keeps the top [MAX_CANDIDATES].
+     */
+    fun consider(
+        quiet: BtrxBearingSource,
+        sources: List<BtrxBearingSource>,
+        nowUs: Long,
+        recentRssi: Map<Long, List<Int>> = emptyMap(),
+        blockedKeys: Set<Long> = emptySet(),
+        tempAudibleKeys: Set<Long> = emptySet(),
+        conflicts: (BtrxBearingSource, BtrxBearingSource) -> Boolean = { _, _ -> false },
+    ): Considered {
+        val quietRate = perSecond(quiet)
+        val quietMed = median(readings(quiet, recentRssi))
+        if (quietRate == null || quietMed == null) {
+            val rejects = Rejects()
+            return Considered(emptyList(), rejects, logLine(quiet.uiName, emptyList(), rejects))
+        }
         val start = quiet.lastHeardUs - BEFORE_S * 1_000_000L
         val end = quiet.lastHeardUs + AFTER_S * 1_000_000L
         val windowS = max(BEFORE_S, AFTER_S).toDouble()
         val out = ArrayList<Candidate>()
+        var rejClass = 0
+        var rejWindow = 0
+        var rejRssi = 0
+        var rejRate = 0
+        var rejScore = 0
         for (s in sources) {
             if (s.key == quiet.key || s.superseded) continue
             if (s.key in blockedKeys || s.ignored) continue
             if (s.muted && s.key !in tempAudibleKeys) continue
-            if (!sameClass(quiet, s)) continue
-            if (s.firstHeardUs < start || s.firstHeardUs > end) continue
+            if (!sameClass(quiet, s) || conflicts(quiet, s)) {
+                rejClass++
+                continue
+            }
+            if (s.firstHeardUs < start || s.firstHeardUs > end) {
+                rejWindow++
+                continue
+            }
             if (!BtrxFreshness.freshUs(nowUs, s.lastHeardUs)) continue
-            val rssi = s.lastRssiDbm ?: continue
-            val med = median(readings(s, recentRssi)) ?: continue
+            val rssi = s.lastRssiDbm
+            val med = if (rssi == null) null else median(readings(s, recentRssi))
+            if (rssi == null || med == null) {
+                rejRssi++
+                continue
+            }
             val dRssi = med - quietMed
-            if (abs(dRssi) > RSSI_TOL_DB) continue
-            val rate = perSecond(s) ?: continue
+            if (abs(dRssi) > RSSI_TOL_DB) {
+                rejRssi++
+                continue
+            }
+            val rate = perSecond(s)
+            if (rate == null) {
+                rejRate++
+                continue
+            }
             val ratio = rate / quietRate
-            if (ratio < 1.0 / RATE_RATIO_MAX || ratio > RATE_RATIO_MAX) continue
+            if (ratio < 1.0 / RATE_RATIO_MAX || ratio > RATE_RATIO_MAX) {
+                rejRate++
+                continue
+            }
             val dtS = (s.firstHeardUs - quiet.lastHeardUs) / 1_000_000.0
             val timeScore = clamp01(1.0 - abs(dtS) / windowS)
             val rssiScore = clamp01(1.0 - abs(dRssi) / RSSI_TOL_DB)
             val rateScore = clamp01(1.0 - abs(ln(ratio)) / ln(RATE_RATIO_MAX))
             val score = 0.4 * timeScore + 0.4 * rssiScore + 0.2 * rateScore
-            if (score < MIN_SCORE) continue
+            if (score < MIN_SCORE) {
+                rejScore++
+                continue
+            }
             val reports = if (s.reportsIn > 0) s.reportsIn else s.reportsUsed
             out += Candidate(
                 s.key, s.srcId, s.uiName, rssi, reports, score, dRssi, ratio, dtS, rank = 0,
             )
         }
         out.sortWith(compareByDescending<Candidate> { it.score }.thenBy { abs(it.dRssi) }.thenBy { it.label })
-        return out.take(MAX_CANDIDATES).mapIndexed { i, c -> c.copy(rank = i + 1) }
+        val ranked = out.mapIndexed { i, c -> c.copy(rank = i + 1) }
+        val rejects = Rejects(rejClass, rejWindow, rejRssi, rejRate, rejScore)
+        return Considered(ranked, rejects, logLine(quiet.uiName, ranked, rejects))
     }
 
     /** Last up-to-10 RSSI samples. Records one value when the report count moves forward. */
@@ -202,15 +266,27 @@ object BtrxRc475 {
         return sam && s.modelKind == BtrxIdentText.MODEL_MFG_TYPE && (s.model and 0xFF) == 0x42
     }
 
-    /** Same company and model kind, or both Samsung manufacturer type 0x42. */
+    /**
+     * Same company and model kind, both Samsung manufacturer type 0x42, or both
+     * company/make 0 with the same known model kind and model value. No make and
+     * no model never matches.
+     */
     private fun sameClass(a: BtrxBearingSource, b: BtrxBearingSource): Boolean {
         if (samsung42(a) && samsung42(b)) return true
         val ca = company(a)
         val cb = company(b)
+        if (ca == 0 && cb == 0) {
+            if (!knownModel(a) || !knownModel(b) || a.modelKind != b.modelKind) return false
+            val mask = if (a.modelKind == BtrxIdentText.MODEL_MFG_TYPE) 0xFF else 0xFFFF
+            return (a.model and mask) == (b.model and mask)
+        }
         if (ca == 0 || ca != cb || a.modelKind != b.modelKind) return false
         if (a.modelKind == BtrxIdentText.MODEL_MFG_TYPE && (a.model and 0xFF) != (b.model and 0xFF)) return false
         return true
     }
+
+    private fun knownModel(s: BtrxBearingSource): Boolean =
+        (s.modelKind == BtrxIdentText.MODEL_SERVICE || s.modelKind == BtrxIdentText.MODEL_MFG_TYPE) && s.model != 0
 
     private fun clamp01(v: Double) = v.coerceIn(0.0, 1.0)
 

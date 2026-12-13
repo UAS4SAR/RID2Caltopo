@@ -21,7 +21,15 @@ data class BtrxDeviceInfo(
     val serialNumber: String? = null,
     val firmwareRevision: String? = null,
     val hardwareRevision: String? = null,
+    /** Every 16-bit UUID from list and service-data AD structures in the latest full record that had any. */
+    val uuid16: List<Int> = emptyList(),
+    val uuid32: List<Long> = emptyList(),
+    val uuid128: List<String> = emptyList(),
+    /** Manufacturer specific data. Apple 0x004C keeps the Continuity type byte and its payload length. */
+    val manufacturers: List<Manufacturer> = emptyList(),
 ) {
+    data class Manufacturer(val companyId: Int, val continuityType: Int?, val continuityLen: Int)
+
     data class ServiceData(val uuid16: Int, val data: ByteArray) {
         override fun equals(other: Any?): Boolean =
             other is ServiceData && uuid16 == other.uuid16 && data.contentEquals(other.data)
@@ -41,20 +49,25 @@ object BtrxDeviceInfoParser {
     fun parse(adv: ByteArray, rsp: ByteArray): BtrxDeviceInfo {
         val advHit = Walk()
         val rspHit = Walk()
-        walk(adv, advHit, services = true)
-        walk(rsp, rspHit, services = advHit.services.size < MAX_SERVICE)
+        walk(adv, advHit)
+        walk(rsp, rspHit)
         val complete = advHit.complete ?: rspHit.complete
         val shortened = complete == null
         val name = complete ?: advHit.shortened ?: rspHit.shortened
         val tx = advHit.tx ?: rspHit.tx
         val appearance = advHit.appearance ?: rspHit.appearance
         val services = ArrayList<BtrxDeviceInfo.ServiceData>(MAX_SERVICE)
-        services += advHit.services
-        for (s in rspHit.services) {
+        for (s in advHit.services + rspHit.services) {
             if (services.size >= MAX_SERVICE) break
             services += s
         }
-        return BtrxDeviceInfo(name, shortened && name != null, tx, appearance, services, 0L)
+        return BtrxDeviceInfo(
+            name, shortened && name != null, tx, appearance, services, 0L,
+            uuid16 = (advHit.uuid16 + rspHit.uuid16).distinct(),
+            uuid32 = (advHit.uuid32 + rspHit.uuid32).distinct(),
+            uuid128 = (advHit.uuid128 + rspHit.uuid128).distinct(),
+            manufacturers = advHit.manufacturers + rspHit.manufacturers,
+        )
     }
 
     private class Walk {
@@ -63,9 +76,14 @@ object BtrxDeviceInfoParser {
         var tx: Int? = null
         var appearance: Int? = null
         val services = ArrayList<BtrxDeviceInfo.ServiceData>()
+        val uuid16 = ArrayList<Int>()
+        val uuid32 = ArrayList<Long>()
+        val uuid128 = ArrayList<String>()
+        val manufacturers = ArrayList<BtrxDeviceInfo.Manufacturer>()
     }
 
-    private fun walk(buf: ByteArray, hit: Walk, services: Boolean) {
+    /** Length/type walk. A truncated or zero-length structure ends that buffer. */
+    private fun walk(buf: ByteArray, hit: Walk) {
         var i = 0
         while (i < buf.size) {
             val len = buf[i].toInt() and 0xFF
@@ -78,18 +96,45 @@ object BtrxDeviceInfoParser {
                 0x09 -> if (hit.complete == null) hit.complete = decodeName(buf, at, dataLen)
                 0x08 -> if (hit.shortened == null) hit.shortened = decodeName(buf, at, dataLen)
                 0x0A -> if (hit.tx == null && dataLen >= 1) hit.tx = buf[at].toInt()
-                0x19 -> if (hit.appearance == null && dataLen >= 2) {
-                    hit.appearance = (buf[at].toInt() and 0xFF) or ((buf[at + 1].toInt() and 0xFF) shl 8)
+                0x19 -> if (hit.appearance == null && dataLen >= 2) hit.appearance = le16(buf, at)
+                0x02, 0x03 -> repeat(dataLen / 2) { n -> hit.uuid16 += le16(buf, at + n * 2) }
+                0x04, 0x05 -> repeat(dataLen / 4) { n -> hit.uuid32 += le32(buf, at + n * 4) }
+                0x06, 0x07 -> repeat(dataLen / 16) { n -> hit.uuid128 += hex(buf, at + n * 16, 16) }
+                0x16 -> if (dataLen >= 2) {
+                    val uuid = le16(buf, at)
+                    hit.uuid16 += uuid
+                    if (hit.services.size < MAX_SERVICE) {
+                        val n = minOf(MAX_SERVICE_DATA, dataLen - 2)
+                        val data = ByteArray(n) { k -> buf[at + 2 + k] }
+                        hit.services += BtrxDeviceInfo.ServiceData(uuid, data)
+                    }
                 }
-                0x16 -> if (services && hit.services.size < MAX_SERVICE && dataLen >= 2) {
-                    val uuid = (buf[at].toInt() and 0xFF) or ((buf[at + 1].toInt() and 0xFF) shl 8)
-                    val n = minOf(MAX_SERVICE_DATA, dataLen - 2)
-                    val data = ByteArray(n) { k -> buf[at + 2 + k] }
-                    hit.services += BtrxDeviceInfo.ServiceData(uuid, data)
+                0x20 -> if (dataLen >= 4) hit.uuid32 += le32(buf, at)
+                0x21 -> if (dataLen >= 16) hit.uuid128 += hex(buf, at, 16)
+                0xFF -> if (dataLen >= 2) {
+                    val company = le16(buf, at)
+                    val payload = dataLen - 2
+                    val continuity = if (company == 0x004C && payload >= 1) buf[at + 2].toInt() and 0xFF else null
+                    hit.manufacturers += BtrxDeviceInfo.Manufacturer(company, continuity, payload)
                 }
             }
             i += len + 1
         }
+    }
+
+    private fun le16(buf: ByteArray, at: Int) =
+        (buf[at].toInt() and 0xFF) or ((buf[at + 1].toInt() and 0xFF) shl 8)
+
+    private fun le32(buf: ByteArray, at: Int): Long {
+        var v = 0L
+        for (k in 0..3) v = v or ((buf[at + k].toLong() and 0xFF) shl (8 * k))
+        return v
+    }
+
+    private fun hex(buf: ByteArray, at: Int, n: Int): String {
+        val out = StringBuilder(n * 2)
+        for (k in 0 until n) out.append("%02X".format(buf[at + k].toInt() and 0xFF))
+        return out.toString()
     }
 
     /** Strict UTF-8, controls removed, trimmed. Empty or invalid is no name. */
@@ -247,6 +292,10 @@ class BtrxDeviceInfoStore {
             serialNumber = info.serialNumber ?: prev?.info?.serialNumber,
             firmwareRevision = info.firmwareRevision ?: prev?.info?.firmwareRevision,
             hardwareRevision = info.hardwareRevision ?: prev?.info?.hardwareRevision,
+            uuid16 = if (info.uuid16.isNotEmpty()) info.uuid16 else prev?.info?.uuid16 ?: emptyList(),
+            uuid32 = if (info.uuid32.isNotEmpty()) info.uuid32 else prev?.info?.uuid32 ?: emptyList(),
+            uuid128 = if (info.uuid128.isNotEmpty()) info.uuid128 else prev?.info?.uuid128 ?: emptyList(),
+            manufacturers = if (info.manufacturers.isNotEmpty()) info.manufacturers else prev?.info?.manufacturers ?: emptyList(),
         )
         entries[srcId] = slot
         evict()
@@ -299,6 +348,10 @@ class BtrxDeviceInfoStore {
         val serialRow = newest { !it.serialNumber.isNullOrEmpty() }
         val fwRow = newest { !it.firmwareRevision.isNullOrEmpty() }
         val hwRow = newest { !it.hardwareRevision.isNullOrEmpty() }
+        val u16 = newest { it.uuid16.isNotEmpty() }
+        val u32 = newest { it.uuid32.isNotEmpty() }
+        val u128 = newest { it.uuid128.isNotEmpty() }
+        val mfg = newest { it.manufacturers.isNotEmpty() }
         BtrxDeviceInfo(
             name = nameRow?.name,
             nameShortened = nameRow?.nameShortened == true,
@@ -311,6 +364,10 @@ class BtrxDeviceInfoStore {
             serialNumber = serialRow?.serialNumber,
             firmwareRevision = fwRow?.firmwareRevision,
             hardwareRevision = hwRow?.hardwareRevision,
+            uuid16 = u16?.uuid16 ?: emptyList(),
+            uuid32 = u32?.uuid32 ?: emptyList(),
+            uuid128 = u128?.uuid128 ?: emptyList(),
+            manufacturers = mfg?.manufacturers ?: emptyList(),
         )
     }
 

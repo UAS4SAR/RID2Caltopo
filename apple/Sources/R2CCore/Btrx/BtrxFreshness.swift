@@ -43,6 +43,12 @@ public final class BtrxListOrder: @unchecked Sendable {
         frozen = false
     }
 
+    /// Keep a merged track in its frozen place: the old id becomes the new id.
+    public func retarget(_ alias: [UInt64: UInt64]) {
+        if alias.isEmpty { return }
+        frozenIds = BtrxRc476.remapIds(frozenIds, alias: alias)
+    }
+
     /// First open or Refresh. `rankedFresh` is strongest-first and already inside 60 s.
     public func refresh(_ rankedFresh: [UInt64]) {
         var seen = Set<UInt64>()

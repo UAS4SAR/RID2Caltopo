@@ -171,7 +171,23 @@ object BtrxManager {
             if (view != null) _pinpoint.value = view
             onPinpointReportForLists()
         }
+        bearing.muteContext = {
+            val user = model.podMuteHeld().kept
+            val temp = model.pinpointTempSrcIds()
+            BtrxRc476.MuteContext(user, temp, bearing.pinpoint.srcId)
+        }
         bearing.onPublished = { snap ->
+            bearing.takeContinuity()?.let { step ->
+                _trackAlias.value = step.alias
+                pickerOrder.retarget(step.alias)
+                nearbyOrder.retarget(step.alias)
+                for (c in step.fresh) {
+                    if (!bearing.pinpoint.isOpen || c.oldSrc == 0 || bearing.pinpoint.srcId != c.oldSrc) continue
+                    model.armPinpointTemp(c.newSrc)
+                    bearing.pinpoint.open(c.newSrc).forEach { logger.debug(it) }
+                    _pinpoint.value = bearing.pinpoint.view(System.currentTimeMillis())
+                }
+            }
             val decision = muteDecision(snap)
             decision.logs.forEach { logger.debug(it) }
             val follow = BtrxRc34.muteFollowKeys(snap.sources, snap.tUs, snap.focusKey)
@@ -430,6 +446,9 @@ object BtrxManager {
             ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         }
         worker.execute {
+            runCatching {
+                appContext.assets.open("btrx/sig_tables.txt").bufferedReader().use { BtrxSigTables.install(it.readText()) }
+            }
             val p = prefs()
             // The saved pod is a hint. pairedPod stays null until this Desk Pod's table (or one confirmed HEALTH) adopts it.
             model.rememberPairedHint(loadPairedPod(), loadSavedIgnores())
@@ -667,17 +686,6 @@ object BtrxManager {
         worker.execute { logger.debug(line) }
     }
 
-    /**
-     * Focus button on a went-quiet replacement. [via] is [BtrxRc475.VIA_FOCUS] or
-     * [BtrxRc475.VIA_PINPOINT]. Does nothing until the user taps.
-     */
-    fun followQuiet(key: Long, via: String) {
-        val card = (if (via == BtrxRc475.VIA_PINPOINT) _pinQuiet.value else _focusQuiet.value) ?: return
-        val c = card.candidates.firstOrNull { it.key == key } ?: return
-        logDebug(BtrxRc475.followLog(card.quietLabel, c.label, c.rank, via))
-        if (via == BtrxRc475.VIA_PINPOINT) openPinpoint(c.key, c.srcId) else bearing.setFocus(c.key)
-    }
-
     private val hideSession = BtrxRc33.HideSession()
     private val imuHold = BtrxImuDropoutHold()
     private val failStrip = BtrxRc33.FailStrip()
@@ -750,15 +758,9 @@ object BtrxManager {
     private val _pinpoint = MutableStateFlow<BtrxPinpoint.View?>(null)
     /** Open pinpoint panel. Null when the panel is closed. */
     val pinpoint: StateFlow<BtrxPinpoint.View?> = _pinpoint.asStateFlow()
-    private val _focusQuiet = MutableStateFlow<BtrxRc475.QuietCard?>(null)
-    /** Went-quiet replacements for the focused source. Null while that source is still heard. */
-    val focusQuiet: StateFlow<BtrxRc475.QuietCard?> = _focusQuiet.asStateFlow()
-    private val _pinQuiet = MutableStateFlow<BtrxRc475.QuietCard?>(null)
-    /** Went-quiet replacements for the pinpointed source. Null while it is still heard or Pinpoint is closed. */
-    val pinQuiet: StateFlow<BtrxRc475.QuietCard?> = _pinQuiet.asStateFlow()
-    private val rssiRecent = BtrxRc475.Recent()
-    private val focusWatch = BtrxRc475.Watch()
-    private val pinWatch = BtrxRc475.Watch()
+    private val _trackAlias = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    /** Old source key to the address that continued its track. Frozen lists keep that row's place. */
+    val trackAlias: StateFlow<Map<Long, Long>> = _trackAlias.asStateFlow()
     private val _pinpointOthersMuted = MutableStateFlow(false)
     /** True while other sources are temporarily muted for the open Pinpoint panel. */
     val pinpointOthersMuted: StateFlow<Boolean> = _pinpointOthersMuted.asStateFlow()
@@ -869,11 +871,7 @@ object BtrxManager {
             _pinpointPendingNew.value = 0
             _nearbyHeldNew.value = 0
             _pinpoint.value = null
-            _focusQuiet.value = null
-            _pinQuiet.value = null
-            rssiRecent.clear()
-            focusWatch.clear()
-            pinWatch.clear()
+            _trackAlias.value = emptyMap()
             listen.clearForLaunch()
             model.endPinpointTemp(BtrxPodMuteSync.REASON_RESET)
             bearing.clearDisplayedSession()
@@ -1284,74 +1282,10 @@ object BtrxManager {
         refreshQuiet(snap, decision, rebase = true)
     }
 
-    /**
-     * Re-rank went-quiet replacements. Pinpoint candidates are exempt from the temp mute
-     * on the next planner push. [rebase] pushes immediately when that set changes and no
-     * snapshot push follows.
-     */
+    /** Suggestion rows are gone. Drop any leftover temp-mute exemption from them. */
+    @Suppress("UNUSED_PARAMETER")
     private fun refreshQuiet(snap: BtrxBearingSnapshot?, decision: BtrxRc33.HideDecision?, rebase: Boolean) {
-        if (snap == null) {
-            _focusQuiet.value = null
-            _pinQuiet.value = null
-            focusWatch.clear()
-            pinWatch.clear()
-            if (model.setRotateExempt(emptySet()) && rebase && model.pinpointTempActive()) model.rebasePinpointExempt()
-            return
-        }
-        rssiRecent.note(snap.sources)
-        val hides = if (decision != null) {
-            decision.hideKeys
-        } else {
-            val decided = muteDecision(snap)
-            decided.logs.forEach { logger.debug(it) }
-            decided.hideKeys
-        }
-        val temp = model.pinpointTempSrcIds()
-        val user = model.podMuteHeld().kept
-        val pinSrc = bearing.pinpoint.srcId
-        val audible = HashSet<Long>()
-        val blocked = HashSet<Long>()
-        for (s in snap.sources) {
-            if (s.srcId != 0 && (s.srcId in temp || s.srcId == pinSrc)) audible += s.key
-            val userMute = s.srcId != 0 && s.srcId in user
-            if (s.ignored || s.key in hides || userMute || (s.muted && s.key !in audible)) blocked += s.key
-        }
-        val recent = snap.sources.associate { it.key to rssiRecent.of(it.key) }
-        val focus = snap.sources.firstOrNull { it.key == snap.focusKey }
-        _focusQuiet.value = quietCard(focus, snap, recent, blocked, audible, focusWatch)
-        val pin = if (!bearing.pinpoint.isOpen || pinSrc == 0) null else snap.sources.firstOrNull { it.srcId == pinSrc }
-        if (pin == null) pinWatch.clear()
-        _pinQuiet.value = quietCard(pin, snap, recent, blocked, audible, pinWatch)
-        val exempt = if (bearing.pinpoint.isOpen) _pinQuiet.value?.candidates?.map { it.srcId }?.toSet() ?: emptySet() else emptySet()
-        if (model.setRotateExempt(exempt) && rebase && model.pinpointTempActive()) model.rebasePinpointExempt()
-    }
-
-    private fun quietCard(
-        source: BtrxBearingSource?,
-        snap: BtrxBearingSnapshot,
-        recent: Map<Long, List<Int>>,
-        blocked: Set<Long>,
-        audible: Set<Long>,
-        watch: BtrxRc475.Watch,
-    ): BtrxRc475.QuietCard? {
-        if (source == null) {
-            watch.clear()
-            return null
-        }
-        val age = BtrxRc34.ageMs(snap.tUs, source.lastHeardUs)
-        if (age <= BtrxRc34.DROP_MS) {
-            watch.clear()
-            return null
-        }
-        val ranked = BtrxRc475.rank(source, snap.sources, snap.tUs, recent, blocked, audible)
-        watch.note(source.uiName, ranked)?.let { logger.debug(it) }
-        return BtrxRc475.QuietCard(
-            source.key,
-            source.srcId,
-            source.uiName,
-            BtrxRc475.sentence(source.uiName, age, BtrxRc34.othersLive(source, snap.sources, snap.tUs), ranked),
-            ranked,
-        )
+        if (model.setRotateExempt(emptySet()) && rebase && model.pinpointTempActive()) model.rebasePinpointExempt()
     }
 
     private var lastQuietReason: String? = null

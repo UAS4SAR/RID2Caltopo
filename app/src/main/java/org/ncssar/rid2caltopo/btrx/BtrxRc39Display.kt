@@ -77,6 +77,9 @@ object BtrxRc39Display {
      * the list. [heldNew] counts fresh ids that are waiting for Refresh.
      */
     data class SignalsOrder(val keys: List<Long>) {
+        fun retarget(alias: Map<Long, Long>): SignalsOrder =
+            if (alias.isEmpty()) this else SignalsOrder(BtrxRc476.remapIds(keys, alias))
+
         fun merge(current: List<Long>): SignalsOrder {
             if (keys.isEmpty()) return SignalsOrder(current.distinct())
             val live = current.toHashSet()

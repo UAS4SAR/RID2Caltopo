@@ -33,9 +33,9 @@ object BtrxSourceLabel {
     }
 
     /** Advertised name when it survives [sanitize]; otherwise the make/model display name. */
-    fun base(source: BtrxBearingSource, advertised: String?): String {
+    fun base(source: BtrxBearingSource, advertised: String?, unlabeled: String = source.displayName): String {
         val named = advertised?.let { sanitize(it) }?.takeIf { it.isNotEmpty() }
-        return named ?: source.displayName
+        return named ?: unlabeled
     }
 
     /**
@@ -43,16 +43,20 @@ object BtrxSourceLabel {
      * share a base label (superseded sources are not numbered). The earliest keeps the plain
      * label; the next is ` #2`.
      */
-    fun assign(sources: List<BtrxBearingSource>, advertisedOf: (BtrxBearingSource) -> String?): Map<Long, String> {
+    fun assign(
+        sources: List<BtrxBearingSource>,
+        unlabeled: (BtrxBearingSource) -> String = { it.displayName },
+        advertisedOf: (BtrxBearingSource) -> String?,
+    ): Map<Long, String> {
         val current = sources.filter { !it.superseded }
-        val bases = current.associate { it.key to base(it, advertisedOf(it)) }
+        val bases = current.associate { it.key to base(it, advertisedOf(it), unlabeled(it)) }
         val rank = HashMap<Long, Int>()
         for (group in current.groupBy { bases.getValue(it.key) }.values) {
             val ordered = group.sortedWith(compareBy<BtrxBearingSource> { it.firstHeardUs }.thenBy { it.key })
             ordered.forEachIndexed { i, s -> rank[s.key] = i + 1 }
         }
         return sources.associate { s ->
-            val text = bases[s.key] ?: base(s, advertisedOf(s))
+            val text = bases[s.key] ?: base(s, advertisedOf(s), unlabeled(s))
             val n = rank[s.key] ?: 1
             s.key to if (n <= 1) text else "$text #$n"
         }

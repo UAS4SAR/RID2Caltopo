@@ -60,7 +60,7 @@ class BtrxRc34Test {
             BtrxRc34.quietLine("Note", 11_000L, othersLive = false, emptyList()),
         )
         assertEquals(
-            "Note went quiet (0:11). Others are still heard — it may have changed address. No likely new address yet",
+            "Note went quiet (0:11). Others are still heard — it may have changed address.",
             BtrxRc34.quietLine("Note", 11_000L, othersLive = true, emptyList()),
         )
         assertEquals(
@@ -75,24 +75,14 @@ class BtrxRc34Test {
         assertNull(BtrxRc34.priorityQuiet(longer))
         val focused = src(key = 7L, label = "Note", last = 0L)
         val other = src(key = 8L, label = "Other", last = 12_000_000L, company = 0x004C)
-        val line = BtrxRc34.focusLine(focused, listOf(focused, other), 0.0, 12_000_000L, null)
-        assertEquals(
-            "Note went quiet (0:12). Others are still heard — it may have changed address. No likely new address yet",
-            line,
-        )
+        assertNull(BtrxRc34.focusLine(focused, listOf(focused, other), 0.0, 12_000_000L, null))
         assertEquals(radio, BtrxRc34.focusLine(focused, listOf(focused), 0.0, 12_000_000L, radio))
         val ignoredLive = src(key = 9L, label = "Ignored", last = 12_000_000L, flags = BtrxBearingNative.SRC_IGNORED)
-        assertEquals(
-            "Note went quiet (0:12). Nothing else is being heard.",
-            BtrxRc34.focusLine(focused, listOf(focused, ignoredLive), 0.0, 12_000_000L, null),
-        )
+        assertNull(BtrxRc34.focusLine(focused, listOf(focused, ignoredLive), 0.0, 12_000_000L, null))
         val superseded = src(
             key = 10L, label = "Old", last = 12_000_000L, linkState = BtrxIdentText.LINK_SUPERSEDED,
         )
-        assertEquals(
-            "Note went quiet (0:12). Nothing else is being heard.",
-            BtrxRc34.focusLine(focused, listOf(focused, superseded), 0.0, 12_000_000L, null),
-        )
+        assertNull(BtrxRc34.focusLine(focused, listOf(focused, superseded), 0.0, 12_000_000L, null))
     }
 
     @Test fun deviceKindStaysInsideTheRadioFields() {

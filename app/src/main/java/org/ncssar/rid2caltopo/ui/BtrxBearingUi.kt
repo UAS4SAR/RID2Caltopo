@@ -89,7 +89,6 @@ import org.ncssar.rid2caltopo.btrx.BtrxManager
 import org.ncssar.rid2caltopo.btrx.BtrxPodMuteSync
 import org.ncssar.rid2caltopo.btrx.BtrxRc33
 import org.ncssar.rid2caltopo.btrx.BtrxRc34
-import org.ncssar.rid2caltopo.btrx.BtrxRc475
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxQuietReason
@@ -676,7 +675,6 @@ private fun BtrxRc33TopCenter(
     modifier: Modifier = Modifier,
 ) {
     val pod by BtrxManager.snapshot.collectAsState()
-    val focusQuiet by BtrxManager.focusQuiet.collectAsState()
     val src = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     Column(modifier.widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (src != null) {
@@ -699,14 +697,10 @@ private fun BtrxRc33TopCenter(
                     )
                     if (listHidden && listen.mode == BtrxRc35.ListenMode.SCAN) {
                         btrxFocusLine(s, pod, listen)?.let { where ->
-                            val sentence = btrxQuietSentence(where, focusQuiet, src.key)
                             Text(
-                                sentence, Modifier.padding(start = 10.dp, end = 10.dp),
+                                where.primary, Modifier.padding(start = 10.dp, end = 10.dp),
                                 style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
                             )
-                            if (btrxShowQuietRows(where, focusQuiet, src.key)) {
-                                BtrxQuietRows(focusQuiet, src.key, BtrxRc475.VIA_FOCUS)
-                            }
                             where.secondary?.let { secondary ->
                                 Text(
                                     secondary, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
@@ -864,30 +858,6 @@ private fun btrxFocusLine(
     return BtrxRc35.whereNext(classic, listen.imuTrusted, listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN, src.lastRssiDbm)
 }
 
-private fun btrxShowQuietRows(
-    where: BtrxRc35.WhereNext,
-    card: BtrxRc475.QuietCard?,
-    quietKey: Long,
-): Boolean = card != null && card.quietKey == quietKey && where.primary.contains("went quiet") && card.candidates.isNotEmpty()
-
-private fun btrxQuietSentence(where: BtrxRc35.WhereNext, card: BtrxRc475.QuietCard?, quietKey: Long): String {
-    if (card != null && card.quietKey == quietKey && where.primary.contains("went quiet")) return card.sentence
-    return where.primary
-}
-
-@Composable
-private fun BtrxQuietRows(card: BtrxRc475.QuietCard?, quietKey: Long, via: String) {
-    val shown = card?.takeIf { it.quietKey == quietKey } ?: return
-    shown.candidates.forEach { c ->
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(BtrxRc475.rowText(c), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
-            TextButton(onClick = { BtrxManager.followQuiet(c.key, via) }) {
-                Text(BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
 private fun btrxRc33Subjects(
     s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot,
 ): List<BtrxRc33.Subject> = s.sources.map { source ->
@@ -927,10 +897,12 @@ private fun BtrxSignalsPanel(
     LaunchedEffect(hideMenu) { BtrxManager.setMuteMenuOpen(hideMenu) }
     val bulk = BtrxManager.signalsBulkSummary(s, ignores)
     val listen by BtrxManager.listenUi.collectAsState()
+    val trackAlias by BtrxManager.trackAlias.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
     val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
     val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys)
     val currentIds = ranked.map { it.key }
+    orderHolder.order = orderHolder.order.retarget(trackAlias)
     val merged = if (tick >= 0 && orderHolder.refresh) {
         orderHolder.refresh = false
         orderHolder.order.refresh(currentIds)
@@ -941,7 +913,6 @@ private fun BtrxSignalsPanel(
     val currentSet = currentIds.toHashSet()
     val byKey = s.sources.associateBy { it.key }
     val listed = orderHolder.order.keys.mapNotNull { byKey[it] }
-    val focusQuiet by BtrxManager.focusQuiet.collectAsState()
     val strongest = if (listen.mode == BtrxRc35.ListenMode.IGNORE) null else BtrxRc33.strongestKey(listed, s.tUs)
     val focused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     var ignoreAll by remember { mutableStateOf<org.ncssar.rid2caltopo.btrx.BtrxBearingSource?>(null) }
@@ -989,12 +960,9 @@ private fun BtrxSignalsPanel(
                     item(key = "focus-line") {
                         btrxFocusLine(s, pod, listen)?.let { where ->
                             Text(
-                                btrxQuietSentence(where, focusQuiet, focusSrc.key),
+                                where.primary,
                                 style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
                             )
-                            if (btrxShowQuietRows(where, focusQuiet, focusSrc.key)) {
-                                BtrxQuietRows(focusQuiet, focusSrc.key, BtrxRc475.VIA_FOCUS)
-                            }
                             where.secondary?.let { secondary ->
                                 Text(secondary, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall, maxLines = 2)
                             }
@@ -1260,7 +1228,6 @@ private fun BtrxPinpointPickerRow(row: BtrxPinpoint.PickerRow, onPick: () -> Uni
 @Composable
 private fun BtrxPinpointDialog() {
     val view by BtrxManager.pinpoint.collectAsState()
-    val pinQuiet by BtrxManager.pinQuiet.collectAsState()
     val shown = view ?: return
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val src = snap?.sources?.firstOrNull { shown.srcId != 0 && it.srcId == shown.srcId }
@@ -1296,11 +1263,6 @@ private fun BtrxPinpointDialog() {
                     Text(BtrxPodMuteSync.PINPOINT_TEMP_LINE, style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(shown.caption, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                val quiet = pinQuiet?.takeIf { it.quietSrc == shown.srcId && shown.srcId != 0 }
-                if (quiet != null) {
-                    Text(quiet.sentence, style = MaterialTheme.typography.bodySmall)
-                    BtrxQuietRows(quiet, quiet.quietKey, BtrxRc475.VIA_PINPOINT)
-                }
             }
         },
         confirmButton = {

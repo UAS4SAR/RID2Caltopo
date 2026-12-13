@@ -63,7 +63,7 @@ final class BtrxRc475Tests: XCTestCase {
         let weak = src(11, "Samsung/0x42-weak", first: quietLast + 20_000_000, last: weakLast, rssi: -82, reports: 54)
         XCTAssertTrue(BtrxRc475.rank(quiet, sources: [quiet, weak], nowUs: weakLast).isEmpty)
         let none = BtrxRc475.sentence(label: quiet.uiName, quietMs: 30_000, othersLive: true, candidates: [])
-        XCTAssertTrue(none.hasSuffix(BtrxRc475.NONE_YET))
+        XCTAssertFalse(none.contains("No likely new address"))
         XCTAssertFalse(none.contains("New since"))
     }
 

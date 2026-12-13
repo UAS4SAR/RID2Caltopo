@@ -433,6 +433,10 @@ calib3d and flann, plus Ceres Solver and Eigen from OpenMVG revision
 
 This software is based in part on the work of the Independent JPEG Group.
 
+## Bluetooth SIG assigned numbers
+
+Company identifiers, 16-bit service UUIDs, and member UUIDs bundled in sig_tables.txt are Bluetooth SIG public assigned numbers, copy dated 2026-12-05. The app decodes them locally. The pod sends only raw values.
+
 ## Rights and distribution materials
 
 The Apache license for original RID2Caltopo source does not replace third-party

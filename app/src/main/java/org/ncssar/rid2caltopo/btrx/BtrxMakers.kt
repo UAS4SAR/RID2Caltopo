@@ -58,11 +58,17 @@ object BtrxMakers {
         0x0CCB to "Nothing",
     )
 
-    /** Maker for a company_id: the short name, "0x1234" when not in the table, null for 0 (none). */
-    fun maker(companyId: Int): String? = when {
+    /**
+     * Short display name, else the bundled SIG name. Null for 0 and for an id
+     * in neither table. Hex is [maker], not this.
+     */
+    fun named(companyId: Int): String? = when {
         companyId == 0 -> null
-        else -> NAMES[companyId] ?: "0x%04x".format(Locale.US, companyId)
+        else -> NAMES[companyId] ?: BtrxSigTables.company(companyId)
     }
+
+    /** Maker for a company_id: the short name, the SIG name, "0x1234" when neither has it, null for 0. */
+    fun maker(companyId: Int): String? = named(companyId) ?: if (companyId == 0) null else "0x%04x".format(Locale.US, companyId)
 
     /**
      * One short clue line from STEER company_id and dev_class: "Apple · wearable",

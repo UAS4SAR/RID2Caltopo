@@ -186,6 +186,11 @@ object BtrxReadiness {
         val recAgeMs: Long? = null,
         /** Chosen-target record time minus the attitude sample time, ms. Null when either is absent. */
         val attGapMs: Long? = null,
+        /**
+         * Port board has reported since the HEALTH that failed the cable check.
+         * Clears that fail until a later HEALTH says the link is bad again.
+         */
+        val cableLiveClear: Boolean = false,
     ) {
         val steerFresh: Boolean get() = steerAgeS != null && steerAgeS <= STEER_FRESH_S
     }
@@ -338,7 +343,7 @@ object BtrxReadiness {
         val cableBad = input.podBMissing || (input.bLinkAgeS != null && input.bLinkAgeS > CABLE_AGE_S)
         outcomes[ID_CABLE] = when {
             !pod -> unknown(ID_CABLE)
-            cableBad -> fail(ID_CABLE, SHORT_CABLE, TEXT_CABLE)
+            cableBad && !input.cableLiveClear -> fail(ID_CABLE, SHORT_CABLE, TEXT_CABLE)
             input.droneHealthAgeS == null && input.bLinkAgeS == null && !input.podBMissing -> unknown(ID_CABLE)
             else -> pass(ID_CABLE)
         }

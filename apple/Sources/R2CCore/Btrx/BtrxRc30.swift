@@ -800,18 +800,19 @@ public enum BtrxSourceLabel {
         return String(collapsed.prefix(maxChars)) + "…"
     }
 
-    public static func base(_ s: BtrxBearingSource, advertised: String?) -> String {
+    public static func base(_ s: BtrxBearingSource, advertised: String?, unlabeled: String? = nil) -> String {
         if let advertised {
             let named = sanitize(advertised)
             if !named.isEmpty { return named }
         }
-        return s.displayName
+        return unlabeled ?? s.displayName
     }
 
     /// Unique labels. Rank is by first heard among the sources in this call that share a base (superseded are not numbered).
-    public static func assign(_ sources: [BtrxBearingSource], advertised: (BtrxBearingSource) -> String?) -> [UInt64: String] {
+    public static func assign(_ sources: [BtrxBearingSource], unlabeled: ((BtrxBearingSource) -> String)? = nil,
+                              _ advertised: (BtrxBearingSource) -> String?) -> [UInt64: String] {
         let current = sources.filter { !$0.superseded }
-        let bases = Dictionary(uniqueKeysWithValues: current.map { ($0.key, base($0, advertised: advertised($0))) })
+        let bases = Dictionary(uniqueKeysWithValues: current.map { ($0.key, base($0, advertised: advertised($0), unlabeled: unlabeled?($0))) })
         var rank: [UInt64: Int] = [:]
         let groups = Dictionary(grouping: current, by: { bases[$0.key] ?? "" })
         for group in groups.values {

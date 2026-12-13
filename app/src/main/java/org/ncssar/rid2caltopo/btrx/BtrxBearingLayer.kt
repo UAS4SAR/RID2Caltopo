@@ -503,6 +503,17 @@ class BtrxBearingLayer(
     var onFreshSrcId: ((Int) -> Unit)? = null
     /** Pinpoint state for the open source, and any BBPIN lines due. The manager logs them. */
     val pinpoint = BtrxPinpoint.Session()
+    /** User mutes and the Pinpoint temp set. Read on the BTRX worker before a snapshot copy. */
+    var muteContext: () -> BtrxRc476.MuteContext = { BtrxRc476.MuteContext() }
+    private val continuity = BtrxRc476.Book()
+    private var pendingContinuity: BtrxRc476.Step? = null
+
+    /** The continuity step from the latest snapshot, if it logged or merged. Cleared on read. */
+    fun takeContinuity(): BtrxRc476.Step? {
+        val step = pendingContinuity
+        pendingContinuity = null
+        return step
+    }
     var onReportFed: ((BtrxPinpoint.View?, List<String>) -> Unit)? = null
     /**
      * Fingerprint link: send this op for the new src id. Op 1 is a user mute, op 3 is own
@@ -1022,10 +1033,12 @@ class BtrxBearingLayer(
     private fun copySnapshot() {
         val buf = rgbaBuffer ?: ByteBuffer.allocateDirect(MAX_RGBA_BYTES).order(ByteOrder.nativeOrder()).also { rgbaBuffer = it }
         val fbuf = fineBuffer ?: ByteBuffer.allocateDirect(FINE_RGBA_BYTES).order(ByteOrder.nativeOrder()).also { fineBuffer = it }
+        val mute = muteContext()
         val published = synchronized(snapLock) {
             val n = withHandle(-1) { h -> engine.copySnapshot(h, buf, fbuf, trailBuf, keys, shortIds, meta) }
             if (n < 0) return@synchronized null
             var snap = stampLabels(decode(buf, fbuf, n))
+            snap = noteContinuity(snap, mute)
             rememberClock(snap.stats)
             snap = guardFocus(snap)
             logDrawn(snap)
@@ -1047,13 +1060,43 @@ class BtrxBearingLayer(
     var onPublished: ((BtrxBearingSnapshot) -> Unit)? = null
 
     private fun stampLabels(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
-        val names = BtrxSourceLabel.assign(snap.sources) { advertisedName(it, snap.sources) }
+        val names = BtrxSourceLabel.assign(
+            snap.sources,
+            { BtrxCategory.label(it, deviceInfo.lookupFor(it, snap.sources)) },
+        ) { advertisedName(it, snap.sources) }
         if (names.isEmpty()) return snap
         return snap.revised(snap.sources.map { it.copy(shortLabel = names[it.key] ?: it.uiName) })
     }
 
     private fun advertisedName(source: BtrxBearingSource, sources: List<BtrxBearingSource>): String? =
         deviceInfo.lookupFor(source, sources)?.name
+
+    /**
+     * Carry a quiet source onto one clear new address. Logs and the ellipse copy
+     * happen here; the manager moves Pinpoint and the frozen list from [takeContinuity].
+     */
+    private fun noteContinuity(snap: BtrxBearingSnapshot, mute: BtrxRc476.MuteContext): BtrxBearingSnapshot {
+        val audible = HashSet<Long>()
+        val blocked = HashSet<Long>()
+        for (s in snap.sources) {
+            if (s.srcId != 0 && (s.srcId in mute.tempAudibleSrc || s.srcId == mute.pinpointSrc)) audible += s.key
+            if (s.ignored || (s.muted && s.key !in audible)) blocked += s.key
+        }
+        val info = snap.sources.associate { it.key to BtrxRc476.info(it, deviceInfo.lookupFor(it, snap.sources)) }
+        val step = continuity.tick(
+            snap.sources, snap.tUs, snap.focusKey, mute.pinpointSrc,
+            mute.userMutedSrc, audible, blocked, info,
+        )
+        if (step.logs.isNotEmpty() || step.fresh.isNotEmpty()) pendingContinuity = step
+        step.logs.forEach { log(it) }
+        for (c in step.fresh) BtrxRc35.EllipseBook.carry(c.oldSrc, c.newSrc)
+        if (step.focusKey != snap.focusKey) pinFocus(step.focusKey)
+        val sources = BtrxRc476.apply(snap.sources, step.carries, step.revived)
+        val focus = step.focusKey
+        val active = focus != 0L || snap.focusActive
+        return if (sources == snap.sources && focus == snap.focusKey) snap
+        else snap.revised(sources, focusKey = focus, focusActive = active)
+    }
 
     /**
      * Own aircraft and own-suspect sources never become the focus unless the user focused that device.

@@ -653,6 +653,20 @@ object BtrxRc35 {
         private val lastSig = HashMap<Int, String>()
         private val uncMs = HashMap<Int, Long>()
 
+        /** Copy [from]'s rays onto [to] so a carried track keeps its ellipse history. */
+        fun carry(from: Int, to: Int) {
+            if (from == 0 || to == 0 || from == to) return
+            synchronized(lock) {
+                val old = rays[from] ?: return
+                val q = rays.getOrPut(to) { ArrayDeque() }
+                val merged = ArrayDeque<RayObs>()
+                merged.addAll(old)
+                merged.addAll(q)
+                while (merged.size > 64) merged.removeFirst()
+                rays[to] = merged
+            }
+        }
+
         fun drop(srcId: Int) = synchronized(lock) {
             rays.remove(srcId)
             lastLogMs.remove(srcId)

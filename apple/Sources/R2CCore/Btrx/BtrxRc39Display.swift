@@ -78,6 +78,11 @@ public enum BtrxRc39Display {
         public var keys: [UInt64]
         public init(keys: [UInt64]) { self.keys = keys }
 
+        public func retarget(_ alias: [UInt64: UInt64]) -> SignalsOrder {
+            if alias.isEmpty { return self }
+            return SignalsOrder(keys: BtrxRc476.remapIds(keys, alias: alias))
+        }
+
         public func merge(_ current: [UInt64]) -> SignalsOrder {
             if keys.isEmpty {
                 var seen = Set<UInt64>()

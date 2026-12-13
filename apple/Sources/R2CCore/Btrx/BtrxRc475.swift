@@ -10,7 +10,6 @@ public enum BtrxRc475 {
     public static let RATE_RATIO_MAX = 2.0
     public static let MAX_CANDIDATES = 2
     public static let MIN_SCORE = 0.35
-    public static let NONE_YET = "No likely new address yet"
     public static let VIA_FOCUS = "focus"
     public static let VIA_PINPOINT = "pinpoint"
     private static let recentN = 10
@@ -53,16 +52,42 @@ public enum BtrxRc475 {
         let q = BtrxQuietReason.clockMs(quietMs)
         if !othersLive { return "\(label) went quiet (\(q)). Nothing else is being heard." }
         let base = "\(label) went quiet (\(q)). Others are still heard — it may have changed address."
-        if candidates.isEmpty { return base + " " + NONE_YET }
         return base
     }
 
-    public static func logLine(quiet: String, ranked: [Candidate]) -> String {
-        guard let best = ranked.first else {
-            return "BBROTATE quiet=\(quiet) n=0 best=- best_dt_s=- best_drssi=- best_rate_ratio=- best_score=-"
+    public struct Rejects: Equatable, Sendable, CustomStringConvertible {
+        public var rejClass = 0
+        public var rejWindow = 0
+        public var rejRssi = 0
+        public var rejRate = 0
+        public var rejScore = 0
+        public var description: String { "\(rejClass),\(rejWindow),\(rejRssi),\(rejRate),\(rejScore)" }
+
+        public init(rejClass: Int = 0, rejWindow: Int = 0, rejRssi: Int = 0, rejRate: Int = 0, rejScore: Int = 0) {
+            self.rejClass = rejClass
+            self.rejWindow = rejWindow
+            self.rejRssi = rejRssi
+            self.rejRate = rejRate
+            self.rejScore = rejScore
         }
-        return "BBROTATE quiet=\(quiet) n=\(ranked.count) best=\(best.label) best_dt_s=\(fmt(best.dtS)) " +
-            "best_drssi=\(fmt(best.dRssi)) best_rate_ratio=\(fmt(best.rateRatio)) best_score=\(fmt(best.score))"
+    }
+
+    public struct Considered: Equatable, Sendable {
+        public var candidates: [Candidate]
+        public var rejects: Rejects
+        public var line: String
+    }
+
+    public static func logLine(quiet: String, ranked: [Candidate], rejects: Rejects = Rejects()) -> String {
+        let body: String
+        if let best = ranked.first {
+            body = "BBROTATE quiet=\(quiet) n=\(ranked.count) best=\(best.label) best_dt_s=\(fmt(best.dtS)) " +
+                "best_drssi=\(fmt(best.dRssi)) best_rate_ratio=\(fmt(best.rateRatio)) best_score=\(fmt(best.score))"
+        } else {
+            body = "BBROTATE quiet=\(quiet) n=0 best=- best_dt_s=- best_drssi=- best_rate_ratio=- best_score=-"
+        }
+        return body + " rej_class=\(rejects.rejClass) rej_window=\(rejects.rejWindow) " +
+            "rej_rssi=\(rejects.rejRssi) rej_rate=\(rejects.rejRate) rej_score=\(rejects.rejScore)"
     }
 
     public static func followLog(quiet: String, to: String, rank: Int, via: String) -> String {
@@ -75,30 +100,43 @@ public enum BtrxRc475 {
     public static func rank(_ quiet: BtrxBearingSource, sources: [BtrxBearingSource], nowUs: Int64,
                             recentRssi: [UInt64: [Int]] = [:], blockedKeys: Set<UInt64> = [],
                             tempAudibleKeys: Set<UInt64> = []) -> [Candidate] {
-        guard let quietRate = perSecond(quiet), let quietMed = median(readings(quiet, recentRssi)) else { return [] }
+        Array(consider(quiet, sources, nowUs: nowUs, recent: recentRssi, blocked: blockedKeys,
+                       tempAudible: tempAudibleKeys).candidates.prefix(MAX_CANDIDATES))
+    }
+
+    public static func consider(
+        _ quiet: BtrxBearingSource, _ sources: [BtrxBearingSource], nowUs: Int64,
+        recent: [UInt64: [Int]] = [:], blocked: Set<UInt64> = [], tempAudible: Set<UInt64> = [],
+        conflicts: (BtrxBearingSource, BtrxBearingSource) -> Bool = { _, _ in false }
+    ) -> Considered {
+        guard let quietRate = perSecond(quiet), let quietMed = median(readings(quiet, recent)) else {
+            let rejects = Rejects()
+            return Considered(candidates: [], rejects: rejects, line: logLine(quiet: quiet.uiName, ranked: [], rejects: rejects))
+        }
         let start = quiet.lastHeardUs - BEFORE_S * 1_000_000
         let end = quiet.lastHeardUs + AFTER_S * 1_000_000
         let windowS = Double(max(BEFORE_S, AFTER_S))
         var out: [Candidate] = []
+        var rejClass = 0, rejWindow = 0, rejRssi = 0, rejRate = 0, rejScore = 0
         for s in sources {
             if s.key == quiet.key || s.superseded { continue }
-            if blockedKeys.contains(s.key) || s.ignored { continue }
-            if s.muted && !tempAudibleKeys.contains(s.key) { continue }
-            if !sameClass(quiet, s) { continue }
-            if s.firstHeardUs < start || s.firstHeardUs > end { continue }
+            if blocked.contains(s.key) || s.ignored { continue }
+            if s.muted && !tempAudible.contains(s.key) { continue }
+            if !sameClass(quiet, s) || conflicts(quiet, s) { rejClass += 1; continue }
+            if s.firstHeardUs < start || s.firstHeardUs > end { rejWindow += 1; continue }
             if !BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs) { continue }
-            guard let rssi = s.lastRssiDbm, let med = median(readings(s, recentRssi)) else { continue }
+            guard let rssi = s.lastRssiDbm, let med = median(readings(s, recent)) else { rejRssi += 1; continue }
             let dRssi = med - quietMed
-            if abs(dRssi) > RSSI_TOL_DB { continue }
-            guard let rate = perSecond(s) else { continue }
+            if abs(dRssi) > RSSI_TOL_DB { rejRssi += 1; continue }
+            guard let rate = perSecond(s) else { rejRate += 1; continue }
             let ratio = rate / quietRate
-            if ratio < 1.0 / RATE_RATIO_MAX || ratio > RATE_RATIO_MAX { continue }
+            if ratio < 1.0 / RATE_RATIO_MAX || ratio > RATE_RATIO_MAX { rejRate += 1; continue }
             let dtS = Double(s.firstHeardUs - quiet.lastHeardUs) / 1_000_000
             let timeScore = clamp01(1 - abs(dtS) / windowS)
             let rssiScore = clamp01(1 - abs(dRssi) / RSSI_TOL_DB)
             let rateScore = clamp01(1 - abs(log(ratio)) / log(RATE_RATIO_MAX))
             let score = 0.4 * timeScore + 0.4 * rssiScore + 0.2 * rateScore
-            if score < MIN_SCORE { continue }
+            if score < MIN_SCORE { rejScore += 1; continue }
             let reports = s.reportsIn > 0 ? s.reportsIn : s.reportsUsed
             out.append(Candidate(key: s.key, srcId: s.srcId, label: s.uiName, rssiDbm: rssi, reports: reports,
                                  score: score, dRssi: dRssi, rateRatio: ratio, dtS: dtS, rank: 0))
@@ -109,11 +147,13 @@ public enum BtrxRc475 {
             if da != db { return da < db }
             return a.label < b.label
         }
-        return out.prefix(MAX_CANDIDATES).enumerated().map { i, c in
+        let ranked = out.enumerated().map { i, c -> Candidate in
             var copy = c
             copy.rank = i + 1
             return copy
         }
+        let rejects = Rejects(rejClass: rejClass, rejWindow: rejWindow, rejRssi: rejRssi, rejRate: rejRate, rejScore: rejScore)
+        return Considered(candidates: ranked, rejects: rejects, line: logLine(quiet: quiet.uiName, ranked: ranked, rejects: rejects))
     }
 
     /// Last up-to-10 RSSI samples. Records one value when the report count moves forward.
@@ -212,13 +252,23 @@ public enum BtrxRc475 {
         return sam && s.modelKind == BtrxIdentText.modelMfgType && (s.model & 0xFF) == 0x42
     }
 
-    /// Same company and model kind, or both Samsung manufacturer type 0x42.
+    /// Same company and model kind, both Samsung 0x42, or both company/make 0
+    /// with the same known model. No make and no model never matches.
     private static func sameClass(_ a: BtrxBearingSource, _ b: BtrxBearingSource) -> Bool {
         if samsung42(a) && samsung42(b) { return true }
         let ca = company(a), cb = company(b)
+        if ca == 0 && cb == 0 {
+            if !knownModel(a) || !knownModel(b) || a.modelKind != b.modelKind { return false }
+            let mask = a.modelKind == BtrxIdentText.modelMfgType ? 0xFF : 0xFFFF
+            return (a.model & mask) == (b.model & mask)
+        }
         if ca == 0 || ca != cb || a.modelKind != b.modelKind { return false }
         if a.modelKind == BtrxIdentText.modelMfgType && (a.model & 0xFF) != (b.model & 0xFF) { return false }
         return true
+    }
+
+    private static func knownModel(_ s: BtrxBearingSource) -> Bool {
+        (s.modelKind == BtrxIdentText.modelService || s.modelKind == BtrxIdentText.modelMfgType) && s.model != 0
     }
 
     private static func clamp01(_ v: Double) -> Double { min(1, max(0, v)) }

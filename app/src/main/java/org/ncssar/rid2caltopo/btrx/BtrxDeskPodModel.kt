@@ -371,6 +371,7 @@ class BtrxDeskPodModel(
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
     private var lastPairedHeardMs = 0L
     private var lastHealth: HealthReading? = null
+    private val cable = BtrxRc476.Cable()
     /** Elapsed time when [pairedPod] was last paired or adopted. 0 when unpaired. */
     private var pairedAtMs = 0L
     /** Latest live STEER flags from the paired pod. Null until one arrives. */
@@ -956,6 +957,13 @@ class BtrxDeskPodModel(
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
                 refreshWaitNodMessageLocked()
                 if (pairedPod != null) {
+                    if (!meta.backlog) {
+                        cable.onHealth(
+                            h.flags and P.FLAG_B_MISSING != 0,
+                            h.bLinkAgeS.takeUnless { it == 0xFFFF },
+                            meta.arrivalMs,
+                        )
+                    }
                     podBuild.onHealth(h.buildHash, meta.arrivalMs)
                     imuCal.onHealth(h.imuCal, meta.arrivalMs)
                     h.imuCal?.let {
@@ -1003,6 +1011,7 @@ class BtrxDeskPodModel(
                     val o = P.parseOrient(frame.payload)
                     val now = clock()
                     imuCal.onOrient(o, now)
+                    if (!meta.backlog) cable.onOrient(now)?.let { log.debug(it) }
                     compassTrust.onSample(now, o.magUt, imuCal.view(now).compass.refUt, o.fieldOff, o.magCal3, o.ok)
                 }
             }
@@ -1609,6 +1618,7 @@ class BtrxDeskPodModel(
             healthImuMissing = health != null && health.flags and P.FLAG_IMU_MISSING != 0,
             recAgeMs = steerRecAgeMs,
             attGapMs = steerAttGapMs,
+            cableLiveClear = cable.liveClear,
         )
     }
 
@@ -2347,6 +2357,10 @@ class BtrxDeskPodModel(
         // A SRC_REPORT is itself proof of build 0x0111. An older HEALTH must not drop it.
         val st = runCatching { P.parseSrcReport(frame.payload) }.getOrNull() ?: return
         if (pairedPod != null) lastSrcReportAtMs = meta.arrivalMs
+        if (!meta.backlog) {
+            val port = st.records.any { it.rssiPort != null }
+            cable.onSrcReport(port, st.portSilent, meta.arrivalMs)?.let { log.debug(it) }
+        }
         detectTimes.addLast(meta.arrivalMs)
         lastDetectMs = meta.arrivalMs
         trimDetects(meta.arrivalMs)

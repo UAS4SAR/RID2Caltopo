@@ -67,7 +67,7 @@ class BtrxRc475Test {
         val weak = src(11, "Samsung/0x42-weak", quietLast + 20_000_000L, weakLast, -82, 54)
         assertTrue(BtrxRc475.rank(quiet, listOf(quiet, weak), weakLast).isEmpty())
         val none = BtrxRc475.sentence(quiet.uiName, 30_000L, othersLive = true, emptyList())
-        assertTrue(none.endsWith(BtrxRc475.NONE_YET))
+        assertFalse(none.contains("No likely new address"))
         assertFalse(none.contains("New since"))
     }
 

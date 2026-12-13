@@ -338,6 +338,11 @@ public enum BtrxPinpoint {
         public var heldNewCount: Int { order.heldNewCount }
         private let order = BtrxListOrder()
 
+        public func retarget(_ alias: [UInt64: UInt64]) {
+            order.retarget(alias)
+            if !alias.isEmpty { frozenKeys = BtrxRc476.remapIds(frozenKeys, alias: alias) }
+        }
+
         public func setPicker(_ open: Bool) -> Bool {
             let build = gate.setPicker(open)
             if !open {

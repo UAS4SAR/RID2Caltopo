@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — build 476 (December 12, 2026): Android `versionCode` 476; Apple `CURRENT_PROJECT_VERSION` 476 (Debug and Release). A quiet source continues on one clear new address of the same class, keeping its label and track. The pod-boards warning clears when the port board reports. Bundled Bluetooth SIG tables and a device category sit beside the maker.
+
 ### Unreleased — build 475 (December 12, 2026): Android `versionCode` 475; Apple `CURRENT_PROJECT_VERSION` 475 (Debug and Release). A source that goes quiet lists up to two likely replacement addresses, ranked by time, signal strength, and report rate. Focus moves only when that row is tapped. Pinpoint keeps those rows audible until one is chosen.
 
 ### Unreleased — build 474 (December 12, 2026): Android `versionCode` 474; Apple `CURRENT_PROJECT_VERSION` 474 (Debug and Release). The IMU readiness check follows Drone Pod HEALTH. A stale attitude sample no longer shows "IMU not answering".

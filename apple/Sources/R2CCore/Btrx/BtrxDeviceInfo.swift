@@ -31,17 +31,34 @@ public struct BtrxDeviceInfo: Sendable, Equatable {
     public var serialNumber: String?
     public var firmwareRevision: String?
     public var hardwareRevision: String?
+    public var uuid16: [Int]
+    public var uuid32: [Int64]
+    public var uuid128: [String]
+    public var manufacturers: [Manufacturer]
+
+    public struct Manufacturer: Sendable, Equatable {
+        public var companyId: Int
+        public var continuityType: Int?
+        public var continuityLen: Int
+        public init(companyId: Int, continuityType: Int?, continuityLen: Int) {
+            self.companyId = companyId
+            self.continuityType = continuityType
+            self.continuityLen = continuityLen
+        }
+    }
 
     public init(name: String?, nameShortened: Bool, txPower: Int?, appearance: Int?, serviceData: [ServiceData], updatedMs: Int64,
                 rssiPortDbm: Int? = nil, rssiStbdDbm: Int? = nil, peakRssiDbm: Int? = nil, hits: Int? = nil, seenMs: Int64 = 0,
                 manufacturerName: String? = nil, modelNumber: String? = nil, serialNumber: String? = nil,
-                firmwareRevision: String? = nil, hardwareRevision: String? = nil) {
+                firmwareRevision: String? = nil, hardwareRevision: String? = nil,
+                uuid16: [Int] = [], uuid32: [Int64] = [], uuid128: [String] = [], manufacturers: [Manufacturer] = []) {
         self.name = name; self.nameShortened = nameShortened; self.txPower = txPower
         self.appearance = appearance; self.serviceData = serviceData; self.updatedMs = updatedMs
         self.rssiPortDbm = rssiPortDbm; self.rssiStbdDbm = rssiStbdDbm; self.peakRssiDbm = peakRssiDbm
         self.hits = hits; self.seenMs = seenMs
         self.manufacturerName = manufacturerName; self.modelNumber = modelNumber; self.serialNumber = serialNumber
         self.firmwareRevision = firmwareRevision; self.hardwareRevision = hardwareRevision
+        self.uuid16 = uuid16; self.uuid32 = uuid32; self.uuid128 = uuid128; self.manufacturers = manufacturers
     }
 }
 
@@ -64,8 +81,11 @@ public enum BtrxDeviceInfoParser {
         } else {
             name = nil; shortened = false
         }
+        var uuid16: [Int] = []
+        for u in found.uuid16 where !uuid16.contains(u) { uuid16.append(u) }
         return BtrxDeviceInfo(name: name, nameShortened: shortened, txPower: found.tx, appearance: found.appearance,
-                              serviceData: found.service, updatedMs: 0)
+                              serviceData: found.service, updatedMs: 0, uuid16: uuid16, uuid32: found.uuid32,
+                              uuid128: found.uuid128, manufacturers: found.manufacturers)
     }
 
     private struct Found {
@@ -76,6 +96,10 @@ public enum BtrxDeviceInfoParser {
         var tx: Int?
         var appearance: Int?
         var service: [BtrxDeviceInfo.ServiceData] = []
+        var uuid16: [Int] = []
+        var uuid32: [Int64] = []
+        var uuid128: [String] = []
+        var manufacturers: [BtrxDeviceInfo.Manufacturer] = []
     }
 
     private static func walk(_ buf: [UInt8], into found: inout Found, response: Bool) {
@@ -99,10 +123,44 @@ public enum BtrxDeviceInfoParser {
                 found.tx = Int(Int8(bitPattern: data[0]))
             case 0x19 where found.appearance == nil && data.count >= 2:
                 found.appearance = Int(data[0]) | (Int(data[1]) << 8)
-            case 0x16 where data.count >= 2 && found.service.count < maxServiceData:
+            case 0x02, 0x03:
+                var n = 0
+                while n + 1 < data.count {
+                    found.uuid16.append(Int(data[n]) | (Int(data[n + 1]) << 8))
+                    n += 2
+                }
+            case 0x04, 0x05:
+                var n = 0
+                while n + 3 < data.count {
+                    var v: Int64 = 0
+                    for k in 0..<4 { v |= Int64(data[n + k]) << (8 * k) }
+                    found.uuid32.append(v)
+                    n += 4
+                }
+            case 0x06, 0x07:
+                var n = 0
+                while n + 15 < data.count {
+                    found.uuid128.append(data[n..<(n + 16)].map { String(format: "%02X", $0) }.joined())
+                    n += 16
+                }
+            case 0x16 where data.count >= 2:
                 let uuid = Int(data[0]) | (Int(data[1]) << 8)
-                let payload = Array(data.dropFirst(2).prefix(maxServiceBytes))
-                found.service.append(BtrxDeviceInfo.ServiceData(uuid16: uuid, data: payload))
+                found.uuid16.append(uuid)
+                if found.service.count < maxServiceData {
+                    let payload = Array(data.dropFirst(2).prefix(maxServiceBytes))
+                    found.service.append(BtrxDeviceInfo.ServiceData(uuid16: uuid, data: payload))
+                }
+            case 0x20 where data.count >= 4:
+                var v: Int64 = 0
+                for k in 0..<4 { v |= Int64(data[k]) << (8 * k) }
+                found.uuid32.append(v)
+            case 0x21 where data.count >= 16:
+                found.uuid128.append(data.prefix(16).map { String(format: "%02X", $0) }.joined())
+            case 0xFF where data.count >= 2:
+                let company = Int(data[0]) | (Int(data[1]) << 8)
+                let payload = data.count - 2
+                let continuity = company == 0x004C && payload >= 1 ? Int(data[2]) : nil
+                found.manufacturers.append(BtrxDeviceInfo.Manufacturer(companyId: company, continuityType: continuity, continuityLen: payload))
             default:
                 break
             }
@@ -198,6 +256,10 @@ public final class BtrxDeviceInfoStore {
         if let v = Self.kept(info.serialNumber) { next.serialNumber = v }
         if let v = Self.kept(info.firmwareRevision) { next.firmwareRevision = v }
         if let v = Self.kept(info.hardwareRevision) { next.hardwareRevision = v }
+        if !info.uuid16.isEmpty { next.uuid16 = info.uuid16 }
+        if !info.uuid32.isEmpty { next.uuid32 = info.uuid32 }
+        if !info.uuid128.isEmpty { next.uuid128 = info.uuid128 }
+        if !info.manufacturers.isEmpty { next.manufacturers = info.manufacturers }
         Self.mergeSignal(&next, rssiPortDbm: info.rssiPortDbm, rssiStbdDbm: info.rssiStbdDbm,
                          peakRssiDbm: info.peakRssiDbm, hits: info.hits)
         next.updatedMs = nowMs

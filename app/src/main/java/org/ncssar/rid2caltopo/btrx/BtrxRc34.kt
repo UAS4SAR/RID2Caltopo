@@ -366,10 +366,7 @@ object BtrxRc34 {
     fun quietLine(label: String, quietMs: Long, othersLive: Boolean, newSince: List<String>): String {
         val q = BtrxQuietReason.clockMs(quietMs)
         if (!othersLive) return "$label went quiet ($q). Nothing else is being heard."
-        val base = "$label went quiet ($q). Others are still heard — it may have changed address."
-        // Ranked rows replace the old "New since" labels. An empty list is no candidate yet.
-        if (newSince.isEmpty()) return "$base ${BtrxRc475.NONE_YET}"
-        return base
+        return "$label went quiet ($q). Others are still heard — it may have changed address."
     }
 
     /**
@@ -387,8 +384,7 @@ object BtrxRc34 {
         val quietMs = ageMs(nowUs, source.lastHeardUs)
         if (quietMs > DROP_MS) {
             if (priority != null) return priority
-            val ranked = BtrxRc475.rank(source, sources, nowUs)
-            return BtrxRc475.sentence(source.uiName, quietMs, othersLive(source, sources, nowUs), ranked)
+            return null
         }
         return BtrxRc33.whereNext(source, yawDeg, nowUs)
     }

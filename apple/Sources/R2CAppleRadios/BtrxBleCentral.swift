@@ -168,6 +168,11 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 events.forgotten()
             }, activeScan: activeScan, onActiveScanChanged: { events.onActiveScanChanged($0) })
             model = m
+            layer.muteContext = { [weak m, weak layer] in
+                guard let m, let layer else { return BtrxRc476.MuteContext() }
+                return BtrxRc476.MuteContext(userMutedSrc: m.podMuteHeld().kept,
+                                             tempAudibleSrc: m.pinpointTempSrcIds(), pinpointSrc: layer.pinpoint.srcId)
+            }
             layer.sendSignalAck = { [weak m] op, pairs in m?.sendSignalAck(op: op, pairs: pairs) ?? false }
             layer.onSrcSample = { [weak m] sample, report, arrival in m?.onSrcSample(sample, report, arrivalMs: arrival) }
             layer.onDeviceLink = { [weak m] op, srcId in m?.carryDeviceLink(op: op, srcId: srcId) }
@@ -1161,60 +1166,22 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     }
 
     var onPinpointTemp: ((Bool) -> Void)?
-    var onQuietCards: ((BtrxRc475.QuietCard?, BtrxRc475.QuietCard?) -> Void)?
+    var onTrackAlias: (([UInt64: UInt64]) -> Void)?
 
-    private let rssiRecent = BtrxRc475.Recent()
-    private let focusWatch = BtrxRc475.Watch()
-    private let pinWatch = BtrxRc475.Watch()
-
-    /// Re-rank went-quiet replacements. Pinpoint candidates are exempt from the temp mute
-    /// on the next planner push. `rebase` pushes immediately when that set changes.
+    /// Suggestion rows are gone. A carried track keeps its list place, and an open Pinpoint follows it.
     private func refreshQuiet(_ snap: BtrxBearingSnapshot?, rebase: Bool) {
-        guard let snap else {
-            focusWatch.clear()
-            pinWatch.clear()
-            if model.setRotateExempt([]) && rebase && model.pinpointTempActive { model.rebasePinpointExempt() }
-            onQuietCards?(nil, nil)
-            return
+        if let step = bearing.takeContinuity() {
+            nearbyOrder.retarget(step.alias)
+            model.retargetTrack(step.alias)
+            onTrackAlias?(step.alias)
+            for c in step.fresh where bearing.pinpoint.isOpen && c.oldSrc != 0 && bearing.pinpoint.srcId == c.oldSrc {
+                model.armPinpointTemp(target: c.newSrc)
+                bearing.logPinpoint(bearing.pinpoint.open(c.newSrc))
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                publishPinpoint(view: bearing.pinpoint.view(now), updateView: true, rebuild: true, resort: false)
+            }
         }
-        rssiRecent.note(snap.sources)
-        let held = model.podMuteHeld().kept
-        let temp = model.pinpointTempSrcIds()
-        let pinSrc = bearing.pinpoint.srcId
-        var audible = Set<UInt64>()
-        var blocked = Set<UInt64>()
-        for s in snap.sources {
-            if s.srcId != 0 && (temp.contains(s.srcId) || s.srcId == pinSrc) { audible.insert(s.key) }
-            let userMute = s.srcId != 0 && held.contains(s.srcId)
-            if s.ignored || userMute || (s.muted && !audible.contains(s.key)) { blocked.insert(s.key) }
-        }
-        var recent: [UInt64: [Int]] = [:]
-        for s in snap.sources { recent[s.key] = rssiRecent.of(s.key) }
-        let focus = snap.sources.first { $0.key == snap.focusKey }
-        let focusCard = quietCard(focus, snap: snap, recent: recent, blocked: blocked, audible: audible, watch: focusWatch)
-        let pinSource: BtrxBearingSource? = (bearing.pinpoint.isOpen && pinSrc != 0) ? snap.sources.first { $0.srcId == pinSrc } : nil
-        if pinSource == nil { pinWatch.clear() }
-        let pinCard = quietCard(pinSource, snap: snap, recent: recent, blocked: blocked, audible: audible, watch: pinWatch)
-        let ids = bearing.pinpoint.isOpen ? Set(pinCard?.candidates.map(\.srcId) ?? []) : []
-        if model.setRotateExempt(ids) && rebase && model.pinpointTempActive { model.rebasePinpointExempt() }
-        onQuietCards?(focusCard, pinCard)
-    }
-
-    private func quietCard(_ source: BtrxBearingSource?, snap: BtrxBearingSnapshot, recent: [UInt64: [Int]],
-                           blocked: Set<UInt64>, audible: Set<UInt64>, watch: BtrxRc475.Watch) -> BtrxRc475.QuietCard? {
-        guard let source else { watch.clear(); return nil }
-        let age = BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: source.lastHeardUs)
-        if !BtrxRc34.dropped(ageMs: age) { watch.clear(); return nil }
-        let ranked = BtrxRc475.rank(source, sources: snap.sources, nowUs: snap.tUs, recentRssi: recent,
-                                    blockedKeys: blocked, tempAudibleKeys: audible)
-        if let line = watch.note(quiet: source.uiName, ranked: ranked) { log.debug(line) }
-        let others = snap.sources.contains { other in
-            other.key != source.key && !other.superseded && !other.ignored
-                && BtrxRc34.ageMs(nowUs: snap.tUs, thenUs: other.lastHeardUs) <= BtrxRc34.liveMs
-        }
-        return BtrxRc475.QuietCard(quietKey: source.key, quietSrc: source.srcId, quietLabel: source.uiName,
-                                   sentence: BtrxRc475.sentence(label: source.uiName, quietMs: age, othersLive: others, candidates: ranked),
-                                   candidates: ranked)
+        if model.setRotateExempt([]) && rebase && model.pinpointTempActive { model.rebasePinpointExempt() }
     }
 }
 
@@ -1510,12 +1477,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
         central.onPinpointTemp = { [weak self] on in
             Task { @MainActor in self?.pinpointOthersMuted = on }
         }
-        central.onQuietCards = { [weak self] focus, pin in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.focusQuiet != focus { self.focusQuiet = focus }
-                if self.pinpointQuiet != pin { self.pinpointQuiet = pin }
-            }
+        central.onTrackAlias = { [weak self] alias in
+            Task { @MainActor in self?.trackAlias = alias }
         }
         central.onPinpointUi = { [weak self] view, updateView, rows, pending, bulk in
             Task { @MainActor in
@@ -1715,15 +1678,6 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// Row "Pinpoint this". Same as ``openPinpoint(key:)``.
     public func selectPinpoint(_ source: BtrxBearingSource) { openPinpoint(key: source.key) }
 
-    /// Focus on a went-quiet replacement. `via` is `focus` or `pinpoint`. Only a tap calls this.
-    public func followQuiet(key: UInt64, via: String) {
-        let card = via == BtrxRc475.VIA_PINPOINT ? pinpointQuiet : focusQuiet
-        guard let card, let c = card.candidates.first(where: { $0.key == key }) else { return }
-        bearing.logDebug(BtrxRc475.followLog(quiet: card.quietLabel, to: c.label, rank: c.rank, via: via))
-        if via == BtrxRc475.VIA_PINPOINT { openPinpoint(key: c.key, srcId: c.srcId) }
-        else { bearing.setFocus(c.key) }
-    }
-
     /// Closes the panel, stops the BBPIN line, and lets category rules mute the source again.
     public func closePinpoint() { central.closePinpoint() }
 
@@ -1823,10 +1777,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     @Published public private(set) var pinpoint: BtrxPinpoint.View?
     /// True while other sources are temporarily muted for the open Pinpoint panel.
     @Published public private(set) var pinpointOthersMuted = false
-    /// Went-quiet replacements for the focused source. Nil while that source is still heard.
-    @Published public private(set) var focusQuiet: BtrxRc475.QuietCard?
-    /// Went-quiet replacements for the pinpointed source. Nil while it is still heard or Pinpoint is closed.
-    @Published public private(set) var pinpointQuiet: BtrxRc475.QuietCard?
+    /// Old source key to the address that continued its track. Frozen lists keep that row's place.
+    @Published public private(set) var trackAlias: [UInt64: UInt64] = [:]
     /// Bearing sources unioned with signal, name, and pod-mute src ids. Order freezes while the picker is open.
     @Published public private(set) var pickerRows: [BtrxPinpoint.PickerRow] = []
     /// Seen-signal rows when the bearing engine has no view. At most one rebuild a second while shown.
@@ -1858,7 +1810,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 guard let self else { return }
                 if on && !running { self.bearingOn = false }
                 self.bearingError = error
-                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pinpointOthersMuted = false; self.focusQuiet = nil; self.pinpointQuiet = nil; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
+                if !running { self.bearingSnapshot = nil; self.bearingStatus = nil; self.pinpoint = nil; self.pinpointOthersMuted = false; self.trackAlias = [:]; self.pickerRows = []; self.nearbyRows = []; self.pinpointPendingNew = 0; self.bulkMuteSummary = .empty }
             } })
     }
 

@@ -149,7 +149,7 @@ public enum BtrxRc34 {
                quietReasonWins(reason) {
                 return reason
             }
-            return quietLine(source, sources: sources, nowUs: nowUs, ageMs: heard)
+            return ""
         }
         if let estimate = source.estimate {
             let lat = droneLat ?? source.latestRay?.apexLat

@@ -200,6 +200,7 @@ public enum BtrxReadiness {
         public var podBMissing = false
         /// Nil when unknown or 0xFFFF (never).
         public var bLinkAgeS: Int? = nil
+        public var cableLiveClear: Bool = false
         public var clockUnsynced = false
         /// Informational. A missing Drone Pod HEALTH is not itself a fail.
         public var droneHealthAgeS: Double? = nil
@@ -379,7 +380,7 @@ public enum BtrxReadiness {
             note("link_weak", "unknown", "-")
         }
 
-        let cableBad = input.podBMissing || (input.bLinkAgeS != nil && input.bLinkAgeS! > cableStaleS)
+        let cableBad = (input.podBMissing || (input.bLinkAgeS != nil && input.bLinkAgeS! > cableStaleS)) && !input.cableLiveClear
         if !pod {
             note("cable", "unknown", "-")
         } else if cableBad {

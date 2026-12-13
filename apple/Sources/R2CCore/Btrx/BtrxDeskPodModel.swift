@@ -434,6 +434,7 @@ public final class BtrxDeskPodModel {
     /// Arrival of the latest live frame accepted from the stored paired node this session; 0 = none.
     private var lastPairedHeardMs: Int64 = 0
     private var lastHealth: HealthReading?
+    private let cable = BtrxRc476.Cable()
     /// HEALTH flags bit 7 seen on a live pod that is not the remembered one, during an active pairing.
     private var peekedWaitNod = false
     /// HEALTH flags bit 4 seen on the candidate node while it is not the remembered pod, during waitKey.
@@ -1118,6 +1119,10 @@ public final class BtrxDeskPodModel {
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
+            if !meta.backlog {
+                cable.onHealth(portMissing: (h.flags & BtrxProtocol.FLAG_B_MISSING) != 0,
+                               linkAgeS: h.bLinkAgeS == 0xFFFF ? nil : h.bLinkAgeS, nowMs: meta.arrivalMs)
+            }
             if pairedPod != nil { podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs) }
             refreshWaitNodMessage()
             if let pod = pairedPod, meta.fromNode == pod.node {
@@ -1174,6 +1179,7 @@ public final class BtrxDeskPodModel {
                 let orient = try BtrxProtocol.parseOrient(frame.payload)
                 let now = clock()
                 imuCal.onOrient(orient, nowMs: now)
+                if !meta.backlog, let line = cable.onOrient(nowMs: now) { log.debug(line) }
                 compassTrust.noteOrient(atMs: now, ok: orient.ok, magCal: orient.magCal3,
                                         magUt: Double(orient.magUt), firmwareFieldOff: orient.fieldOff)
             }
@@ -1750,6 +1756,7 @@ public final class BtrxDeskPodModel {
         input.healthImuMissing = health.map { ($0.flags & BtrxProtocol.FLAG_IMU_MISSING) != 0 } ?? false
         input.recAgeMs = lastSteerRecAgeMs
         input.attGapMs = lastSteerAttGapMs
+        input.cableLiveClear = cable.liveClear
         input.deskConnected = link.phase == .ready && !pausedForUSB
         input.droneConnected = pairedPod != nil
         input.reportsIgnored = BtrxListenSession.shared.mode == .ignore
@@ -2349,6 +2356,9 @@ public final class BtrxDeskPodModel {
     /// Pinpoint opened or switched. The next mute push fills spare slots and logs the start line.
     public func armPinpointTemp(target: Int) { mutePlanner.armPinpointTemp(target: target) }
 
+    /// A merged track keeps its picker place.
+    public func retargetTrack(_ alias: [UInt64: UInt64]) { pinpointLists.retarget(alias) }
+
     public var pinpointTempActive: Bool { mutePlanner.tempActive }
 
     /// Temporary mutes, including ones that did not fit on the pod. Hidden from user lists.
@@ -2590,6 +2600,10 @@ public final class BtrxDeskPodModel {
         lastDetectMs = meta.arrivalMs
         trimDetects(meta.arrivalMs)
         sawSrcReport = true
+        if !meta.backlog {
+            let port = st.records.contains { $0.rssiPort != nil }
+            if let line = cable.onSrcReport(portRssi: port, portSilent: st.portSilent, nowMs: meta.arrivalMs) { log.debug(line) }
+        }
         srcUnsent = st.unsent
         if let prev = prevLost { srcLost += (st.lost - prev) & 0xFF }
         prevLost = st.lost

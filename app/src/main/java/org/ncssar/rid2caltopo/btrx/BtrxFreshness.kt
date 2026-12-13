@@ -59,6 +59,12 @@ class BtrxListOrder {
     }
 
     /** Live pass. Drops ids that are no longer fresh. Does not insert. */
+    /** Keep a merged track in its frozen place: the old id becomes the new id. */
+    fun retarget(alias: Map<Long, Long>) {
+        if (alias.isEmpty()) return
+        frozenIds = BtrxRc476.remapIds(frozenIds, alias)
+    }
+
     fun update(freshIds: List<Long>): List<Long> {
         if (!frozen) {
             refresh(freshIds)
