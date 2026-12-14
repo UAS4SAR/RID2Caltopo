@@ -7,6 +7,7 @@
 
 /* Begin PBXBuildFile section */
 		D71234567890123456789001 = {isa = PBXBuildFile; fileRef = D71234567890123456789002; };
+        A7A00000000000000000000B = {isa = PBXBuildFile; fileRef = A7A00000000000000000000A; };
         A76000000000000000000001 = {isa = PBXBuildFile; fileRef = A76000000000000000000002; };
         A75000000000000000000009 = {isa = PBXBuildFile; fileRef = A7500000000000000000000A; };
         A75000000000000000000007 = {isa = PBXBuildFile; fileRef = A75000000000000000000008; };
@@ -84,6 +85,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+        A7A00000000000000000000A = {isa = PBXFileReference; lastKnownFileType = folder; name = "btrx-firmware"; path = "../app/src/main/assets/btrx-firmware"; sourceTree = SOURCE_ROOT; };
 		D71234567890123456789002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleCaltopoPersonalAccountStore.swift; sourceTree = "<group>"; };
         A76000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = folder; name = "dji-cloud"; path = "../app/src/main/assets/dji-cloud"; sourceTree = SOURCE_ROOT; };
         A7500000000000000000000A = {isa = PBXFileReference; lastKnownFileType = folder; name = legal; path = "../app/src/main/assets/legal"; sourceTree = SOURCE_ROOT; };
@@ -163,7 +165,7 @@
 		};
 		100000000000000000000041 /* App */ = {
 			isa = PBXGroup;
-			children = (D71234567890123456789002, A76000000000000000000002, A7500000000000000000000A, A75000000000000000000008, A75000000000000000000002, A75000000000000000000006, A74000000000000000000002, A73000000000000000000004, A73000000000000000000002 /* AppleCaltopoPersonalProbe.swift */, 100000000000000000000011 /* RID2CaltopoAppleApp.swift */, 100000000000000000000012 /* ContentView.swift */, 100000000000000000000014 /* MediaMTXMobileController.swift */, 10000000000000000000001F /* AppleNetworkAddress.swift */, 100000000000000000000200 /* AppleDiagnosticLog.swift */, 100000000000000000000201 /* DiagnosticLogView.swift */, 100000000000000000000204 /* AboutPrivacyView.swift */, 100000000000000000000205 /* AppleLocationProvider.swift */, 100000000000000000000206 /* RIDAircraftDetailView.swift */, 100000000000000000000207 /* AppleOrgConfigImporter.swift */, 10000000000000000000021B /* RidMappingAdminView.swift */, 100000000000000000000208 /* AppleTrackerCoordinator.swift */, 10000000000000000000021C /* AppleManagedVideoPreflightPeer.swift */, 10000000000000000000021D /* AppleManagedVideoMediaPeer.swift */, 100000000000000000000209 /* AppleProximityAlertCenter.swift */, 100000000000000000000219 /* AppleSpokenWarningCenter.swift */, 10000000000000000000021E /* AppleAlertCoordinator.swift */, 10000000000000000000020A /* AppleStatusView.swift */, B74000000000000000000002 /* DeskPodView.swift */, B75000000000000000000002 /* CaptureStreamsCenter.swift */, B76000000000000000000002 /* AppleRecordingStatus.swift */, 10000000000000000000020B /* AppleTerrainElevationService.swift */, 10000000000000000000020C /* AppleClueStore.swift */, 10000000000000000000020D /* AppleMapOfflineManager.swift */, 10000000000000000000020E /* AppleOperationalAlertCenter.swift */, 100000000000000000000221 /* AppleAlertBellCenter.swift */, 10000000000000000000020F /* AppleNotamCenter.swift */, 100000000000000000000214 /* AppleAirspaceCenter.swift */, 100000000000000000000216 /* AppleLandRestrictionCenter.swift */, 100000000000000000000210 /* AppleStreamRegistry.swift */, 100000000000000000000211 /* AppleConfigurationTransfer.swift */, 100000000000000000000212 /* AppleCapturedVideoReview.swift */, 100000000000000000000213 /* AppleAnomalySettingsView.swift */, 100000000000000000000016 /* AppleVideoFrameSource.swift */, 100000000000000000000217 /* AppleLiveVideoSurface.swift */, 10000000000000000000001E /* AnomalyLiveView.swift */, 100000000000000000000018 /* RIDTrackViewModel.swift */, 100000000000000000000019 /* RIDTrackMapView.swift */, 10000000000000000000001A /* AppleTrackArchiveStore.swift */, 10000000000000000000001B /* AppleCaltopoSettings.swift */, 10000000000000000000001C /* AppleCaltopoPublisher.swift */, 10000000000000000000001D /* CaltopoSettingsView.swift */, 100000000000000000000202 /* Assets.xcassets */, 100000000000000000000203 /* PrivacyInfo.xcprivacy */, 100000000000000000000015 /* mediamtx.yml */,);
+			children = (D71234567890123456789002, A7A00000000000000000000A, A76000000000000000000002, A7500000000000000000000A, A75000000000000000000008, A75000000000000000000002, A75000000000000000000006, A74000000000000000000002, A73000000000000000000004, A73000000000000000000002 /* AppleCaltopoPersonalProbe.swift */, 100000000000000000000011 /* RID2CaltopoAppleApp.swift */, 100000000000000000000012 /* ContentView.swift */, 100000000000000000000014 /* MediaMTXMobileController.swift */, 10000000000000000000001F /* AppleNetworkAddress.swift */, 100000000000000000000200 /* AppleDiagnosticLog.swift */, 100000000000000000000201 /* DiagnosticLogView.swift */, 100000000000000000000204 /* AboutPrivacyView.swift */, 100000000000000000000205 /* AppleLocationProvider.swift */, 100000000000000000000206 /* RIDAircraftDetailView.swift */, 100000000000000000000207 /* AppleOrgConfigImporter.swift */, 10000000000000000000021B /* RidMappingAdminView.swift */, 100000000000000000000208 /* AppleTrackerCoordinator.swift */, 10000000000000000000021C /* AppleManagedVideoPreflightPeer.swift */, 10000000000000000000021D /* AppleManagedVideoMediaPeer.swift */, 100000000000000000000209 /* AppleProximityAlertCenter.swift */, 100000000000000000000219 /* AppleSpokenWarningCenter.swift */, 10000000000000000000021E /* AppleAlertCoordinator.swift */, 10000000000000000000020A /* AppleStatusView.swift */, B74000000000000000000002 /* DeskPodView.swift */, B75000000000000000000002 /* CaptureStreamsCenter.swift */, B76000000000000000000002 /* AppleRecordingStatus.swift */, 10000000000000000000020B /* AppleTerrainElevationService.swift */, 10000000000000000000020C /* AppleClueStore.swift */, 10000000000000000000020D /* AppleMapOfflineManager.swift */, 10000000000000000000020E /* AppleOperationalAlertCenter.swift */, 100000000000000000000221 /* AppleAlertBellCenter.swift */, 10000000000000000000020F /* AppleNotamCenter.swift */, 100000000000000000000214 /* AppleAirspaceCenter.swift */, 100000000000000000000216 /* AppleLandRestrictionCenter.swift */, 100000000000000000000210 /* AppleStreamRegistry.swift */, 100000000000000000000211 /* AppleConfigurationTransfer.swift */, 100000000000000000000212 /* AppleCapturedVideoReview.swift */, 100000000000000000000213 /* AppleAnomalySettingsView.swift */, 100000000000000000000016 /* AppleVideoFrameSource.swift */, 100000000000000000000217 /* AppleLiveVideoSurface.swift */, 10000000000000000000001E /* AnomalyLiveView.swift */, 100000000000000000000018 /* RIDTrackViewModel.swift */, 100000000000000000000019 /* RIDTrackMapView.swift */, 10000000000000000000001A /* AppleTrackArchiveStore.swift */, 10000000000000000000001B /* AppleCaltopoSettings.swift */, 10000000000000000000001C /* AppleCaltopoPublisher.swift */, 10000000000000000000001D /* CaltopoSettingsView.swift */, 100000000000000000000202 /* Assets.xcassets */, 100000000000000000000203 /* PrivacyInfo.xcprivacy */, 100000000000000000000015 /* mediamtx.yml */,);
 			path = App;
 			sourceTree = "<group>";
 		};
@@ -179,7 +181,7 @@
 		100000000000000000000050 /* RID2CaltopoApple */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 100000000000000000000070 /* Build configuration list for PBXNativeTarget "RID2CaltopoApple" */;
-			buildPhases = (100000000000000000000060 /* Sources */, 100000000000000000000020 /* Frameworks */, A79000000000000000000003 /* Embed Frameworks */, 100000000000000000000061 /* Resources */, A77000000000000000000001 /* Protected DJI provisioning */, A78000000000000000000001 /* Prepare hosted LGPL materials */,);
+			buildPhases = (100000000000000000000060 /* Sources */, 100000000000000000000020 /* Frameworks */, A79000000000000000000003 /* Embed Frameworks */, A7A00000000000000000000C /* Verify bundled btrx firmware */, 100000000000000000000061 /* Resources */, A77000000000000000000001 /* Protected DJI provisioning */, A78000000000000000000001 /* Prepare hosted LGPL materials */,);
 			buildRules = ();
 			dependencies = ();
 			name = RID2CaltopoApple;
@@ -216,10 +218,22 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		100000000000000000000061 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A76000000000000000000001, A75000000000000000000009, A75000000000000000000007, A75000000000000000000005, 100000000000000000000007 /* mediamtx.yml in Resources */, 100000000000000000000104 /* Assets.xcassets in Resources */, 100000000000000000000105 /* PrivacyInfo.xcprivacy in Resources */, 100000000000000000000117 /* whats_new.txt in Resources */,); runOnlyForDeploymentPostprocessing = 0;};
+		100000000000000000000061 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A7A00000000000000000000B, A76000000000000000000001, A75000000000000000000009, A75000000000000000000007, A75000000000000000000005, 100000000000000000000007 /* mediamtx.yml in Resources */, 100000000000000000000104 /* Assets.xcassets in Resources */, 100000000000000000000105 /* PrivacyInfo.xcprivacy in Resources */, 100000000000000000000117 /* whats_new.txt in Resources */,); runOnlyForDeploymentPostprocessing = 0;};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+        A7A00000000000000000000C /* Verify bundled btrx firmware */ = {
+            isa = PBXShellScriptBuildPhase;
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ();
+            name = "Verify bundled btrx firmware";
+            outputPaths = ();
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "if [ \"${ACTION:-}\" = \"install\" ] || [ \"${CONFIGURATION}\" = \"Release\" ]; then\n  /usr/bin/env python3 \"$SRCROOT/../tools/btrx-firmware/fetch.py\" --mode release\nelse\n  /usr/bin/env python3 \"$SRCROOT/../tools/btrx-firmware/fetch.py\" --mode debug\nfi";
+        };
         A77000000000000000000001 /* Protected DJI provisioning */ = {
             isa = PBXShellScriptBuildPhase;
             alwaysOutOfDate = 1;
