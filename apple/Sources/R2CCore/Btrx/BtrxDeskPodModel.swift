@@ -528,6 +528,10 @@ public final class BtrxDeskPodModel {
     private var gattqUptime: UInt32?
     private let gattqProtect = BtrxGattqProtect()
     private var podBuild = BtrxPodBuild()
+    /// Last HEALTH build from each node this link session, including connect backlog.
+    private var healthBuildByNode: [UInt32: (build: Int, atMs: Int64)] = [:]
+    /// The Desk Pod link reached READY at least once this process.
+    private var deskLinkWasReady = false
     private var lastScanLog: String?
     /// Scan / Ignore for this process. The map chip uses the same session.
     public private(set) var listenMode = BtrxListenMode.ignore
@@ -636,8 +640,10 @@ public final class BtrxDeskPodModel {
         pendingDetachReason = nil
         link = status
         pausedForUSB = bluetoothPausedForUSB
+        if status.phase == .ready { deskLinkWasReady = true }
         if previous.phase == .ready && status.phase != .ready {
             podBuild.reset()
+            healthBuildByNode.removeAll()
             endPinpointTemp(BtrxPodMuteSync.reasonDisconnect)
             scanLinkLost()
         }
@@ -693,6 +699,7 @@ public final class BtrxDeskPodModel {
         livePodKeysApplied = false
         pendingTableRecheck = false
         confirmedHealth.removeAll()
+        healthBuildByNode.removeAll()
         adoptionSuppressed = false
         power.onSessionStarted()
         if link.phase == .ready && pairedPod != nil { resendGattq() }
@@ -731,6 +738,7 @@ public final class BtrxDeskPodModel {
         livePodKeysApplied = false
         pendingTableRecheck = false
         confirmedHealth.removeAll()
+        healthBuildByNode.removeAll()
         podChannels.removeAll()
         adoptionSuppressed = false
         scanLinkLost()
@@ -995,6 +1003,8 @@ public final class BtrxDeskPodModel {
                          BtrxClient.nodeName(node), podId, source))
         onPaired(pod)
         noteScanPodAdopted()
+        // After the adoption mute reset, so a remembered HEALTH does not make that reset send.
+        applyRememberedHealth(node: node)
     }
 
     /// Any live frame from a pod node, including ones ``acceptsPodTraffic`` will not accept once a
@@ -1065,18 +1075,39 @@ public final class BtrxDeskPodModel {
                     }
                     if pairing.step == .waitKey && h.flags & BtrxProtocol.FLAG_PAIRING_HELD != 0 { failKeyHeld() }
                 }
-            default: if meta.fromNode != localNode && acceptsPodTraffic(frame, meta) { try onPodTraffic(frame, meta) }
+            default:
+                let pairedBacklogHealth = meta.backlog && frame.type == BtrxProtocol.HEALTH && pairedPod?.node == meta.fromNode
+                if meta.fromNode != localNode && (acceptsPodTraffic(frame, meta) || pairedBacklogHealth) {
+                    try onPodTraffic(frame, meta)
+                }
             }
         } catch {
             // Logged with decode-error by BtrxFrameLog; nothing to act on.
         }
-        // A live frame can complete an adoption that was waiting on this node. Backlog cannot.
-        // onPodTraffic only records build evidence once pairedPod is set, so the adopting
-        // frame is noted again after adoption. A second note of the same frame is the same result.
+        // A live frame can complete an adoption that was waiting on this node.
+        // Build evidence from a backlog HEALTH is kept (the connect backlog often holds the only HEALTH).
+        // onPodTraffic records build evidence once pairedPod is set; the adopting frame is noted again.
+        rememberHealthBuild(frame, meta)
         if !meta.backlog {
             considerAdoption()
             notePairedEvidence(frame, meta)
+        } else if frame.type == BtrxProtocol.HEALTH {
+            notePairedEvidence(frame, meta)
         }
+    }
+
+    /// Last HEALTH build per node this link session, including backlog. Not the Desk Pod's own HEALTH.
+    private func rememberHealthBuild(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
+        guard frame.type == BtrxProtocol.HEALTH else { return }
+        if let local = localNode, meta.fromNode == local { return }
+        guard let h = try? BtrxProtocol.parseHealth(frame.payload) else { return }
+        healthBuildByNode[meta.fromNode] = (build: h.buildHash, atMs: meta.arrivalMs)
+    }
+
+    /// The adopting frame was not a HEALTH: use the newest HEALTH already seen from this node.
+    private func applyRememberedHealth(node: UInt32) {
+        guard let remembered = healthBuildByNode[node] else { return }
+        podBuild.onHealth(build: remembered.build, nowMs: remembered.atMs)
     }
 
     private func notePairedEvidence(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) {
@@ -1120,20 +1151,20 @@ public final class BtrxDeskPodModel {
     }
 
     private func onPodTraffic(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) throws {
-        lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
+        if !meta.backlog { lastRssi = meta.rxRssi; lastSnr = meta.rxSnr }
         switch frame.type {
         case BtrxProtocol.HEALTH:
             let h = try BtrxProtocol.parseHealth(frame.payload)
+            // Build evidence is kept even when this HEALTH is connect backlog.
+            if pairedPod != nil { podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs) }
+            if meta.backlog { break }
             if pairedPod != nil, let previous = dronePodUptimeS, h.uptimeS < previous {
                 noteMuteSession(BtrxPodMuteSync.triggerHealth)
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
-            if !meta.backlog {
-                cable.onHealth(portMissing: (h.flags & BtrxProtocol.FLAG_B_MISSING) != 0,
-                               linkAgeS: h.bLinkAgeS == 0xFFFF ? nil : h.bLinkAgeS, nowMs: meta.arrivalMs)
-            }
-            if pairedPod != nil { podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs) }
+            cable.onHealth(portMissing: (h.flags & BtrxProtocol.FLAG_B_MISSING) != 0,
+                           linkAgeS: h.bLinkAgeS == 0xFFFF ? nil : h.bLinkAgeS, nowMs: meta.arrivalMs)
             refreshWaitNodMessage()
             if let pod = pairedPod, meta.fromNode == pod.node {
                 mutePlanner.notePod(podId: pod.podId, buildHash: h.buildHash)
@@ -1340,7 +1371,8 @@ public final class BtrxDeskPodModel {
             if !savedIgnores.isEmpty { savedIgnores.removeAll(); onSavedIgnores([]) }
             bulkStop(forget: true, why: "another Drone Pod was paired")
         }
-        if pairedPod != pod {
+        let resetBuild = pairedPod != pod
+        if resetBuild {
             imuCal.reset()
             clearCalEvidence()
             podBuild.reset()
@@ -1369,6 +1401,7 @@ public final class BtrxDeskPodModel {
         pairedHint = PairedHint(pod: pod, savedIgnoreIds: savedIgnores)
         onPaired(pod)
         noteScanPodAdopted()
+        if resetBuild { applyRememberedHealth(node: pod.node) }
         deferredTableCheck()
     }
 
@@ -1730,6 +1763,7 @@ public final class BtrxDeskPodModel {
         var input = BtrxReadiness.Input()
         input.nowMs = now
         input.deskReady = link.phase == .ready && !pausedForUSB
+        input.deskLinkLost = deskLinkWasReady && link.phase != .ready && link.phase != .pausedForUSB
         input.paired = pairedPod != nil
         input.pairedAgeMs = pairedPod == nil ? 0 : pairedAtMs.map { max(Int64(0), now - $0) } ?? 0
         let gate = gateBuild(nowMs: now)

@@ -23,6 +23,8 @@ public enum BtrxReadiness {
 
     public static let deskLinkShort = "Desk Pod not connected"
     public static let deskLinkText = "Desk Pod not connected. Turn the Desk Pod on and wait until the link is ready."
+    /// Desk Pod was READY earlier this session and is not READY now.
+    public static let deskLinkLostText = "Desk Pod link lost. Reconnecting..."
     public static let podPairShort = "no Drone Pod"
     public static let podPairText = "No Drone Pod is paired. Pair or adopt the Drone Pod on the Desk Pod screen before flight."
     public static let firmwareShort = "pod firmware too old"
@@ -157,6 +159,8 @@ public enum BtrxReadiness {
         public var nowMs: Int64 = 0
         /// Desk Pod link READY and not paused.
         public var deskReady = false
+        /// The link was READY earlier this session and is not READY now. Short text stays ``deskLinkShort``.
+        public var deskLinkLost = false
         public var paired = false
         /// Milliseconds since pair/adopt. 0 if unpaired.
         public var pairedAgeMs: Int64 = 0
@@ -249,7 +253,7 @@ public enum BtrxReadiness {
         }
 
         if input.deskReady { note("desk_link", "pass", "-") }
-        else { fail("desk_link", deskLinkShort, deskLinkText) }
+        else { fail("desk_link", deskLinkShort, input.deskLinkLost ? deskLinkLostText : deskLinkText) }
 
         if !input.deskReady { note("pod_pair", "unknown", "-") }
         else if input.paired { note("pod_pair", "pass", "-") }

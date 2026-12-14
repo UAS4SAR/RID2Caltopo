@@ -76,6 +76,8 @@ object BtrxReadiness {
     const val SHORT_COMPASS_LIVE = "compass disturbed"
 
     const val TEXT_DESK = "Desk Pod not connected. Turn the Desk Pod on and wait until the link is ready."
+    /** Desk link was READY earlier this session and is not READY now. Short text stays [SHORT_DESK]. */
+    const val TEXT_DESK_LOST = "Desk Pod link lost. Reconnecting..."
     const val TEXT_POD = "No Drone Pod is paired. Pair or adopt the Drone Pod on the Desk Pod screen before flight."
     const val TEXT_IMU_OK = "The Drone Pod IMU is not answering. Bearings cannot use attitude. Check the IMU board."
     const val TEXT_IMU_MOUNT = "Drone Pod IMU is not calibrated (mount). Bearings will be less accurate. On the Desk Pod screen, set the pod level and still, tap Calibrate, then tip the starboard side down 15\u201330\u00b0 when asked. Do this once after the lid goes on, and again if the IMU board is refitted. Motors off, on the bench \u2014 not in flight."
@@ -191,6 +193,12 @@ object BtrxReadiness {
          * Clears that fail until a later HEALTH says the link is bad again.
          */
         val cableLiveClear: Boolean = false,
+        /**
+         * The Desk Pod link was READY earlier this session and is not READY now.
+         * Switches [ID_DESK_LINK] fail text to [TEXT_DESK_LOST]. Default false keeps
+         * [TEXT_DESK] for a link that has not been up this session.
+         */
+        val deskLinkLost: Boolean = false,
     ) {
         val steerFresh: Boolean get() = steerAgeS != null && steerAgeS <= STEER_FRESH_S
     }
@@ -254,7 +262,9 @@ object BtrxReadiness {
         val bit6Usable = input.droneBuild == null || input.droneBuild >= BUILD_MOUNT
         val outcomes = LinkedHashMap<String, Outcome>()
 
-        outcomes[ID_DESK_LINK] = if (input.deskReady) pass(ID_DESK_LINK) else fail(ID_DESK_LINK, SHORT_DESK, TEXT_DESK)
+        outcomes[ID_DESK_LINK] = if (input.deskReady) pass(ID_DESK_LINK) else fail(
+            ID_DESK_LINK, SHORT_DESK, if (input.deskLinkLost) TEXT_DESK_LOST else TEXT_DESK,
+        )
 
         outcomes[ID_POD_PAIR] = when {
             !input.deskReady -> unknown(ID_POD_PAIR)

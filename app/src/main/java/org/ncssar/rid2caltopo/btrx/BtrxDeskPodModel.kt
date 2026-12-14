@@ -343,6 +343,8 @@ class BtrxDeskPodModel(
     private val deskLinkDrops = BtrxDeskLinkDrops { BtrxFieldLog.debug(log, it) }
     /** True once the choice is APPROVED or a USB debug link has been READY. */
     private var dropTracking = false
+    /** This process saw link phase READY. A later non-READY phase is a lost link, not a first connect. */
+    private var deskLinkWasReady = false
     /** [detach] reason, used when the next [setLink] has no failure text of its own. */
     private var detachReason: String? = null
     private var stepDeadlineMs = 0L
@@ -451,6 +453,8 @@ class BtrxDeskPodModel(
     private var livePodKeysApplied = false
     /** Node -> last live frame and last non-zero header pod_id. Backlog is not recorded. Cleared with the link. */
     private val podHeard = HashMap<Long, HeardPod>()
+    /** Latest HEALTH build from each pod node this link session, including connect-backlog HEALTH. */
+    private val lastPodHealthBuild = HashMap<Long, Pair<Int, Long>>()
     /** Confirmed HEALTH (confirmed == 1, non-zero pod_id) while this link has no POD_KEYS. Cleared with the link. */
     private val confirmedHealth = HashMap<Long, HeardPod>()
     private val outbox = ArrayList<Outgoing>()
@@ -511,6 +515,7 @@ class BtrxDeskPodModel(
             val previous = link
             link = status
             pausedForUsb = bluetoothPausedForUsb
+            if (status.phase == LinkPhase.READY) deskLinkWasReady = true
             if (deskChoice.phase == BtrxDeskPodChoice.Phase.APPROVED) dropTracking = true
             if (status.kind == LinkKind.USB && status.phase == LinkPhase.READY) dropTracking = true
             if (dropTracking) {
@@ -667,6 +672,7 @@ class BtrxDeskPodModel(
         livePodKeysApplied = false
         podHeard.clear()
         confirmedHealth.clear()
+        lastPodHealthBuild.clear()
     }
 
     /**
@@ -956,6 +962,16 @@ class BtrxDeskPodModel(
     }
 
     private fun onPodTraffic(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (meta.backlog) {
+            // A paired pod's HEALTH in the connect backlog is still its build. Nothing else from
+            // the backlog is current (RSSI, last HEALTH, cable, scan).
+            if (frame.type == P.HEALTH && pairedPod != null && meta.fromNode == pairedPod!!.node) {
+                runCatching { P.parseHealth(frame.payload) }.getOrNull()?.let {
+                    podBuild.onHealth(it.buildHash, meta.arrivalMs)
+                }
+            }
+            return
+        }
         lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
         when (frame.type) {
             P.HEALTH -> {
@@ -1625,6 +1641,7 @@ class BtrxDeskPodModel(
             bLinkAgeS = if (health == null) null else linkAge,
             clockUnsynced = health != null && health.flags and P.FLAG_CLOCK_UNSYNCED != 0,
             droneHealthAgeS = lastHealth?.let { ((now - it.arrivalMs).coerceAtLeast(0L) / 1000f) },
+            deskLinkLost = deskLinkWasReady && link.phase != LinkPhase.READY && link.phase != LinkPhase.PAUSED_FOR_USB,
             healthImuOk = health?.let { it.imuOk != 0 },
             healthImuMissing = health != null && health.flags and P.FLAG_IMU_MISSING != 0,
             recAgeMs = steerRecAgeMs,
@@ -2832,19 +2849,28 @@ class BtrxDeskPodModel(
      * second confirmed HEALTH can show that the health fallback was ambiguous.
      */
     private fun observePodFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        if (frame.type == P.HEALTH) rememberPodHealthLocked(frame, meta)
         if (!meta.backlog && meta.fromNode != localNode) notePodHeard(frame, meta)
-        if (acceptsPodTraffic(frame, meta)) onPodTraffic(frame, meta)
+        // Backlog HEALTH still reaches [onPodTraffic], which records only a paired pod's build.
+        if (acceptsPodTraffic(frame, meta) || (meta.backlog && frame.type == P.HEALTH)) onPodTraffic(frame, meta)
         considerAdoption()
         notePairedEvidenceLocked(frame, meta)
+    }
+
+    /** Last HEALTH build from this node in the current link session, backlog included. */
+    private fun rememberPodHealthLocked(frame: P.Frame, meta: BtrxClient.RadioMeta) {
+        val build = runCatching { P.parseHealth(frame.payload).buildHash }.getOrNull() ?: return
+        lastPodHealthBuild[meta.fromNode] = build to meta.arrivalMs
     }
 
     /**
      * The frame that adopted this pod is already past [onPodTraffic], which only records
      * build evidence once [pairedPod] is set. Recording it here covers that frame.
-     * A second note of the same frame does not change the result.
+     * A backlog HEALTH from the adopted node is recorded too. A second note of the same
+     * frame does not change the result.
      */
     private fun notePairedEvidenceLocked(frame: P.Frame, meta: BtrxClient.RadioMeta) {
-        if (meta.backlog) return
+        if (meta.backlog && frame.type != P.HEALTH) return
         val pod = pairedPod ?: return
         if (meta.fromNode != pod.node) return
         when (frame.type) {
@@ -2954,6 +2980,8 @@ class BtrxDeskPodModel(
         savedIgnores.clear()
         if (sameNode) savedIgnores += pairedHintIgnores
         resetPodBuildLocked()
+        // The adopting frame may not be a HEALTH. Use the latest HEALTH already seen from this node.
+        lastPodHealthBuild[node]?.let { (build, atMs) -> podBuild.onHealth(build, atMs) }
         pairedPod = pod
         pairedAtMs = clock()
         pairedVia = localNode

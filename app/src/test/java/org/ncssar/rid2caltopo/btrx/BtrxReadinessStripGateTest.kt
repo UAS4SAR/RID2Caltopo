@@ -15,19 +15,19 @@ class BtrxReadinessStripGateTest {
 
     @Test
     fun stripStaysHiddenUntilADeskPodIsSetUpAndDetected() {
-        assertFalse(BtrxReadinessStripGate.show(setUp = false, detected = true))
-        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = false))
+        assertFalse(BtrxReadinessStripGate.show(setUp = false, detected = true, choiceApproved = true, linkReady = true))
+        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = false, choiceApproved = true, linkReady = true))
         assertFalse(c.deskPodFoundThisSession())
         c.noteDeskPodDetected()
-        assertTrue(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
+        assertTrue(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession(), choiceApproved = true, linkReady = false))
         c.resetForTest()
         // Build 483: READY alone is a phase change and does not count as a Desk Pod seen.
         c.onLinkPhase(LinkPhase.READY)
         assertFalse(c.deskPodFoundThisSession())
         assertTrue(c.deskPodSeenThisSession())
-        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
+        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession(), choiceApproved = true, linkReady = true))
         c.forgetSession()
         assertFalse(c.deskPodFoundThisSession())
-        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
+        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession(), choiceApproved = true, linkReady = true))
     }
 }

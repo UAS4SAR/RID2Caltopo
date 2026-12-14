@@ -319,7 +319,8 @@ object BtrxManager {
         val snap = _snapshot.value
         chipSession.observe(snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb)
         val setUp = deskPodSetUp()
-        val next = BtrxMapStatus.status(
+        val gate = stripGate(snap)
+        val next = if (!gate.show) null else BtrxMapStatus.status(
             setUp, snap.link, setUp && bluetoothOff(), snap.bluetoothPausedForUsb,
             BtrxMapStatus.dronePodReporting(lastDronePodReportMs, android.os.SystemClock.elapsedRealtime()),
             deskPodSilent = snap.deskSilent,
@@ -715,6 +716,12 @@ object BtrxManager {
     private val _firmwareOffer = MutableStateFlow<String?>(null)
     /** Non-pink "update available" line while the Desk Pod link is READY and its build is older than the bundle. */
     val firmwareOffer: StateFlow<String?> = _firmwareOffer.asStateFlow()
+    private val _droneFirmwareOffer = MutableStateFlow<String?>(null)
+    /** Same for the paired Drone Pod's build evidence, when it is older than the bundle. */
+    val droneFirmwareOffer: StateFlow<String?> = _droneFirmwareOffer.asStateFlow()
+    private val _stripGateOpen = MutableStateFlow(false)
+    /** Map strip and status chip: set up, detected, and accepted or link-up. */
+    val stripGateOpen: StateFlow<Boolean> = _stripGateOpen.asStateFlow()
     private var lastBbota: String? = null
     @Volatile private var bundledFirmware: Int? = null
     private var bundledFirmwareLoaded = false
@@ -1283,12 +1290,31 @@ object BtrxManager {
         val snap = _snapshot.value
         val ready = snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb
         val text = BtrxFirmwareOffer.notice(ready, BtrxRadioCoordinator.deskPodFoundThisSession(), snap.deskBuild, bundled)
+        val droneBuild = when (val status = snap.podBuild) {
+            is BtrxPodBuild.Status.Ok -> status.build
+            is BtrxPodBuild.Status.Old -> status.build
+            else -> null
+        }
+        val droneText = BtrxFirmwareOffer.droneNotice(ready, snap.pairedPod != null, droneBuild, bundled)
         if (_firmwareOffer.value != text) _firmwareOffer.value = text
-        if (snap.deskBuild == null && bundled == null) return
-        val line = BtrxFirmwareOffer.logLine(snap.deskBuild, bundled, text != null)
+        if (_droneFirmwareOffer.value != droneText) _droneFirmwareOffer.value = droneText
+        if (droneBuild == null && snap.deskBuild == null && bundled == null) return
+        val line = BtrxFirmwareOffer.logLine(droneBuild, snap.deskBuild, bundled, text != null, droneText != null)
         if (line == lastBbota) return
         lastBbota = line
         logger.debug(line)
+    }
+
+    private data class GateDecision(val setUp: Boolean, val detected: Boolean, val accepted: Boolean, val show: Boolean)
+
+    /** Shared by the readiness strip and the map status chip. */
+    private fun stripGate(snap: BtrxDeskPodModel.Snapshot): GateDecision {
+        val setUp = deskPodSetUp()
+        val detected = BtrxRadioCoordinator.deskPodFoundThisSession()
+        val choiceApproved = snap.deskChoicePhase == BtrxDeskPodChoice.Phase.APPROVED || snap.link.kind == LinkKind.USB
+        val linkReady = snap.link.phase == LinkPhase.READY || snap.link.phase == LinkPhase.PAUSED_FOR_USB
+        val accepted = choiceApproved || linkReady
+        return GateDecision(setUp, detected, accepted, BtrxReadinessStripGate.show(setUp, detected, choiceApproved, linkReady))
     }
 
     private fun updateReadiness() {
@@ -1315,12 +1341,17 @@ object BtrxManager {
         val stripFails = report.fails.filter {
             BtrxRc39Display.omitQuietBanner(it.text, desk, drone, reportsIgnored) != null
         }
-        val setUp = deskPodSetUp()
-        val detected = BtrxRadioCoordinator.deskPodFoundThisSession()
-        val showStrip = BtrxReadinessStripGate.show(setUp, detected)
+        val gate = stripGate(_snapshot.value)
+        val setUp = gate.setUp
+        val detected = gate.detected
+        val showStrip = gate.show
+        _stripGateOpen.value = showStrip
         if (showStrip != stripGateShow) {
             stripGateShow = showStrip
-            logger.debug("BBREADY strip gate setUp=${if (setUp) 1 else 0} detected=${if (detected) 1 else 0} show=${if (showStrip) 1 else 0}")
+            logger.debug(
+                "BBREADY strip gate setUp=${if (setUp) 1 else 0} detected=${if (detected) 1 else 0} " +
+                    "accepted=${if (gate.accepted) 1 else 0} show=${if (showStrip) 1 else 0}",
+            )
         }
         val (strip, stripLogs) = if (showStrip) {
             synchronized(failStrip) { failStrip.update(stripFails, input.nowMs) }

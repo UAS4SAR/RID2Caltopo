@@ -63,6 +63,7 @@ struct DeskPodView: View {
                     Text(Text_.roleLine(s))
                     Text(Text_.firmwareLine(s))
                     if let offer = center.firmwareOffer { Text(offer) }
+                    if let drone = center.droneFirmwareOffer { Text(drone) }
                     Text(Text_.buttonConfirmLine(s)).font(.footnote)
                     if let n = s.buttonLastNotice { Text(n.text).font(.footnote) }
 
@@ -1181,6 +1182,26 @@ struct BtrxFailStripView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .foregroundStyle(.white)
                 .background(Color(white: 0.125).opacity(0.92))
+            } else if center.readinessStripVisible, center.snapshot.pairedPod != nil,
+                      center.firmwareOffer != nil || center.droneFirmwareOffer != nil {
+                // A fail owns the strip. Notices reuse this surface and stay non-blocking.
+                VStack(alignment: .leading, spacing: 2) {
+                    if let offer = center.firmwareOffer {
+                        Text(offer).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let drone = center.droneFirmwareOffer {
+                        Text(drone).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    center.bearing.logDebug(BtrxRc33.sheetTap("strip"))
+                    ui.statusSheet = true
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .foregroundStyle(.white)
+                .background(Color(white: 0.125).opacity(0.92))
             }
         }
         .onChange(of: center.snapshot.readiness.failIds, initial: true) { _, _ in
@@ -1210,6 +1231,9 @@ struct BtrxStatusSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if let offer = center.firmwareOffer {
                         Text(offer).font(.body).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let drone = center.droneFirmwareOffer {
+                        Text(drone).font(.body).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(report.fails, id: \.text) { item in
                         Text(item.text).font(.body).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

@@ -33,10 +33,23 @@ public enum BtrxFirmwareOffer {
         String(format: "Desk Pod firmware 0x%04x → 0x%04x update available", desk, bundled)
     }
 
-    /// One line when the comparison changes. No coordinates.
+    /// Drone Pod build older than the bundle. Nil unless the link is ready, a pod is paired, and both builds are known.
+    /// En dash. Lowercase `0x` and four hex digits.
+    public static func droneNotice(ready: Bool, paired: Bool, droneBuild: Int?, bundledBuild: Int?) -> String? {
+        guard ready, paired, let drone = droneBuild, let bundled = bundledBuild, drone < bundled else { return nil }
+        return String(format: "Drone Pod firmware 0x%04x – update to 0x%04x available", drone, bundled)
+    }
+
+    /// One line when the comparison changes. No coordinates. Desk-only form kept for existing callers.
     public static func logLine(desk: Int?, bundled: Int?, offer: Bool) -> String {
         let d = desk.map { String(format: "0x%04x", $0) } ?? "none"
         let b = bundled.map { String(format: "0x%04x", $0) } ?? "none"
         return "BBOTA desk=\(d) bundled=\(b) offer=\(offer ? 1 : 0)"
+    }
+
+    /// Change-only line including the Drone Pod offer. `offer` is the Desk Pod offer.
+    public static func logLine(drone: Int?, desk: Int?, bundled: Int?, offer: Bool, droneOffer: Bool) -> String {
+        func hex(_ n: Int?) -> String { n.map { String(format: "0x%04x", $0) } ?? "none" }
+        return "BBOTA drone=\(hex(drone)) desk=\(hex(desk)) bundled=\(hex(bundled)) offer=\(offer ? 1 : 0) drone_offer=\(droneOffer ? 1 : 0)"
     }
 }

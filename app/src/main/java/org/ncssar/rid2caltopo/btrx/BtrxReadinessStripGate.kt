@@ -1,10 +1,15 @@
 package org.ncssar.rid2caltopo.btrx
 
 /**
- * Whether the map's BTRX readiness strip may show. Hidden until a Desk Pod is set up
- * ([BtrxMapStatus.setUp]) and one has been found or a connection has started this session.
- * The readiness report itself is unchanged.
+ * Whether the map's BTRX readiness strip and status chip may show. Hidden until a Desk Pod
+ * is set up ([BtrxMapStatus.setUp]), one has been found this session, and the operator has
+ * accepted that Desk Pod or the link is already up. The readiness report itself is unchanged.
  */
 object BtrxReadinessStripGate {
-    fun show(setUp: Boolean, detected: Boolean): Boolean = setUp && detected
+    /**
+     * [choiceApproved]: Yes / a picked Desk Pod this session, or a USB debug link (no prompt).
+     * [linkReady]: link phase READY, including READY paused for USB.
+     */
+    fun show(setUp: Boolean, detected: Boolean, choiceApproved: Boolean, linkReady: Boolean): Boolean =
+        setUp && detected && (choiceApproved || linkReady)
 }

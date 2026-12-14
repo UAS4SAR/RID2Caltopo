@@ -1521,7 +1521,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
                 guard let self else { return }
                 self.deskPodDetected = found
                 self.updateFirmwareOffer()
-                self.noteStripGate()
+                self.updateMapStatus()
             }
         }
         central.onPinpointTemp = { [weak self] on in
@@ -1554,20 +1554,18 @@ public final class BtrxDeskPodCenter: ObservableObject {
     @Published public private(set) var mapStatus: BtrxMapStatus.Status?
     /// A Desk Pod advertisement or connection this session. The readiness strip stays hidden until this is set.
     @Published public private(set) var deskPodDetected = false
-    /// Non-pink "update available" line while the link is READY and the pod build is older than the bundle.
+    /// Desk Pod "update available" line while the link is READY and its build is older than the bundle.
     @Published public private(set) var firmwareOffer: String?
+    /// Drone Pod "update available" line. Nil unless READY, paired, and the pod build is older than the bundle.
+    @Published public private(set) var droneFirmwareOffer: String?
     private var chipSession = BtrxMapStatus.Session()
     private var bundledFirmware: Int?
     private var bundledLoadStarted = false
     private var lastBbota: String?
     private var stripGateShow: Bool?
 
-    /// Map readiness strip: set up (remembered Desk Pod) and detected this session.
-    public var readinessStripVisible: Bool {
-        BtrxReadinessStripGate.show(
-            setUp: BtrxMapStatus.setUp(bluetoothLinkEnabled: bluetoothEnabled, deskPodRemembered: rememberedPeripheral != nil),
-            detected: deskPodDetected)
-    }
+    /// Map readiness strip: set up, detected this session, and pairing accepted or the link is up.
+    public var readinessStripVisible: Bool { stripGate().show }
 
     /// Explicit link-on, connect or pair action: two minutes of "Connecting", then hide if no Desk Pod.
     private func requestChipConnect() {
@@ -1615,21 +1613,34 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     private func updateFirmwareOffer() {
         let ready = snapshot.link.phase == .ready && !snapshot.bluetoothPausedForUSB
-        let text = BtrxFirmwareOffer.notice(ready: ready, detected: deskPodDetected, deskBuild: snapshot.deskBuild, bundledBuild: bundledFirmware)
-        if firmwareOffer != text { firmwareOffer = text }
-        guard snapshot.deskBuild != nil || bundledFirmware != nil else { return }
-        let line = BtrxFirmwareOffer.logLine(desk: snapshot.deskBuild, bundled: bundledFirmware, offer: text != nil)
+        let desk = BtrxFirmwareOffer.notice(ready: ready, detected: deskPodDetected, deskBuild: snapshot.deskBuild, bundledBuild: bundledFirmware)
+        let droneBuild = snapshot.gateDroneBuild
+        let drone = BtrxFirmwareOffer.droneNotice(ready: ready, paired: snapshot.pairedPod != nil, droneBuild: droneBuild, bundledBuild: bundledFirmware)
+        if firmwareOffer != desk { firmwareOffer = desk }
+        if droneFirmwareOffer != drone { droneFirmwareOffer = drone }
+        guard snapshot.deskBuild != nil || bundledFirmware != nil || droneBuild != nil else { return }
+        let line = BtrxFirmwareOffer.logLine(drone: droneBuild, desk: snapshot.deskBuild, bundled: bundledFirmware, offer: desk != nil, droneOffer: drone != nil)
         guard line != lastBbota else { return }
         lastBbota = line
         OperationalBridgePacketLog.write?("DEBUG", "Btrx", line)
     }
 
-    private func noteStripGate() {
+    /// Strip and map chip stay hidden until the user accepts the Desk Pod, or the link is already up.
+    private func stripGate() -> (setUp: Bool, detected: Bool, accepted: Bool, show: Bool) {
         let setUp = BtrxMapStatus.setUp(bluetoothLinkEnabled: bluetoothEnabled, deskPodRemembered: rememberedPeripheral != nil)
-        let show = BtrxReadinessStripGate.show(setUp: setUp, detected: deskPodDetected)
-        guard show != stripGateShow else { return }
-        stripGateShow = show
-        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBREADY strip gate setUp=\(setUp ? 1 : 0) detected=\(deskPodDetected ? 1 : 0) show=\(show ? 1 : 0)")
+        let detected = deskPodDetected
+        let choiceApproved = BtrxReadinessStripGate.choiceApproved(choice: snapshot.deskPodChoice, linkKind: snapshot.link.kind)
+        let linkUp = BtrxReadinessStripGate.linkReady(phase: snapshot.link.phase)
+        let accepted = BtrxReadinessStripGate.accepted(choiceApproved: choiceApproved, linkReady: linkUp)
+        let show = BtrxReadinessStripGate.show(setUp: setUp, detected: detected, accepted: accepted)
+        return (setUp, detected, accepted, show)
+    }
+
+    private func noteStripGate() {
+        let gate = stripGate()
+        guard gate.show != stripGateShow else { return }
+        stripGateShow = gate.show
+        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBREADY strip gate setUp=\(gate.setUp ? 1 : 0) detected=\(gate.detected ? 1 : 0) accepted=\(gate.accepted ? 1 : 0) show=\(gate.show ? 1 : 0)")
     }
 
     private func updateMapStatus() {
@@ -1642,9 +1653,11 @@ public final class BtrxDeskPodCenter: ObservableObject {
                                         linkEnabled: bluetoothEnabled, readyEarlier: chipSession.readyEarlier,
                                         requestedAt: chipSession.requestedAt, now: ProcessInfo.processInfo.systemUptime,
                                         deskPodPowerOk: snapshot.deskSilentPowerOk)
-        guard next != mapStatus else { return }
-        mapStatus = next
-        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "map status: \(next?.text ?? "hidden")")
+        let published = stripGate().show ? next : nil
+        noteStripGate()
+        guard published != mapStatus else { return }
+        mapStatus = published
+        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "map status: \(published?.text ?? "hidden")")
     }
 
     /// The BTRX status chip: opens the Desk Pod view whatever the link state.
