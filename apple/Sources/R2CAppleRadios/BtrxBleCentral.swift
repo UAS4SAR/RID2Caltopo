@@ -128,6 +128,9 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var scanning = false
     private var found: [UUID: (CBPeripheral, Int)] = [:]
     private var foundNames: [UUID: String] = [:]
+    private var detection = BtrxDeskPodDetection()
+    /// Found or a connection started (true), or that session flag was cleared (false). BLE queue.
+    var onDetection: (@Sendable (Bool) -> Void)?
 
     private var peripheral: CBPeripheral?
     private var toRadio: CBCharacteristic?
@@ -657,6 +660,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     // MARK: connection
 
     private func status(_ phase: Model.LinkPhase, _ detail: String, _ name: String? = nil) {
+        if BtrxDeskPodDetection.connectionAttempt(phase) { noteDeskPodDetected() }
         model.setLink(Model.LinkStatus(kind: phase == .off ? .none : .bluetooth, phase: phase, detail: detail,
                                        deviceName: name ?? peripheral?.name,
                                        failedAttempts: backoff.failures, lastFailure: backoff.lastFailure))
@@ -1146,6 +1150,21 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         onPinpointTemp?(model.pinpointTempActive)
     }
 
+    private func noteDeskPodDetected() {
+        guard !detection.foundThisSession else { return }
+        detection.noteDetected()
+        onDetection?(true)
+    }
+
+    /// Link off or Desk Pod forgotten. The next find or connect sets the flag again.
+    func forgetDetection() {
+        queue.async { [self] in
+            guard detection.foundThisSession else { return }
+            detection.forget()
+            onDetection?(false)
+        }
+    }
+
     /// The app left the foreground, or is being terminated. Ends Pinpoint's temporary mutes.
     func endPinpointTemp(_ reason: String) {
         queue.async { [self] in
@@ -1205,6 +1224,7 @@ extension BtrxBleCentral: CBCentralManagerDelegate {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? p.name
         // Debug level, as Android: the session log keeps debug lines.
         if found[p.identifier] == nil { log.debug("ble: found \(name ?? "unnamed") rssi=\(rssi.intValue)") }
+        noteDeskPodDetected()
         found[p.identifier] = (p, rssi.intValue)
         if let name { foundNames[p.identifier] = name }
         if let id = approved, p.identifier == id { finishScan() }
@@ -1474,6 +1494,14 @@ public final class BtrxDeskPodCenter: ObservableObject {
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
         let activeScan = BtrxScan.readActiveScan(defaults)
         central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores, activeScan: activeScan)
+        central.onDetection = { [weak self] found in
+            Task { @MainActor in
+                guard let self else { return }
+                self.deskPodDetected = found
+                self.updateFirmwareOffer()
+                self.noteStripGate()
+            }
+        }
         central.onPinpointTemp = { [weak self] on in
             Task { @MainActor in self?.pinpointOthersMuted = on }
         }
@@ -1502,7 +1530,22 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// "BTRX: Active" / "BTRX: Inactive - <reason>" for the chip at the top of the map;
     /// nil (no chip) until BTRX is set up. Same as Android.
     @Published public private(set) var mapStatus: BtrxMapStatus.Status?
+    /// A Desk Pod advertisement or connection this session. The readiness strip stays hidden until this is set.
+    @Published public private(set) var deskPodDetected = false
+    /// Non-pink "update available" line while the link is READY and the pod build is older than the bundle.
+    @Published public private(set) var firmwareOffer: String?
     private var chipSession = BtrxMapStatus.Session()
+    private var bundledFirmware: Int?
+    private var bundledLoadStarted = false
+    private var lastBbota: String?
+    private var stripGateShow: Bool?
+
+    /// Map readiness strip: set up (remembered Desk Pod) and detected this session.
+    public var readinessStripVisible: Bool {
+        BtrxReadinessStripGate.show(
+            setUp: BtrxMapStatus.setUp(bluetoothLinkEnabled: bluetoothEnabled, deskPodRemembered: rememberedPeripheral != nil),
+            detected: deskPodDetected)
+    }
 
     /// Explicit link-on, connect or pair action: two minutes of "Connecting", then hide if no Desk Pod.
     private func requestChipConnect() {
@@ -1513,12 +1556,58 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     private func forgetChipSession() {
         chipSession.forget()
+        central.forgetDetection()
         updateMapStatus()
+        noteStripGate()
     }
 
     private func apply(_ s: Model.Snapshot) {
         snapshot = s
         updateMapStatus()
+        ensureBundledFirmware()
+        updateFirmwareOffer()
+        noteStripGate()
+    }
+
+    private func ensureBundledFirmware() {
+        if bundledLoadStarted { return }
+        bundledLoadStarted = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let build = Self.readBundledFirmware()
+            Task { @MainActor in
+                guard let self else { return }
+                self.bundledFirmware = build
+                self.updateFirmwareOffer()
+            }
+        }
+    }
+
+    /// The app bundle's `btrx-firmware/manifest.json`. Missing or unreadable: no notice.
+    /// Nonisolated: one small file read on a background queue, not the main actor.
+    nonisolated private static func readBundledFirmware() -> Int? {
+        let named = Bundle.main.url(forResource: "manifest", withExtension: "json", subdirectory: "btrx-firmware")
+        let nested = Bundle.main.resourceURL?.appendingPathComponent("btrx-firmware/manifest.json")
+        guard let url = named ?? nested, let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return BtrxFirmwareOffer.bundledBuild(manifestJSON: text)
+    }
+
+    private func updateFirmwareOffer() {
+        let ready = snapshot.link.phase == .ready && !snapshot.bluetoothPausedForUSB
+        let text = BtrxFirmwareOffer.notice(ready: ready, detected: deskPodDetected, deskBuild: snapshot.deskBuild, bundledBuild: bundledFirmware)
+        if firmwareOffer != text { firmwareOffer = text }
+        guard snapshot.deskBuild != nil || bundledFirmware != nil else { return }
+        let line = BtrxFirmwareOffer.logLine(desk: snapshot.deskBuild, bundled: bundledFirmware, offer: text != nil)
+        guard line != lastBbota else { return }
+        lastBbota = line
+        OperationalBridgePacketLog.write?("DEBUG", "Btrx", line)
+    }
+
+    private func noteStripGate() {
+        let setUp = BtrxMapStatus.setUp(bluetoothLinkEnabled: bluetoothEnabled, deskPodRemembered: rememberedPeripheral != nil)
+        let show = BtrxReadinessStripGate.show(setUp: setUp, detected: deskPodDetected)
+        guard show != stripGateShow else { return }
+        stripGateShow = show
+        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBREADY strip gate setUp=\(setUp ? 1 : 0) detected=\(deskPodDetected ? 1 : 0) show=\(show ? 1 : 0)")
     }
 
     private func updateMapStatus() {

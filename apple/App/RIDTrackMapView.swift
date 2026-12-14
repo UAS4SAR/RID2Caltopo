@@ -8763,7 +8763,7 @@ struct BtrxReadinessMapBanner: View {
         let conn = BtrxRc39Display.fromSnapshot(center.snapshot, reportsIgnored: BtrxListenSession.shared.mode == .ignore)
         let bodyText = BtrxRc39Display.omitQuietBanner(report.bannerBody, deskConnected: conn.desk, droneConnected: conn.drone, reportsIgnored: conn.ignored)
         Group {
-            if center.mapStatus != nil, !dismiss.hidden(ids), let body = bodyText {
+            if center.readinessStripVisible, center.mapStatus != nil, !dismiss.hidden(ids), let body = bodyText {
                 banner(report, body: body, ids: ids, desk: conn.desk, drone: conn.drone, ignored: conn.ignored)
             }
         }

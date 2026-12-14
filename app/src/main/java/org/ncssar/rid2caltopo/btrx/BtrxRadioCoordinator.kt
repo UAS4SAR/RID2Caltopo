@@ -40,6 +40,8 @@ object BtrxRadioCoordinator {
     @Volatile private var gattOpen = false
     /** The Desk Pod link reached READY in this app session. Until then a background hunt does not hold back Remote ID. */
     @Volatile private var seenThisSession = false
+    /** A Desk Pod advertisement, connect, GATT open, or USB attach this session. Not only READY. */
+    @Volatile private var deskPodFoundThisSession = false
     private val listeners = CopyOnWriteArrayList<Listener>()
 
     @JvmStatic
@@ -52,11 +54,18 @@ object BtrxRadioCoordinator {
         phase = next
         val ready = next == LinkPhase.READY
         if (ready) seenThisSession = true
+        if (connectionAttempt(next)) deskPodFoundThisSession = true
         if (wasReady != ready) listeners.forEach { runCatching { it.onDeskPodLinkReadyChanged(ready) } }
     }
 
     /** [BtrxBleLink]: a BluetoothGatt (session or pending connect) is open (true) or closed. */
-    fun onGattOpen(open: Boolean) { gattOpen = open }
+    fun onGattOpen(open: Boolean) {
+        gattOpen = open
+        if (open) deskPodFoundThisSession = true
+    }
+
+    /** A scan result, a connect that has not reported a phase yet, or a USB-attached Desk Pod. */
+    @JvmStatic fun noteDeskPodDetected() { deskPodFoundThisSession = true }
 
     @JvmStatic fun deskPodLinkBusy(): Boolean = isBusy(phase)
     @JvmStatic fun deskPodLinkReady(): Boolean = phase == LinkPhase.READY
@@ -74,8 +83,14 @@ object BtrxRadioCoordinator {
     fun deferPeriodicRestart(scanRunningMs: Long): Boolean = deferPeriodicRestart(deskPodLinkBusy() && seenThisSession, scanRunningMs)
 
     /** Link turned off or Desk Pod forgotten: a later background hunt does not defer Remote ID again until READY. */
-    @JvmStatic fun forgetSession() { seenThisSession = false }
+    @JvmStatic fun forgetSession() { seenThisSession = false; deskPodFoundThisSession = false }
     @JvmStatic fun deskPodSeenThisSession(): Boolean = seenThisSession
+    @JvmStatic fun deskPodFoundThisSession(): Boolean = deskPodFoundThisSession
+
+    /** Bonding, connecting, configuring, or READY. A scan that has not seen a Desk Pod is not one. */
+    internal fun connectionAttempt(phase: LinkPhase): Boolean =
+        phase == LinkPhase.BONDING || phase == LinkPhase.CONNECTING ||
+            phase == LinkPhase.CONFIGURING || phase == LinkPhase.READY
 
     /** Remote ID scan mode (ScanSettings.SCAN_MODE_*). */
     @JvmStatic
@@ -106,5 +121,7 @@ object BtrxRadioCoordinator {
     fun adapterResetAllowed(deskPodGattOpen: Boolean): Boolean = !deskPodGattOpen
 
     /** Tests only. */
-    internal fun resetForTest() { phase = LinkPhase.OFF; gattOpen = false; seenThisSession = false; listeners.clear() }
+    internal fun resetForTest() {
+        phase = LinkPhase.OFF; gattOpen = false; seenThisSession = false; deskPodFoundThisSession = false; listeners.clear()
+    }
 }

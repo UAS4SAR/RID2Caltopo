@@ -60,6 +60,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxTelemetryRoute
 @Composable
 fun DeskPodScreen(onDismiss: () -> Unit) {
     val s by BtrxManager.snapshot.collectAsState()
+    val firmwareOffer by BtrxManager.firmwareOffer.collectAsState()
     val bluetoothOn by BtrxManager.bluetoothEnabled.collectAsState()
     val usbDebugOn by BtrxManager.usbDebugEnabled.collectAsState()
     val telemetryWindow by BtrxManager.telemetryWindow.collectAsState()
@@ -151,6 +152,7 @@ fun DeskPodScreen(onDismiss: () -> Unit) {
                     SectionTitle("Desk Pod")
                     Text(BtrxDeskPodText.roleLine(s))
                     Text(BtrxDeskPodText.firmwareLine(s))
+                    firmwareOffer?.let { Text(it) }
                     Text(BtrxDeskPodText.buttonConfirmLine(s), style = MaterialTheme.typography.bodySmall)
                     s.buttonLastNotice?.let { Text(it.text, style = MaterialTheme.typography.bodySmall) }
 

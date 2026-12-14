@@ -1446,6 +1446,7 @@ private fun BtrxStatusSheetHost() {
 @Composable
 private fun BtrxStatusSheet() {
     val report by BtrxManager.readiness.collectAsState()
+    val firmwareOffer by BtrxManager.firmwareOffer.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val listen by BtrxManager.listenUi.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
@@ -1459,6 +1460,7 @@ private fun BtrxStatusSheet() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(BtrxRc33.SHEET_TITLE, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        firmwareOffer?.let { Text(it) }
         report.fails.forEach { Text(it.text, color = MaterialTheme.colorScheme.error) }
         report.advisories.forEach { Text(it.text) }
         Row(verticalAlignment = Alignment.CenterVertically) {

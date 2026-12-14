@@ -284,6 +284,8 @@ class BtrxDeskPodModel(
         val sawBno055: Boolean = false,
         /** Paired Drone Pod build, when a HEALTH has given one. */
         val droneBuild: Int? = null,
+        /** Desk Pod build: ROLE_REPORT when it is a Desk Pod, else its own HEALTH. Null before either. */
+        val deskBuild: Int? = null,
         /** Newest STEER roll, degrees (roll_x2 / 2). Null before the first STEER. */
         val steerRollDeg: Double? = null,
         /** Newest STEER pitch, degrees (pitch_x2 / 2). Null before the first STEER. */
@@ -1480,6 +1482,7 @@ class BtrxDeskPodModel(
             podMuteWarnings = podMuteWarnings.toList(),
             sawBno055 = imuCal.sawBno055(),
             droneBuild = lastHealth?.health?.buildHash,
+            deskBuild = deskBuildLocked(),
             steerRollDeg = steerRollX2?.div(2.0),
             steerPitchDeg = steerPitchX2?.div(2.0),
             steerAttitudeAgeS = BtrxTime.ageMs(now, steerAtMs)?.let { (it.coerceAtLeast(0L) / 1000L) },

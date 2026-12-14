@@ -62,6 +62,7 @@ struct DeskPodView: View {
                     section("Desk Pod")
                     Text(Text_.roleLine(s))
                     Text(Text_.firmwareLine(s))
+                    if let offer = center.firmwareOffer { Text(offer) }
                     Text(Text_.buttonConfirmLine(s)).font(.footnote)
                     if let n = s.buttonLastNotice { Text(n.text).font(.footnote) }
 
@@ -1159,7 +1160,7 @@ struct BtrxFailStripView: View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let shown = BtrxFailStrip.display(state: ui.strip, fails: fails, nowMs: now)
         Group {
-            if let text = shown.text {
+            if center.readinessStripVisible, let text = shown.text {
                 HStack(spacing: 8) {
                     Text(text).font(.caption).lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1183,6 +1184,11 @@ struct BtrxFailStripView: View {
             }
         }
         .onChange(of: center.snapshot.readiness.failIds, initial: true) { _, _ in
+            guard center.readinessStripVisible else { return }
+            log(ui.syncStrip(fails: fails, nowMs: Int64(Date().timeIntervalSince1970 * 1000), dismiss: false))
+        }
+        .onChange(of: center.readinessStripVisible) { _, show in
+            guard show else { return }
             log(ui.syncStrip(fails: fails, nowMs: Int64(Date().timeIntervalSince1970 * 1000), dismiss: false))
         }
     }
@@ -1202,6 +1208,9 @@ struct BtrxStatusSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let offer = center.firmwareOffer {
+                        Text(offer).font(.body).fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(report.fails, id: \.text) { item in
                         Text(item.text).font(.body).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                     }

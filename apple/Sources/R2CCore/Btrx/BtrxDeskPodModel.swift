@@ -305,6 +305,8 @@ public final class BtrxDeskPodModel {
         public var deskSilentPowerOk = false
         /// "Desk Pod restarted (power-on)" while fresh (the map chip), else nil.
         public var deskRestartNotice: String?
+        /// Desk Pod build: ROLE_REPORT when it is a Desk Pod, else its own HEALTH. Nil before either.
+        public var deskBuild: Int?
         /// The latest restart after a link drop, kept for the Desk Pod screen.
         public var deskRestart: BtrxDeskPodPower.Restart?
         /// The Desk Pod's own standard DeviceMetrics, when it sent any.
@@ -1639,6 +1641,7 @@ public final class BtrxDeskPodModel {
         s.deskSilentReason = power.silentReason
         s.deskSilentPowerOk = power.silentPowerOk
         s.deskRestartNotice = power.restartNotice(nowMs: now)
+        s.deskBuild = deskBuild
         s.deskRestart = power.restart
         s.deskDeviceMetrics = power.metrics
         s.deskDeviceMetricsAtMs = power.metricsAtMs

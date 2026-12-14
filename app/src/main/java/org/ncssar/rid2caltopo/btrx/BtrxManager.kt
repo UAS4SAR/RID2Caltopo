@@ -318,12 +318,7 @@ object BtrxManager {
         if (!installed) return
         val snap = _snapshot.value
         chipSession.observe(snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb)
-        val setUp = BtrxMapStatus.setUp(
-            bluetoothLinkEnabled = _bluetoothEnabled.value,
-            deskPodRemembered = prefs().getString(KEY_ADDRESS, null) != null,
-            usbLink = link != null,
-            pausedForUsb = snap.bluetoothPausedForUsb,
-        )
+        val setUp = deskPodSetUp()
         val next = BtrxMapStatus.status(
             setUp, snap.link, setUp && bluetoothOff(), snap.bluetoothPausedForUsb,
             BtrxMapStatus.dronePodReporting(lastDronePodReportMs, android.os.SystemClock.elapsedRealtime()),
@@ -691,6 +686,13 @@ object BtrxManager {
     private val failStrip = BtrxRc33.FailStrip()
     private val _failStrip = MutableStateFlow<BtrxRc33.Strip?>(null)
     val failStripState: StateFlow<BtrxRc33.Strip?> = _failStrip.asStateFlow()
+    private var stripGateShow: Boolean? = null
+    private val _firmwareOffer = MutableStateFlow<String?>(null)
+    /** Non-pink "update available" line while the Desk Pod link is READY and its build is older than the bundle. */
+    val firmwareOffer: StateFlow<String?> = _firmwareOffer.asStateFlow()
+    private var lastBbota: String? = null
+    @Volatile private var bundledFirmware: Int? = null
+    private var bundledFirmwareLoaded = false
     private val _statusSheet = MutableStateFlow(false)
     val statusSheetOpen: StateFlow<Boolean> = _statusSheet.asStateFlow()
     /** Scan / Ignore for this process only. Every launch starts in Ignore. Not a pod mute. */
@@ -1215,6 +1217,7 @@ object BtrxManager {
         _snapshot.value = model.snapshot()
         updateMapStatus()
         updateReadiness()
+        updateFirmwareOffer()
     }
 
     private val _readiness = MutableStateFlow(BtrxReadiness.evaluate(BtrxReadiness.Input()))
@@ -1226,6 +1229,42 @@ object BtrxManager {
     private val readinessLock = Any()
     private var loggedReadiness: BtrxReadiness.Report? = null
     private var readinessDismiss = BtrxReadiness.DismissState()
+
+    /** Same inputs as [updateMapStatus]. False before [install]. */
+    private fun deskPodSetUp(): Boolean {
+        if (!installed) return false
+        return BtrxMapStatus.setUp(
+            bluetoothLinkEnabled = _bluetoothEnabled.value,
+            deskPodRemembered = prefs().getString(KEY_ADDRESS, null) != null,
+            usbLink = link != null,
+            pausedForUsb = _snapshot.value.bluetoothPausedForUsb,
+        )
+    }
+
+    private fun bundledFirmwareBuild(): Int? {
+        if (bundledFirmwareLoaded) return bundledFirmware
+        bundledFirmwareLoaded = true
+        bundledFirmware = runCatching {
+            appContext.assets.open("btrx-firmware/manifest.json").bufferedReader().use { reader ->
+                BtrxFirmwareOffer.bundledBuild(reader.readText())
+            }
+        }.getOrNull()
+        return bundledFirmware
+    }
+
+    private fun updateFirmwareOffer() {
+        if (!installed) return
+        val bundled = bundledFirmwareBuild()
+        val snap = _snapshot.value
+        val ready = snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb
+        val text = BtrxFirmwareOffer.notice(ready, BtrxRadioCoordinator.deskPodFoundThisSession(), snap.deskBuild, bundled)
+        if (_firmwareOffer.value != text) _firmwareOffer.value = text
+        if (snap.deskBuild == null && bundled == null) return
+        val line = BtrxFirmwareOffer.logLine(snap.deskBuild, bundled, text != null)
+        if (line == lastBbota) return
+        lastBbota = line
+        logger.debug(line)
+    }
 
     private fun updateReadiness() {
         val roll = bearing.snapshot.value?.stats?.rollDistrusted
@@ -1251,7 +1290,18 @@ object BtrxManager {
         val stripFails = report.fails.filter {
             BtrxRc39Display.omitQuietBanner(it.text, desk, drone, reportsIgnored) != null
         }
-        val (strip, stripLogs) = synchronized(failStrip) { failStrip.update(stripFails, input.nowMs) }
+        val setUp = deskPodSetUp()
+        val detected = BtrxRadioCoordinator.deskPodFoundThisSession()
+        val showStrip = BtrxReadinessStripGate.show(setUp, detected)
+        if (showStrip != stripGateShow) {
+            stripGateShow = showStrip
+            logger.debug("BBREADY strip gate setUp=${if (setUp) 1 else 0} detected=${if (detected) 1 else 0} show=${if (showStrip) 1 else 0}")
+        }
+        val (strip, stripLogs) = if (showStrip) {
+            synchronized(failStrip) { failStrip.update(stripFails, input.nowMs) }
+        } else {
+            null to emptyList()
+        }
         stripLogs.forEach { logger.debug(it) }
         _failStrip.value = strip
         BtrxFieldLog.debugAll(logger, report.logTransitions(loggedReadiness))
@@ -1428,6 +1478,7 @@ object BtrxManager {
     }
 
     private fun connect(device: UsbDevice) {
+        BtrxRadioCoordinator.noteDeskPodDetected()
         if (!_usbDebugEnabled.value) {
             if (!powerOnlyLogged) {
                 powerOnlyLogged = true

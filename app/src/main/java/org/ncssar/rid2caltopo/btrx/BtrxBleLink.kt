@@ -382,6 +382,7 @@ class BtrxBleLink(
 
     private fun onFound(dev: BluetoothDevice, rssi: Int, name: String?) {
         if (!scanning || dev.address in rejected) return
+        BtrxRadioCoordinator.noteDeskPodDetected()
         // Debug level: the session log drops INFO lines at the default level.
         if (dev.address !in found) log.debug("ble: found ${name ?: "unnamed"} ${dev.address.takeLast(5)} rssi=$rssi")
         found[dev.address] = dev to rssi
