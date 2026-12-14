@@ -1,11 +1,13 @@
 Latest changes:
-- Map packages now include available USGS and USFS basemaps, contours, terrain, and obstacle data for the selected area.
-- A short notice on the map shows when a live stream is not being recorded, with one tap to start recording.
-- Every live video view, including the small picture-in-picture, now always shows whether it is recording, and the app speaks a warning when a stream connects without being recorded.
-- Turning off Capture Streams now asks first, and turning it on or off no longer interrupts live video.
-- Recordings now finish saving before the app closes, and any recording interrupted by a crash or shutdown is recovered the next time the app opens.
-- Flight storage problems, including a read-only or swapped SD card, no longer interrupt live video or repeat the same pop-up.
-- This device's location is used to place you on the map only while an app screen is visible, and the privacy policy explains how it is used.
-- A pilot callsign is now required before a drone can be confirmed as yours, and the Mine and Not Mine buttons sit at the top of the panel.
-- Capturing a clue from a live stream now uses the camera button.
-- The drone status label on the map has fixed-width fields so it no longer jitters.
+- The camera footprint and its centre crosshair now use the drone's height above the ground from terrain data, so they stay visible when the drone is below its takeoff height.
+- BTRX Desk Pod and Drone Pod support: pair the pods, see nearby Bluetooth signals on the map with a direction and a search area, and hear and see cues while searching.
+- BTRX signals are labelled by name or device type with icons, and labels avoid overlapping each other.
+- Mute, Focus and Pinpoint help narrow the search to one signal, and a signal that goes quiet lists likely replacement addresses.
+- A lost signal's track is carried over automatically to its new address when it can be matched.
+- Tap a BTRX label and choose Submit clue to save the signal as a clue, with an accuracy ring showing its estimated range.
+- Accuracy rings and clue descriptions use your Imperial or Metric units preference.
+- Recording status is more reliable, with fewer false "not recording" warnings.
+- The app no longer mutes BTRX signals on its own; muting is always your choice.
+- A pre-flight readiness check warns about pod problems, such as the IMU calibration, before a flight.
+- Logs no longer contain precise coordinates.
+- Upcoming: a map coverage layer that shades the ground the camera has searched.

@@ -1,0 +1,13 @@
+Latest changes:
+- The camera footprint and its centre crosshair now use the drone's height above the ground from terrain data, so they stay visible when the drone is below its takeoff height.
+- BTRX Desk Pod and Drone Pod support: pair the pods, see nearby Bluetooth signals on the map with a direction and a search area, and hear and see cues while searching.
+- BTRX signals are labelled by name or device type with icons, and labels avoid overlapping each other.
+- Mute, Focus and Pinpoint help narrow the search to one signal, and a signal that goes quiet lists likely replacement addresses.
+- A lost signal's track is carried over automatically to its new address when it can be matched.
+- Tap a BTRX label and choose Submit clue to save the signal as a clue, with an accuracy ring showing its estimated range.
+- Accuracy rings and clue descriptions use your Imperial or Metric units preference.
+- Recording status is more reliable, with fewer false "not recording" warnings.
+- The app no longer mutes BTRX signals on its own; muting is always your choice.
+- A pre-flight readiness check warns about pod problems, such as the IMU calibration, before a flight.
+- Logs no longer contain precise coordinates.
+- Upcoming: a map coverage layer that shades the ground the camera has searched.
