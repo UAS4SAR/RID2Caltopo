@@ -52,4 +52,38 @@ public enum BtrxFirmwareOffer {
         func hex(_ n: Int?) -> String { n.map { String(format: "0x%04x", $0) } ?? "none" }
         return "BBOTA drone=\(hex(drone)) desk=\(hex(desk)) bundled=\(hex(bundled)) offer=\(offer ? 1 : 0) drone_offer=\(droneOffer ? 1 : 0)"
     }
+
+    /// First build that can enter the bootloader over the air. Older builds need USB.
+    public static let otaMinimum = 0x0119
+
+    public struct Row: Identifiable, Sendable, Equatable {
+        public enum Action: Sendable, Equatable { case update, usb }
+        public let node: BtrxOtaNode
+        public let build: Int
+        public let bundled: Int
+        public let action: Action
+        public var id: Int { node.rawValue }
+        public var showsUpdate: Bool { action == .update }
+        public var text: String {
+            switch action {
+            case .update: return BtrxOtaText.rowUpdate(node.title, build, bundled)
+            case .usb: return BtrxOtaText.rowUsb(node.title, build)
+            }
+        }
+    }
+
+    /// One row per node whose build is known, non-zero, and older than the bundle.
+    /// Port build 0 or missing is not a row. Readiness fails do not hide rows: `readinessFailing` is ignored.
+    /// Nothing before the Desk Pod link is READY and pairing has been accepted.
+    public static func rows(linkReady: Bool, pairingAccepted: Bool, portBuild: Int?, starboardBuild: Int?,
+                            deskBuild: Int?, bundledBuild: Int?, readinessFailing: Bool = false) -> [Row] {
+        _ = readinessFailing
+        guard linkReady, pairingAccepted, let bundled = bundledBuild else { return [] }
+        let ordered: [(BtrxOtaNode, Int?)] = [(.port, portBuild), (.starboard, starboardBuild), (.desk, deskBuild)]
+        return ordered.compactMap { node, build in
+            guard let build, build != 0, build < bundled else { return nil }
+            let action: Row.Action = build >= otaMinimum ? .update : .usb
+            return Row(node: node, build: build, bundled: bundled, action: action)
+        }
+    }
 }

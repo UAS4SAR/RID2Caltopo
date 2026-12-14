@@ -519,6 +519,75 @@ object BtrxProtocol {
         return CtrlAck(u8(p, 0), u8(p, 1), u8(p, 2), u32(p, 3), u32(p, 7))
     }
 
+    /** START/STOP payload (0x40 / 0x41): session_id u32, time_ms u32, profile u8. */
+    const val STOP_LEN = 9
+
+    fun stopPayload(sessionId: Long, timeMs: Long, profile: Int): ByteArray {
+        val out = ByteArray(STOP_LEN)
+        putU32(out, 0, sessionId)
+        putU32(out, 4, timeMs)
+        out[8] = (profile and 0xFF).toByte()
+        return out
+    }
+
+    /** STOP (0x41) to a pod. Header pod_id is the paired pod's for starboard, 0 for the Desk Pod. */
+    fun stopFrame(seq: Int, podId: Long, sessionId: Long, timeMs: Long, profile: Int): ByteArray =
+        encodeFrame(STOP, seq = seq, podId = podId, payload = stopPayload(sessionId, timeMs, profile))
+
+    // DFU_REQ / DFU_ACK (build 0x0119). Target 1 port, 2 starboard, 3 Desk Pod. Op 1 arm, 2 go.
+    const val DFU_REQ_LEN = 6
+    const val DFU_ACK_LEN = 13
+    const val DFU_T_PORT = 1
+    const val DFU_T_STARBOARD = 2
+    const val DFU_T_DESK = 3
+    const val DFU_OP_ARM = 1
+    const val DFU_OP_GO = 2
+    const val DFU_S_ARMED = 0
+    const val DFU_S_RESTARTING = 1
+    const val DFU_S_BAD_REQUEST = 2
+    const val DFU_S_BAD_TOKEN = 3
+    const val DFU_S_BUSY = 4
+    const val DFU_S_PORT_NOT_HEARD = 5
+
+    fun dfuStatusName(status: Int): String = when (status) {
+        DFU_S_ARMED -> "ARMED"
+        DFU_S_RESTARTING -> "RESTARTING"
+        DFU_S_BAD_REQUEST -> "BAD_REQUEST"
+        DFU_S_BAD_TOKEN -> "BAD_TOKEN"
+        DFU_S_BUSY -> "BUSY"
+        DFU_S_PORT_NOT_HEARD -> "PORT_NOT_HEARD"
+        else -> status.toString()
+    }
+
+    /** DFU_REQ payload, 6 bytes: target u8, op u8, token u32 LE. */
+    fun dfuReqPayload(target: Int, op: Int, token: Long): ByteArray {
+        val out = ByteArray(DFU_REQ_LEN)
+        out[0] = (target and 0xFF).toByte()
+        out[1] = (op and 0xFF).toByte()
+        putU32(out, 2, token)
+        return out
+    }
+
+    fun dfuReqFrame(seq: Int, podId: Long, target: Int, op: Int, token: Long): ByteArray =
+        encodeFrame(DFU_REQ, seq = seq, podId = podId, payload = dfuReqPayload(target, op, token))
+
+    /**
+     * Bootloader address from DFU_ACK: 6 bytes, least significant first, shown most significant
+     * first as `AA:BB:CC:DD:EE:FF`.
+     */
+    fun dfuAddressText(lsbFirst: ByteArray): String {
+        require(lsbFirst.size == 6) { "dfu address is 6 bytes" }
+        return (5 downTo 0).joinToString(":") { "%02X".format(lsbFirst[it].toInt() and 0xFF) }
+    }
+
+    /** DFU_ACK, exactly 13 bytes. A shorter payload is rejected. */
+    data class DfuAck(val status: Int, val target: Int, val op: Int, val token: Long, val address: String)
+
+    fun parseDfuAck(p: ByteArray): DfuAck {
+        need(p, DFU_ACK_LEN, "DFU_ACK")
+        return DfuAck(u8(p, 0), u8(p, 1), u8(p, 2), u32(p, 3), dfuAddressText(p.copyOfRange(7, 13)))
+    }
+
     data class ScanCfg(
         val interval625us: Int, val window625us: Int, val phy: Int, val rssiFloor: Int, val reportMs: Int,
         val dedupMs: Int, val channelMask: Int, val profileId: Int, val activeScan: Int, val result: Int?,
@@ -597,6 +666,12 @@ object BtrxProtocol {
         val portScanLostPerS: Int? = null,
         val portUartLostPerS: Int? = null,
         val uartState: Int? = null,
+        /**
+         * Bytes 70-71, u16 LE (build 0x0119): the port board's build from PORT_STAT.
+         * Null when the payload is shorter than 72 bytes. 0 = port not heard for 3 s, or port
+         * is older than 0x0119. Starboard's own build stays in [buildHash].
+         */
+        val portBuild: Int? = null,
     )
 
     /** HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH. */
@@ -632,6 +707,8 @@ object BtrxProtocol {
      */
     const val HEALTH_CABLE_LEN = 69
     const val HEALTH_UART_LEN = 70
+    /** 72-byte HEALTH (build 0x0119): bytes 70-71 are the port board's build. 0 = unknown. */
+    const val HEALTH_PORT_BUILD_LEN = 72
     const val GATTQ_ON = 0x01
     const val GATTQ_RUNNING = 0x02
     const val UART_POD_A_FAST = 0x01
@@ -730,6 +807,7 @@ object BtrxProtocol {
             portScanLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 65).let { if (it == 0xFFFF) null else it } else null,
             portUartLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 67) else null,
             uartState = if (p.size >= HEALTH_UART_LEN) u8(p, 69) else null,
+            portBuild = if (p.size >= HEALTH_PORT_BUILD_LEN) u16(p, 70) else null,
         )
     }
 

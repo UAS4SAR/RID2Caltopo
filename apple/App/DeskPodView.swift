@@ -62,8 +62,7 @@ struct DeskPodView: View {
                     section("Desk Pod")
                     Text(Text_.roleLine(s))
                     Text(Text_.firmwareLine(s))
-                    if let offer = center.firmwareOffer { Text(offer) }
-                    if let drone = center.droneFirmwareOffer { Text(drone) }
+                    BtrxFirmwareRows(center: center, session: center.ota, place: .desk)
                     Text(Text_.buttonConfirmLine(s)).font(.footnote)
                     if let n = s.buttonLastNotice { Text(n.text).font(.footnote) }
 
@@ -138,6 +137,8 @@ struct DeskPodView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Dismiss", action: onDismiss) }
             }
+            .onAppear { center.noteDeskPodCover(true) }
+            .onDisappear { center.noteDeskPodCover(false) }
             .alert(alertTitle(replacing),
                    isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
                    presenting: replacing) { r in
@@ -215,7 +216,7 @@ private struct BtrxReadinessDeskCard: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .padding(.bottom, 8)
     }
 }
@@ -1147,6 +1148,115 @@ final class BtrxRc33Model: ObservableObject {
     }
 }
 
+/// Firmware rows under the readiness strip, and the same rows on the Desk Pod screen and the status sheet.
+/// "Update" opens one confirmation for every row. The sheet is presented by whichever surface is in front.
+struct BtrxFirmwareRows: View {
+    enum Place { case map, desk, status }
+    @ObservedObject var center: BtrxDeskPodCenter
+    @ObservedObject var session: BtrxOtaSession
+    var place: Place
+    @ObservedObject private var ui = BtrxRc33Model.shared
+
+    private var presentSheet: Bool {
+        switch place {
+        case .map: return center.deskPodCover == 0 && !ui.statusSheet
+        case .status: return ui.statusSheet && center.deskPodCover == 0
+        case .desk: return center.deskPodCover > 0
+        }
+    }
+
+    var body: some View {
+        let rows = center.firmwareRows
+        Group {
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: place == .map ? 4 : 8) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(row.text)
+                                .font(place == .map ? .caption : .body)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if row.showsUpdate {
+                                Spacer(minLength: 8)
+                                Button(BtrxOtaText.updateButton) {
+                                    session.open(rows: center.firmwareRows, bundled: center.bundledFirmwareBuild ?? 0)
+                                }
+                                .font(place == .map ? .caption.weight(.semibold) : .body)
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(place == .map ? EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10) : EdgeInsets())
+                .foregroundStyle(place == .map ? Color.white : Color.primary)
+                .background(place == .map ? Color(white: 0.125).opacity(0.92) : Color.clear)
+            }
+        }
+        .sheet(isPresented: Binding(get: { presentSheet && session.sheet.mode != .hidden }, set: { _ in })) {
+            BtrxOtaSheetView(session: session)
+        }
+        .onChange(of: session.ignoreEpoch) { _, _ in
+            if ui.listen != .ignore { _ = ui.setListen(.ignore) }
+        }
+    }
+}
+
+/// Confirmation, progress, and result for an over-the-air pod firmware update.
+struct BtrxOtaSheetView: View {
+    @ObservedObject var session: BtrxOtaSession
+
+    var body: some View {
+        let s = session.sheet
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(s.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if s.mode == .confirm {
+                        Toggle(BtrxOtaText.ground, isOn: Binding(get: { s.groundOn }, set: { session.setGround($0) }))
+                        if let reason = s.airborneReason {
+                            Text(reason).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if !s.step.isEmpty {
+                        Text(s.step).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let progress = s.progress {
+                        Text(progress).fontWeight(.semibold)
+                    }
+                    if let overall = s.overall {
+                        Text(overall).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle(s.title.isEmpty ? BtrxOtaText.title : s.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if s.showsCancel {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(BtrxOtaText.cancel) { session.cancel() }
+                    }
+                }
+                if s.showsStart {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(BtrxOtaText.start) { session.start() }
+                            .disabled(!s.startEnabled)
+                    }
+                }
+                if s.showsClose {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(BtrxOtaText.close) { session.close() }
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(s.mode == .progress)
+    }
+}
+
 /// One line under the status chips. Advisories never get a banner. × or a cleared id suppresses
 /// that id for five minutes; the chip still shows it.
 struct BtrxFailStripView: View {
@@ -1182,26 +1292,6 @@ struct BtrxFailStripView: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .foregroundStyle(.white)
                 .background(Color(white: 0.125).opacity(0.92))
-            } else if center.readinessStripVisible, center.snapshot.pairedPod != nil,
-                      center.firmwareOffer != nil || center.droneFirmwareOffer != nil {
-                // A fail owns the strip. Notices reuse this surface and stay non-blocking.
-                VStack(alignment: .leading, spacing: 2) {
-                    if let offer = center.firmwareOffer {
-                        Text(offer).font(.caption).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let drone = center.droneFirmwareOffer {
-                        Text(drone).font(.caption).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    center.bearing.logDebug(BtrxRc33.sheetTap("strip"))
-                    ui.statusSheet = true
-                }
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .foregroundStyle(.white)
-                .background(Color(white: 0.125).opacity(0.92))
             }
         }
         .onChange(of: center.snapshot.readiness.failIds, initial: true) { _, _ in
@@ -1229,12 +1319,7 @@ struct BtrxStatusSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let offer = center.firmwareOffer {
-                        Text(offer).font(.body).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let drone = center.droneFirmwareOffer {
-                        Text(drone).font(.body).fixedSize(horizontal: false, vertical: true)
-                    }
+                    BtrxFirmwareRows(center: center, session: center.ota, place: .status)
                     ForEach(report.fails, id: \.text) { item in
                         Text(item.text).font(.body).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                     }

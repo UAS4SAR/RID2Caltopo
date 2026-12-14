@@ -70,6 +70,13 @@ object BtrxFrameLog {
             "version=${it.version} op=${it.op} ok=${it.ok} list_crc=0x%04x stored=${it.stored}".format(it.listCrc) +
                 (it.srcId?.let { id -> " src_id=0x%04x".format(id) } ?: "")
         }
+        P.DFU_REQ -> if (p.size < P.DFU_REQ_LEN) "short" else {
+            val token = P.u32(p, 2)
+            "target=${p[0].toInt() and 0xFF} op=${p[1].toInt() and 0xFF} token=0x%08x".format(token)
+        }
+        P.DFU_ACK -> runCatching { P.parseDfuAck(p) }.getOrNull()?.let {
+            "status=${P.dfuStatusName(it.status)} target=${it.target} op=${it.op} token=0x%08x address=${it.address}".format(it.token)
+        } ?: "short"
         P.HEALTH -> P.parseHealth(p).let {
             "uptime_s=%d build_hash=0x%04x role=%s source=%s confirmed=%d flags=%s b_link_age_s=%s imu_ok=%d die_temp_c=%d adv_port=%d adv_stbd=%d lora_rssi=%d lora_snr=%d clock_offset_ms=%d cfg_v=%d filter_v=%d tx=%s error_flags=0x%02x scanning=%d".format(
                 it.uptimeS, it.buildHash, P.roleName(it.role), P.roleSourceName(it.source), it.confirmed, P.statusFlagNames(it.flags),
@@ -93,6 +100,7 @@ object BtrxFrameLog {
                 (it.gattqState?.let { g -> " gattq=${gattqLog(g, it.gattqAttempts ?: 0)}" } ?: "") +
                 (if (it.portUartLostPerS != null || it.uartState != null)
                     " ${cableLog(it.portScanLostPerS, it.portUartLostPerS ?: 0, it.uartState)}" else "") +
+                (it.portBuild?.let { b -> " port_build=0x%04x".format(b) } ?: "") +
                 faultSuffix(it.role, it.flags)
         }
         P.CONFIRM_REQ -> P.parseConfirmReq(p).let {

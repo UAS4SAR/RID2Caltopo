@@ -681,7 +681,12 @@ final class BtrxProtocolTests: XCTestCase {
         let base = try P.parseHealth(p70)
         let p72 = p70 + [0x19, 0x01]
         let h = try P.parseHealth(p72)
-        XCTAssertEqual(base, h)
+        XCTAssertNil(base.portBuild)
+        XCTAssertEqual(0x0119, h.portBuild)
+        XCTAssertEqual(base.buildHash, h.buildHash)
+        XCTAssertEqual(base.bLinkAgeS, h.bLinkAgeS)
+        XCTAssertEqual(base.portScanLostPerS, h.portScanLostPerS)
+        XCTAssertEqual(base.uartState, h.uartState)
         XCTAssertEqual(0x0111, h.buildHash)
         XCTAssertEqual(0x1234, h.bLinkAgeS)
         XCTAssertEqual(298, h.portScanLostPerS)
@@ -690,6 +695,7 @@ final class BtrxProtocolTests: XCTestCase {
         XCTAssertTrue(line.contains("build_hash=0x0111"), line)
         XCTAssertTrue(line.contains("b_link_age_s=4660"), line)
         XCTAssertTrue(line.contains("portScanLost=298/s"), line)
+        XCTAssertTrue(line.contains("port_build=0x0119"), line)
         var named = BtrxDeskPodModel.Snapshot()
         named.link.deviceName = "BTRXDesk_1A2B"
         XCTAssertEqual("BTRXDesk_1A2B", BtrxDeskPodText.deviceLine(named))

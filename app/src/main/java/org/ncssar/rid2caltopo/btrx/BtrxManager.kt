@@ -418,6 +418,10 @@ object BtrxManager {
             }
             model.onFrame(frame, meta)
             noteDeskPodConfirmed(frame, meta)
+            if (!meta.backlog && (frame.type == BtrxProtocol.DFU_ACK || frame.type == BtrxProtocol.CTRL_ACK ||
+                    frame.type == BtrxProtocol.HEALTH)) {
+                worker.execute { otaSession?.onFrame(frame, meta) }
+            }
             // The overlay follows each SRC_REPORT (about every second), not only the 1 s tick.
             if ((frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.IMU_CAL_ACK) && !meta.backlog) {
                 worker.execute { publish() }
@@ -457,6 +461,15 @@ object BtrxManager {
         if (installed) return
         appContext = context.applicationContext
         installed = true
+        otaSession = BtrxOtaSession(
+            appContext,
+            model,
+            worker,
+            listenWasIgnore = { listen.ui.value.mode == BtrxRc35.ListenMode.IGNORE },
+            forceListenIgnore = { setListenMode(BtrxRc35.ListenMode.IGNORE) },
+            log = { logger.debug(it) },
+            onRun = { _otaRun.value = it },
+        )
         usbHost = appContext.packageManager.hasSystemFeature("android.hardware.usb.host")
         if (usbHost) {
             val filter = IntentFilter().apply {
@@ -719,6 +732,20 @@ object BtrxManager {
     private val _droneFirmwareOffer = MutableStateFlow<String?>(null)
     /** Same for the paired Drone Pod's build evidence, when it is older than the bundle. */
     val droneFirmwareOffer: StateFlow<String?> = _droneFirmwareOffer.asStateFlow()
+    private val _firmwareRows = MutableStateFlow<List<BtrxFirmwareOffer.Row>>(emptyList())
+    /** Per-node firmware rows (build 485). Empty unless the link is READY and pairing was accepted. */
+    val firmwareRows: StateFlow<List<BtrxFirmwareOffer.Row>> = _firmwareRows.asStateFlow()
+    private val _otaSheet = MutableStateFlow(BtrxOtaSheet.NONE)
+    val otaSheet: StateFlow<BtrxOtaSheet> = _otaSheet.asStateFlow()
+    private val _otaRun = MutableStateFlow(BtrxOtaRun())
+    val otaRun: StateFlow<BtrxOtaRun> = _otaRun.asStateFlow()
+    private val _otaAirborne = MutableStateFlow(false)
+    /** Live aircraft telemetry (AGL rule). Absent telemetry stays false so the pilot's confirmation stands. */
+    val otaAirborne: StateFlow<Boolean> = _otaAirborne.asStateFlow()
+    private val _deskPodScreenVisible = MutableStateFlow(false)
+    /** True while the Desk Pod screen dialog is up, so only that screen hosts the update sheet. */
+    val deskPodScreenVisible: StateFlow<Boolean> = _deskPodScreenVisible.asStateFlow()
+    private var otaSession: BtrxOtaSession? = null
     private val _stripGateOpen = MutableStateFlow(false)
     /** Map strip and status chip: set up, detected, and accepted or link-up. */
     val stripGateOpen: StateFlow<Boolean> = _stripGateOpen.asStateFlow()
@@ -836,6 +863,52 @@ object BtrxManager {
 
     fun openStatusSheet() { _statusSheet.value = true }
     fun closeStatusSheet() { _statusSheet.value = false }
+
+    fun setDeskPodScreenVisible(visible: Boolean) { _deskPodScreenVisible.value = visible }
+
+    /** Opens the confirmation sheet, or the progress sheet when an update is already running. */
+    fun openFirmwareUpdate() {
+        val run = _otaRun.value
+        _otaSheet.value = if (run.phase != BtrxOtaUpdate.Phase.IDLE && !run.finished) BtrxOtaSheet.RUN else BtrxOtaSheet.CONFIRM
+    }
+
+    /** Confirm-sheet Cancel: hide only. Does not abort an update. */
+    fun dismissFirmwareUpdate() {
+        if (_otaSheet.value == BtrxOtaSheet.CONFIRM) _otaSheet.value = BtrxOtaSheet.NONE
+    }
+
+    /** Finish-sheet Close. */
+    fun closeFirmwareUpdate() {
+        _otaSheet.value = BtrxOtaSheet.NONE
+        worker.execute { otaSession?.close() }
+    }
+
+    fun startFirmwareUpdate() {
+        _otaSheet.value = BtrxOtaSheet.RUN
+        worker.execute {
+            if (bearing.airborne) {
+                _otaRun.value = BtrxOtaRun(
+                    phase = BtrxOtaUpdate.Phase.FAILED,
+                    step = BtrxOtaText.AIRBORNE,
+                    message = BtrxOtaText.AIRBORNE,
+                    finished = true,
+                )
+                return@execute
+            }
+            val rows = _firmwareRows.value.filter { it.canUpdate }
+            val bundled = rows.firstOrNull()?.bundled ?: bundledFirmwareBuild()
+            if (rows.isEmpty() || bundled == null) {
+                _otaSheet.value = BtrxOtaSheet.NONE
+                return@execute
+            }
+            otaSession?.start(rows.map { BtrxOtaUpdate.Target(it.node, it.build) }, bundled)
+        }
+    }
+
+    /** Progress-sheet Cancel: abort between steps, or abort a running transfer. */
+    fun cancelFirmwareUpdate() {
+        worker.execute { otaSession?.cancel() }
+    }
 
     fun setSignalsHidden(hidden: Boolean, via: String?) {
         if (_signalsHidden.value == hidden) return
@@ -1247,6 +1320,7 @@ object BtrxManager {
         model.collectUiGateLogs().forEach { logger.debug(it) }
         model.collectScanGateLog()?.let { logger.debug(it) }
         _snapshot.value = model.snapshot()
+        _otaAirborne.value = bearing.airborne
         updateMapStatus()
         updateReadiness()
         updateFirmwareOffer()
@@ -1296,8 +1370,12 @@ object BtrxManager {
             else -> null
         }
         val droneText = BtrxFirmwareOffer.droneNotice(ready, snap.pairedPod != null, droneBuild, bundled)
+        // Same rule as the 484 strip gate and iOS: Yes, a USB link, or the link already up (auto-reconnect).
+        val pairingAccepted = snap.deskChoicePhase == BtrxDeskPodChoice.Phase.APPROVED || snap.link.kind == LinkKind.USB || ready
+        val rows = BtrxFirmwareOffer.rows(ready, pairingAccepted, snap.portBuild, droneBuild, snap.deskBuild, bundled)
         if (_firmwareOffer.value != text) _firmwareOffer.value = text
         if (_droneFirmwareOffer.value != droneText) _droneFirmwareOffer.value = droneText
+        if (_firmwareRows.value != rows) _firmwareRows.value = rows
         if (droneBuild == null && snap.deskBuild == null && bundled == null) return
         val line = BtrxFirmwareOffer.logLine(droneBuild, snap.deskBuild, bundled, text != null, droneText != null)
         if (line == lastBbota) return

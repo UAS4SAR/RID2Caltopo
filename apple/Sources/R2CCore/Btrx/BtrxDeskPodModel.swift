@@ -307,6 +307,14 @@ public final class BtrxDeskPodModel {
         public var deskRestartNotice: String?
         /// Desk Pod build: ROLE_REPORT when it is a Desk Pod, else its own HEALTH. Nil before either.
         public var deskBuild: Int?
+        /// Port build from the paired starboard HEALTH bytes 70-71. Nil before a 72-byte HEALTH. 0 means unknown.
+        public var portBuild: Int?
+        /// Desk Pod HEALTH byte 29. Nil before a Desk Pod HEALTH this link session.
+        public var deskScanning: Int?
+        /// Desk Pod HEALTH build only (not ROLE_REPORT). Nil before one arrives this link session.
+        public var deskHealthBuildOnly: Int?
+        /// Arrival of the Desk Pod's own HEALTH, for the update's rejoin check.
+        public var deskHealthAtMs: Int64 = 0
         /// The latest restart after a link drop, kept for the Desk Pod screen.
         public var deskRestart: BtrxDeskPodPower.Restart?
         /// The Desk Pod's own standard DeviceMetrics, when it sent any.
@@ -547,6 +555,8 @@ public final class BtrxDeskPodModel {
     private var buttonPanelAvailable = false
     /// The Desk Pod's build from its own HEALTH, when no ROLE_REPORT gave it.
     private var deskHealthBuild: Int?
+    /// HEALTH byte 29 from the Desk Pod's own HEALTH. Cleared with the link session.
+    private var deskScanningNow: Int?
     /// Desk Pod HEALTH LoRa of the last packet that board heard. 0 = none yet.
     private var deskLoraRssi: Int?
     private var deskLoraSnr: Int?
@@ -687,6 +697,7 @@ public final class BtrxDeskPodModel {
         liveCounts = [:]; backlogCounts = [:]
         detectTimes.removeAll()
         deskHealthBuild = nil
+        deskScanningNow = nil
         buttonConfirm.newSession()
         quietWatchSinceMs = clock()
         lastPairedHeardMs = 0
@@ -1066,6 +1077,7 @@ public final class BtrxDeskPodModel {
                     }
                     deskUptimeS = h.uptimeS
                     deskHealthBuild = h.buildHash
+                    deskScanningNow = h.scanning
                     deskHealthFlags = h.flags
                     deskLoraRssi = h.loraRssi
                     deskLoraSnr = h.loraSnr
@@ -1675,6 +1687,10 @@ public final class BtrxDeskPodModel {
         s.deskSilentPowerOk = power.silentPowerOk
         s.deskRestartNotice = power.restartNotice(nowMs: now)
         s.deskBuild = deskBuild
+        s.portBuild = lastHealth?.health.portBuild
+        s.deskScanning = deskScanningNow
+        s.deskHealthBuildOnly = deskHealthBuild
+        s.deskHealthAtMs = deskHealthAtMs
         s.deskRestart = power.restart
         s.deskDeviceMetrics = power.metrics
         s.deskDeviceMetricsAtMs = power.metricsAtMs
@@ -1707,6 +1723,41 @@ public final class BtrxDeskPodModel {
     public func setListenMode(_ mode: BtrxListenMode) {
         listenMode = mode
         BtrxListenSession.shared.setUserMode(mode)
+    }
+
+    /// Update flow: remember happens in the caller. This switches to Ignore when it is not already.
+    /// It does not switch back to Scan.
+    public func otaUseIgnore() {
+        if listenMode != .ignore { setListenMode(.ignore) }
+    }
+
+    /// STOP (0x41) to the paired starboard node on its pod channel, and to the Desk Pod on channel 0
+    /// when `includeDesk` is set. Same channel rule as STEER_MUTE.
+    public func otaSendStop(includeDesk: Bool) {
+        guard let s = sender, s.isReady else { return }
+        let payload = BtrxProtocol.stopPayload(sessionId: 1, timeMs: UInt32(truncatingIfNeeded: clock()), profile: 0)
+        if let pod = pairedPod {
+            s.sendFrame(to: pod.node, frame: BtrxProtocol.encodeFrame(BtrxProtocol.STOP, seq: s.nextSeq(), podId: pod.podId, payload: payload),
+                        channel: channel(for: pod.node))
+        }
+        if includeDesk, let local = localNode {
+            s.sendFrame(to: local, frame: BtrxProtocol.encodeFrame(BtrxProtocol.STOP, seq: s.nextSeq(), payload: payload), channel: 0)
+        }
+    }
+
+    /// DFU_REQ. Target 3 goes to the Desk Pod's own node on channel 0. Targets 1 and 2 go to
+    /// starboard's node on the pod channel.
+    public func otaSendDfu(target: Int, op: Int, token: UInt32) {
+        guard let s = sender, s.isReady else { return }
+        let payload = BtrxProtocol.dfuReqPayload(target: target, op: op, token: token)
+        if target == BtrxProtocol.dfuTargetDesk {
+            guard let local = localNode else { return }
+            s.sendFrame(to: local, frame: BtrxProtocol.encodeFrame(BtrxProtocol.DFU_REQ, seq: s.nextSeq(), payload: payload), channel: 0)
+        } else if let pod = pairedPod {
+            s.sendFrame(to: pod.node,
+                        frame: BtrxProtocol.encodeFrame(BtrxProtocol.DFU_REQ, seq: s.nextSeq(), podId: pod.podId, payload: payload),
+                        channel: channel(for: pod.node))
+        }
     }
 
     /// Freshest calibration bit. A successful clear is false even if the flag byte still says calibrated.

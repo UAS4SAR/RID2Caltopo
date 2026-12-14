@@ -90,6 +90,13 @@ public enum BtrxProtocol {
     public static let DETECT = 0x70
     public static let IMU_SAMPLE = 0x71, ADV_SAMPLE = 0x72, HEALTH = 0x80
     public static let DFU_REQ = 0x90, DFU_ACK = 0x91
+    /// DFU_REQ target (build 0x0119). 1 port, 2 starboard, 3 Desk Pod.
+    public static let dfuTargetPort = 1, dfuTargetStarboard = 2, dfuTargetDesk = 3
+    /// DFU_REQ op. Arm carries token 0; go carries the token from ARMED.
+    public static let dfuOpArm = 1, dfuOpGo = 2
+    /// DFU_ACK status.
+    public static let dfuArmed = 0, dfuRestarting = 1, dfuBadRequest = 2, dfuBadToken = 3, dfuBusy = 4, dfuPortSilent = 5
+    public static let dfuReqLen = 6, dfuAckLen = 13
     /// Retired in 0x0111. Named so a log can say what was dropped. Do not send.
     public static let STEER = 0x73
     public static let STEER_MUTE = 0x74
@@ -516,6 +523,9 @@ public enum BtrxProtocol {
         public var portScanLostPerS: Int? = nil
         public var portUartLostPerS: Int? = nil
         public var uartState: Int? = nil
+        /// Bytes 70-71 (build 0x0119), starboard HEALTH: the port board's build. Nil when the
+        /// payload is shorter than 72. 0 means unknown (no PORT_STAT, or port is before 0x0119).
+        public var portBuild: Int? = nil
     }
 
     /// HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH.
@@ -566,6 +576,8 @@ public enum BtrxProtocol {
     /// form and is not an error. 0x0111 never sends 65 bytes.
     public static let healthCableLen = 69
     public static let healthUartLen = 70
+    /// 72-byte HEALTH (build 0x0119): bytes 70-71 are the port board's build.
+    public static let healthPortLen = 72
     public static let gattqOn = 0x01
     public static let gattqRunning = 0x02
     public static let uartPodAFast = 0x01
@@ -653,7 +665,65 @@ public enum BtrxProtocol {
                       gattqAttempts: cable ? Int(p[64]) : nil,
                       portScanLostPerS: cable ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
                       portUartLostPerS: cable ? u16(p, 67) : nil,
-                      uartState: p.count >= healthUartLen ? Int(p[69]) : nil)
+                      uartState: p.count >= healthUartLen ? Int(p[69]) : nil,
+                      portBuild: p.count >= healthPortLen ? u16(p, 70) : nil)
+    }
+
+    public static func dfuStatusName(_ status: Int) -> String {
+        switch status {
+        case dfuArmed: return "ARMED"
+        case dfuRestarting: return "RESTARTING"
+        case dfuBadRequest: return "BAD_REQ"
+        case dfuBadToken: return "BAD_TOKEN"
+        case dfuBusy: return "BUSY"
+        case dfuPortSilent: return "PORT_SILENT"
+        default: return String(status)
+        }
+    }
+
+    /// DFU_REQ payload, 6 bytes: target u8, op u8, token u32 LE.
+    public static func dfuReqPayload(target: Int, op: Int, token: UInt32) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: dfuReqLen)
+        out[0] = UInt8(truncatingIfNeeded: target)
+        out[1] = UInt8(truncatingIfNeeded: op)
+        putU32(&out, 2, token)
+        return out
+    }
+
+    public static func dfuReqFrame(seq: Int, podId: UInt32 = 0, target: Int, op: Int, token: UInt32) -> [UInt8] {
+        encodeFrame(DFU_REQ, seq: seq, podId: podId, payload: dfuReqPayload(target: target, op: op, token: token))
+    }
+
+    /// DFU_ACK. `addr` is the 6 bootloader address bytes, least-significant byte first.
+    /// `addressText` shows that address most-significant byte first (`AA:BB:CC:DD:EE:FF`).
+    public struct DfuAck: Sendable, Equatable {
+        public let status: Int
+        public let target: Int
+        public let op: Int
+        public let token: UInt32
+        public let addr: [UInt8]
+        public var addressText: String {
+            addr.reversed().map { String(format: "%02X", $0) }.joined(separator: ":")
+        }
+    }
+
+    /// Exactly 13 bytes. A shorter payload is rejected.
+    public static func parseDfuAck(_ p: [UInt8]) throws -> DfuAck {
+        try need(p, dfuAckLen, "DFU_ACK")
+        return DfuAck(status: Int(p[0]), target: Int(p[1]), op: Int(p[2]), token: u32(p, 3), addr: Array(p[7..<13]))
+    }
+
+    /// START/STOP payload, 9 bytes: session_id u32 LE, time_ms u32 LE, profile u8.
+    public static func stopPayload(sessionId: UInt32, timeMs: UInt32, profile: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: 9)
+        putU32(&out, 0, sessionId)
+        putU32(&out, 4, timeMs)
+        out[8] = UInt8(truncatingIfNeeded: profile)
+        return out
+    }
+
+    public static func stopFrame(seq: Int, podId: UInt32 = 0, sessionId: UInt32, timeMs: UInt32, profile: Int) -> [UInt8] {
+        encodeFrame(STOP, seq: seq, podId: podId, payload: stopPayload(sessionId: sessionId, timeMs: timeMs, profile: profile))
     }
 
     /// True when a 69-byte or longer HEALTH carried port_scan_lost 0xFFFF.

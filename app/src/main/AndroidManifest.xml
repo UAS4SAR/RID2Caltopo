@@ -164,6 +164,10 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/btrx_usb_device_filter" />
         </activity>
+        <service
+            android:name=".btrx.BtrxDfuService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service android:name=".mapping.DjiCloudForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".mapping.MappingProcessingForegroundService" android:exported="false" android:foregroundServiceType="dataSync" />
         <!-- stopWithTask=false: on a Recents swipe this service keeps the process alive until

@@ -87,6 +87,7 @@ public enum BtrxFrameLog {
                 + (h.gattqState.map { " gattq=\(gattqLog($0, h.gattqAttempts ?? 0))" } ?? "")
                 + ((h.portUartLostPerS != nil || h.uartState != nil)
                     ? " \(cableLog(h.portScanLostPerS, h.portUartLostPerS ?? 0, h.uartState))" : "")
+                + (h.portBuild.map { String(format: " port_build=0x%04x", $0) } ?? "")
                 + faultSuffix(h.role, h.flags)
         case P.SRC_REPORT:
             return srcReportBody(try P.parseSrcReport(p))
@@ -122,6 +123,15 @@ public enum BtrxFrameLog {
             return "op=\(P.imuCalOpName(k.op)) tag=\(k.tag) status=\(P.imuCalStatusName(k.status)) cal_flags=\(P.imuCalFlagNames(k.flags)) " +
                 "roll_x2=\(k.rollX2) pitch_x2=\(k.pitchX2) tilt_x2=\(k.tiltX2) face=\(P.imuFaceName(k.face)) y=\(P.imuYName(k.yPoints)) " +
                 "gyro_bias_x10=\(k.gyroBiasX10.map(String.init).joined(separator: ","))" + ext
+        case P.START, P.STOP:
+            guard p.count >= 9 else { return p.isEmpty ? "" : "raw=\(P.hex(p))" }
+            return "session_id=\(P.u32(p, 0)) time_ms=\(P.u32(p, 4)) profile=\(Int(p[8]))"
+        case P.DFU_REQ:
+            guard p.count >= P.dfuReqLen else { return "raw=\(P.hex(p))" }
+            return "target=\(Int(p[0])) op=\(Int(p[1])) token=\(P.u32(p, 2))"
+        case P.DFU_ACK:
+            let a = try P.parseDfuAck(p)
+            return "status=\(P.dfuStatusName(a.status)) target=\(a.target) op=\(a.op) token=\(a.token) addr=\(a.addressText)"
         case P.ORIENT:
             let o = try P.parseOrient(p)
             let heading = o.headingDeg.map { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? "none"

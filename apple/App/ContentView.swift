@@ -99,6 +99,7 @@ private struct TrackerReauthenticationPromptModifier: ViewModifier {
 
 struct ContentView: View {
     init(mappingSnapshot: AircraftMappingSnapshot) {
+        BtrxNordicOtaTransfer.install()
         _droneConfirmations = StateObject(wrappedValue: AppleDroneConfirmationStore(snapshot: mappingSnapshot))
     }
 

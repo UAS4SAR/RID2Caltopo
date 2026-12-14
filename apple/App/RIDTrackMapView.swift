@@ -2827,6 +2827,7 @@ struct RIDTrackMapView: View {
             .padding(.horizontal)
             .padding(.vertical, 6)
             if let btrxCenter { BtrxFailStripView(center: btrxCenter) }
+            if let btrxCenter { BtrxFirmwareRows(center: btrxCenter, session: btrxCenter.ota, place: .map) }
         }
         .background(.regularMaterial)
     }

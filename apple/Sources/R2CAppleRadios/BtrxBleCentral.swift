@@ -1145,6 +1145,14 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         if let reason { log.debug("watched source quiet: \(reason)") }
     }
 
+    /// Update flow: run on the link queue, where the model and the client live.
+    func otaOnQueue(_ body: @escaping (BtrxDeskPodModel) -> Void) {
+        queue.async { [self] in body(model) }
+    }
+
+    /// DFU_ACK and STOP's CTRL_ACK, already off the backlog. Invoked on the link queue.
+    var onOtaWire: ((BtrxOtaWire) -> Void)?
+
     private func publish() {
         events.snapshot(model.snapshot())
         onPinpointTemp?(model.pinpointTempActive)
@@ -1346,6 +1354,14 @@ extension BtrxBleCentral: BtrxClientListener {
             frameClockLock.lock(); lastDronePodReportUptimeNs = DispatchTime.now().uptimeNanoseconds; frameClockLock.unlock()
         }
         model.onFrame(frame, meta: meta)
+        if !meta.backlog {
+            if frame.type == BtrxProtocol.DFU_ACK, let ack = try? BtrxProtocol.parseDfuAck(frame.payload) {
+                onOtaWire?(.ack(ack))
+            } else if frame.type == BtrxProtocol.CTRL_ACK, let ack = try? BtrxProtocol.parseCtrlAck(frame.payload),
+                      ack.ackedType == BtrxProtocol.STOP {
+                onOtaWire?(.stopAck)
+            }
+        }
         noteDeskPodConfirmed(frame, meta: meta)
         // STEER moves the overlay. An IMU_CAL_ACK refreshes readiness in the same publish,
         // so a Part A save is not stuck on the previous HEALTH until the 1 s tick.
@@ -1547,6 +1563,35 @@ public final class BtrxDeskPodCenter: ObservableObject {
         }
         central.setReadDeviceInfo(BtrxScan.readDeviceInfo(defaults))
         central.setIncludePrivateAddresses(BtrxScan.readIncludePrivate(defaults))
+        ota.bind(central)
+        central.onOtaWire = { [weak self] wire in
+            Task { @MainActor in self?.ota.wire(wire) }
+        }
+    }
+
+    /// Over-the-air pod firmware update. The sheet state lives here; the view observes it.
+    public let ota = BtrxOtaSession()
+    /// Desk Pod screen is covering the map. The map does not also present the update sheet.
+    @Published public private(set) var deskPodCover = 0
+
+    public func noteDeskPodCover(_ visible: Bool) {
+        deskPodCover += visible ? 1 : -1
+        if deskPodCover < 0 { deskPodCover = 0 }
+    }
+
+    /// Bundled `fwBuild`, once the manifest has been read. Nil until then.
+    public var bundledFirmwareBuild: Int? { bundledFirmware }
+
+    /// Firmware rows for the map strip, the Desk Pod screen, and the status sheet.
+    /// Link READY and pairing accepted. Readiness fails do not hide them.
+    public var firmwareRows: [BtrxFirmwareOffer.Row] {
+        let ready = snapshot.link.phase == .ready && !snapshot.bluetoothPausedForUSB
+        let accepted = BtrxReadinessStripGate.accepted(
+            choiceApproved: BtrxReadinessStripGate.choiceApproved(choice: snapshot.deskPodChoice, linkKind: snapshot.link.kind),
+            linkReady: BtrxReadinessStripGate.linkReady(phase: snapshot.link.phase))
+        return BtrxFirmwareOffer.rows(linkReady: ready, pairingAccepted: accepted, portBuild: snapshot.portBuild,
+                                      starboardBuild: snapshot.gateDroneBuild, deskBuild: snapshot.deskBuild,
+                                      bundledBuild: bundledFirmware, readinessFailing: !snapshot.readiness.fails.isEmpty)
     }
 
     /// "BTRX: Active" / "BTRX: Inactive - <reason>" for the chip at the top of the map;
@@ -1583,6 +1628,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     private func apply(_ s: Model.Snapshot) {
         snapshot = s
+        ota.note(snapshot: s)
         updateMapStatus()
         ensureBundledFirmware()
         updateFirmwareOffer()

@@ -303,6 +303,12 @@ class BtrxDeskPodModel(
         val podBuild: BtrxPodBuild.Status = BtrxPodBuild.Status.Unknown,
         /** A parsed SRC_REPORT from the paired pod within the last 15 s. */
         val podReporting: Boolean = false,
+        /** Starboard HEALTH bytes 70-71. Null before a 72-byte HEALTH. 0 = port build unknown. */
+        val portBuild: Int? = null,
+        /** Starboard HEALTH byte 29, from the latest paired-pod HEALTH. */
+        val starboardScanning: Int? = null,
+        /** Desk Pod HEALTH byte 29. Null before a Desk Pod HEALTH. */
+        val deskScanning: Int? = null,
     ) {
         val roleSupported: Boolean get() = role != null && P.buildSupported(role.buildHash)
         /** An op 3 / 4 for [srcId] is waiting for its FILTER_ACK. */
@@ -505,6 +511,8 @@ class BtrxDeskPodModel(
     private var buttonPanelAvailable = false
     /** The Desk Pod's build from its own HEALTH, when no ROLE_REPORT gave it. */
     private var deskHealthBuild: Int? = null
+    /** Desk Pod HEALTH byte 29 (scanning). Null before a live Desk Pod HEALTH. */
+    private var deskHealthScanning: Int? = null
     private var deskResetAtMs: Long? = null
     private val power = BtrxDeskPodPower()
 
@@ -923,6 +931,7 @@ class BtrxDeskPodModel(
                         }
                         deskUptimeS = h.uptimeS
                         deskHealthBuild = h.buildHash
+                        deskHealthScanning = h.scanning
                         deskHealthFlags = h.flags
                         deskLoraRssi = h.loraRssi
                         deskLoraSnr = h.loraSnr
@@ -1510,6 +1519,9 @@ class BtrxDeskPodModel(
             includePrivateAddresses = includePrivateAddresses,
             podBuild = podBuild.status(now),
             podReporting = BtrxMapStatus.dronePodReporting(lastSrcReportAtMs, now),
+            portBuild = lastHealth?.health?.portBuild,
+            starboardScanning = lastHealth?.health?.scanning,
+            deskScanning = deskHealthScanning,
         )
     }
 
@@ -2747,6 +2759,53 @@ class BtrxDeskPodModel(
         val paired = pairedPod ?: return BEARING_FROM_OTHER
         if (meta.fromNode != paired.node) return BEARING_FROM_OTHER
         return if (frame.podId == 0L || frame.podId == paired.podId) BEARING_FROM_POD else BEARING_FROM_OTHER
+    }
+
+    /**
+     * STOP (0x41) to the paired Drone Pod's node on the pod channel, the same path as STEER_MUTE.
+     * False when that node cannot be addressed.
+     */
+    fun sendOtaStarboardStop(): Boolean {
+        val sends = synchronized(this) {
+            val pod = pairedPod ?: return false
+            if (sender?.isReady != true) return false
+            enqueue(pod.node, channel0 = false) { seq -> P.stopFrame(seq, pod.podId, 1, 0, 0) }
+            takeOutbox()
+        }
+        deliver(sends)
+        return true
+    }
+
+    /** STOP to the Desk Pod's own node on channel 0. False when the Desk Pod node is unknown. */
+    fun sendOtaDeskStop(): Boolean {
+        val sends = synchronized(this) {
+            val local = localNode ?: return false
+            if (sender?.isReady != true) return false
+            enqueue(local, channel0 = true) { seq -> P.stopFrame(seq, 0, 1, 0, 0) }
+            takeOutbox()
+        }
+        deliver(sends)
+        return true
+    }
+
+    /**
+     * DFU_REQ. Targets 1 and 2 go to starboard's node on the pod channel. Target 3 goes to the
+     * Desk Pod's own node on channel 0.
+     */
+    fun sendOtaDfu(target: Int, op: Int, token: Long): Boolean {
+        val sends = synchronized(this) {
+            if (sender?.isReady != true) return false
+            if (target == P.DFU_T_DESK) {
+                val local = localNode ?: return false
+                enqueue(local, channel0 = true) { seq -> P.dfuReqFrame(seq, 0, target, op, token) }
+            } else {
+                val pod = pairedPod ?: return false
+                enqueue(pod.node, channel0 = false) { seq -> P.dfuReqFrame(seq, pod.podId, target, op, token) }
+            }
+            takeOutbox()
+        }
+        deliver(sends)
+        return true
     }
 
     /** TIME_PING to the paired Drone Pod (spec 3.2). False with no paired pod or no ready link. */

@@ -1338,12 +1338,7 @@ fun BtrxReadinessBanner(
     val report by BtrxManager.readiness.collectAsState()
     if (dismissible) {
         val strip by BtrxManager.failStripState.collectAsState()
-        val gateOpen by BtrxManager.stripGateOpen.collectAsState()
-        val deskOffer by BtrxManager.firmwareOffer.collectAsState()
-        val droneOffer by BtrxManager.droneFirmwareOffer.collectAsState()
-        val pod by BtrxManager.snapshot.collectAsState()
         val showFail = strip != null
-        val notices = if (!showFail && gateOpen && pod.pairedPod != null) listOfNotNull(deskOffer, droneOffer) else emptyList()
         if (showFail) {
             val shown = strip!!
             Surface(
@@ -1367,26 +1362,10 @@ fun BtrxReadinessBanner(
                     ) { Text("×", color = Color.White, style = MaterialTheme.typography.titleLarge) }
                 }
             }
-        } else if (notices.isNotEmpty()) {
-            Surface(
-                modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable { BtrxManager.openStatusSheet() },
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Column(Modifier.padding(start = 10.dp, top = 6.dp, end = 10.dp, bottom = 6.dp)) {
-                    notices.forEach { line ->
-                        Text(
-                            line,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
         }
+        BtrxFirmwareUpdateStrip()
+        val deskOpen by BtrxManager.deskPodScreenVisible.collectAsState()
+        BtrxOtaSheetHost(enabled = !deskOpen)
         BtrxStatusSheetHost()
         return
     }
@@ -1472,8 +1451,6 @@ private fun BtrxStatusSheetHost() {
 @Composable
 private fun BtrxStatusSheet() {
     val report by BtrxManager.readiness.collectAsState()
-    val firmwareOffer by BtrxManager.firmwareOffer.collectAsState()
-    val droneFirmwareOffer by BtrxManager.droneFirmwareOffer.collectAsState()
     val hidden by BtrxManager.signalsHidden.collectAsState()
     val listen by BtrxManager.listenUi.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
@@ -1487,8 +1464,7 @@ private fun BtrxStatusSheet() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(BtrxRc33.SHEET_TITLE, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        firmwareOffer?.let { Text(it) }
-        droneFirmwareOffer?.let { Text(it) }
+        BtrxFirmwareUpdateRows()
         report.fails.forEach { Text(it.text, color = MaterialTheme.colorScheme.error) }
         report.advisories.forEach { Text(it.text) }
         Row(verticalAlignment = Alignment.CenterVertically) {
