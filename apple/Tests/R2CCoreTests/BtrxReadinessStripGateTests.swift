@@ -11,11 +11,10 @@ final class BtrxReadinessStripGateTests: XCTestCase {
         XCTAssertTrue(BtrxReadinessStripGate.show(setUp: true, detected: session.foundThisSession))
         session.forget()
         XCTAssertFalse(BtrxReadinessStripGate.show(setUp: true, detected: session.foundThisSession))
-        session.note(phase: .scanning)
+
+        // Build 483: a phase change alone does not count.
         XCTAssertFalse(session.foundThisSession)
-        session.note(phase: .ready)
-        XCTAssertTrue(session.foundThisSession)
-        XCTAssertTrue(BtrxReadinessStripGate.show(setUp: true, detected: session.foundThisSession))
+        XCTAssertFalse(BtrxReadinessStripGate.show(setUp: true, detected: session.foundThisSession))
         session.forget()
         XCTAssertFalse(BtrxReadinessStripGate.show(setUp: true, detected: session.foundThisSession))
     }

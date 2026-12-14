@@ -660,7 +660,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     // MARK: connection
 
     private func status(_ phase: Model.LinkPhase, _ detail: String, _ name: String? = nil) {
-        if BtrxDeskPodDetection.connectionAttempt(phase) { noteDeskPodDetected() }
+        // Build 483: a phase change alone does not count as a Desk Pod seen.
         model.setLink(Model.LinkStatus(kind: phase == .off ? .none : .bluetooth, phase: phase, detail: detail,
                                        deviceName: name ?? peripheral?.name,
                                        failedAttempts: backoff.failures, lastFailure: backoff.lastFailure))
@@ -1224,7 +1224,9 @@ extension BtrxBleCentral: CBCentralManagerDelegate {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? p.name
         // Debug level, as Android: the session log keeps debug lines.
         if found[p.identifier] == nil { log.debug("ble: found \(name ?? "unnamed") rssi=\(rssi.intValue)") }
-        noteDeskPodDetected()
+        if BtrxDeskPodIdentity.scanResultIsDeskPod(id: p.identifier, name: name, knownIds: [approved, remembered, events.rememberedPeripheral()]) {
+            noteDeskPodDetected()
+        }
         found[p.identifier] = (p, rssi.intValue)
         if let name { foundNames[p.identifier] = name }
         if let id = approved, p.identifier == id { finishScan() }
@@ -1315,6 +1317,12 @@ extension BtrxBleCentral: BtrxClientListener {
 
     func onLocalRoleReport(_ report: BtrxProtocol.RoleReport) {
         model.onLocalRoleReport(report)
+        // Build 483: the connected node answered ROLE_REPORT role desk-pod: it is a BTRX Desk Pod.
+        if BtrxDeskPodIdentity.confirmedByFrame(
+            ready: model.snapshot().link.phase == .ready, fromConnectedNode: true, role: report.role,
+            faultedDronePod: BtrxProtocol.isFaultedDronePodAppearingAsDesk(report)) {
+            noteDeskPodDetected()
+        }
         if BtrxProtocol.isFaultedDronePodAppearingAsDesk(report) {
             // Role 3 with pairing held: a faulted Drone Pod, not a new Desk Pod.
             // Keep the link. Do not reject it and do not remember it.
@@ -1338,6 +1346,7 @@ extension BtrxBleCentral: BtrxClientListener {
             frameClockLock.lock(); lastDronePodReportUptimeNs = DispatchTime.now().uptimeNanoseconds; frameClockLock.unlock()
         }
         model.onFrame(frame, meta: meta)
+        noteDeskPodConfirmed(frame, meta: meta)
         // STEER moves the overlay. An IMU_CAL_ACK refreshes readiness in the same publish,
         // so a Part A save is not stuck on the previous HEALTH until the 1 s tick.
         if !meta.backlog && (frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.IMU_CAL_ACK) { publish() }
@@ -1347,6 +1356,19 @@ extension BtrxBleCentral: BtrxClientListener {
             if origin != Model.bearingFromOther {
                 bearing.onFrame(frame, meta: meta, fromPairedPod: origin == Model.bearingFromPod, fromDeskPod: origin == Model.bearingFromDesk)
             }
+        }
+    }
+
+    /// Build 483: the connected node sent a BTRX HEALTH with role desk-pod. Only then does an unidentified scan result count.
+    private func noteDeskPodConfirmed(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta) {
+        guard frame.type == BtrxProtocol.HEALTH, !detection.foundThisSession else { return }
+        let snap = model.snapshot()
+        let fromNode = snap.localNode != nil && meta.fromNode == snap.localNode
+        let health = try? BtrxProtocol.parseHealth(frame.payload)
+        // A role-3 HEALTH with pairing held is a faulted Drone Pod, not a Desk Pod.
+        let faulted = health.map { $0.role == BtrxProtocol.roleDeskPod && $0.flags & BtrxProtocol.FLAG_PAIRING_HELD != 0 } ?? false
+        if BtrxDeskPodIdentity.confirmedByFrame(ready: snap.link.phase == .ready, fromConnectedNode: fromNode, role: health?.role, faultedDronePod: faulted) {
+            noteDeskPodDetected()
         }
     }
 

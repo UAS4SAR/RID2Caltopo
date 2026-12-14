@@ -40,7 +40,7 @@ object BtrxRadioCoordinator {
     @Volatile private var gattOpen = false
     /** The Desk Pod link reached READY in this app session. Until then a background hunt does not hold back Remote ID. */
     @Volatile private var seenThisSession = false
-    /** A Desk Pod advertisement, connect, GATT open, or USB attach this session. Not only READY. */
+    /** A Desk Pod identified by BtrxDeskPodIdentity this session (build 483). Not a connect attempt, GATT open, phase change or USB attach alone. */
     @Volatile private var deskPodFoundThisSession = false
     private val listeners = CopyOnWriteArrayList<Listener>()
 
@@ -54,17 +54,15 @@ object BtrxRadioCoordinator {
         phase = next
         val ready = next == LinkPhase.READY
         if (ready) seenThisSession = true
-        if (connectionAttempt(next)) deskPodFoundThisSession = true
         if (wasReady != ready) listeners.forEach { runCatching { it.onDeskPodLinkReadyChanged(ready) } }
     }
 
     /** [BtrxBleLink]: a BluetoothGatt (session or pending connect) is open (true) or closed. */
     fun onGattOpen(open: Boolean) {
         gattOpen = open
-        if (open) deskPodFoundThisSession = true
     }
 
-    /** A scan result, a connect that has not reported a phase yet, or a USB-attached Desk Pod. */
+    /** A Desk Pod identified by [BtrxDeskPodIdentity]: a scan result matching the remembered Desk Pod or a BTRXDesk_ name, or a BTRX desk-pod HEALTH/ROLE_REPORT after READY. */
     @JvmStatic fun noteDeskPodDetected() { deskPodFoundThisSession = true }
 
     @JvmStatic fun deskPodLinkBusy(): Boolean = isBusy(phase)

@@ -399,7 +399,15 @@ object BtrxManager {
             model.onConnectBacklogDrained()
             worker.execute { bearing.finishBacklog() }
         }
-        override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) = model.onLocalRoleReport(report)
+        override fun onLocalRoleReport(report: BtrxProtocol.RoleReport) {
+            model.onLocalRoleReport(report)
+            // Build 483: the connected node answered ROLE_REPORT role desk-pod: it is a BTRX Desk Pod.
+            if (BtrxDeskPodIdentity.confirmedByFrame(
+                    ready = model.snapshot().link.phase == LinkPhase.READY, fromConnectedNode = true, role = report.role,
+                    faultedDronePod = BtrxProtocol.isFaultedDronePodAppearingAsDesk(report),
+                )
+            ) BtrxRadioCoordinator.noteDeskPodDetected()
+        }
         override fun onPacketDropped(encrypted: Boolean) = model.onPacketDropped(encrypted)
         override fun onDeskDeviceMetrics(metrics: MeshtasticSerial.DeviceMetrics, source: String) = model.onDeskDeviceMetrics(metrics, source)
         override fun onFrame(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) {
@@ -408,6 +416,7 @@ object BtrxManager {
                 lastDronePodReportMs = android.os.SystemClock.elapsedRealtime()
             }
             model.onFrame(frame, meta)
+            noteDeskPodConfirmed(frame, meta)
             // The overlay follows each SRC_REPORT (about every second), not only the 1 s tick.
             if ((frame.type == BtrxProtocol.SRC_REPORT || frame.type == BtrxProtocol.IMU_CAL_ACK) && !meta.backlog) {
                 worker.execute { publish() }
@@ -419,6 +428,22 @@ object BtrxManager {
                 }
             }
         }
+    }
+
+    /**
+     * Build 483: the connected node (Bluetooth or the USB debug link) sent a BTRX HEALTH with role desk-pod.
+     * Only then does an unidentified scan result or a USB attach count as "Desk Pod seen".
+     */
+    private fun noteDeskPodConfirmed(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) {
+        if (frame.type != BtrxProtocol.HEALTH || BtrxRadioCoordinator.deskPodFoundThisSession()) return
+        val snap = model.snapshot()
+        val ready = snap.link.phase == LinkPhase.READY
+        val local = snap.localNode
+        val fromNode = local != null && meta.fromNode == local
+        val health = runCatching { BtrxProtocol.parseHealth(frame.payload) }.getOrNull()
+        // A role-3 HEALTH with pairing held is a faulted Drone Pod, not a Desk Pod.
+        val faulted = health != null && health.role == BtrxProtocol.ROLE_DESK_POD && health.flags and BtrxProtocol.FLAG_PAIRING_HELD != 0
+        if (BtrxDeskPodIdentity.confirmedByFrame(ready, fromNode, health?.role, faulted)) BtrxRadioCoordinator.noteDeskPodDetected()
     }
 
     fun isDeskPodCandidate(d: UsbDevice?): Boolean = d != null && d.vendorId == VENDOR_ID && d.productId == PRODUCT_ID
@@ -1478,7 +1503,8 @@ object BtrxManager {
     }
 
     private fun connect(device: UsbDevice) {
-        BtrxRadioCoordinator.noteDeskPodDetected()
+        // Build 483: a USB attach alone does not count as a Desk Pod; the Adafruit USB id is not BTRX-only.
+        // It counts once a BTRX desk-pod HEALTH/ROLE_REPORT confirms it (noteDeskPodConfirmed).
         if (!_usbDebugEnabled.value) {
             if (!powerOnlyLogged) {
                 powerOnlyLogged = true

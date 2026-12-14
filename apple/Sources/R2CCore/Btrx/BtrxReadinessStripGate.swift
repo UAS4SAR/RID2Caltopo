@@ -7,17 +7,13 @@ public enum BtrxReadinessStripGate {
     public static func show(setUp: Bool, detected: Bool) -> Bool { setUp && detected }
 }
 
-/// Found, or a connect / GATT open, this app session. Cleared with the chip session (forget).
+/// Identified as a BTRX Desk Pod this app session (build 483: BtrxDeskPodIdentity). Cleared with the chip session (forget).
 /// READY counts: the link was connected. Scanning does not.
 public struct BtrxDeskPodDetection: Sendable, Equatable {
     public private(set) var foundThisSession = false
     public init() {}
 
     public mutating func noteDetected() { foundThisSession = true }
-
-    public mutating func note(phase: BtrxDeskPodModel.LinkPhase) {
-        if Self.connectionAttempt(phase) { foundThisSession = true }
-    }
 
     public mutating func forget() { foundThisSession = false }
 

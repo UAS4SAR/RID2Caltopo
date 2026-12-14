@@ -21,10 +21,11 @@ class BtrxReadinessStripGateTest {
         c.noteDeskPodDetected()
         assertTrue(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
         c.resetForTest()
+        // Build 483: READY alone is a phase change and does not count as a Desk Pod seen.
         c.onLinkPhase(LinkPhase.READY)
-        assertTrue(c.deskPodFoundThisSession())
+        assertFalse(c.deskPodFoundThisSession())
         assertTrue(c.deskPodSeenThisSession())
-        assertTrue(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
+        assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
         c.forgetSession()
         assertFalse(c.deskPodFoundThisSession())
         assertFalse(BtrxReadinessStripGate.show(setUp = true, detected = c.deskPodFoundThisSession()))
