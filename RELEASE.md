@@ -125,6 +125,21 @@ The hash-matched published 2.5.2 APK, AAB and IPA omitted the registration. Do n
 claim they contain this fix, move their tag, or replace their evidence. Ship a
 forward-fix candidate with a new build number through the normal release process.
 
+### Bundled btrx firmware
+
+Both apps carry the btrx LoRa firmware (`app/src/main/assets/btrx-firmware/`: the
+`-dfu.zip` and `manifest.json`) for a later Bluetooth update. Release builds fetch it
+automatically: `tools/btrx-firmware/fetch.py` reads the latest GitHub release of the private
+repo UAS4SAR/btrx (through `gh`, logged in, or `GH_TOKEN`), takes the one
+`btrx-rak4631-<sha7>-0x<build>-bno055-dfu.zip` and `SHA256SUMS`, checks the zip's sha256 against
+`SHA256SUMS` and that `<sha7>` is the commit the `fw-v*` tag points to, and writes the zip and
+`manifest.json` (tag, build, sha7, sha256, size, fetched-at). It never bundles an untagged or
+draft release and never goes back to an older build. A release build fails if the fetch cannot
+run or be verified, or if the bundled manifest was not fetched from a release; a debug build
+warns and keeps the bundled firmware. Every build checks the zip against the manifest
+(`fetch.py --check`, offline, for CI). Commit the result. Record the bundled tag in the release
+evidence.
+
 ### 3. Review and stabilize the candidate
 
 Before either store upload:
