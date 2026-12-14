@@ -469,6 +469,10 @@ object BtrxManager {
             forceListenIgnore = { setListenMode(BtrxRc35.ListenMode.IGNORE) },
             log = { logger.debug(it) },
             onRun = { _otaRun.value = it },
+            holdDesk = { bleLink().holdForOta() },
+            releaseDesk = { bleLink().releaseOtaHold() },
+            closeDesk = { bleLink().closeForOta() },
+            onRecoveryVisible = { _firmwareRecovery.value = it },
         )
         usbHost = appContext.packageManager.hasSystemFeature("android.hardware.usb.host")
         if (usbHost) {
@@ -531,7 +535,10 @@ object BtrxManager {
         // back on reconnects to that Desk Pod with no prompt.
         prefs().edit().putBoolean(KEY_BLE_ENABLED, enabled).apply()
         _bluetoothEnabled.value = enabled
-        if (enabled) requestChipConnect() else forgetChipSession()
+        if (enabled) requestChipConnect() else {
+            forgetChipSession()
+            otaSession?.btrxStopped()
+        }
         logger.info("Desk Pod Bluetooth link turned ${if (enabled) "on" else "off"}")
         applyArbiter(arbiter.update(bluetoothEnabled = enabled))
         if (enabled) autoBearingOn("Desk Pod Bluetooth link turned on")
@@ -732,6 +739,12 @@ object BtrxManager {
     private val _droneFirmwareOffer = MutableStateFlow<String?>(null)
     /** Same for the paired Drone Pod's build evidence, when it is older than the bundle. */
     val droneFirmwareOffer: StateFlow<String?> = _droneFirmwareOffer.asStateFlow()
+    private val _firmwareRecovery = MutableStateFlow(false)
+    /** True when an AdaDFU bootloader is advertising and no update is running. */
+    val firmwareRecovery: StateFlow<Boolean> = _firmwareRecovery.asStateFlow()
+    private val _firmwareRecoveryIntent = MutableStateFlow(false)
+    /** The confirmation sheet was opened from Finish update. */
+    val firmwareRecoveryIntent: StateFlow<Boolean> = _firmwareRecoveryIntent.asStateFlow()
     private val _firmwareRows = MutableStateFlow<List<BtrxFirmwareOffer.Row>>(emptyList())
     /** Per-node firmware rows (build 485). Empty unless the link is READY and pairing was accepted. */
     val firmwareRows: StateFlow<List<BtrxFirmwareOffer.Row>> = _firmwareRows.asStateFlow()
@@ -868,13 +881,24 @@ object BtrxManager {
 
     /** Opens the confirmation sheet, or the progress sheet when an update is already running. */
     fun openFirmwareUpdate() {
+        _firmwareRecoveryIntent.value = false
+        val run = _otaRun.value
+        _otaSheet.value = if (run.phase != BtrxOtaUpdate.Phase.IDLE && !run.finished) BtrxOtaSheet.RUN else BtrxOtaSheet.CONFIRM
+    }
+
+    /** Finish update: the same ground check, then the DFU transfer with no STOP, arm or go. */
+    fun openFirmwareRecovery() {
+        _firmwareRecoveryIntent.value = true
         val run = _otaRun.value
         _otaSheet.value = if (run.phase != BtrxOtaUpdate.Phase.IDLE && !run.finished) BtrxOtaSheet.RUN else BtrxOtaSheet.CONFIRM
     }
 
     /** Confirm-sheet Cancel: hide only. Does not abort an update. */
     fun dismissFirmwareUpdate() {
-        if (_otaSheet.value == BtrxOtaSheet.CONFIRM) _otaSheet.value = BtrxOtaSheet.NONE
+        if (_otaSheet.value == BtrxOtaSheet.CONFIRM) {
+            _firmwareRecoveryIntent.value = false
+            _otaSheet.value = BtrxOtaSheet.NONE
+        }
     }
 
     /** Finish-sheet Close. */
@@ -884,6 +908,8 @@ object BtrxManager {
     }
 
     fun startFirmwareUpdate() {
+        val recovery = _firmwareRecoveryIntent.value
+        _firmwareRecoveryIntent.value = false
         _otaSheet.value = BtrxOtaSheet.RUN
         worker.execute {
             if (bearing.airborne) {
@@ -897,11 +923,12 @@ object BtrxManager {
             }
             val rows = _firmwareRows.value.filter { it.canUpdate }
             val bundled = rows.firstOrNull()?.bundled ?: bundledFirmwareBuild()
-            if (rows.isEmpty() || bundled == null) {
+            if (bundled == null || (!recovery && rows.isEmpty())) {
                 _otaSheet.value = BtrxOtaSheet.NONE
                 return@execute
             }
-            otaSession?.start(rows.map { BtrxOtaUpdate.Target(it.node, it.build) }, bundled)
+            if (recovery) otaSession?.startRecovery(bundled)
+            else otaSession?.start(rows.map { BtrxOtaUpdate.Target(it.node, it.build) }, bundled)
         }
     }
 

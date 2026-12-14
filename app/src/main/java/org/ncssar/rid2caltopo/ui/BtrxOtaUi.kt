@@ -39,7 +39,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxOtaText
 @Composable
 fun BtrxFirmwareUpdateStrip(modifier: Modifier = Modifier) {
     val rows by BtrxManager.firmwareRows.collectAsState()
-    if (rows.isEmpty()) return
+    val recovery by BtrxManager.firmwareRecovery.collectAsState()
+    if (rows.isEmpty() && !recovery) return
     Surface(
         modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         shape = RoundedCornerShape(8.dp),
@@ -52,7 +53,8 @@ fun BtrxFirmwareUpdateStrip(modifier: Modifier = Modifier) {
 @Composable
 fun BtrxFirmwareUpdateRows(modifier: Modifier = Modifier) {
     val rows by BtrxManager.firmwareRows.collectAsState()
-    if (rows.isEmpty()) return
+    val recovery by BtrxManager.firmwareRecovery.collectAsState()
+    if (rows.isEmpty() && !recovery) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         rows.forEach { row ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -72,6 +74,22 @@ fun BtrxFirmwareUpdateRows(modifier: Modifier = Modifier) {
                 }
             }
         }
+        if (recovery) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    BtrxOtaText.RECOVERY,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = {
+                    BtrxManager.logUiTap("btrx_fw_finish", "adadfu")
+                    BtrxManager.openFirmwareRecovery()
+                }) { Text(BtrxOtaText.FINISH) }
+            }
+        }
     }
 }
 
@@ -84,6 +102,7 @@ fun BtrxOtaSheetHost(enabled: Boolean) {
     val run by BtrxManager.otaRun.collectAsState()
     val airborne by BtrxManager.otaAirborne.collectAsState()
     val rows by BtrxManager.firmwareRows.collectAsState()
+    val recoveryIntent by BtrxManager.firmwareRecoveryIntent.collectAsState()
     if (sheet == BtrxOtaSheet.CONFIRM) {
         var ground by remember { mutableStateOf(false) }
         val startEnabled = ground && !airborne
@@ -93,6 +112,7 @@ fun BtrxOtaSheetHost(enabled: Boolean) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     rows.forEach { Text(it.text, style = MaterialTheme.typography.bodyMedium) }
+                    if (recoveryIntent) Text(BtrxOtaText.RECOVERY, style = MaterialTheme.typography.bodyMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = ground, onCheckedChange = { ground = it })
                         Text(BtrxOtaText.GROUND, Modifier.weight(1f))
@@ -123,7 +143,7 @@ fun BtrxOtaSheetHost(enabled: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (run.step.isNotEmpty()) Text(run.step)
-                run.progressLine?.let { Text(it) }
+                run.progressLine?.takeIf { it != run.step }?.let { Text(it) }
                 run.overall?.let { Text(it) }
                 if (!finished && run.phase == org.ncssar.rid2caltopo.btrx.BtrxOtaUpdate.Phase.TRANSFER) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())

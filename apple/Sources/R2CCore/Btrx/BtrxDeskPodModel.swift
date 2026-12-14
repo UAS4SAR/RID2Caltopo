@@ -308,7 +308,10 @@ public final class BtrxDeskPodModel {
         /// Desk Pod build: ROLE_REPORT when it is a Desk Pod, else its own HEALTH. Nil before either.
         public var deskBuild: Int?
         /// Port build from the paired starboard HEALTH bytes 70-71. Nil before a 72-byte HEALTH. 0 means unknown.
+        /// A connect-backlog HEALTH supplies this until a live HEALTH replaces it.
         public var portBuild: Int?
+        /// Starboard HEALTH byte 29. A connect-backlog HEALTH supplies this until a live HEALTH replaces it.
+        public var starboardScanning: Int?
         /// Desk Pod HEALTH byte 29. Nil before a Desk Pod HEALTH this link session.
         public var deskScanning: Int?
         /// Desk Pod HEALTH build only (not ROLE_REPORT). Nil before one arrives this link session.
@@ -444,6 +447,9 @@ public final class BtrxDeskPodModel {
     /// Arrival of the latest live frame accepted from the stored paired node this session; 0 = none.
     private var lastPairedHeardMs: Int64 = 0
     private var lastHealth: HealthReading?
+    /// Port build and starboard scanning from a paired starboard HEALTH in the connect backlog.
+    private var backlogPortBuild: Int?
+    private var backlogStarboardScanning: Int?
     private let cable = BtrxRc476.Cable()
     /// HEALTH flags bit 7 seen on a live pod that is not the remembered one, during an active pairing.
     private var peekedWaitNod = false
@@ -812,6 +818,8 @@ public final class BtrxDeskPodModel {
         pairedPod = nil
         pairedAtMs = nil
         lastHealth = nil
+        backlogPortBuild = nil
+        backlogStarboardScanning = nil
         podBuild.reset()
         lastPairedHeardMs = 0
         pairedVia = nil
@@ -1169,12 +1177,20 @@ public final class BtrxDeskPodModel {
             let h = try BtrxProtocol.parseHealth(frame.payload)
             // Build evidence is kept even when this HEALTH is connect backlog.
             if pairedPod != nil { podBuild.onHealth(build: h.buildHash, nowMs: meta.arrivalMs) }
-            if meta.backlog { break }
+            if meta.backlog {
+                if pairedPod != nil {
+                    if h.portBuild != nil { backlogPortBuild = h.portBuild }
+                    backlogStarboardScanning = h.scanning
+                }
+                break
+            }
             if pairedPod != nil, let previous = dronePodUptimeS, h.uptimeS < previous {
                 noteMuteSession(BtrxPodMuteSync.triggerHealth)
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
+            backlogPortBuild = nil
+            backlogStarboardScanning = nil
             cable.onHealth(portMissing: (h.flags & BtrxProtocol.FLAG_B_MISSING) != 0,
                            linkAgeS: h.bLinkAgeS == 0xFFFF ? nil : h.bLinkAgeS, nowMs: meta.arrivalMs)
             refreshWaitNodMessage()
@@ -1687,7 +1703,8 @@ public final class BtrxDeskPodModel {
         s.deskSilentPowerOk = power.silentPowerOk
         s.deskRestartNotice = power.restartNotice(nowMs: now)
         s.deskBuild = deskBuild
-        s.portBuild = lastHealth?.health.portBuild
+        s.portBuild = lastHealth?.health.portBuild ?? backlogPortBuild
+        s.starboardScanning = lastHealth?.health.scanning ?? backlogStarboardScanning
         s.deskScanning = deskScanningNow
         s.deskHealthBuildOnly = deskHealthBuild
         s.deskHealthAtMs = deskHealthAtMs

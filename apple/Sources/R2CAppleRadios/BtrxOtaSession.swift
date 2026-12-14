@@ -6,7 +6,7 @@ import R2CCore
 /// Sends the bundled zip to a bootloader peripheral. The app target supplies the Nordic library.
 /// The core state machine never sees this type.
 public protocol BtrxOtaImageTransfer: AnyObject {
-    func transfer(peripheral: CBPeripheral, firmwareURL: URL, progress: @escaping (Int) -> Void, completion: @escaping (String?) -> Void)
+    func transfer(peripheral: CBPeripheral, firmwareURL: URL, progress: @escaping (Int) -> Void, log: @escaping (String) -> Void, completion: @escaping (String?) -> Void)
     func abort()
 }
 
@@ -22,6 +22,8 @@ public final class BtrxOtaSession: ObservableObject {
     /// Bumps when the flow switches listen mode to Ignore. The view mirrors that onto the status sheet.
     /// The previous mode is kept and is not put back.
     @Published public private(set) var ignoreEpoch = 0
+    /// An AdaDFU advertisement was seen while no update is running.
+    @Published public private(set) var recoveryVisible = false
     public private(set) var previousListen: BtrxListenMode?
 
     private var machine = BtrxOtaUpdate()
@@ -32,6 +34,12 @@ public final class BtrxOtaSession: ObservableObject {
     private var zipURL: URL?
     private let scanner = BtrxAdaDfuScanner()
     private var lastSnapshot = BtrxDeskPodModel.Snapshot()
+    private var recoveryLogged = false
+    private var watching = false
+    private var watchLimit: DispatchWorkItem?
+    /// Sheet mode last seen by `apply`. The machine updates its sheet before `apply` runs.
+    private var appliedMode = BtrxOtaSheet.Mode.hidden
+    private static let recoveryWatchSeconds: TimeInterval = 10 * 60
 
     public init() {}
 
@@ -65,12 +73,27 @@ public final class BtrxOtaSession: ObservableObject {
 
     public func start() {
         ensureTimer()
+        let claimed = recoveryVisible ? scanner.currentChosen() : nil
+        let bootNode = machine.leftInBootloader
+        let recovery = machine.recoveryConfirm
+        stopRecoveryWatch()
+        if let claimed { scanner.claim(claimed) }
+        if !recovery { machine.readyBootloader = claimed == nil ? nil : bootNode }
         apply(machine.setAirborne(BtrxReadinessFlightFeed.read().airborne))
         apply(machine.start(nowMs: nowMs(), health: health(from: lastSnapshot)))
     }
 
+    /// Ground confirmation, then the bundled zip to the AdaDFU already found.
+    public func openRecovery(bundled: Int) {
+        ensureTimer()
+        apply(machine.showRecoveryConfirm(bundled: bundled, airborne: BtrxReadinessFlightFeed.read().airborne))
+    }
+
     public func cancel() { apply(machine.cancel()) }
     public func close() { apply(machine.close()) }
+
+    /// Bluetooth link turned off. The recovery scan stops with it.
+    public func btrxStopped() { stopRecoveryWatch() }
 
     private func tick() {
         apply(machine.setAirborne(BtrxReadinessFlightFeed.read().airborne))
@@ -97,7 +120,7 @@ public final class BtrxOtaSession: ObservableObject {
     private func health(from snapshot: BtrxDeskPodModel.Snapshot) -> BtrxOtaHealth {
         var h = BtrxOtaHealth()
         h.starboardPresent = snapshot.pairedPod != nil
-        h.starboardScanning = snapshot.dronePodHealth?.health.scanning
+        h.starboardScanning = snapshot.dronePodHealth?.health.scanning ?? snapshot.starboardScanning
         h.portBuild = snapshot.portBuild
         h.starboardBuild = snapshot.gateDroneBuild
         h.deskBuild = snapshot.deskHealthBuildOnly
@@ -109,8 +132,18 @@ public final class BtrxOtaSession: ObservableObject {
     }
 
     private func apply(_ commands: [BtrxOtaCommand]) {
+        let was = appliedMode
         for command in commands { perform(command) }
+        let now = machine.sheet.mode
+        appliedMode = now
         if sheet != machine.sheet { sheet = machine.sheet }
+        if was == .progress && now != .progress {
+            if machine.leftInBootloader != nil {
+                startRecoveryWatch()
+            } else {
+                stopRecoveryWatch()
+            }
+        }
     }
 
     private func perform(_ command: BtrxOtaCommand) {
@@ -144,11 +177,11 @@ public final class BtrxOtaSession: ObservableObject {
         case .findBootloader:
             scanner.start { [weak self] peripheral in
                 guard let self else { return }
-                self.scanner.chosen = peripheral
+                self.scanner.claim(peripheral)
                 self.apply(self.machine.bootloaderFound(nowMs: self.nowMs()))
             }
         case .startTransfer:
-            guard let peripheral = scanner.chosen, let url = zipURL else {
+            guard let peripheral = scanner.currentChosen(), let url = zipURL else {
                 apply(machine.dfuFailed("Could not read the bundled firmware.", nowMs: nowMs()))
                 return
             }
@@ -164,6 +197,8 @@ public final class BtrxOtaSession: ObservableObject {
                     guard let self else { return }
                     self.apply(self.machine.dfuProgress(percent, nowMs: self.nowMs()))
                 }
+            }, log: { line in
+                OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBOTA dfu: \(line)")
             }, completion: { error in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -186,7 +221,41 @@ public final class BtrxOtaSession: ObservableObject {
             }
         case .watchRejoin:
             break
+        case .holdDeskLink:
+            central?.otaHoldDeskLink()
+        case .releaseDeskLink:
+            central?.otaReleaseDeskLink()
+        case .closeDeskGatt:
+            central?.otaCloseDeskGatt()
         }
+    }
+
+    /// Scan only after cancel or failure once RESTARTING was seen. Stops itself after 10 minutes.
+    private func startRecoveryWatch() {
+        guard !watching else { return }
+        watching = true
+        scanner.watch { [weak self] _ in
+            guard let self, self.watching else { return }
+            if !self.recoveryLogged {
+                self.recoveryLogged = true
+                OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBOTA recovery found")
+            }
+            self.recoveryVisible = true
+        }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.stopRecoveryWatch() }
+        }
+        watchLimit = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recoveryWatchSeconds, execute: work)
+    }
+
+    private func stopRecoveryWatch() {
+        watchLimit?.cancel()
+        watchLimit = nil
+        watching = false
+        recoveryLogged = false
+        recoveryVisible = false
+        scanner.stopWatch()
     }
 
     /// One small read of the bundled zip and its manifest. Called off the main thread.
@@ -217,18 +286,76 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
     private var wait: DispatchWorkItem?
     private var onFound: Deliver?
     private var closed = false
-    var chosen: CBPeripheral?
+    private var watchOnly = false
+    private var reported = false
+    private let sightLock = NSLock()
+    private var sighting = 0
+    private var pinned = false
+    private var chosen: CBPeripheral?
+
+    func currentChosen() -> CBPeripheral? {
+        sightLock.lock(); defer { sightLock.unlock() }
+        return chosen
+    }
+
+    /// Keep this peripheral for the run that just started. A watch stop already in flight will not clear it.
+    func claim(_ peripheral: CBPeripheral) {
+        sightLock.lock()
+        sighting += 1
+        pinned = true
+        chosen = peripheral
+        sightLock.unlock()
+    }
+
+    /// Idle scan for any AdaDFU. One report, no duplicate advertisements. Does not connect.
+    func watch(onFound: @escaping (CBPeripheral) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.watchOnly = true
+            self.reported = false
+            self.closed = false
+            self.onFound = Deliver(onFound)
+            if self.manager == nil {
+                self.manager = CBCentralManager(delegate: self, queue: self.queue)
+            } else if self.manager?.state == .poweredOn {
+                self.beginScan()
+            }
+        }
+    }
+
+    /// Stop the idle scan and drop the remembered peripheral so a later run cannot reuse it.
+    func stopWatch() {
+        sightLock.lock()
+        sighting += 1
+        let gen = sighting
+        pinned = false
+        chosen = nil
+        sightLock.unlock()
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.watchOnly = false
+            self.manager?.stopScan()
+            self.onFound = nil
+            self.sightLock.lock()
+            if self.sighting == gen {
+                self.chosen = nil
+                self.pinned = false
+            }
+            self.sightLock.unlock()
+        }
+    }
 
     func start(onFound: @escaping (CBPeripheral) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
+            self.watchOnly = false
             self.closed = false
             self.best = nil
             self.onFound = Deliver(onFound)
             if self.manager == nil {
                 self.manager = CBCentralManager(delegate: self, queue: self.queue)
             } else if self.manager?.state == .poweredOn {
-                self.manager?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+                self.beginScan()
             }
         }
     }
@@ -244,18 +371,38 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
             self.manager = nil
             self.best = nil
         }
+        sightLock.lock()
+        sighting += 1
+        pinned = false
         chosen = nil
+        sightLock.unlock()
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn, !closed else { return }
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        guard watchOnly || onFound != nil else { return }
+        beginScan()
+    }
+
+    /// Idle recovery reports each advertisement once. The in-update search still wants duplicates so the strongest RSSI wins.
+    private func beginScan() {
+        let options: [String: Any]? = watchOnly ? nil : [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+        manager?.scanForPeripherals(withServices: nil, options: options)
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let local = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         guard (local ?? peripheral.name) == "AdaDFU" else { return }
+        if watchOnly {
+            sightLock.lock()
+            if !pinned { chosen = peripheral }
+            sightLock.unlock()
+            guard !reported, let onFound else { return }
+            reported = true
+            DispatchQueue.main.async { onFound.call(peripheral) }
+            return
+        }
         let score = RSSI.intValue
         if best == nil || score > (best?.1 ?? Int.min) { best = (peripheral, score) }
         armWait()

@@ -51,7 +51,12 @@ public enum BtrxOtaText {
     public static func overall(_ index: Int, _ count: Int) -> String { "Node \(index) of \(count)" }
     public static func noReport(_ node: String) -> String { "The \(node) did not report back after the update." }
     public static func wrongBuild(_ node: String, _ build: Int) -> String { "The \(node) reports \(hex4(build)) after the update." }
-    public static func bootloaderLeft(_ node: String) -> String { "\(node) may be in update mode; power-cycle it if it does not come back." }
+    public static func bootloaderLeft(_ node: String) -> String {
+        "\(node) may be in update mode; power-cycle it if it does not come back. Use Finish update if it stays in update mode."
+    }
+    public static func stalled(_ node: String) -> String { "The \(node) update stopped making progress." }
+    public static let recovery = "A board is in update mode (AdaDFU)."
+    public static let finishUpdate = "Finish update"
     public static func done(_ build: Int) -> String { "Pod firmware updated to \(hex4(build))." }
     public static func updated(_ node: String, _ build: Int) -> String { "\(node) updated to \(hex4(build))." }
     public static func rowUpdate(_ node: String, _ from: Int, _ to: Int) -> String { "\(node) firmware \(hex4(from)) -> \(hex4(to))" }
@@ -123,6 +128,9 @@ public enum BtrxOtaCommand: Sendable, Equatable {
     case abortTransfer
     case releaseBootloader
     case watchRejoin
+    case holdDeskLink
+    case releaseDeskLink
+    case closeDeskGatt
 }
 
 public struct BtrxOtaSheet: Sendable, Equatable {
@@ -154,6 +162,7 @@ public struct BtrxOtaUpdate: Sendable {
     public static let rejoinTimeoutMs: Int64 = 120_000
     public static let busyWaitMs: Int64 = 3_000
     public static let bootloaderPauseMs: Int64 = 2_000
+    public static let transferStallMs: Int64 = 45_000
     public static let maxArms = 3
 
     public private(set) var sheet = BtrxOtaSheet.hidden
@@ -197,6 +206,16 @@ public struct BtrxOtaUpdate: Sendable {
     private var lastProgress = -1
     private var rejoinDroneMark: Int64 = 0
     private var rejoinDeskMark: Int64 = 0
+    private var deskHeld = false
+    private var recoverAny = false
+    private var recoveryPending = false
+    /// Set when this node is already advertising AdaDFU, so its arm and go are skipped.
+    public var readyBootloader: BtrxOtaNode?
+    /// Node that reached RESTARTING and has not rejoined. Kept across cancel and failure.
+    public private(set) var leftInBootloader: BtrxOtaNode?
+    public private(set) var leftFromBuild = 0
+    /// The confirmation sheet is Finish update, not the normal node list.
+    public private(set) var recoveryConfirm = false
 
     public init() {}
 
@@ -209,6 +228,7 @@ public struct BtrxOtaUpdate: Sendable {
         self.airborne = airborne
         ground = false
         confirmLines = rows.map(\.text)
+        recoveryConfirm = false
         nodes = rows.filter { $0.action == .update }.map { Item(node: $0.node, build: $0.build) }
         succeeded = []
         pendingIndex = 0
@@ -232,7 +252,29 @@ public struct BtrxOtaUpdate: Sendable {
         return []
     }
 
+    /// Ground confirmation for Finish update. Start then runs the recovery transfer.
+    public mutating func showRecoveryConfirm(bundled: Int, airborne: Bool) -> [BtrxOtaCommand] {
+        switch stage {
+        case .idle, .finished, .confirm: break
+        default: return []
+        }
+        self.bundled = bundled
+        self.airborne = airborne
+        ground = false
+        recoveryConfirm = true
+        confirmLines = [BtrxOtaText.recovery]
+        nodes = []
+        stage = .confirm
+        sheet = confirmSheet()
+        return []
+    }
+
     public mutating func start(nowMs: Int64, health: BtrxOtaHealth) -> [BtrxOtaCommand] {
+        if recoveryConfirm {
+            recoveryConfirm = false
+            guard case .confirm = stage, ground, !airborne else { return [] }
+            return startRecovery(node: leftInBootloader, fromBuild: leftFromBuild, bundled: bundled, nowMs: nowMs)
+        }
         guard case .confirm = stage, ground, !airborne, !nodes.isEmpty else { return [] }
         self.health = health
         let names = nodes.map(\.node.logName).joined(separator: ",")
@@ -246,6 +288,15 @@ public struct BtrxOtaUpdate: Sendable {
         guard case .verify = stage else { return [] }
         guard ok else { return finish(ok: false, message: BtrxOtaText.checksum, warn: nil, log: "BBOTA sha256 mismatch") }
         var cmds: [BtrxOtaCommand] = [.log("BBOTA sha256 ok"), .setListenIgnore]
+        if recoveryPending {
+            recoveryPending = false
+            if recoverAny || nodes.first?.node == .desk {
+                cmds.append(contentsOf: holdDesk())
+                cmds.append(.closeDeskGatt)
+            }
+            cmds.append(contentsOf: enterTransfer(0, nowMs: nowMs))
+            return cmds
+        }
         cmds.append(contentsOf: enterStop(nowMs: nowMs))
         return cmds
     }
@@ -260,7 +311,7 @@ public struct BtrxOtaUpdate: Sendable {
         case .stopScan:
             return considerStop(nowMs: nowMs)
         case .rejoin(let index, var sawDown):
-            if nodes[index].node == .desk, !health.deskLinkReady {
+            if !recoverAny, nodes[index].node == .desk, !health.deskLinkReady {
                 sawDown = true
                 stage = .rejoin(index, true)
                 sheet = progressSheet(step: BtrxOtaText.stepDeskLink, progress: nil, overall: BtrxOtaText.overall(index + 1, nodes.count))
@@ -298,12 +349,16 @@ public struct BtrxOtaUpdate: Sendable {
             sheet = progressSheet(step: BtrxOtaText.stepGo(node.title), progress: nil, overall: BtrxOtaText.overall(index + 1, nodes.count))
             cmds.append(.log(String(format: "BBOTA \(node.logName) arm token=0x%08x", ack.token)))
             cmds.append(.sendDfu(target: node.rawValue, op: BtrxProtocol.dfuOpGo, token: ack.token))
+            if node == .desk { cmds.append(contentsOf: holdDesk()) }
             return cmds
         case BtrxProtocol.dfuRestarting where expectOp == BtrxProtocol.dfuOpGo:
             bootloaderRisk = true
+            leftInBootloader = node
+            leftFromBuild = nodes[index].build
             stage = .pause(index, ack.addr)
             armDeadline(nowMs, Self.bootloaderPauseMs)
             sheet = progressSheet(step: BtrxOtaText.stepFind(node.title), progress: nil, overall: BtrxOtaText.overall(index + 1, nodes.count))
+            if node == .desk { cmds.append(.closeDeskGatt) }
             return cmds
         case BtrxProtocol.dfuBadRequest:
             cmds.append(contentsOf: failNode(index, message: BtrxOtaText.refused(node.title), nowMs: nowMs))
@@ -335,13 +390,7 @@ public struct BtrxOtaUpdate: Sendable {
 
     public mutating func bootloaderFound(nowMs: Int64) -> [BtrxOtaCommand] {
         guard case .find(let index) = stage else { return [] }
-        stage = .transfer(index)
-        deadlineOn = false
-        lastProgress = -1
-        let node = nodes[index].node
-        sheet = progressSheet(step: BtrxOtaText.progress(node.title, 0), progress: nil,
-                              overall: BtrxOtaText.overall(index + 1, nodes.count))
-        return [.startTransfer]
+        return enterTransfer(index, nowMs: nowMs)
     }
 
     public mutating func dfuProgress(_ percent: Int, nowMs: Int64) -> [BtrxOtaCommand] {
@@ -349,10 +398,13 @@ public struct BtrxOtaUpdate: Sendable {
         let clamped = min(100, max(0, percent))
         guard clamped != lastProgress else { return [] }
         lastProgress = clamped
+        armDeadline(nowMs, Self.transferStallMs)
         let node = nodes[index].node
-        sheet = progressSheet(step: BtrxOtaText.progress(node.title, clamped), progress: nil,
+        let title = recoverAny ? "the board" : node.title
+        let name = recoverAny ? "board" : node.logName
+        sheet = progressSheet(step: BtrxOtaText.progress(title, clamped), progress: nil,
                               overall: BtrxOtaText.overall(index + 1, nodes.count))
-        return [.log("BBOTA \(node.logName) dfu progress=\(clamped)")]
+        return [.log("BBOTA \(name) dfu progress=\(clamped)")]
     }
 
     public mutating func dfuFinished(nowMs: Int64) -> [BtrxOtaCommand] {
@@ -360,13 +412,15 @@ public struct BtrxOtaUpdate: Sendable {
         bootloaderRisk = false
         rejoinDroneMark = health.droneHealthAtMs
         rejoinDeskMark = health.deskHealthAtMs
-        let saw = nodes[index].node == .desk && !health.deskLinkReady
+        let saw = nodes[index].node == .desk && !health.deskLinkReady && !recoverAny
         stage = .rejoin(index, saw)
         armDeadline(nowMs, Self.rejoinTimeoutMs)
         let node = nodes[index].node
-        let step = saw ? BtrxOtaText.stepDeskLink : BtrxOtaText.stepRejoin(node.title)
+        let step = recoverAny ? "Waiting for the board to come back." : (saw ? BtrxOtaText.stepDeskLink : BtrxOtaText.stepRejoin(node.title))
         sheet = progressSheet(step: step, progress: nil, overall: BtrxOtaText.overall(index + 1, nodes.count))
-        return [.watchRejoin, .releaseBootloader]
+        var cmds = releaseDesk()
+        cmds.append(contentsOf: [.watchRejoin, .releaseBootloader])
+        return cmds
     }
 
     public mutating func dfuFailed(_ message: String, nowMs: Int64) -> [BtrxOtaCommand] {
@@ -379,7 +433,15 @@ public struct BtrxOtaUpdate: Sendable {
         guard deadlineOn, nowMs >= deadline else { return [] }
         switch stage {
         case .stopScan:
-            return finish(ok: false, message: BtrxOtaText.scan, warn: nil, log: "BBOTA done ok=none fail=scan")
+            var cmds: [BtrxOtaCommand] = [.log("BBOTA stop_scan unconfirmed; continuing")]
+            cmds.append(contentsOf: beginArm(pendingIndex, nowMs: nowMs))
+            return cmds
+        case .transfer(let index):
+            let name = recoverAny ? "board" : nodes[index].node.logName
+            var cmds: [BtrxOtaCommand] = [.abortTransfer, .log("BBOTA \(name) dfu stall")]
+            let message = recoverAny ? "The board update stopped making progress." : BtrxOtaText.stalled(nodes[index].node.title)
+            cmds.append(contentsOf: failNode(index, message: message, nowMs: nowMs))
+            return cmds
         case .arm(let index), .go(let index, _):
             if timeouts >= 1 {
                 return failNode(index, message: BtrxOtaText.noAnswer(nodes[index].node.title), nowMs: nowMs)
@@ -410,6 +472,7 @@ public struct BtrxOtaUpdate: Sendable {
         case .idle, .finished:
             return []
         case .confirm:
+            recoveryConfirm = false
             stage = .idle
             sheet = .hidden
             return []
@@ -426,6 +489,29 @@ public struct BtrxOtaUpdate: Sendable {
         case .rejoin:
             return finish(ok: false, message: BtrxOtaText.cancelled, warn: nil, log: "BBOTA cancelled")
         }
+    }
+
+    /// Finish an update for a board already in the bootloader. Skips STOP, arm and go.
+    /// `node` nil waits for whichever board next reports `bundled`.
+    public mutating func startRecovery(node: BtrxOtaNode?, fromBuild: Int, bundled: Int, nowMs: Int64) -> [BtrxOtaCommand] {
+        switch stage {
+        case .idle, .finished, .confirm, .verify: break
+        default: return []
+        }
+        self.bundled = bundled
+        recoverAny = node == nil
+        recoveryPending = true
+        let itemNode = node ?? .desk
+        nodes = [Item(node: itemNode, build: fromBuild)]
+        succeeded = []
+        pendingIndex = 0
+        bootloaderRisk = true
+        leftInBootloader = itemNode
+        leftFromBuild = fromBuild
+        ground = true
+        stage = .verify
+        sheet = progressSheet(step: BtrxOtaText.stepCheck, progress: nil, overall: nil)
+        return [.log("BBOTA recovery start"), .verifyZip]
     }
 
     public mutating func close() -> [BtrxOtaCommand] {
@@ -472,16 +558,34 @@ public struct BtrxOtaUpdate: Sendable {
         guard nodes.indices.contains(index) else {
             return finish(ok: false, message: BtrxOtaText.checksum, warn: nil, log: "BBOTA done ok=none fail=plan")
         }
+        let node = nodes[index].node
+        if readyBootloader == node {
+            readyBootloader = nil
+            bootloaderRisk = true
+            leftInBootloader = node
+            leftFromBuild = nodes[index].build
+            var cmds: [BtrxOtaCommand] = [.log("BBOTA \(node.logName) already AdaDFU")]
+            if node == .desk {
+                cmds.append(contentsOf: holdDesk())
+                cmds.append(.closeDeskGatt)
+            }
+            cmds.append(contentsOf: enterTransfer(index, nowMs: nowMs))
+            return cmds
+        }
         arms += 1
         stage = .arm(index)
         bootloaderRisk = false
-        let node = nodes[index].node
         armDeadline(nowMs, Self.ackTimeoutMs)
         sheet = progressSheet(step: BtrxOtaText.stepArm(node.title), progress: nil, overall: BtrxOtaText.overall(index + 1, nodes.count))
         return [.log("BBOTA \(node.logName) arm"), .sendDfu(target: node.rawValue, op: BtrxProtocol.dfuOpArm, token: 0)]
     }
 
     private mutating func considerRejoin(_ index: Int, sawDown: Bool, nowMs: Int64) -> [BtrxOtaCommand] {
+        if recoverAny {
+            let builds = [health.portBuild, health.starboardBuild, health.deskBuild]
+            if builds.contains(where: { $0 == bundled }) { return succeed(index, build: bundled, nowMs: nowMs) }
+            return []
+        }
         let item = nodes[index]
         // A fresh Desk Pod HEALTH with its build after the transfer counts, whether or not this
         // machine saw the link drop (a fast reconnect can hide the drop between snapshots).
@@ -515,8 +619,10 @@ public struct BtrxOtaUpdate: Sendable {
 
     private mutating func succeed(_ index: Int, build: Int, nowMs: Int64) -> [BtrxOtaCommand] {
         let node = nodes[index].node
+        if leftInBootloader == node || recoverAny { leftInBootloader = nil }
         succeeded.append(node)
-        var cmds: [BtrxOtaCommand] = [.log("BBOTA \(node.logName) rejoined build=\(BtrxOtaText.hex4(build))")]
+        let name = recoverAny ? "board" : node.logName
+        var cmds: [BtrxOtaCommand] = [.log("BBOTA \(name) rejoined build=\(BtrxOtaText.hex4(build))")]
         let next = index + 1
         if next < nodes.count {
             pendingIndex = next
@@ -534,13 +640,15 @@ public struct BtrxOtaUpdate: Sendable {
         var cmds: [BtrxOtaCommand] = []
         if bootloaderRisk { cmds.append(.releaseBootloader) }
         let okNames = succeeded.map(\.logName).joined(separator: ",")
-        let fail = nodes[index].node.logName
-        cmds.append(contentsOf: finish(ok: false, message: message, warn: nil,
+        let fail = recoverAny ? "board" : nodes[index].node.logName
+        let warn = bootloaderRisk && !recoverAny ? BtrxOtaText.bootloaderLeft(nodes[index].node.title) : nil
+        cmds.append(contentsOf: finish(ok: false, message: message, warn: warn,
                                        log: "BBOTA done ok=\(okNames.isEmpty ? "none" : okNames) fail=\(fail)"))
         return cmds
     }
 
     private mutating func finish(ok: Bool, message: String?, warn: String?, log: String) -> [BtrxOtaCommand] {
+        let released = releaseDesk()
         deadlineOn = false
         stage = .finished
         var lines: [String] = []
@@ -551,7 +659,29 @@ public struct BtrxOtaUpdate: Sendable {
         sheet = BtrxOtaSheet(mode: .finished, title: BtrxOtaText.title, lines: lines, step: "", progress: nil, overall: nil,
                              groundOn: ground, airborneReason: nil, startEnabled: false,
                              showsStart: false, showsCancel: false, showsClose: true)
-        return [.log(log)]
+        return released + [.log(log)]
+    }
+
+    private mutating func enterTransfer(_ index: Int, nowMs: Int64) -> [BtrxOtaCommand] {
+        stage = .transfer(index)
+        lastProgress = -1
+        armDeadline(nowMs, Self.transferStallMs)
+        let title = recoverAny ? "the board" : nodes[index].node.title
+        sheet = progressSheet(step: BtrxOtaText.progress(title, 0), progress: nil,
+                              overall: nodes.isEmpty ? nil : BtrxOtaText.overall(index + 1, nodes.count))
+        return [.startTransfer]
+    }
+
+    private mutating func holdDesk() -> [BtrxOtaCommand] {
+        guard !deskHeld else { return [] }
+        deskHeld = true
+        return [.log("BBOTA desk link hold"), .holdDeskLink]
+    }
+
+    private mutating func releaseDesk() -> [BtrxOtaCommand] {
+        guard deskHeld else { return [] }
+        deskHeld = false
+        return [.log("BBOTA desk link release"), .releaseDeskLink]
     }
 
     private mutating func resetAttempts() {
@@ -581,7 +711,7 @@ public struct BtrxOtaUpdate: Sendable {
     private func confirmSheet() -> BtrxOtaSheet {
         BtrxOtaSheet(mode: .confirm, title: BtrxOtaText.title, lines: confirmLines, step: "", progress: nil, overall: nil,
                      groundOn: ground, airborneReason: airborne ? BtrxOtaText.airborne : nil,
-                     startEnabled: ground && !airborne && !nodes.isEmpty,
+                     startEnabled: ground && !airborne && (recoveryConfirm || !nodes.isEmpty),
                      showsStart: true, showsCancel: true, showsClose: false)
     }
 

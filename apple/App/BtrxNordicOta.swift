@@ -12,11 +12,13 @@ final class BtrxNordicOtaTransfer: NSObject, BtrxOtaImageTransfer, DFUServiceDel
 
     private var controller: DFUServiceController?
     private var onProgress: ((Int) -> Void)?
+    private var onLog: ((String) -> Void)?
     private var onDone: ((String?) -> Void)?
     private var finished = false
 
-    func transfer(peripheral: CBPeripheral, firmwareURL: URL, progress: @escaping (Int) -> Void, completion: @escaping (String?) -> Void) {
+    func transfer(peripheral: CBPeripheral, firmwareURL: URL, progress: @escaping (Int) -> Void, log: @escaping (String) -> Void, completion: @escaping (String?) -> Void) {
         onProgress = progress
+        onLog = log
         onDone = completion
         finished = false
         let firmware: DFUFirmware
@@ -51,7 +53,7 @@ final class BtrxNordicOtaTransfer: NSObject, BtrxOtaImageTransfer, DFUServiceDel
         finish(message.isEmpty ? "\(error)" : message)
     }
 
-    func logWith(_ level: LogLevel, message: String) {}
+    func logWith(_ level: LogLevel, message: String) { onLog?(message) }
 
     private func finish(_ error: String?) {
         guard !finished else { return }

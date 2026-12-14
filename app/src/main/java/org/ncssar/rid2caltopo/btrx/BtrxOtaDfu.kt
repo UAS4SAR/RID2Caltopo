@@ -14,6 +14,7 @@ import android.os.HandlerThread
 import java.io.File
 import java.util.concurrent.Executor
 import no.nordicsemi.android.dfu.DfuBaseService
+import no.nordicsemi.android.dfu.DfuLogListener
 import no.nordicsemi.android.dfu.DfuProgressListenerAdapter
 import no.nordicsemi.android.dfu.DfuServiceController
 import no.nordicsemi.android.dfu.DfuServiceInitiator
@@ -34,12 +35,61 @@ internal class BtrxOtaDfu(
 ) : BtrxOtaUpdate.Dfu {
     private val app = context.applicationContext
     @Volatile var zipPath: String? = null
+    /** Bootloader address last seen by the idle scan. Cleared when that scan stops. */
+    @Volatile var idleSeen: String? = null
+    var onLibraryLog: (String) -> Unit = {}
     @Volatile private var generation = 0
+    @Volatile private var idleGen = 0
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var callback: ScanCallback? = null
+    private var idleCallback: ScanCallback? = null
     private var listening = false
     private var controller: DfuServiceController? = null
+
+    /**
+     * Short recovery scan after a board may have been left in the bootloader.
+     * [address] empty or null accepts any AdaDFU name; otherwise only that bootloader address.
+     * Low power: this scan can sit for minutes, and it is not the in-update search.
+     */
+    fun watchIdle(address: String?, onSeen: (String) -> Unit) {
+        val want = address?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.uppercase()
+        val gen = ++idleGen
+        post {
+            if (gen != idleGen) return@post
+            stopIdleLocked()
+            val adapter = (app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            val scanner = adapter?.bluetoothLeScanner
+            if (adapter == null || !adapter.isEnabled || scanner == null) return@post
+            val cb = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult) {
+                    val found = result.device.address?.uppercase() ?: return
+                    val name = result.scanRecord?.deviceName ?: result.device.name
+                    val match = if (want != null) found == want else name == "AdaDFU"
+                    if (!match) return
+                    worker.execute {
+                        if (gen != idleGen) return@execute
+                        idleSeen = found
+                        onSeen(found)
+                    }
+                }
+            }
+            idleCallback = cb
+            val filters = if (want != null) listOf(ScanFilter.Builder().setDeviceAddress(want).build()) else null
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
+            try {
+                scanner.startScan(filters, settings, cb)
+            } catch (_: SecurityException) {
+                idleCallback = null
+            }
+        }
+    }
+
+    fun stopIdleWatch() {
+        idleGen++
+        idleSeen = null
+        post { stopIdleLocked() }
+    }
 
     override fun find(address: String) {
         val gen = ++generation
@@ -85,6 +135,7 @@ internal class BtrxOtaDfu(
             }
             if (!listening) {
                 DfuServiceListenerHelper.registerProgressListener(app, progress)
+                DfuServiceListenerHelper.registerLogListener(app, libraryLog)
                 listening = true
             }
             DfuServiceInitiator.createDfuNotificationChannel(app)
@@ -113,9 +164,16 @@ internal class BtrxOtaDfu(
             controller = null
             if (listening) {
                 DfuServiceListenerHelper.unregisterProgressListener(app, progress)
+                DfuServiceListenerHelper.unregisterLogListener(app, libraryLog)
                 listening = false
             }
         }
+    }
+
+    private val libraryLog = DfuLogListener { _, _, message ->
+        val gen = generation
+        if (message.isNullOrBlank()) return@DfuLogListener
+        worker.execute { if (gen == generation) onLibraryLog(message) }
     }
 
     private val progress = object : DfuProgressListenerAdapter() {
@@ -141,8 +199,18 @@ internal class BtrxOtaDfu(
     }
 
     private fun stopScan() {
-        val cb = callback ?: return
+        stopOne(callback)
         callback = null
+        stopIdleLocked()
+    }
+
+    private fun stopIdleLocked() {
+        stopOne(idleCallback)
+        idleCallback = null
+    }
+
+    private fun stopOne(cb: ScanCallback?) {
+        if (cb == null) return
         val scanner = (app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter?.bluetoothLeScanner
         try {
             scanner?.stopScan(cb)

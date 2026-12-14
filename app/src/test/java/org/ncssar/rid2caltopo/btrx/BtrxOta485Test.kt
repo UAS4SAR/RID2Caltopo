@@ -228,9 +228,9 @@ class BtrxOta485Test {
         assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
         h.health(scanning = 1, build = 0x0115, portBuild = 0x0115)
         h.tick(10_000)
-        assertEquals(BtrxOtaUpdate.Phase.FAILED, h.machine.phase)
-        assertEquals("Could not stop Drone Pod scanning. Update not started.", h.machine.message)
-        assertEquals(0, h.transport.arms())
+        assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
+        assertTrue(h.machine.logs.contains("BBOTA stop_scan unconfirmed; continuing"))
+        assertEquals(1, h.transport.arms())
     }
 
     @Test fun portStillScanningNeedsCtrlAck() {
@@ -310,7 +310,10 @@ class BtrxOta485Test {
         mid.machine.cancel(mid.t)
         assertEquals(BtrxOtaUpdate.Phase.CANCELLED, mid.machine.phase)
         assertEquals("Update cancelled.", mid.machine.message)
-        assertEquals("Port may be in update mode; power-cycle it if it does not come back.", mid.machine.detail)
+        assertEquals(
+            "Port may be in update mode; power-cycle it if it does not come back. Use Finish update if it stays in update mode.",
+            mid.machine.detail,
+        )
         assertEquals(1, mid.dfu.aborts)
         assertEquals(1, mid.transport.gos())
     }

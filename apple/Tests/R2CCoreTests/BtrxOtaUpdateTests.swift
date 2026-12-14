@@ -238,8 +238,10 @@ final class BtrxOtaUpdateTests: XCTestCase {
         _ = scan.m.health(scan.health, nowMs: scan.now)
         _ = scan.m.zip(ok: true, nowMs: scan.now)
         scan.now += BtrxOtaUpdate.stopTimeoutMs
-        _ = scan.m.tick(nowMs: scan.now)
-        XCTAssertEqual(scan.m.sheet.lines, [BtrxOtaText.scan])
+        let continued = scan.m.tick(nowMs: scan.now)
+        XCTAssertTrue(logs(continued).contains("BBOTA stop_scan unconfirmed; continuing"))
+        XCTAssertTrue(continued.contains(.sendDfu(target: 1, op: 1, token: 0)))
+        XCTAssertEqual(scan.m.sheet.step, BtrxOtaText.stepArm("Port"))
     }
 
     func testPortScanWaitsForCtrlAck() {
@@ -317,7 +319,7 @@ final class BtrxOtaUpdateTests: XCTestCase {
         XCTAssertTrue(abort.contains(.abortTransfer))
         XCTAssertTrue(abort.contains(.releaseBootloader))
         XCTAssertTrue(during.m.sheet.lines.contains(BtrxOtaText.cancelled))
-        XCTAssertTrue(during.m.sheet.lines.contains("Desk Pod may be in update mode; power-cycle it if it does not come back."))
+        XCTAssertTrue(during.m.sheet.lines.contains("Desk Pod may be in update mode; power-cycle it if it does not come back. Use Finish update if it stays in update mode."))
     }
 
     func testDeskLinkDropThenReconnect() {
@@ -345,6 +347,50 @@ final class BtrxOtaUpdateTests: XCTestCase {
         _ = rig.m.health(rig.health, nowMs: rig.now)
         XCTAssertEqual(rig.m.sheet.lines.first, "Pod firmware updated to 0x0119.")
         XCTAssertTrue(rig.m.sheet.lines.contains("Desk Pod updated to 0x0119."))
+    }
+
+    func testStopTimeoutContinues() {
+        var rig = Rig(rows: [.update(.port, 0x0115)])
+        rig.reachVerify()
+        rig.health.starboardPresent = true
+        rig.health.starboardScanning = 1
+        _ = rig.m.health(rig.health, nowMs: rig.now)
+        _ = rig.m.zip(ok: true, nowMs: rig.now)
+        rig.now += BtrxOtaUpdate.stopTimeoutMs
+        let continued = rig.m.tick(nowMs: rig.now)
+        XCTAssertTrue(logs(continued).contains("BBOTA stop_scan unconfirmed; continuing"))
+        XCTAssertTrue(continued.contains(.sendDfu(target: 1, op: 1, token: 0)))
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepArm("Port"))
+        XCTAssertFalse(rig.m.sheet.lines.contains(BtrxOtaText.scan))
+    }
+
+    func testTransferStallFails() {
+        var rig = Rig(rows: [.update(.starboard, 0x0115)])
+        rig.reachArm()
+        rig.enterTransfer(.starboard)
+        rig.now += 44_999
+        XCTAssertTrue(rig.m.tick(nowMs: rig.now).isEmpty)
+        _ = rig.m.dfuProgress(10, nowMs: rig.now)
+        rig.now += 44_999
+        XCTAssertTrue(rig.m.tick(nowMs: rig.now).isEmpty)
+        rig.now += 1
+        let stalled = rig.m.tick(nowMs: rig.now)
+        XCTAssertTrue(logs(stalled).contains("BBOTA starboard dfu stall"))
+        XCTAssertTrue(stalled.contains(.abortTransfer))
+        XCTAssertEqual(rig.m.sheet.lines.first, "The Starboard update stopped making progress.")
+        XCTAssertTrue(rig.m.sheet.lines.contains { $0.contains("Finish update") && $0.contains("power-cycle") })
+    }
+
+    func testRecoveryStartsTransferWithoutArmOrGo() {
+        var rig = Rig(rows: [.update(.desk, 0x0115)])
+        let started = rig.m.startRecovery(node: .desk, fromBuild: 0x0115, bundled: 0x0119, nowMs: rig.now)
+        XCTAssertTrue(logs(started).contains("BBOTA recovery start"))
+        let transfer = rig.m.zip(ok: true, nowMs: rig.now)
+        XCTAssertTrue(transfer.contains(.startTransfer))
+        XCTAssertTrue(logs(transfer).contains("BBOTA desk link hold"))
+        XCTAssertFalse(transfer.contains { if case .sendDfu = $0 { return true } else { return false } })
+        XCTAssertFalse(transfer.contains { if case .sendStop = $0 { return true } else { return false } })
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.progress("Desk Pod", 0))
     }
 
     private func ack(_ status: Int, target: Int, op: Int, token: UInt32 = 0, addr: [UInt8] = [UInt8](repeating: 0, count: 6)) -> BtrxProtocol.DfuAck {

@@ -101,6 +101,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var manager: CBCentralManager?
 
     private var enabled = false
+    /// True while an update is using the Desk Pod radio. Connect attempts do not run.
+    private var otaHold = false
     /// Last-used marker only. Never a connect target by itself. Not cleared by a dropout.
     private var remembered: UUID?
     /// The Desk Pod the user said Yes to this process. Nil at every launch. Not persisted.
@@ -667,8 +669,43 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         publish()
     }
 
+    /// Update mode owns the radio. Stops Desk Pod scans, direct connects, background connects
+    /// and retries. An open app GATT stays up so the GO write and the RESTARTING ack can finish.
+    /// `otaCloseDeskGatt` closes it after RESTARTING, or when the board is already in the bootloader.
+    func otaHoldDeskLink() {
+        queue.async { [weak self] in
+            guard let self, !self.otaHold else { return }
+            self.otaHold = true
+            self.attemptWork?.cancel(); self.attemptWork = nil
+            self.patientWork?.cancel(); self.patientWork = nil
+            self.connectWork?.cancel(); self.connectWork = nil
+            self.stopScan()
+            if self.client == nil, self.peripheral != nil {
+                self.closeSession("desk link hold dropped a pending connect")
+            }
+        }
+    }
+
+    /// Desk Pod reconnect may run again.
+    func otaReleaseDeskLink() {
+        queue.async { [weak self] in
+            guard let self, self.otaHold else { return }
+            self.otaHold = false
+            if self.enabled { self.attempt() }
+        }
+    }
+
+    /// Close the app GATT if the reboot has not dropped it yet.
+    func otaCloseDeskGatt() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if self.peripheral != nil || self.client != nil { self.closeSession("desk link closed before update") }
+        }
+    }
+
     private func attempt() {
         attemptWork?.cancel(); attemptWork = nil
+        guard !otaHold else { return }
         guard enabled, peripheral == nil, !scanning, let manager else { return }
         switch manager.state {
         case .poweredOn: break
@@ -760,7 +797,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
         let wasPatient = patientScanning
         patientScanning = false
         stopScan()
-        guard enabled else { return }
+        guard enabled, !otaHold else { return }
         if wasPatient {
             guard patient, let id = approved, let pick = found[id]?.0 else {
                 if patient {
@@ -821,7 +858,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     /// `patientWait`: no timeout (an iOS connect stays pending until the peripheral
     /// advertises), with a scan every `patientScanSeconds`.
     private func connect(_ p: CBPeripheral, name: String?, patientWait: Bool = false) {
-        guard let manager else { return }
+        guard !otaHold, let manager else { return }
         guard BtrxDeskPodChoice.mayConnect(approved: approved?.uuidString, address: p.identifier.uuidString) else {
             log.warn("ble: not connecting to \(p.identifier.uuidString); no Desk Pod was chosen")
             return
@@ -866,7 +903,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
 
     /// `failure`: short reason for the Desk Pod screen's "reconnecting" line (default: the detail).
     private func retryLater(_ phase: Model.LinkPhase, _ detail: String, failure: String? = nil) {
-        guard enabled else { return }
+        guard enabled, !otaHold else { return }
         let delay = backoff.nextDelayMs(failure: failure ?? (detail.hasSuffix(".") ? String(detail.dropLast()) : detail))
         status(phase, "\(detail) Retrying in \(delay / 1000) s.")
         attemptWork?.cancel()
@@ -1736,7 +1773,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
         bluetoothEnabled = on
         defaults.set(on, forKey: Self.keyEnabled)
         central.setEnabled(on, remembered: rememberedPeripheral)
-        if on { requestChipConnect() } else { forgetChipSession() }
+        if on { requestChipConnect() } else {
+            forgetChipSession()
+            ota.btrxStopped()
+        }
         if on { autoBearingOn("Desk Pod Bluetooth link turned on") }
     }
 

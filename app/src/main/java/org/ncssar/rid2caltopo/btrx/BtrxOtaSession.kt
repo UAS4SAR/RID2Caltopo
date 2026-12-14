@@ -32,12 +32,23 @@ internal class BtrxOtaSession(
     private val forceListenIgnore: () -> Unit,
     private val log: (String) -> Unit,
     private val onRun: (BtrxOtaRun) -> Unit,
+    private val holdDesk: () -> Unit = {},
+    private val releaseDesk: () -> Unit = {},
+    private val closeDesk: () -> Unit = {},
+    private val onRecoveryVisible: (Boolean) -> Unit = {},
 ) {
     private val app = context.applicationContext
     private var machine: BtrxOtaUpdate? = null
     private var logged = 0
     private var ticks: ScheduledFuture<*>? = null
     private var zipFile: File? = null
+    private var savedNode: BtrxFirmwareOffer.Node? = null
+    private var savedAddress: String? = null
+    private var savedFrom = 0
+    private var recoveryLogged = false
+    private var recoveryVisible = false
+    private var watching = false
+    private var idleLimit: ScheduledFuture<*>? = null
 
     init {
         worker.execute {
@@ -54,21 +65,34 @@ internal class BtrxOtaSession(
         onError = { text -> dispatch { update -> update.onDfuError(System.currentTimeMillis(), text) } },
     )
 
+    init {
+        dfu.onLibraryLog = { message -> log("BBOTA dfu: $message") }
+    }
+
     private val transport = object : BtrxOtaUpdate.Transport {
         override fun setListenIgnore() = forceListenIgnore()
         override fun sendStarboardStop(): Boolean = model.sendOtaStarboardStop()
         override fun sendDeskStop() { model.sendOtaDeskStop() }
         override fun sendDfu(target: Int, op: Int, token: Long) { model.sendOtaDfu(target, op, token) }
+        override fun holdDeskLink() = holdDesk()
+        override fun releaseDeskLink() = releaseDesk()
+        override fun closeDeskGatt() = closeDesk()
     }
 
     fun running(): Boolean = machine?.finished == false && machine?.phase != BtrxOtaUpdate.Phase.IDLE
 
     fun start(nodes: List<BtrxOtaUpdate.Target>, bundled: Int) {
         stopTicks()
+        val seen = dfu.idleSeen
+        stopIdleWatch()
         val next = BtrxOtaUpdate(transport, dfu)
         machine = next
         logged = 0
         val snap = model.snapshot()
+        val already = savedNode?.let { node ->
+            val addr = savedAddress
+            if (addr != null && seen != null && seen.equals(addr, ignoreCase = true)) mapOf(node to addr) else emptyMap()
+        } ?: emptyMap()
         next.start(
             System.currentTimeMillis(),
             nodes,
@@ -78,9 +102,31 @@ internal class BtrxOtaSession(
             snap.starboardScanning,
             portScanning = null,
             snap.deskScanning,
+            alreadyAdvertising = already,
         )
         publish(next)
-        if (!next.finished) ensureTicks()
+        if (!next.finished) ensureTicks() else afterFinished(next)
+    }
+
+    /** Bundled zip to the AdaDFU already found. Skips STOP, arm and go. */
+    fun startRecovery(bundled: Int) {
+        val address = dfu.idleSeen ?: savedAddress ?: return
+        stopTicks()
+        stopIdleWatch()
+        val next = BtrxOtaUpdate(transport, dfu)
+        machine = next
+        logged = 0
+        next.startRecovery(
+            System.currentTimeMillis(),
+            savedNode,
+            savedFrom,
+            address,
+            bundled,
+            BtrxOtaUpdate.ZipSha { zipMatches() },
+            listenWasIgnore(),
+        )
+        publish(next)
+        if (!next.finished) ensureTicks() else afterFinished(next)
     }
 
     fun cancel() {
@@ -88,10 +134,16 @@ internal class BtrxOtaSession(
         current.cancel(System.currentTimeMillis())
         publish(current)
         stopTicks()
+        afterFinished(current)
     }
 
     fun close() {
         deleteZip()
+    }
+
+    /** Bluetooth link turned off. The recovery scan is not a background task of its own. */
+    fun btrxStopped() {
+        stopIdleWatch()
     }
 
     fun onFrame(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) {
@@ -117,7 +169,10 @@ internal class BtrxOtaSession(
             }
         }
         publish(current)
-        if (current.finished) stopTicks() else ensureTicks()
+        if (current.finished) {
+            stopTicks()
+            afterFinished(current)
+        } else ensureTicks()
     }
 
     private fun dispatch(block: (BtrxOtaUpdate) -> Unit) {
@@ -125,7 +180,10 @@ internal class BtrxOtaSession(
         if (current.finished) return
         block(current)
         publish(current)
-        if (current.finished) stopTicks()
+        if (current.finished) {
+            stopTicks()
+            afterFinished(current)
+        }
     }
 
     private fun publish(current: BtrxOtaUpdate) {
@@ -152,7 +210,10 @@ internal class BtrxOtaSession(
             }
             current.tick(System.currentTimeMillis())
             publish(current)
-            if (current.finished) stopTicks()
+            if (current.finished) {
+                stopTicks()
+                afterFinished(current)
+            }
         }, 200, 200, TimeUnit.MILLISECONDS)
     }
 
@@ -179,9 +240,68 @@ internal class BtrxOtaSession(
         return true
     }
 
+    private fun afterFinished(current: BtrxOtaUpdate) {
+        if (current.phase == BtrxOtaUpdate.Phase.DONE) {
+            savedNode = null
+            savedAddress = null
+            savedFrom = 0
+            stopIdleWatch()
+            return
+        }
+        val left = current.leftInBootloader()
+        if (left == null) {
+            stopIdleWatch()
+            return
+        }
+        savedNode = left.first
+        savedAddress = left.second
+        savedFrom = left.third
+        startIdleWatch()
+    }
+
+    /** Scan only after cancel or failure once RESTARTING was seen. Stops itself after 10 minutes. */
+    private fun startIdleWatch() {
+        stopIdleWatch()
+        watching = true
+        dfu.watchIdle(savedAddress) { address -> noteRecovery(address) }
+        idleLimit = worker.schedule({ stopIdleWatch() }, IDLE_WATCH_LIMIT_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun stopIdleWatch() {
+        idleLimit?.cancel(false)
+        idleLimit = null
+        watching = false
+        recoveryLogged = false
+        dfu.stopIdleWatch()
+        hideRecovery()
+    }
+
+    private fun noteRecovery(address: String) {
+        if (!watching || running()) return
+        if (address.isEmpty()) return
+        if (!recoveryLogged) {
+            recoveryLogged = true
+            log("BBOTA recovery found")
+        }
+        if (!recoveryVisible) {
+            recoveryVisible = true
+            onRecoveryVisible(true)
+        }
+    }
+
+    private fun hideRecovery() {
+        if (!recoveryVisible) return
+        recoveryVisible = false
+        onRecoveryVisible(false)
+    }
+
     private fun deleteZip() {
         zipFile?.delete()
         zipFile = null
         dfu.zipPath = null
+    }
+
+    private companion object {
+        const val IDLE_WATCH_LIMIT_MS = 10 * 60 * 1000L
     }
 }

@@ -1168,7 +1168,7 @@ struct BtrxFirmwareRows: View {
     var body: some View {
         let rows = center.firmwareRows
         Group {
-            if !rows.isEmpty {
+            if !rows.isEmpty || session.recoveryVisible {
                 VStack(alignment: .leading, spacing: place == .map ? 4 : 8) {
                     ForEach(rows) { row in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1183,6 +1183,19 @@ struct BtrxFirmwareRows: View {
                                 .font(place == .map ? .caption.weight(.semibold) : .body)
                                 .buttonStyle(.bordered)
                             }
+                        }
+                    }
+                    if session.recoveryVisible {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(BtrxOtaText.recovery)
+                                .font(place == .map ? .caption : .body)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Button(BtrxOtaText.finishUpdate) {
+                                session.openRecovery(bundled: center.bundledFirmwareBuild ?? 0)
+                            }
+                            .font(place == .map ? .caption.weight(.semibold) : .body)
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
@@ -1222,7 +1235,7 @@ struct BtrxOtaSheetView: View {
                     if !s.step.isEmpty {
                         Text(s.step).fixedSize(horizontal: false, vertical: true)
                     }
-                    if let progress = s.progress {
+                    if let progress = s.progress, progress != s.step {
                         Text(progress).fontWeight(.semibold)
                     }
                     if let overall = s.overall {

@@ -77,6 +77,28 @@ final class BtrxDeskPodModelTests: XCTestCase {
     var step: Model.PairStep { model.snapshot().pairing.step }
     func example(_ name: String) -> P.Frame { try! P.decodeFrame(BtrxProtocolTests.example(name)) }
 
+    func testBacklogStarboardHealthKeepsPortBuildForTheFirmwareRow() {
+        installCommitted()
+        var payload = [UInt8](repeating: 0, count: 72)
+        payload[4] = 0x19
+        payload[5] = 0x01
+        payload[29] = 1
+        payload[70] = 0x18
+        payload[71] = 0x01
+        podSeq += 1
+        let frame = try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: podSeq, podId: pairedPodId, payload: payload))
+        model.onFrame(frame, meta: meta(pod, backlog: true))
+        let s = model.snapshot()
+        XCTAssertNil(s.dronePodHealth)
+        XCTAssertNil(s.lastPacketRssi)
+        XCTAssertEqual(0x0118, s.portBuild)
+        XCTAssertEqual(1, s.starboardScanning)
+        let rows = BtrxFirmwareOffer.rows(linkReady: true, pairingAccepted: true, portBuild: s.portBuild,
+                                          starboardBuild: 0x0119, deskBuild: nil, bundledBuild: 0x011A)
+        XCTAssertEqual(.port, rows.first?.node)
+        XCTAssertTrue(rows.contains { $0.text.hasPrefix("Port firmware 0x0118") })
+    }
+
     // MARK: the desk window
 
     func testBacklogOpenInsideItsWindowCounts() {

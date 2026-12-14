@@ -381,6 +381,9 @@ class BtrxDeskPodModel(
     /** Arrival of the latest live frame accepted from the stored paired node this session; 0 = none. */
     private var lastPairedHeardMs = 0L
     private var lastHealth: HealthReading? = null
+    /** Port build and starboard scanning from a paired starboard HEALTH in the connect backlog. */
+    private var backlogPortBuild: Int? = null
+    private var backlogStarboardScanning: Int? = null
     private val cable = BtrxRc476.Cable()
     /** Elapsed time when [pairedPod] was last paired or adopted. 0 when unpaired. */
     private var pairedAtMs = 0L
@@ -792,6 +795,8 @@ class BtrxDeskPodModel(
         pairedPod = null
         pairedAtMs = 0L
         lastHealth = null
+        backlogPortBuild = null
+        backlogStarboardScanning = null
         resetPodBuildLocked()
         lastPairedHeardMs = 0L
         pairedVia = null
@@ -977,6 +982,9 @@ class BtrxDeskPodModel(
             if (frame.type == P.HEALTH && pairedPod != null && meta.fromNode == pairedPod!!.node) {
                 runCatching { P.parseHealth(frame.payload) }.getOrNull()?.let {
                     podBuild.onHealth(it.buildHash, meta.arrivalMs)
+                    // Port build and scanning only. RSSI, cable and scan status stay live-only.
+                    if (it.portBuild != null) backlogPortBuild = it.portBuild
+                    backlogStarboardScanning = it.scanning
                 }
             }
             return
@@ -990,6 +998,8 @@ class BtrxDeskPodModel(
                     muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_HEALTH)
                 }
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
+                backlogPortBuild = null
+                backlogStarboardScanning = null
                 refreshWaitNodMessageLocked()
                 if (pairedPod != null) {
                     if (!meta.backlog) {
@@ -1519,8 +1529,8 @@ class BtrxDeskPodModel(
             includePrivateAddresses = includePrivateAddresses,
             podBuild = podBuild.status(now),
             podReporting = BtrxMapStatus.dronePodReporting(lastSrcReportAtMs, now),
-            portBuild = lastHealth?.health?.portBuild,
-            starboardScanning = lastHealth?.health?.scanning,
+            portBuild = lastHealth?.health?.portBuild ?: backlogPortBuild,
+            starboardScanning = lastHealth?.health?.scanning ?: backlogStarboardScanning,
             deskScanning = deskHealthScanning,
         )
     }

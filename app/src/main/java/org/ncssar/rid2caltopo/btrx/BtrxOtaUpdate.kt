@@ -3,7 +3,7 @@ package org.ncssar.rid2caltopo.btrx
 import java.util.Locale
 
 /**
- * Over-the-air pod firmware update (build 485). Pure state machine: no UI and no Bluetooth
+ * Over-the-air pod firmware update (build 486). Pure state machine: no UI and no Bluetooth
  * types. The host feeds acks, HEALTH, DFU progress and clock ticks, and performs the
  * [Transport] / [Dfu] / [ZipSha] effects.
  *
@@ -11,6 +11,8 @@ import java.util.Locale
  * [Phase.TRANSFER], [Phase.REJOIN], then [Phase.DONE], [Phase.FAILED] or [Phase.CANCELLED].
  * DFU_ACK status names in the BBOTA log are [BtrxProtocol.dfuStatusName].
  * Listen mode is forced to Ignore once and is never switched back to Scan.
+ * A STOP that is not confirmed within 10 s is logged and the arm still starts.
+ * TRANSFER fails when DFU progress does not advance for [TRANSFER_STALL_MS].
  */
 class BtrxOtaUpdate(
     private val transport: Transport,
@@ -26,6 +28,12 @@ class BtrxOtaUpdate(
         fun sendStarboardStop(): Boolean
         fun sendDeskStop()
         fun sendDfu(target: Int, op: Int, token: Long)
+        /** Stop Desk Pod reconnect and scanning while this pod's DFU link is in use. */
+        fun holdDeskLink() {}
+        /** Allow Desk Pod reconnect again. */
+        fun releaseDeskLink() {}
+        /** Drop the app's GATT to the Desk Pod before the bootloader link starts. */
+        fun closeDeskGatt() {}
     }
 
     interface Dfu {
@@ -95,6 +103,11 @@ class BtrxOtaUpdate(
     private var findStarted = false
     private var dfuAddress = ""
     private var lastProgress = -1
+    private var transferDeadline = 0L
+    private var deskHeld = false
+    private var recoverAny = false
+    /** Node already advertising AdaDFU at its bootloader address when its update starts. */
+    private val alreadyAda = HashMap<BtrxFirmwareOffer.Node, String>()
 
     val finished: Boolean
         get() = phase == Phase.DONE || phase == Phase.FAILED || phase == Phase.CANCELLED
@@ -108,13 +121,17 @@ class BtrxOtaUpdate(
         starboardScanning: Int?,
         portScanning: Int?,
         deskScanning: Int?,
+        alreadyAdvertising: Map<BtrxFirmwareOffer.Node, String> = emptyMap(),
     ) {
         if (phase != Phase.IDLE || nodes.isEmpty()) return
         now = nowMs
         bundled = bundledBuild
+        recoverAny = false
         items.clear()
         nodes.forEach { items += Item(it.node, it.build) }
         index = 0
+        alreadyAda.clear()
+        alreadyAda.putAll(alreadyAdvertising)
         this.starboardScanning = starboardScanning
         this.portScanning = portScanning
         this.deskScanning = deskScanning
@@ -135,7 +152,11 @@ class BtrxOtaUpdate(
     fun tick(nowMs: Long) {
         now = nowMs
         when (phase) {
-            Phase.STOP_SCAN -> if (now >= deadline) failEarly(BtrxOtaText.STOP_FAIL).also { log("BBOTA stop_scan timeout") }
+            Phase.STOP_SCAN -> if (now >= deadline) {
+                log("BBOTA stop_scan unconfirmed; continuing")
+                armFirst()
+            }
+            Phase.TRANSFER -> if (now >= transferDeadline) stall()
             Phase.ARM -> if (now >= deadline) {
                 if (waitingBusy) armCurrent() else onTimeout()
             }
@@ -160,11 +181,12 @@ class BtrxOtaUpdate(
         val item = items.getOrNull(index)
         val inBootloader = item?.restarting == true && !item.ok
         if (phase == Phase.BOOTLOADER || phase == Phase.TRANSFER || inBootloader) dfu.abort()
+        releaseDesk()
         log("BBOTA cancel")
         phase = Phase.CANCELLED
         message = BtrxOtaText.CANCELLED
         step = BtrxOtaText.CANCELLED
-        detail = if (inBootloader && item != null) BtrxOtaText.powerCycle(item.node) else null
+        detail = item?.takeIf { inBootloader }?.let { BtrxOtaText.powerCycle(it.node) }
         progressLine = null
         results = if (items.isEmpty()) emptyList() else resultLines()
     }
@@ -208,6 +230,10 @@ class BtrxOtaUpdate(
             maybeLeaveStop()
         }
         if (phase != Phase.REJOIN) return
+        if (recoverAny) {
+            if (build == bundled || portBuild == bundled) nodeOk(current(), bundled)
+            return
+        }
         val item = current()
         when (item.node) {
             BtrxFirmwareOffer.Node.PORT -> considerBuild(item, portBuild)
@@ -223,19 +249,73 @@ class BtrxOtaUpdate(
             deskQuiet = true
             maybeLeaveStop()
         }
-        if (phase == Phase.REJOIN && current().node == BtrxFirmwareOffer.Node.DESK && linkReady) {
+        if (phase != Phase.REJOIN) return
+        if (recoverAny) {
+            if (linkReady && build == bundled) nodeOk(current(), bundled)
+            return
+        }
+        if (current().node == BtrxFirmwareOffer.Node.DESK && linkReady) {
             considerBuild(current(), build)
         }
+    }
+
+    /**
+     * After cancel or failure once RESTARTING was seen: the node, its bootloader address, and the
+     * build it had. Null once that node has rejoined or no restart began.
+     */
+    fun leftInBootloader(): Triple<BtrxFirmwareOffer.Node, String, Int>? {
+        if (phase != Phase.FAILED && phase != Phase.CANCELLED) return null
+        val item = items.getOrNull(index) ?: return null
+        if (!item.restarting || item.ok || dfuAddress.isEmpty()) return null
+        return Triple(item.node, dfuAddress, item.fromBuild)
+    }
+
+    /**
+     * Finish an update for a board already in the bootloader. Skips STOP, arm and go.
+     * [node] null waits for whichever board next reports [bundledBuild].
+     */
+    fun startRecovery(
+        nowMs: Long,
+        node: BtrxFirmwareOffer.Node?,
+        fromBuild: Int,
+        address: String,
+        bundledBuild: Int,
+        zip: ZipSha,
+        listenWasIgnore: Boolean,
+    ) {
+        if (phase != Phase.IDLE && !finished) return
+        if (address.isEmpty()) return
+        now = nowMs
+        bundled = bundledBuild
+        recoverAny = node == null
+        items.clear()
+        items += Item(node ?: BtrxFirmwareOffer.Node.DESK, fromBuild)
+        index = 0
+        alreadyAda.clear()
+        items[0].restarting = true
+        dfuAddress = address
+        previousListenWasIgnore = listenWasIgnore
+        phase = Phase.CHECKSUM
+        log("BBOTA recovery start")
+        if (!zip.matches()) {
+            log("BBOTA sha256 mismatch")
+            failEarly(BtrxOtaText.CHECKSUM_FAIL)
+            return
+        }
+        log("BBOTA sha256 ok")
+        if (!listenWasIgnore) transport.setListenIgnore()
+        listenForcedIgnore = true
+        if (recoverAny || items[0].node == BtrxFirmwareOffer.Node.DESK) {
+            holdDesk()
+            transport.closeDeskGatt()
+        }
+        beginTransfer(items[0])
     }
 
     fun onBootloaderFound(nowMs: Long) {
         now = nowMs
         if (phase != Phase.BOOTLOADER) return
-        val item = current()
-        phase = Phase.TRANSFER
-        lastProgress = -1
-        step = "Updating ${item.node.title}: 0%"
-        dfu.startTransfer(dfuAddress)
+        beginTransfer(current())
     }
 
     fun onDfuProgress(nowMs: Long, percent: Int) {
@@ -244,19 +324,21 @@ class BtrxOtaUpdate(
         val p = percent.coerceIn(0, 100)
         if (p == lastProgress) return
         lastProgress = p
+        transferDeadline = now + TRANSFER_STALL_MS
         val item = current()
-        progressLine = "Updating ${item.node.title}: $p%"
+        progressLine = if (recoverAny) "Updating the board: $p%" else BtrxOtaText.updating(item.node, p)
         step = progressLine!!
-        log("BBOTA ${item.node.logName} dfu progress=$p")
+        log("BBOTA ${if (recoverAny) "board" else item.node.logName} dfu progress=$p")
     }
 
     fun onDfuDone(nowMs: Long) {
         now = nowMs
         if (phase != Phase.TRANSFER) return
+        releaseDesk()
         val item = current()
         phase = Phase.REJOIN
         deadline = now + REJOIN_TIMEOUT_MS
-        step = "Waiting for the ${item.node.title} to come back."
+        step = if (recoverAny) "Waiting for the board to come back." else "Waiting for the ${item.node.title} to come back."
         progressLine = null
     }
 
@@ -356,6 +438,18 @@ class BtrxOtaUpdate(
 
     private fun armCurrent() {
         val item = current()
+        val known = alreadyAda.remove(item.node)
+        if (known != null) {
+            log("BBOTA ${item.node.logName} already AdaDFU")
+            item.restarting = true
+            dfuAddress = known
+            if (item.node == BtrxFirmwareOffer.Node.DESK) {
+                holdDesk()
+                transport.closeDeskGatt()
+            }
+            beginTransfer(item)
+            return
+        }
         waitingBusy = false
         phase = Phase.ARM
         deadline = now + ACK_TIMEOUT_MS
@@ -374,6 +468,7 @@ class BtrxOtaUpdate(
         step = "Starting the ${item.node.title} update."
         transport.sendDfu(item.node.wire, BtrxProtocol.DFU_OP_GO, token)
         log("BBOTA ${item.node.logName} go token=0x%08x".format(Locale.US, token and 0xFFFFFFFFL))
+        if (item.node == BtrxFirmwareOffer.Node.DESK) holdDesk()
     }
 
     private fun enterBootloader(item: Item, address: String) {
@@ -384,6 +479,39 @@ class BtrxOtaUpdate(
         phase = Phase.BOOTLOADER
         step = "Waiting for the ${item.node.title} to enter update mode."
         progressLine = null
+        if (item.node == BtrxFirmwareOffer.Node.DESK) transport.closeDeskGatt()
+    }
+
+    private fun beginTransfer(item: Item) {
+        phase = Phase.TRANSFER
+        lastProgress = -1
+        transferDeadline = now + TRANSFER_STALL_MS
+        overall = nodeCount()
+        val line = if (recoverAny) "Updating the board: 0%" else BtrxOtaText.updating(item.node, 0)
+        step = line
+        progressLine = line
+        dfu.startTransfer(dfuAddress)
+    }
+
+    private fun stall() {
+        val item = current()
+        dfu.abort()
+        log("BBOTA ${if (recoverAny) "board" else item.node.logName} dfu stall")
+        failNode(if (recoverAny) "The board update stopped making progress." else BtrxOtaText.stalled(item.node))
+    }
+
+    private fun holdDesk() {
+        if (deskHeld) return
+        deskHeld = true
+        log("BBOTA desk link hold")
+        transport.holdDeskLink()
+    }
+
+    private fun releaseDesk() {
+        if (!deskHeld) return
+        deskHeld = false
+        log("BBOTA desk link release")
+        transport.releaseDeskLink()
     }
 
     private fun onTimeout() {
@@ -403,13 +531,15 @@ class BtrxOtaUpdate(
 
     private fun nodeOk(item: Item, build: Int) {
         item.ok = true
-        log("BBOTA ${item.node.logName} rejoined build=${hex(build)}")
+        val name = if (recoverAny) "board" else item.node.logName
+        log("BBOTA $name rejoined build=${hex(build)}")
         index++
         if (index >= items.size) finishOk()
         else beginStop(fresh = true)
     }
 
     private fun finishOk() {
+        releaseDesk()
         phase = Phase.DONE
         message = BtrxOtaText.updated(bundled)
         step = message!!
@@ -423,10 +553,11 @@ class BtrxOtaUpdate(
     private fun failNode(text: String) {
         val item = items.getOrNull(index)
         item?.fail = text
+        releaseDesk()
         phase = Phase.FAILED
         message = text
         step = text
-        detail = null
+        detail = if (item?.restarting == true && !recoverAny) BtrxOtaText.powerCycle(item.node) else null
         progressLine = null
         results = resultLines()
         val failed = item?.node?.logName ?: "none"
@@ -434,6 +565,7 @@ class BtrxOtaUpdate(
     }
 
     private fun failEarly(text: String) {
+        releaseDesk()
         phase = Phase.FAILED
         message = text
         step = text
@@ -445,14 +577,14 @@ class BtrxOtaUpdate(
 
     private fun resultLines(): List<String> = items.map { item ->
         when {
-            item.ok -> "${item.node.title} updated to ${hex(bundled)}."
-            item.fail != null -> "${item.node.title} failed: ${item.fail}"
-            else -> "${item.node.title} not updated."
+            item.ok -> "${if (recoverAny) "A board" else item.node.title} updated to ${hex(bundled)}."
+            item.fail != null -> "${if (recoverAny) "A board" else item.node.title} failed: ${item.fail}"
+            else -> "${if (recoverAny) "A board" else item.node.title} not updated."
         }
     }
 
     private fun okList(): String {
-        val names = items.filter { it.ok }.joinToString(",") { it.node.logName }
+        val names = items.filter { it.ok }.joinToString(",") { if (recoverAny) "board" else it.node.logName }
         return names.ifEmpty { "none" }
     }
 
@@ -473,6 +605,7 @@ class BtrxOtaUpdate(
         const val BOOTLOADER_DELAY_MS = 2_000L
         const val BOOTLOADER_TIMEOUT_MS = 30_000L
         const val REJOIN_TIMEOUT_MS = 120_000L
+        const val TRANSFER_STALL_MS = 45_000L
         const val MAX_TOKEN = 3
         const val MAX_BUSY = 3
     }
@@ -500,8 +633,11 @@ object BtrxOtaText {
     fun noReport(node: BtrxFirmwareOffer.Node) = "The ${node.title} did not report back after the update."
     fun reports(node: BtrxFirmwareOffer.Node, build: Int) =
         "The ${node.title} reports ${BtrxFirmwareOffer.hex4(build)} after the update."
+    fun stalled(node: BtrxFirmwareOffer.Node) = "The ${node.title} update stopped making progress."
     fun powerCycle(node: BtrxFirmwareOffer.Node) =
-        "${node.title} may be in update mode; power-cycle it if it does not come back."
+        "${node.title} may be in update mode; power-cycle it if it does not come back. Use Finish update if it stays in update mode."
+    const val RECOVERY = "A board is in update mode (AdaDFU)."
+    const val FINISH = "Finish update"
     fun updated(bundled: Int) = "Pod firmware updated to ${BtrxFirmwareOffer.hex4(bundled)}."
     fun updating(node: BtrxFirmwareOffer.Node, percent: Int) = "Updating ${node.title}: $percent%"
     fun nodeOf(k: Int, n: Int) = "Node $k of $n"

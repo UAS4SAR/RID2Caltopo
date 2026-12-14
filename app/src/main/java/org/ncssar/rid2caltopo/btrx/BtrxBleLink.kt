@@ -154,11 +154,13 @@ class BtrxBleLink(
     private var readyNodeHex: String? = null
     private var bondReceiver: BroadcastReceiver? = null
     private var sessionSerial = 0
+    /** True while an update is using the Desk Pod radio. [attempt] and [retryLater] do nothing. */
+    private var otaHold = false
 
     private val attempt = Runnable { attempt() }
     private val scanDone = Runnable { finishScan() }
-    private val nextScan = Runnable { adapter()?.let { if (running && gatt == null && !scanning) scan(it) } }
-    private val patientScan = Runnable { adapter()?.let { if (running && patient && client == null && !scanning) scan(it, patientRound = true) } }
+    private val nextScan = Runnable { adapter()?.let { if (running && !otaHold && gatt == null && !scanning) scan(it) } }
+    private val patientScan = Runnable { adapter()?.let { if (running && !otaHold && patient && client == null && !scanning) scan(it, patientRound = true) } }
     private val opTimeout = Runnable { sessionLost("a Bluetooth operation timed out") }
     private val connectTimeout = Runnable { sessionLost("connection timed out") }
     private val bondTimeout = Runnable { bondFinished(false, "bonding did not finish within ${BOND_TIMEOUT_MS / 1000} s") }
@@ -279,6 +281,40 @@ class BtrxBleLink(
         if (Thread.currentThread() !== thread) done.await(2, TimeUnit.SECONDS)
     }
 
+    /**
+     * Update mode owns the radio. Stops Desk Pod scans, direct connects, background connects
+     * and retries. An open app GATT stays up so the GO write and the RESTARTING ack can finish.
+     * [closeForOta] closes it after RESTARTING, or when the board is already in the bootloader.
+     */
+    fun holdForOta() {
+        handler.post {
+            if (otaHold) return@post
+            otaHold = true
+            handler.removeCallbacks(attempt)
+            handler.removeCallbacks(nextScan)
+            handler.removeCallbacks(patientScan)
+            stopScan()
+            unregisterBondReceiver()
+            if (client == null && gatt != null) closeSession("desk link hold dropped a pending connect")
+        }
+    }
+
+    /** Desk Pod reconnect may run again. */
+    fun releaseOtaHold() {
+        handler.post {
+            if (!otaHold) return@post
+            otaHold = false
+            if (running && gatt == null && !scanning) handler.post(attempt)
+        }
+    }
+
+    /** Close the app GATT if the reboot has not dropped it yet. */
+    fun closeForOta() {
+        handler.post {
+            if (gatt != null || client != null) closeSession("desk link closed before update")
+        }
+    }
+
     // ---- connect loop ----
 
     private fun adapter(): BluetoothAdapter? = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
@@ -293,7 +329,7 @@ class BtrxBleLink(
     }
 
     private fun attempt() {
-        if (!running || gatt != null || scanning) return
+        if (!running || otaHold || gatt != null || scanning) return
         val adapter = adapter() ?: run {
             status(LinkPhase.UNAVAILABLE, "This tablet has no Bluetooth.", null)
             return
@@ -407,7 +443,7 @@ class BtrxBleLink(
         val wasPatient = patientScanning
         patientScanning = false
         stopScan()
-        if (!running) return
+        if (!running || otaHold) return
         val target = approved
         if (target == null) {
             if (wasPatient) return
@@ -460,6 +496,7 @@ class BtrxBleLink(
     }
 
     private fun connect(dev: BluetoothDevice, name: String?) {
+        if (otaHold) return
         device = dev
         if (dev.bondState != BluetoothDevice.BOND_BONDED) {
             status(LinkPhase.BONDING, "Pairing with ${name ?: "the Desk Pod"}: enter the PIN printed on the Desk Pod (${MeshtasticBle.DEFAULT_PIN} by default).", name)
@@ -509,7 +546,7 @@ class BtrxBleLink(
         if (bondReceiver == null) return
         unregisterBondReceiver()
         val dev = device ?: return
-        if (!running) return
+        if (!running || otaHold) return
         if (ok) {
             log.info("ble: bonded with ${dev.name ?: "the Desk Pod"}")
             openGatt(dev, dev.name)
@@ -530,6 +567,7 @@ class BtrxBleLink(
     }
 
     private fun openGatt(dev: BluetoothDevice, name: String?, background: Boolean = false) {
+        if (otaHold) return
         status(
             LinkPhase.CONNECTING,
             if (background) "Waiting for ${name ?: "the Desk Pod"} to come back; it reconnects as soon as the Desk Pod advertises."
@@ -558,7 +596,7 @@ class BtrxBleLink(
 
     /** [failure]: short reason for the Desk Pod screen's "reconnecting" line. */
     private fun retryLater(phase: LinkPhase, detail: String, failure: String = detail.trimEnd('.')) {
-        if (!running) return
+        if (!running || otaHold) return
         val delay = backoff.nextDelayMs(failure)
         status(phase, "$detail Retrying in ${delay / 1000} s.", null)
         handler.removeCallbacks(attempt)
