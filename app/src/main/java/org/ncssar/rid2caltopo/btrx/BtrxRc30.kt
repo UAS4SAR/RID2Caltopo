@@ -260,3 +260,30 @@ object BtrxHeadingLog {
 
     private fun fmt(v: Double) = String.format(Locale.US, "%.3f", v)
 }
+
+/**
+ * Build 489: stable Recent-list order. The first non-empty list takes the ranked order. After that [merge]
+ * keeps existing keys in place, drops keys that left, and adds new keys at the end. [refresh] takes the
+ * ranked order again (most recent first).
+ */
+class BtrxRecentOrder {
+    var keys: List<Long> = emptyList()
+        private set
+    private var refreshPending = false
+
+    fun requestRefresh() { refreshPending = true }
+
+    fun merge(ranked: List<Long>): List<Long> {
+        val distinct = ranked.distinct()
+        keys = if (keys.isEmpty() || refreshPending) {
+            distinct
+        } else {
+            val live = distinct.toHashSet()
+            val kept = keys.filter { it in live }
+            val have = kept.toHashSet()
+            kept + distinct.filter { it !in have }
+        }
+        refreshPending = false
+        return keys
+    }
+}

@@ -893,6 +893,8 @@ struct BtrxBearingPanel: View {
     @State private var order = BtrxPanelOrder()
     @GestureState private var holding = false
     @State private var showOlder = false
+    /// Build 489: remembered Recent-list order.
+    @State private var panelRecentOrder = BtrxRecentOrder()
 
     var body: some View {
         if let snap = center.bearingSnapshot {
@@ -906,8 +908,8 @@ struct BtrxBearingPanel: View {
             BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 4) {
                 let recent = BtrxRecentSources.list(snap.sources, nowUs: snap.tUs)
                 if !recent.isEmpty {
-                    Text(BtrxRecentSources.title).font(.caption.weight(.semibold))
-                    ForEach(recent) { src in
+                    BtrxRecentHeader(order: panelRecentOrder)
+                    ForEach(panelRecentOrder.merge(recent.map(\.key)).compactMap { k in recent.first { $0.key == k } }) { src in
                         BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src) }
                     }
                 }
@@ -990,6 +992,22 @@ struct BtrxOwnAircraftSuggestion: View {
 }
 
 /// Recent row: label, age, report count, and a large Focus target (RC-30).
+/// Build 489: "Recent" with a Refresh button at the top right, like the Nearby signals list.
+struct BtrxRecentHeader: View {
+    let order: BtrxRecentOrder
+    /// Bumped on Refresh so the list redraws in the new order.
+    @State private var epoch = 0
+    var body: some View {
+        HStack {
+            Text(BtrxRecentSources.title).font(.caption.weight(.semibold))
+            Spacer(minLength: 4)
+            Button(BtrxRc39Display.refresh) { order.refresh(); epoch += 1 }
+                .font(.caption2)
+                .buttonStyle(.plain)
+        }
+    }
+}
+
 struct BtrxRecentRow: View {
     let source: BtrxBearingSource
     let nowUs: Int64
@@ -2238,18 +2256,23 @@ struct BtrxFocusMenu: View {
     @ObservedObject var center: BtrxDeskPodCenter
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
+    /// Build 489: remembered Recent-list order.
+    @State private var focusRecentOrder = BtrxRecentOrder()
     var body: some View {
         let snap = center.bearingSnapshot
         let f = snap?.focusFilter ?? .none
         let options = BtrxBearingView.focusOptions(snap?.sources ?? [])
         let recent = BtrxRecentSources.list(snap?.sources ?? [], nowUs: snap?.tUs ?? 0)
+        let orderedRecent = focusRecentOrder.merge(recent.map(\.key)).compactMap { k in recent.first { $0.key == k } }
         NavigationStack {
             List {
                 if !recent.isEmpty, let snap {
-                    Section(BtrxRecentSources.title) {
-                        ForEach(recent) { src in
+                    Section {
+                        ForEach(orderedRecent) { src in
                             BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src); dismiss() }
                         }
+                    } header: {
+                        BtrxRecentHeader(order: focusRecentOrder)
                     }
                 }
                 if options.isEmpty { Text(BtrxBearingView.focusNoneOnMap).font(.footnote) }

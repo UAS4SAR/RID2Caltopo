@@ -1001,3 +1001,30 @@ public enum BtrxHeadingLog {
         return "BBHDG t_ms=\(tMs) raw_cam_yaw=\(fmt(rawCamYawDeg)) rule=cam_minus_90 yaw_true=\(fmt(yawTrueDeg)) stream=\(stream)"
     }
 }
+
+/// Build 489: stable Recent-list order. The first non-empty list takes the ranked order. After that
+/// ``merge(_:)`` keeps existing keys in place, drops keys that left, and adds new keys at the end.
+/// ``refresh()`` takes the ranked order again (most recent first) on the next merge.
+public final class BtrxRecentOrder {
+    public private(set) var keys: [UInt64] = []
+    private var refreshPending = false
+    public init() {}
+
+    public func refresh() { refreshPending = true }
+
+    @discardableResult
+    public func merge(_ ranked: [UInt64]) -> [UInt64] {
+        var seen = Set<UInt64>()
+        let distinct = ranked.filter { seen.insert($0).inserted }
+        if keys.isEmpty || refreshPending {
+            keys = distinct
+        } else {
+            let live = Set(distinct)
+            let kept = keys.filter { live.contains($0) }
+            let have = Set(kept)
+            keys = kept + distinct.filter { !have.contains($0) }
+        }
+        refreshPending = false
+        return keys
+    }
+}

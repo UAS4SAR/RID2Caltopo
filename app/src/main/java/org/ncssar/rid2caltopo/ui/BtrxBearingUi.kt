@@ -316,9 +316,18 @@ private fun BtrxRecentList(
     nowUs: Long,
     onFocus: (BtrxBearingSource) -> Unit,
 ) {
-    val recent = BtrxRecentSources.list(sources, nowUs)
+    val ranked = BtrxRecentSources.list(sources, nowUs)
+    // Build 489: keep a remembered order so rows do not jump; Refresh re-sorts by most recent.
+    val order = remember { org.ncssar.rid2caltopo.btrx.BtrxRecentOrder() }
+    val byKey = ranked.associateBy { it.key }
+    val recent = order.merge(ranked.map { it.key }).mapNotNull { byKey[it] }
     if (recent.isEmpty()) return
-    Text(BtrxBearingText.RECENT, fontWeight = FontWeight.SemiBold)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(BtrxBearingText.RECENT, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = { order.requestRefresh() }) {
+            Text(BtrxRc39Display.REFRESH, style = MaterialTheme.typography.bodySmall)
+        }
+    }
     recent.forEach { src ->
         val (heard, dim) = BtrxRecentSources.heard(nowUs, src.lastHeardUs)
         Row(verticalAlignment = Alignment.CenterVertically) {
