@@ -38,6 +38,7 @@ internal class BtrxOtaDfu(
     /** Bootloader address last seen by the idle scan. Cleared when that scan stops. */
     @Volatile var idleSeen: String? = null
     var onLibraryLog: (String) -> Unit = {}
+    var onAdvertised: (String) -> Unit = {}
     @Volatile private var generation = 0
     @Volatile private var idleGen = 0
     private var thread: HandlerThread? = null
@@ -88,6 +89,15 @@ internal class BtrxOtaDfu(
     fun stopIdleWatch() {
         idleGen++
         idleSeen = null
+        post { stopIdleLocked() }
+    }
+
+    override fun watch(address: String) {
+        watchIdle(address) { found -> onAdvertised(found) }
+    }
+
+    override fun stopWatch() {
+        idleGen++
         post { stopIdleLocked() }
     }
 

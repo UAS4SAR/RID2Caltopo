@@ -36,6 +36,8 @@ internal class BtrxOtaSession(
     private val releaseDesk: () -> Unit = {},
     private val closeDesk: () -> Unit = {},
     private val onRecoveryVisible: (Boolean) -> Unit = {},
+    private val linkReady: () -> Boolean = { true },
+    private val airborneNow: () -> Boolean = { false },
 ) {
     private val app = context.applicationContext
     private var machine: BtrxOtaUpdate? = null
@@ -67,6 +69,9 @@ internal class BtrxOtaSession(
 
     init {
         dfu.onLibraryLog = { message -> log("BBOTA dfu: $message") }
+        dfu.onAdvertised = { address ->
+            dispatch { update -> update.onBootloaderAdvertised(System.currentTimeMillis(), address) }
+        }
     }
 
     private val transport = object : BtrxOtaUpdate.Transport {
@@ -89,10 +94,16 @@ internal class BtrxOtaSession(
         machine = next
         logged = 0
         val snap = model.snapshot()
-        val already = savedNode?.let { node ->
+        val recoverNode = savedNode?.takeIf { node ->
             val addr = savedAddress
-            if (addr != null && seen != null && seen.equals(addr, ignoreCase = true)) mapOf(node to addr) else emptyMap()
-        } ?: emptyMap()
+            addr != null && seen != null && seen.equals(addr, ignoreCase = true) && nodes.any { it.node == node }
+        }
+        if (recoverNode == null) {
+            savedNode = null
+            savedAddress = null
+            savedFrom = 0
+        }
+        val already = if (recoverNode != null && savedAddress != null) mapOf(recoverNode to savedAddress!!) else emptyMap()
         next.start(
             System.currentTimeMillis(),
             nodes,
@@ -103,6 +114,7 @@ internal class BtrxOtaSession(
             portScanning = null,
             snap.deskScanning,
             alreadyAdvertising = already,
+            knownBuilds = knownBuilds(snap),
         )
         publish(next)
         if (!next.finished) ensureTicks() else afterFinished(next)
@@ -116,6 +128,7 @@ internal class BtrxOtaSession(
         val next = BtrxOtaUpdate(transport, dfu)
         machine = next
         logged = 0
+        val snap = model.snapshot()
         next.startRecovery(
             System.currentTimeMillis(),
             savedNode,
@@ -124,6 +137,7 @@ internal class BtrxOtaSession(
             bundled,
             BtrxOtaUpdate.ZipSha { zipMatches() },
             listenWasIgnore(),
+            knownBuilds = knownBuilds(snap),
         )
         publish(next)
         if (!next.finished) ensureTicks() else afterFinished(next)
@@ -208,7 +222,10 @@ internal class BtrxOtaSession(
                 stopTicks()
                 return@scheduleAtFixedRate
             }
-            current.tick(System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            current.onAirborne(now, airborneNow())
+            current.onDeskLink(now, linkReady())
+            current.tick(now)
             publish(current)
             if (current.finished) {
                 stopTicks()
@@ -221,6 +238,12 @@ internal class BtrxOtaSession(
         ticks?.cancel(false)
         ticks = null
     }
+
+    private fun knownBuilds(snap: BtrxDeskPodModel.Snapshot) = mapOf(
+        BtrxFirmwareOffer.Node.PORT to snap.portBuild,
+        BtrxFirmwareOffer.Node.STARBOARD to snap.droneBuild,
+        BtrxFirmwareOffer.Node.DESK to snap.deskBuild,
+    )
 
     private fun zipMatches(): Boolean {
         val manifestText = runCatching {

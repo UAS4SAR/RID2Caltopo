@@ -39,6 +39,8 @@ public final class BtrxOtaSession: ObservableObject {
     private var watchLimit: DispatchWorkItem?
     /// Sheet mode last seen by `apply`. The machine updates its sheet before `apply` runs.
     private var appliedMode = BtrxOtaSheet.Mode.hidden
+    /// AdaDFU peripheral used for a node. CoreBluetooth has no MAC, so a retry accepts only this one.
+    private var bootloaderIDs: [BtrxOtaNode: UUID] = [:]
     private static let recoveryWatchSeconds: TimeInterval = 10 * 60
 
     public init() {}
@@ -137,6 +139,7 @@ public final class BtrxOtaSession: ObservableObject {
         let now = machine.sheet.mode
         appliedMode = now
         if sheet != machine.sheet { sheet = machine.sheet }
+        if machine.leftInBootloader == nil, watching { stopRecoveryWatch() }
         if was == .progress && now != .progress {
             if machine.leftInBootloader != nil {
                 startRecoveryWatch()
@@ -175,8 +178,13 @@ public final class BtrxOtaSession: ObservableObject {
         case .sendDfu(let target, let op, let token):
             central?.otaOnQueue { $0.otaSendDfu(target: target, op: op, token: token) }
         case .findBootloader:
-            scanner.start { [weak self] peripheral in
+            let node = machine.activeNode
+            let remembered = node.flatMap { bootloaderIDs[$0] }
+            scanner.start(only: remembered) { [weak self] peripheral in
                 guard let self else { return }
+                if let node = self.machine.activeNode {
+                    self.bootloaderIDs[node] = peripheral.identifier
+                }
                 self.scanner.claim(peripheral)
                 self.apply(self.machine.bootloaderFound(nowMs: self.nowMs()))
             }
@@ -220,7 +228,13 @@ public final class BtrxOtaSession: ObservableObject {
                 transfer?.abort()
             }
         case .watchRejoin:
-            break
+            let node = machine.activeNode
+            let remembered = node.flatMap { bootloaderIDs[$0] }
+            scanner.watch(only: remembered) { [weak self] _ in
+                guard let self else { return }
+                self.apply([.log("BBOTA rejoin adadfu seen")])
+                self.machine.noteBootloaderSeen()
+            }
         case .holdDeskLink:
             central?.otaHoldDeskLink()
         case .releaseDeskLink:
@@ -231,10 +245,11 @@ public final class BtrxOtaSession: ObservableObject {
     }
 
     /// Scan only after cancel or failure once RESTARTING was seen. Stops itself after 10 minutes.
+    /// `only` is the AdaDFU remembered for the node left in the bootloader. Nil accepts any AdaDFU.
     private func startRecoveryWatch() {
         guard !watching else { return }
         watching = true
-        scanner.watch { [weak self] _ in
+        scanner.watch(only: machine.leftInBootloader.flatMap { bootloaderIDs[$0] }) { [weak self] _ in
             guard let self, self.watching else { return }
             if !self.recoveryLogged {
                 self.recoveryLogged = true
@@ -292,6 +307,8 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
     private var sighting = 0
     private var pinned = false
     private var chosen: CBPeripheral?
+    /// When set, advertisements from any other peripheral are ignored.
+    private var onlyIdentifier: UUID?
 
     func currentChosen() -> CBPeripheral? {
         sightLock.lock(); defer { sightLock.unlock() }
@@ -308,10 +325,11 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
     }
 
     /// Idle scan for any AdaDFU. One report, no duplicate advertisements. Does not connect.
-    func watch(onFound: @escaping (CBPeripheral) -> Void) {
+    func watch(only: UUID? = nil, onFound: @escaping (CBPeripheral) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             self.watchOnly = true
+            self.onlyIdentifier = only
             self.reported = false
             self.closed = false
             self.onFound = Deliver(onFound)
@@ -345,10 +363,12 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
         }
     }
 
-    func start(onFound: @escaping (CBPeripheral) -> Void) {
+    /// `only` limits a retry or recovery to the peripheral already used for this node.
+    func start(only: UUID? = nil, onFound: @escaping (CBPeripheral) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             self.watchOnly = false
+            self.onlyIdentifier = only
             self.closed = false
             self.best = nil
             self.onFound = Deliver(onFound)
@@ -394,6 +414,7 @@ final class BtrxAdaDfuScanner: NSObject, CBCentralManagerDelegate, @unchecked Se
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let local = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         guard (local ?? peripheral.name) == "AdaDFU" else { return }
+        if let onlyIdentifier, peripheral.identifier != onlyIdentifier { return }
         if watchOnly {
             sightLock.lock()
             if !pinned { chosen = peripheral }

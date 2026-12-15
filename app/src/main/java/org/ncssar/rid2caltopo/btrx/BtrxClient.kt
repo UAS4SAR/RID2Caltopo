@@ -574,7 +574,7 @@ class BtrxClient(
         val ALWAYS_LOGGED = setOf(
             P.SRC_REPORT, P.NEW_SIGNAL, P.MUTE_ACK, P.GATTQ_CFG,
             P.PAIR_REQ, P.PAIR_ACK, P.KEY_ACK, P.DESK_PAIR, P.ROLE_REPORT, P.IMU_CAL_ACK, P.CONFIRM_REQ, P.POD_KEYS,
-            P.TIME_PING, P.TIME_PONG,
+            P.TIME_PING, P.TIME_PONG, P.CTRL_ACK,
         )
         /** ROLE_REPORT answer timeout, counted from this session's ROLE_GET. */
         const val ROLE_TIMEOUT_MS = 10_000L

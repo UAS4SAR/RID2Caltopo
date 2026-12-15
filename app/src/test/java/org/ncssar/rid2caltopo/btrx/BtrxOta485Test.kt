@@ -112,19 +112,19 @@ class BtrxOta485Test {
         assertEquals(BtrxOtaUpdate.Phase.ARM, busy.machine.phase)
         assertEquals("The Port is busy (scanning, pairing or calibration).", busy.machine.step)
         assertEquals(1, busy.transport.arms())
-        busy.tick(2_999)
+        busy.tick(busy.t + 1_999)
         assertEquals(1, busy.transport.arms())
-        busy.tick(3_000)
+        busy.tick(busy.t + 1)
         assertEquals(2, busy.transport.arms())
-        busy.ack(status = P.DFU_S_BUSY, op = P.DFU_OP_ARM)
-        busy.tick(busy.t + 3_000)
-        busy.ack(status = P.DFU_S_BUSY, op = P.DFU_OP_ARM)
-        assertEquals(BtrxOtaUpdate.Phase.FAILED, busy.machine.phase)
-        assertEquals("The Port is busy (scanning, pairing or calibration).", busy.machine.message)
-        assertEquals(3, busy.transport.arms())
+        assertTrue(busy.machine.logs.any { it == "BBOTA port arm busy retry=1" })
 
         val silent = harness()
         silent.start(port())
+        silent.ack(status = P.DFU_S_PORT_NOT_HEARD, op = P.DFU_OP_ARM)
+        assertEquals(BtrxOtaUpdate.Phase.ARM, silent.machine.phase)
+        silent.tick(silent.t + 5_000)
+        silent.ack(status = P.DFU_S_PORT_NOT_HEARD, op = P.DFU_OP_ARM)
+        silent.tick(silent.t + 5_000)
         silent.ack(status = P.DFU_S_PORT_NOT_HEARD, op = P.DFU_OP_ARM)
         assertEquals(BtrxOtaUpdate.Phase.FAILED, silent.machine.phase)
         assertEquals("The starboard board cannot hear the port board.", silent.machine.message)
@@ -150,42 +150,49 @@ class BtrxOta485Test {
         assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
     }
 
-    @Test fun timeoutRetriesFromArmOnce() {
+    @Test fun timeoutRetriesTheArmStepThreeTimes() {
         val h = harness()
-        h.start(port())
-        h.tick(10_000)
-        assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
+        h.start(port(), settle = false)
+        assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
+        h.tick(1_500)
+        assertEquals(1, h.transport.arms())
+        h.tick(h.t + 10_000)
         assertEquals(2, h.transport.arms())
-        h.tick(20_000)
+        h.tick(h.t + 10_000)
+        assertEquals(3, h.transport.arms())
+        h.tick(h.t + 10_000)
         assertEquals(BtrxOtaUpdate.Phase.FAILED, h.machine.phase)
         assertEquals("No answer from the Port.", h.machine.message)
-        assertEquals(2, h.transport.arms())
+        assertEquals(3, h.transport.arms())
+        assertTrue(h.machine.logs.any { it.startsWith("BBOTA port arm timeout retry=") })
     }
 
     @Test fun happyPathUpdatesPortThenStarboardThenDesk() {
         val h = harness()
-        h.start(port(), starboard(), desk(), starboardScanning = 1, deskScanning = 1)
+        h.start(port(), starboard(), desk(), starboardScanning = 1, deskScanning = 1, settle = false)
         assertEquals(listOf("BBOTA start nodes=port,starboard,desk bundled=0x0119", "BBOTA sha256 ok"), h.machine.logs.take(2))
         assertEquals(1, h.transport.ignores)
         assertTrue(h.machine.listenForcedIgnore)
         assertFalse(h.machine.previousListenWasIgnore!!)
         assertFalse(h.machine.restoresListen)
         assertEquals(1, h.transport.starboardStops)
-        assertEquals(1, h.transport.deskStops)
+        assertEquals(0, h.transport.deskStops)
         assertTrue(h.machine.logs.contains("BBOTA stop_scan sent"))
         assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
-        h.machine.onDeskHealth(h.t, scanning = 0, build = 0x0115, linkReady = true)
-        h.health(scanning = 0, build = 0x0115, portBuild = 0x0115)
+        assertEquals("Stopping Drone Pod scanning for Port (1 of 3).", h.machine.step)
+        h.health(scanning = 1, build = 0x0115, portBuild = 0x0115)
+        assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
+        h.tick(1_500)
         assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
-        assertEquals("Node 1 of 3", h.machine.overall)
+        assertNull(h.machine.overall)
         finishNode(h, P.DFU_T_PORT, "port", portBuild = 0x0119, starboardBuild = 0x0115)
         assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
-        h.health(scanning = 0, build = 0x0115, portBuild = 0x0119)
+        assertEquals(2, h.transport.starboardStops)
         finishNode(h, P.DFU_T_STARBOARD, "starboard", portBuild = 0x0119, starboardBuild = 0x0119)
-        h.health(scanning = 0, build = 0x0119, portBuild = 0x0119)
+        assertEquals(1, h.transport.deskStops)
         finishNode(h, P.DFU_T_DESK, "desk", desk = true)
         assertEquals(BtrxOtaUpdate.Phase.DONE, h.machine.phase)
-        assertEquals("Pod firmware updated to 0x0119.", h.machine.message)
+        assertEquals("All pods updated to 0x0119.", h.machine.message)
         assertEquals(
             listOf(
                 "Port updated to 0x0119.",
@@ -223,11 +230,12 @@ class BtrxOta485Test {
 
     @Test fun scanningThatWillNotStop() {
         val h = harness()
-        h.start(port(), starboardScanning = 1)
-        h.tick(9_999)
+        h.start(port(), starboardScanning = 1, settle = false)
+        h.tick(1_499)
         assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
         h.health(scanning = 1, build = 0x0115, portBuild = 0x0115)
-        h.tick(10_000)
+        assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
+        h.tick(1_500)
         assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
         assertTrue(h.machine.logs.contains("BBOTA stop_scan unconfirmed; continuing"))
         assertEquals(1, h.transport.arms())
@@ -235,7 +243,7 @@ class BtrxOta485Test {
 
     @Test fun portStillScanningNeedsCtrlAck() {
         val h = harness()
-        h.start(port(), starboardScanning = 0, portScanning = 1)
+        h.start(port(), starboardScanning = 0, portScanning = 1, settle = false)
         assertEquals(BtrxOtaUpdate.Phase.STOP_SCAN, h.machine.phase)
         h.machine.onStopAck(h.t)
         assertEquals(BtrxOtaUpdate.Phase.ARM, h.machine.phase)
@@ -245,7 +253,7 @@ class BtrxOta485Test {
         val busy = harness()
         busy.start(port())
         busy.ack(status = P.DFU_S_BUSY, op = P.DFU_OP_ARM)
-        busy.tick(3_000)
+        busy.tick(busy.t + 2_000)
         finishNode(busy, P.DFU_T_PORT, "port", portBuild = 0x0119, starboardBuild = 0x0115)
         assertEquals(BtrxOtaUpdate.Phase.DONE, busy.machine.phase)
 
@@ -265,11 +273,14 @@ class BtrxOta485Test {
         h.tick(2_000)
         h.machine.onBootloaderFound(h.t)
         h.machine.onDfuError(h.t, "gatt 133")
+        assertEquals(BtrxOtaUpdate.Phase.TRANSFER, h.machine.phase)
+        h.machine.onDfuError(h.t, "gatt 133")
+        h.machine.onDfuError(h.t, "gatt 133")
         assertEquals(BtrxOtaUpdate.Phase.FAILED, h.machine.phase)
         assertEquals("gatt 133", h.machine.message)
         assertEquals(listOf(P.DFU_T_PORT), h.transport.armTargets())
-        assertTrue(h.machine.results.contains("Port failed: gatt 133"))
-        assertTrue(h.machine.results.contains("Starboard not updated."))
+        assertTrue(h.machine.results.any { it.startsWith("Port not updated:") && it.contains("AdaDFU") })
+        assertTrue(h.machine.results.contains("Starboard not updated: not started."))
         assertTrue(h.machine.logs.contains("BBOTA done ok=none fail=port"))
     }
 
@@ -328,7 +339,16 @@ class BtrxOta485Test {
         h.machine.onDeskHealth(h.t, scanning = 0, build = 0x0119, linkReady = false)
         assertEquals(BtrxOtaUpdate.Phase.REJOIN, h.machine.phase)
         h.machine.onDeskHealth(h.t, scanning = 0, build = 0x0115, linkReady = true)
-        assertEquals(BtrxOtaUpdate.Phase.REJOIN, h.machine.phase)
+        assertTrue(h.machine.logs.any { it.contains("rejoin old retry=1") })
+        assertTrue(
+            h.machine.phase == BtrxOtaUpdate.Phase.ARM || h.machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN,
+        )
+        if (h.machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) h.tick(h.t + 1_500)
+        h.ack(status = P.DFU_S_ARMED, op = P.DFU_OP_ARM, token = 8, target = P.DFU_T_DESK)
+        h.ack(status = P.DFU_S_RESTARTING, op = P.DFU_OP_GO, token = 8, target = P.DFU_T_DESK, address = ADDR)
+        h.tick(h.t + 2_000)
+        h.machine.onBootloaderFound(h.t)
+        h.machine.onDfuDone(h.t)
         h.machine.onDeskHealth(h.t, scanning = 0, build = 0x0119, linkReady = true)
         assertEquals(BtrxOtaUpdate.Phase.DONE, h.machine.phase)
         assertTrue(h.machine.logs.contains("BBOTA desk rejoined build=0x0119"))
@@ -340,11 +360,14 @@ class BtrxOta485Test {
         h.start(port())
         h.ack(status = P.DFU_S_ARMED, op = P.DFU_OP_ARM, token = 1)
         h.ack(status = P.DFU_S_RESTARTING, op = P.DFU_OP_GO, token = 1, address = ADDR)
-        h.tick(1_999)
+        h.tick(h.t + 1_999)
         assertTrue(h.dfu.found.isEmpty())
-        h.tick(2_000)
+        h.tick(h.t + 1)
         assertEquals(listOf(ADDR), h.dfu.found)
-        h.tick(2_000 + 30_000)
+        h.tick(h.t + 30_000)
+        assertEquals(BtrxOtaUpdate.Phase.BOOTLOADER, h.machine.phase)
+        assertEquals(2, h.dfu.found.size)
+        h.tick(h.t + 30_000)
         assertEquals("Could not find the Port in update mode.", h.machine.message)
         assertEquals(0, h.dfu.started.size)
     }
@@ -410,6 +433,8 @@ class BtrxOta485Test {
         starboardBuild: Int = 0x0115,
         desk: Boolean = false,
     ) {
+        if (h.machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) h.tick(h.t + BtrxOtaUpdate.STOP_SETTLE_MS)
+        if (h.machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) h.tick(h.t + BtrxOtaUpdate.DESK_STOP_TIMEOUT_MS)
         h.ack(status = P.DFU_S_ARMED, op = P.DFU_OP_ARM, token = 0xABC, target = target)
         assertTrue(h.machine.logs.any { it == "BBOTA $logName arm token=0" })
         assertTrue(h.machine.logs.any { it == "BBOTA $logName ack status=ARMED" })
@@ -423,7 +448,8 @@ class BtrxOta485Test {
             P.DFU_T_STARBOARD -> "Starboard"
             else -> "Desk Pod"
         }
-        assertEquals("Updating $title: 40%", h.machine.progressLine)
+        assertTrue(h.machine.progressLine!!.startsWith("Updating $title ("))
+        assertTrue(h.machine.progressLine!!.endsWith(": 40%"))
         h.machine.onDfuDone(h.t)
         if (desk) {
             h.machine.onDeskHealth(h.t, scanning = 1, build = 0x0119, linkReady = true)
@@ -434,6 +460,7 @@ class BtrxOta485Test {
     }
 
     private fun driveToRejoin(h: Harness, target: Int) {
+        if (h.machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) h.tick(h.t + BtrxOtaUpdate.STOP_SETTLE_MS)
         h.ack(status = P.DFU_S_ARMED, op = P.DFU_OP_ARM, token = 3, target = target)
         h.ack(status = P.DFU_S_RESTARTING, op = P.DFU_OP_GO, token = 3, target = target, address = ADDR)
         h.tick(h.t + 2_000)
@@ -476,11 +503,13 @@ class BtrxOta485Test {
             starboardScanning: Int? = 0,
             portScanning: Int? = null,
             deskScanning: Int? = 0,
+            settle: Boolean = true,
         ) {
             machine.start(
                 t, nodes.toList(), 0x0119, BtrxOtaUpdate.ZipSha { zipOk },
                 listenWasIgnore = false, starboardScanning, portScanning, deskScanning,
             )
+            if (settle && machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) tick(t + BtrxOtaUpdate.STOP_SETTLE_MS)
         }
         fun tick(to: Long) { t = to; machine.tick(t) }
         fun health(scanning: Int, build: Int, portBuild: Int?) {

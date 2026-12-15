@@ -98,6 +98,12 @@ final class BtrxOtaUpdateTests: XCTestCase {
         XCTAssertEqual(other.m.sheet.step, BtrxOtaText.stepArm("Port"))
 
         var silent = rig
+        _ = silent.m.ack(ack(BtrxProtocol.dfuPortSilent, target: 1, op: 1), nowMs: silent.now)
+        silent.now += BtrxOtaUpdate.portRetryMs
+        _ = silent.m.tick(nowMs: silent.now)
+        _ = silent.m.ack(ack(BtrxProtocol.dfuPortSilent, target: 1, op: 1), nowMs: silent.now)
+        silent.now += BtrxOtaUpdate.portRetryMs
+        _ = silent.m.tick(nowMs: silent.now)
         let port = silent.m.ack(ack(BtrxProtocol.dfuPortSilent, target: 1, op: 1), nowMs: silent.now)
         XCTAssertEqual(silent.m.sheet.lines.first, BtrxOtaText.portSilent)
         XCTAssertTrue(logs(port).contains { $0.contains("fail=port") })
@@ -131,7 +137,7 @@ final class BtrxOtaUpdateTests: XCTestCase {
             _ = capped.m.ack(ack(BtrxProtocol.dfuBadToken, target: 1, op: 1), nowMs: capped.now)
         }
         _ = capped.m.ack(ack(BtrxProtocol.dfuBadToken, target: 1, op: 1), nowMs: capped.now)
-        XCTAssertEqual(capped.m.sheet.lines.first, "The Port refused the update request.")
+        XCTAssertEqual(capped.m.sheet.lines.first, "The Port rejected the update token.")
 
         var busy = Rig(rows: [.update(.port, 0x0115)])
         busy.reachArm()
@@ -142,18 +148,18 @@ final class BtrxOtaUpdateTests: XCTestCase {
         let retry = busy.m.tick(nowMs: busy.now)
         XCTAssertTrue(retry.contains(.sendDfu(target: 1, op: 1, token: 0)))
         busy.passNode(.port)
-        XCTAssertEqual(busy.m.sheet.lines.first, "Pod firmware updated to 0x0119.")
+        XCTAssertEqual(busy.m.sheet.lines.first, "Update finished.")
     }
 
     func testBusyIsCapped() {
         var busy = Rig(rows: [.update(.desk, 0x0115)])
         busy.reachArm()
-        _ = busy.m.ack(ack(BtrxProtocol.dfuBusy, target: 3, op: 1), nowMs: busy.now)
-        busy.now += BtrxOtaUpdate.busyWaitMs
-        _ = busy.m.tick(nowMs: busy.now)
-        _ = busy.m.ack(ack(BtrxProtocol.dfuBusy, target: 3, op: 1), nowMs: busy.now)
-        busy.now += BtrxOtaUpdate.busyWaitMs
-        _ = busy.m.tick(nowMs: busy.now)
+        for _ in 0..<10 {
+            _ = busy.m.ack(ack(BtrxProtocol.dfuBusy, target: 3, op: 1), nowMs: busy.now)
+            XCTAssertEqual(busy.m.sheet.mode, .progress)
+            busy.now += BtrxOtaUpdate.busyWaitMs
+            _ = busy.m.tick(nowMs: busy.now)
+        }
         _ = busy.m.ack(ack(BtrxProtocol.dfuBusy, target: 3, op: 1), nowMs: busy.now)
         XCTAssertEqual(busy.m.sheet.lines.first, "The Desk Pod is busy (scanning, pairing or calibration).")
     }
@@ -164,6 +170,8 @@ final class BtrxOtaUpdateTests: XCTestCase {
         rig.now += BtrxOtaUpdate.ackTimeoutMs
         let again = rig.m.tick(nowMs: rig.now)
         XCTAssertTrue(again.contains(.sendDfu(target: 1, op: 1, token: 0)))
+        rig.now += BtrxOtaUpdate.ackTimeoutMs
+        XCTAssertTrue(rig.m.tick(nowMs: rig.now).contains(.sendDfu(target: 1, op: 1, token: 0)))
         rig.now += BtrxOtaUpdate.ackTimeoutMs
         _ = rig.m.tick(nowMs: rig.now)
         XCTAssertEqual(rig.m.sheet.lines.first, "No answer from the Port.")
@@ -191,16 +199,16 @@ final class BtrxOtaUpdateTests: XCTestCase {
         XCTAssertTrue(stopped.contains(.sendStop(desk: false)))
         XCTAssertTrue(logs(stopped).contains("BBOTA stop_scan sent"))
         XCTAssertFalse(logs(stopped).contains { $0.contains("BBOTA port arm") && !$0.contains("token") })
-        rig.health.starboardScanning = 0
-        let arm = rig.m.health(rig.health, nowMs: rig.now)
+        rig.now += BtrxOtaUpdate.stopSettleMs
+        let arm = rig.m.tick(nowMs: rig.now)
         XCTAssertTrue(arm.contains(.sendDfu(target: 1, op: 1, token: 0)))
         rig.health.deskScanning = 1
         rig.passNode(.port)
         XCTAssertEqual(rig.m.sheet.mode, .progress)
-        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepStop)
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepStop("Desk Pod", 2, 2))
         rig.health.starboardScanning = 0
         let deskStop = rig.m.health(rig.health, nowMs: rig.now)
-        XCTAssertTrue(deskStop.contains(.sendStop(desk: true)) || rig.m.sheet.step == BtrxOtaText.stepStop)
+        XCTAssertTrue(deskStop.contains(.sendStop(desk: true)) || rig.m.sheet.step.contains("Stopping"))
         rig.health.deskScanning = 0
         let deskArm = rig.m.health(rig.health, nowMs: rig.now)
         XCTAssertTrue(deskArm.contains(.sendDfu(target: 3, op: 1, token: 0)) || rig.lastCommands.contains(.sendDfu(target: 3, op: 1, token: 0)))
@@ -211,7 +219,7 @@ final class BtrxOtaUpdateTests: XCTestCase {
         rig.passNode(.desk, linkCycle: true)
         XCTAssertEqual(rig.m.sheet.mode, .finished)
         XCTAssertEqual(rig.m.sheet.lines, [
-            "Pod firmware updated to 0x0119.",
+            "Update finished.",
             "Port updated to 0x0119.",
             "Desk Pod updated to 0x0119.",
         ])
@@ -220,7 +228,7 @@ final class BtrxOtaUpdateTests: XCTestCase {
         var one = Rig(rows: [.update(.starboard, 0x0118)])
         one.reachArm()
         one.passNode(.starboard)
-        XCTAssertEqual(one.m.sheet.lines.first, "Pod firmware updated to 0x0119.")
+        XCTAssertEqual(one.m.sheet.lines.first, "Update finished.")
         XCTAssertTrue(one.allLogs.contains("BBOTA starboard rejoined build=0x0119"))
     }
 
@@ -261,6 +269,9 @@ final class BtrxOtaUpdateTests: XCTestCase {
         var rig = Rig(rows: [.update(.port, 0x0115), .update(.starboard, 0x0115)])
         rig.reachArm()
         rig.enterTransfer(.port)
+        _ = rig.m.dfuFailed("link lost", nowMs: rig.now)
+        XCTAssertEqual(rig.m.sheet.mode, .progress)
+        _ = rig.m.dfuFailed("link lost", nowMs: rig.now)
         let fail = rig.m.dfuFailed("link lost", nowMs: rig.now)
         XCTAssertTrue(fail.contains(.releaseBootloader))
         XCTAssertEqual(rig.m.sheet.lines.first, "link lost")
@@ -305,7 +316,7 @@ final class BtrxOtaUpdateTests: XCTestCase {
         let hide = before.m.cancel()
         XCTAssertFalse(hide.contains { if case .sendDfu(_, let op, _) = $0 { return op == 2 } else { return false } })
         XCTAssertFalse(hide.contains(.abortTransfer))
-        XCTAssertEqual(before.m.sheet.lines, [BtrxOtaText.cancelled])
+        XCTAssertEqual(before.m.sheet.lines.first, BtrxOtaText.cancelled)
         XCTAssertFalse(before.m.sheet.lines.contains { $0.contains("power-cycle") })
 
         var confirm = Rig(rows: [.update(.port, 0x0115)])
@@ -336,16 +347,16 @@ final class BtrxOtaUpdateTests: XCTestCase {
         rig.health.deskBuild = bundled
         var fast = rig
         _ = fast.m.health(fast.health, nowMs: fast.now)
-        XCTAssertEqual(fast.m.sheet.lines.first, "Pod firmware updated to 0x0119.")
+        XCTAssertEqual(fast.m.sheet.lines.first, "Update finished.")
         rig.health.deskBuild = 0x0115
         rig.health.deskLinkReady = false
         _ = rig.m.health(rig.health, nowMs: rig.now)
-        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepDeskLink)
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepDeskLink())
         rig.health.deskLinkReady = true
         rig.health.deskHealthAtMs += 10
         rig.health.deskBuild = bundled
         _ = rig.m.health(rig.health, nowMs: rig.now)
-        XCTAssertEqual(rig.m.sheet.lines.first, "Pod firmware updated to 0x0119.")
+        XCTAssertEqual(rig.m.sheet.lines.first, "Update finished.")
         XCTAssertTrue(rig.m.sheet.lines.contains("Desk Pod updated to 0x0119."))
     }
 
@@ -374,11 +385,142 @@ final class BtrxOtaUpdateTests: XCTestCase {
         rig.now += 44_999
         XCTAssertTrue(rig.m.tick(nowMs: rig.now).isEmpty)
         rig.now += 1
-        let stalled = rig.m.tick(nowMs: rig.now)
-        XCTAssertTrue(logs(stalled).contains("BBOTA starboard dfu stall"))
+        var stalled = rig.m.tick(nowMs: rig.now)
+        XCTAssertEqual(rig.m.sheet.mode, .progress)
+        rig.now += BtrxOtaUpdate.transferStallMs
+        stalled = rig.m.tick(nowMs: rig.now)
+        rig.now += BtrxOtaUpdate.transferStallMs
+        stalled = rig.m.tick(nowMs: rig.now)
+        XCTAssertTrue(logs(stalled).contains { $0.contains("BBOTA starboard transfer stall") })
         XCTAssertTrue(stalled.contains(.abortTransfer))
         XCTAssertEqual(rig.m.sheet.lines.first, "The Starboard update stopped making progress.")
         XCTAssertTrue(rig.m.sheet.lines.contains { $0.contains("Finish update") && $0.contains("power-cycle") })
+    }
+
+    func testCtrlAckIsDebugLogged() {
+        XCTAssertTrue(BtrxClient.alwaysLogged.contains(BtrxProtocol.CTRL_ACK))
+    }
+
+    func testUnknownRecoveryDoesNotSayDeskPod() {
+        var m = BtrxOtaUpdate()
+        _ = m.startRecovery(node: nil, fromBuild: 0x0119, bundled: 0x011A, nowMs: 0)
+        let transfer = m.zip(ok: true, nowMs: 0)
+        XCTAssertTrue(transfer.contains(.startTransfer))
+        XCTAssertTrue(m.sheet.step.hasPrefix("Updating the board ("))
+        XCTAssertFalse(m.sheet.step.contains("Desk Pod"))
+    }
+
+    func testUnattendedRunInjectsTheFieldFailures() {
+        var rig = Rig(rows: [.update(.port, 0x0118), .update(.starboard, 0x0118), .update(.desk, 0x0118)])
+        _ = rig.run(rig.m.setGround(true))
+        _ = rig.run(rig.m.start(nowMs: rig.now, health: rig.health))
+        let stopped = rig.run(rig.m.zip(ok: true, nowMs: rig.now))
+        XCTAssertTrue(stopped.contains(.sendStop(desk: false)))
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepStop("Port", 1, 3))
+        rig.now += BtrxOtaUpdate.stopSettleMs
+        _ = rig.run(rig.m.tick(nowMs: rig.now))
+        let busy = rig.run(rig.m.ack(ack(BtrxProtocol.dfuBusy, target: 1, op: 1), nowMs: rig.now))
+        XCTAssertTrue(busy.contains(.sendStop(desk: false)))
+        XCTAssertTrue(logs(busy).contains { $0.contains("port arm busy retry=1") })
+        rig.now += BtrxOtaUpdate.busyWaitMs
+        _ = rig.run(rig.m.tick(nowMs: rig.now))
+        rig.passNode(.port)
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepStop("Starboard", 2, 3))
+        rig.now += BtrxOtaUpdate.stopSettleMs
+        _ = rig.run(rig.m.tick(nowMs: rig.now))
+        rig.now += BtrxOtaUpdate.ackTimeoutMs
+        let lost = rig.run(rig.m.tick(nowMs: rig.now))
+        XCTAssertTrue(lost.contains(.sendDfu(target: 2, op: 1, token: 0)))
+        XCTAssertTrue(logs(lost).contains { $0.contains("starboard arm timeout retry=") })
+        rig.enterTransfer(.starboard)
+        rig.now += BtrxOtaUpdate.transferStallMs
+        let stall = rig.run(rig.m.tick(nowMs: rig.now))
+        XCTAssertTrue(stall.contains(.startTransfer))
+        XCTAssertTrue(logs(stall).contains { $0.contains("starboard transfer stall retry=1") })
+        _ = rig.run(rig.m.dfuProgress(36, nowMs: rig.now))
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.progress("Starboard", 36, 2, 3))
+        _ = rig.run(rig.m.dfuFinished(nowMs: rig.now))
+        rig.health.droneHealthAtMs += 20
+        rig.health.starboardBuild = 0x0119
+        rig.health.portBuild = 0x0119
+        _ = rig.run(rig.m.health(rig.health, nowMs: rig.now))
+        XCTAssertEqual(rig.m.sheet.step, BtrxOtaText.stepArm("Desk Pod", 3, 3))
+        rig.health.deskLinkReady = false
+        let dropped = rig.run(rig.m.health(rig.health, nowMs: rig.now))
+        XCTAssertTrue(logs(dropped).contains { $0.contains("link wait") })
+        rig.health.deskLinkReady = true
+        _ = rig.run(rig.m.health(rig.health, nowMs: rig.now))
+        if rig.m.sheet.step.contains("Stopping") {
+            rig.now += BtrxOtaUpdate.stopSettleMs
+            _ = rig.run(rig.m.tick(nowMs: rig.now))
+        }
+        rig.enterTransfer(.desk)
+        let connect = rig.run(rig.m.dfuFailed("connect failed", nowMs: rig.now))
+        XCTAssertTrue(connect.contains(.startTransfer))
+        XCTAssertEqual(rig.m.sheet.mode, .progress)
+        _ = rig.run(rig.m.dfuFinished(nowMs: rig.now))
+        rig.health.deskHealthAtMs += 20
+        rig.health.deskBuild = 0x0119
+        rig.health.deskLinkReady = true
+        _ = rig.run(rig.m.health(rig.health, nowMs: rig.now))
+        XCTAssertEqual(rig.m.sheet.mode, .finished)
+        XCTAssertEqual(rig.m.sheet.lines.first, "All pods updated to 0x0119.")
+        XCTAssertTrue(rig.m.sheet.lines.contains("Port updated to 0x0119."))
+        XCTAssertTrue(rig.m.sheet.lines.contains("Starboard updated to 0x0119."))
+        XCTAssertTrue(rig.m.sheet.lines.contains("Desk Pod updated to 0x0119."))
+        XCTAssertEqual(rig.allLogs.filter { $0.hasPrefix("BBOTA start ") }.count, 1)
+    }
+
+    func testPartialRunHeadline() {
+        var current = Rig(rows: [.update(.starboard, 0x0118)])
+        current.health.portBuild = 0x0119
+        current.health.deskBuild = 0x0120
+        current.reachArm()
+        current.passNode(.starboard)
+        XCTAssertEqual(current.m.sheet.lines, [
+            "All pods updated to 0x0119.",
+            "Starboard updated to 0x0119.",
+        ])
+
+        var usb = Rig(rows: [.update(.port, 0x0115)])
+        usb.health.starboardBuild = 0x0119
+        usb.health.deskBuild = 0x0100
+        usb.reachArm()
+        usb.passNode(.port)
+        XCTAssertEqual(usb.m.sheet.lines.first, "Update finished.")
+        XCTAssertEqual(usb.m.sheet.lines, [
+            "Update finished.",
+            "Port updated to 0x0119.",
+        ])
+
+        var unknown = Rig(rows: [.update(.port, 0x0115)])
+        unknown.health.starboardBuild = 0x0119
+        unknown.health.deskBuild = 0
+        unknown.reachArm()
+        unknown.passNode(.port)
+        XCTAssertEqual(unknown.m.sheet.lines.first, "Update finished.")
+
+        var named = BtrxOtaUpdate()
+        var health = BtrxOtaHealth()
+        health.portBuild = 0x0119
+        health.starboardBuild = 0x0119
+        health.deskBuild = 0x0119
+        health.deskLinkReady = true
+        _ = named.startRecovery(node: nil, fromBuild: 0x0115, bundled: 0x0119, nowMs: 1_000)
+        _ = named.zip(ok: true, nowMs: 1_000)
+        _ = named.dfuFinished(nowMs: 1_000)
+        health.droneHealthAtMs = 50
+        _ = named.health(health, nowMs: 1_000)
+        XCTAssertEqual(named.sheet.lines.first, "All pods updated to 0x0119.")
+    }
+
+    func testAirborneBeforeArmStopsTheRun() {
+        var rig = Rig(rows: [.update(.port, 0x0119)])
+        rig.reachVerify()
+        _ = rig.m.zip(ok: true, nowMs: rig.now)
+        let stopped = rig.m.setAirborne(true)
+        XCTAssertEqual(rig.m.sheet.lines.first, BtrxOtaText.airborne)
+        XCTAssertFalse(stopped.contains { if case .sendDfu = $0 { return true } else { return false } })
     }
 
     func testRecoveryStartsTransferWithoutArmOrGo() {
@@ -446,7 +588,8 @@ private struct Rig {
         reachVerify()
         let cmds = run(m.zip(ok: true, nowMs: now))
         if !cmds.contains(where: { if case .sendDfu = $0 { return true }; return false }) {
-            _ = run(m.health(health, nowMs: now))
+            now += BtrxOtaUpdate.stopSettleMs
+            _ = run(m.tick(nowMs: now))
         }
     }
 
@@ -466,9 +609,13 @@ private struct Rig {
 
     @discardableResult
     mutating func passNode(_ node: BtrxOtaNode, linkCycle: Bool = false) -> [BtrxOtaCommand] {
-        if m.sheet.step == BtrxOtaText.stepArm(node.title) || m.sheet.step == BtrxOtaText.stepStop {
-            if !lastCommands.contains(.sendDfu(target: node.rawValue, op: 1, token: 0)) {
-                _ = run(m.health(health, nowMs: now))
+        if m.sheet.step.contains("Stopping"),
+           !lastCommands.contains(.sendDfu(target: node.rawValue, op: 1, token: 0)) {
+            now += BtrxOtaUpdate.stopSettleMs
+            _ = run(m.tick(nowMs: now))
+            if m.sheet.step.contains("Stopping") {
+                now += BtrxOtaUpdate.deskStopTimeoutMs
+                _ = run(m.tick(nowMs: now))
             }
         }
         enterRejoin(node)

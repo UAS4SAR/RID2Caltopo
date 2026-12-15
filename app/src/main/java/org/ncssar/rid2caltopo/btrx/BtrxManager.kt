@@ -473,6 +473,11 @@ object BtrxManager {
             releaseDesk = { bleLink().releaseOtaHold() },
             closeDesk = { bleLink().closeForOta() },
             onRecoveryVisible = { _firmwareRecovery.value = it },
+            linkReady = {
+                val snap = model.snapshot()
+                snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb
+            },
+            airborneNow = { bearing.airborne },
         )
         usbHost = appContext.packageManager.hasSystemFeature("android.hardware.usb.host")
         if (usbHost) {
