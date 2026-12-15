@@ -52,6 +52,7 @@ public final class BtrxOtaSession: ObservableObject {
     public func note(snapshot: BtrxDeskPodModel.Snapshot) {
         lastSnapshot = snapshot
         apply(machine.health(health(from: snapshot), nowMs: nowMs()))
+        clearRecoveryIfNormal(snapshot)
         apply(machine.setAirborne(BtrxReadinessFlightFeed.read().airborne))
     }
 
@@ -242,6 +243,18 @@ public final class BtrxOtaSession: ObservableObject {
         case .closeDeskGatt:
             central?.otaCloseDeskGatt()
         }
+    }
+
+    /// Build 488: the watched node is back in normal mode, so the recovery notice and watch end before the 10-minute limit.
+    private func clearRecoveryIfNormal(_ snapshot: BtrxDeskPodModel.Snapshot) {
+        guard watching else { return }
+        let h = health(from: snapshot)
+        let normal = BtrxOtaRecovery.backInNormalMode(
+            node: machine.leftInBootloader, linkReady: h.deskLinkReady, deskHealthSeen: snapshot.deskHealthAtMs > 0,
+            deskBuild: h.deskBuild, portBuild: h.portBuild, starboardBuild: h.starboardBuild, bundled: machine.bundledBuild)
+        guard normal else { return }
+        stopRecoveryWatch()
+        OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBOTA recovery cleared: node back in normal mode")
     }
 
     /// Scan only after cancel or failure once RESTARTING was seen. Stops itself after 10 minutes.

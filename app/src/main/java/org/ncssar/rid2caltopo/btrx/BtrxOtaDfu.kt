@@ -66,7 +66,8 @@ internal class BtrxOtaDfu(
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
                     val found = result.device.address?.uppercase() ?: return
                     val name = result.scanRecord?.deviceName ?: result.device.name
-                    val match = if (want != null) found == want else name == "AdaDFU"
+                    // Build 488: a saved address alone also matches the Desk Pod in normal desk mode.
+                    val match = BtrxOtaRecovery.advertisementIsBootloader(want, found, name)
                     if (!match) return
                     worker.execute {
                         if (gen != idleGen) return@execute

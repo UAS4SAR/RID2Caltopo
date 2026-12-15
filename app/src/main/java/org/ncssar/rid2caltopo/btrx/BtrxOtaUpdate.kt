@@ -976,3 +976,41 @@ object BtrxOtaText {
 
     private fun shown(node: BtrxFirmwareOffer.Node) = node.title
 }
+
+/** Build 488: rules for the recovery watch after a failed or cancelled OTA. Pure, so both can be unit tested. */
+internal object BtrxOtaRecovery {
+    const val BOOTLOADER_NAME = "AdaDFU"
+
+    /**
+     * The idle scan saw a board in the bootloader. In normal desk mode the Desk Pod advertises from the same
+     * address as its bootloader, so a saved address alone is not enough: the advertised name must be "AdaDFU".
+     * With no saved address, any AdaDFU counts, as before.
+     */
+    fun advertisementIsBootloader(want: String?, found: String?, name: String?): Boolean {
+        if (name != BOOTLOADER_NAME) return false
+        return want == null || found.equals(want, ignoreCase = true)
+    }
+
+    /**
+     * The node left in the bootloader is back in normal mode: the Desk Pod link is READY and a desk-pod HEALTH
+     * arrived (Desk Pod watched), or the watched node's build is at least the bundled build. A null [node]
+     * (recovery for whichever board) clears only when every node's build is known and at least [bundled].
+     */
+    fun backInNormalMode(
+        node: BtrxFirmwareOffer.Node?,
+        linkReady: Boolean,
+        deskPodHealth: Boolean,
+        deskBuild: Int?,
+        portBuild: Int?,
+        starboardBuild: Int?,
+        bundled: Int?,
+    ): Boolean {
+        fun updated(build: Int?) = bundled != null && build != null && build >= bundled
+        return when (node) {
+            BtrxFirmwareOffer.Node.DESK -> (linkReady && deskPodHealth) || updated(deskBuild)
+            BtrxFirmwareOffer.Node.PORT -> updated(portBuild)
+            BtrxFirmwareOffer.Node.STARBOARD -> updated(starboardBuild)
+            null -> updated(deskBuild) && updated(portBuild) && updated(starboardBuild)
+        }
+    }
+}

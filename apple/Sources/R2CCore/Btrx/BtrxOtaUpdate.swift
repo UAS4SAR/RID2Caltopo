@@ -222,6 +222,8 @@ public struct BtrxOtaUpdate: Sendable {
 
     private var stage = Stage.idle
     private var bundled = 0
+    /// Build 488: the bundled build of this run.
+    public var bundledBuild: Int { bundled }
     private var ground = false
     private var airborne = false
     private var confirmLines: [String] = []
@@ -1019,5 +1021,31 @@ public struct BtrxOtaUpdate: Sendable {
         BtrxOtaSheet(mode: .progress, title: BtrxOtaText.title, lines: [], step: step, progress: progress, overall: overall,
                      groundOn: ground, airborneReason: nil, startEnabled: false,
                      showsStart: false, showsCancel: true, showsClose: false)
+    }
+}
+
+/// Build 488: the recovery watch after a failed or cancelled OTA ends when the watched node is back in normal mode.
+public enum BtrxOtaRecovery {
+    /// The Desk Pod link is READY and a Desk Pod HEALTH arrived (Desk Pod watched), or the watched node's build
+    /// is at least the bundled build.
+    public static func backInNormalMode(
+        node: BtrxOtaNode?,
+        linkReady: Bool,
+        deskHealthSeen: Bool,
+        deskBuild: Int?,
+        portBuild: Int?,
+        starboardBuild: Int?,
+        bundled: Int
+    ) -> Bool {
+        func updated(_ build: Int?) -> Bool {
+            guard let build, bundled > 0 else { return false }
+            return build >= bundled
+        }
+        switch node {
+        case .desk: return (linkReady && deskHealthSeen) || updated(deskBuild)
+        case .port: return updated(portBuild)
+        case .starboard: return updated(starboardBuild)
+        case nil: return updated(deskBuild) && updated(portBuild) && updated(starboardBuild)
+        }
     }
 }

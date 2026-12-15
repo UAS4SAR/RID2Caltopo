@@ -51,6 +51,8 @@ internal class BtrxOtaSession(
     private var recoveryVisible = false
     private var watching = false
     private var idleLimit: ScheduledFuture<*>? = null
+    /** Build 488: bundled build of the last run, for the back-in-normal-mode check. */
+    private var lastBundled: Int? = null
 
     init {
         worker.execute {
@@ -87,6 +89,7 @@ internal class BtrxOtaSession(
     fun running(): Boolean = machine?.finished == false && machine?.phase != BtrxOtaUpdate.Phase.IDLE
 
     fun start(nodes: List<BtrxOtaUpdate.Target>, bundled: Int) {
+        lastBundled = bundled
         stopTicks()
         val seen = dfu.idleSeen
         stopIdleWatch()
@@ -122,6 +125,7 @@ internal class BtrxOtaSession(
 
     /** Bundled zip to the AdaDFU already found. Skips STOP, arm and go. */
     fun startRecovery(bundled: Int) {
+        lastBundled = bundled
         val address = dfu.idleSeen ?: savedAddress ?: return
         stopTicks()
         stopIdleWatch()
@@ -161,6 +165,7 @@ internal class BtrxOtaSession(
     }
 
     fun onFrame(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) {
+        if (watching) noteNormalMode(frame, meta)
         val current = machine ?: return
         if (current.finished) return
         val now = System.currentTimeMillis()
@@ -297,6 +302,25 @@ internal class BtrxOtaSession(
         recoveryLogged = false
         dfu.stopIdleWatch()
         hideRecovery()
+    }
+
+    /** Build 488: the watched node is back in normal mode, so the recovery notice and watch end before the 10-minute limit. */
+    private fun noteNormalMode(frame: BtrxProtocol.Frame, meta: BtrxClient.RadioMeta) {
+        if (!watching || running() || frame.type != BtrxProtocol.HEALTH) return
+        val health = runCatching { BtrxProtocol.parseHealth(frame.payload) }.getOrNull() ?: return
+        val snap = model.snapshot()
+        val local = snap.localNode
+        val fromDesk = local != null && meta.fromNode == local
+        val ready = snap.link.phase == LinkPhase.READY && !snap.bluetoothPausedForUsb
+        val deskPodHealth = fromDesk && health.role == BtrxProtocol.ROLE_DESK_POD &&
+            health.flags and BtrxProtocol.FLAG_PAIRING_HELD == 0
+        val deskBuild = if (fromDesk) health.buildHash else snap.deskBuild
+        if (!BtrxOtaRecovery.backInNormalMode(savedNode, ready, deskPodHealth, deskBuild, snap.portBuild, snap.droneBuild, lastBundled)) return
+        stopIdleWatch()
+        savedNode = null
+        savedAddress = null
+        savedFrom = 0
+        log("BBOTA recovery cleared: node back in normal mode")
     }
 
     private fun noteRecovery(address: String) {
