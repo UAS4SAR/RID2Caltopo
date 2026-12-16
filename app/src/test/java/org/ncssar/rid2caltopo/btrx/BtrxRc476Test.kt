@@ -238,4 +238,18 @@ class BtrxRc476Test {
         data.copyInto(out, 2)
         return out
     }
+
+    /** Build 494: two carried sources with the same newKey: the last one wins (iOS used to trap). */
+    @Test fun duplicateNewKeysLastWins() {
+        val a = svc(1, "A", 0xFEFE)
+        val b = svc(3, "B", 0xFEFE)
+        val next = svc(2, "N", 0xFEFE)
+        val first = BtrxRc476.Carry(oldKey = 1, newKey = 2, oldSrc = 1, newSrc = 2, label = "A", logicalId = 11, rgb = 1, instance = 1, score = 1.0)
+        val last = BtrxRc476.Carry(oldKey = 3, newKey = 2, oldSrc = 3, newSrc = 2, label = "B", logicalId = 33, rgb = 3, instance = 3, score = 1.0)
+        val applied = BtrxRc476.apply(listOf(a, b, next), listOf(first, last), emptySet())
+        val carried = applied.first { it.key == next.key }
+        assertEquals("B", carried.shortLabel)
+        assertEquals(33, carried.logicalId)
+    }
+
 }

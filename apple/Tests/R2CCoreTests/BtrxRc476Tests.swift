@@ -222,4 +222,18 @@ final class BtrxRc476Tests: XCTestCase {
     }
 
     private func tlv(_ type: UInt8, _ data: [UInt8]) -> [UInt8] { [UInt8(1 + data.count), type] + data }
+
+    /// Build 494: two carried sources with the same newKey must not trap; the last one wins (as on Android).
+    func testDuplicateNewKeysLastWins() {
+        let a = svc(1, "A", 0xFEFE)
+        let b = svc(3, "B", 0xFEFE)
+        let next = svc(2, "N", 0xFEFE)
+        let first = BtrxRc476.Carry(oldKey: 1, newKey: 2, oldSrc: 1, newSrc: 2, label: "A", logicalId: 11, rgb: 1, instance: 1, score: 1)
+        let last = BtrxRc476.Carry(oldKey: 3, newKey: 2, oldSrc: 3, newSrc: 2, label: "B", logicalId: 33, rgb: 3, instance: 3, score: 1)
+        var sources = [a, b, next]
+        BtrxRc476.apply(&sources, carries: [first, last], revived: [])
+        XCTAssertEqual(sources[2].shortLabel, "B")
+        XCTAssertEqual(sources[2].logicalId, 33)
+    }
+
 }

@@ -99,7 +99,8 @@ public enum BtrxRc476 {
     /// The old address is superseded until it is heard again.
     public static func apply(_ sources: inout [BtrxBearingSource], carries: [Carry], revived: Set<UInt64>) {
         if carries.isEmpty { return }
-        let byNew = Dictionary(uniqueKeysWithValues: carries.map { ($0.newKey, $0) })
+        // Build 494: last wins, like Android associateBy; two quiet sources can carry to the same new address.
+        let byNew = Dictionary(carries.map { ($0.newKey, $0) }, uniquingKeysWith: { _, new in new })
         let hidden = Set(carries.map(\.oldKey)).subtracting(revived)
         for i in sources.indices {
             if let carry = byNew[sources[i].key] {
@@ -172,6 +173,8 @@ public enum BtrxRc476 {
                     continue
                 }
                 guard let target = sources.first(where: { $0.key == best.key }) else { continue }
+                // Build 494: one quiet source per new address.
+                if carries.values.contains(where: { $0.newKey == target.key }) { continue }
                 let logical = quiet.logicalId != 0 ? quiet.logicalId : (quiet.srcId != 0 ? quiet.srcId : Int(truncatingIfNeeded: quiet.key))
                 let carry = Carry(
                     oldKey: quiet.key, newKey: target.key, oldSrc: quiet.srcId, newSrc: target.srcId,

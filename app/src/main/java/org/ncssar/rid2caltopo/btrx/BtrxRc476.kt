@@ -185,6 +185,8 @@ object BtrxRc476 {
                     continue
                 }
                 val target = sources.firstOrNull { it.key == best.key } ?: continue
+                // Build 494: one quiet source per new address.
+                if (carries.values.any { it.newKey == target.key }) continue
                 val logical = when {
                     quiet.logicalId != 0 -> quiet.logicalId
                     quiet.srcId != 0 -> quiet.srcId
