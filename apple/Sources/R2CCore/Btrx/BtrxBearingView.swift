@@ -420,3 +420,49 @@ public final class BtrxPinnedRows {
 public enum BtrxBearingAutoOn {
     public static func shouldTurnOn(btrxEnabled: Bool, bearingOn: Bool) -> Bool { btrxEnabled && !bearingOn }
 }
+
+/// Build 491: the "BTRX sources here" panel is one list: the tapped rows plus the Recent sources, no duplicates,
+/// without superseded or ignored sources. ``rank(_:)`` is strongest RSSI first (the latest RSSI, else the peak),
+/// then most recently heard, then the key. The order is set when the panel opens and on Refresh; in between
+/// existing rows keep their places, new sources are appended, and sources that left are dropped. Same as Android.
+public final class BtrxSourcesHereOrder {
+    private var keys: [UInt64] = []
+    private var started = false
+    private var refreshRequested = false
+    public init() {}
+
+    public func requestRefresh() { refreshRequested = true }
+
+    public func arrange(_ sources: [BtrxBearingSource]) -> [BtrxBearingSource] {
+        let byKey = Dictionary(sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let ranked = Self.rank(sources).map(\.key)
+        let refresh = refreshRequested
+        refreshRequested = false
+        if !started || refresh {
+            keys = ranked
+        } else {
+            let kept = keys.filter { byKey[$0] != nil }
+            let have = Set(kept)
+            keys = kept + ranked.filter { !have.contains($0) }
+        }
+        started = true
+        return keys.compactMap { byKey[$0] }
+    }
+
+    public static func rssi(_ s: BtrxBearingSource) -> Int { s.lastRssiDbm ?? s.maxRssiDbm ?? -127 }
+
+    public static func rank(_ sources: [BtrxBearingSource]) -> [BtrxBearingSource] {
+        sources.sorted { a, b in
+            let ra = rssi(a), rb = rssi(b)
+            if ra != rb { return ra > rb }
+            if a.lastHeardUs != b.lastHeardUs { return a.lastHeardUs > b.lastHeardUs }
+            return a.key < b.key
+        }
+    }
+
+    /// Tapped keys first, then Recent keys, each once.
+    public static func union(_ rows: [UInt64], _ recent: [UInt64]) -> [UInt64] {
+        var seen = Set<UInt64>()
+        return (rows + recent).filter { seen.insert($0).inserted }
+    }
+}

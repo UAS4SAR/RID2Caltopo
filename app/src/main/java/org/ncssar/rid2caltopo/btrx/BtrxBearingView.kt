@@ -413,3 +413,47 @@ object BtrxLaunchZone {
     const val ZONE_MAX_AGL_M = 40
     const val WINDOW_S = 300
 }
+
+/**
+ * Build 491: the "BTRX sources here" panel is one list: the tapped rows plus the Recent sources, no duplicates,
+ * without superseded or ignored sources. [rank] is strongest RSSI first (the latest RSSI, else the peak),
+ * then most recently heard, then the key. The order is set when the panel opens and on Refresh; in between
+ * existing rows keep their places, new sources are appended, and sources that left are dropped.
+ */
+class BtrxSourcesHereOrder {
+    private var keys: List<Long> = emptyList()
+    private var started = false
+    private var refreshRequested = false
+
+    fun requestRefresh() { refreshRequested = true }
+
+    fun arrange(sources: List<BtrxBearingSource>): List<BtrxBearingSource> {
+        val byKey = sources.associateBy { it.key }
+        val ranked = rank(sources).map { it.key }
+        val refresh = refreshRequested
+        refreshRequested = false
+        keys = if (!started || refresh) {
+            ranked
+        } else {
+            val kept = keys.filter { it in byKey }
+            val have = kept.toHashSet()
+            kept + ranked.filter { it !in have }
+        }
+        started = true
+        return keys.mapNotNull { byKey[it] }
+    }
+
+    companion object {
+        fun rssi(s: BtrxBearingSource): Int = s.lastRssiDbm ?: s.maxRssiDbm ?: -127
+
+        fun rank(sources: List<BtrxBearingSource>): List<BtrxBearingSource> =
+            sources.sortedWith(
+                compareByDescending<BtrxBearingSource> { rssi(it) }
+                    .thenByDescending { it.lastHeardUs }
+                    .thenComparator { a, b -> java.lang.Long.compareUnsigned(a.key, b.key) },
+            )
+
+        /** Tapped keys first, then Recent keys, each once. */
+        fun union(rows: List<Long>, recent: List<Long>): List<Long> = (rows + recent).distinct()
+    }
+}

@@ -890,58 +890,49 @@ struct BtrxBearingPanel: View {
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
     // Nov 23 (Ken): strongest and freshest first, stale ones sink and leave; re-sorted at most
     // every 12 s and never under a finger, so a row does not move as it is tapped. Same as Android.
-    @State private var order = BtrxPanelOrder()
-    @GestureState private var holding = false
-    @State private var showOlder = false
-    /// Build 489: remembered Recent-list order.
-    @State private var panelRecentOrder = BtrxRecentOrder()
+    /// Build 491: one list, ordered by RSSI then age when the panel opens and on Refresh.
+    @State private var order = BtrxSourcesHereOrder()
     /// Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
     @State private var pinnedRows = BtrxPinnedRows()
     @State private var refreshEpoch = 0
 
     var body: some View {
         if let snap = center.bearingSnapshot {
-            let byKey = Dictionary(snap.sources.filter { !$0.superseded }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            let byKey = Dictionary(snap.sources.filter { !$0.superseded && !$0.ignored }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             let _ = refreshEpoch
-            let here = pinnedRows.resolve(rows, live: byKey)
-            let listed = order.arrange(here, nowUs: snap.tUs, holding: holding, showOlder: showOlder, focusKey: snap.focusKey)
-            let older = order.olderCount(here, nowUs: snap.tUs, focusKey: snap.focusKey)
+            // Build 491: one list, the tapped rows plus the Recent sources. Build 490: a row the snapshot
+            // drops for a pass keeps its place (last-known copy).
+            let keys = BtrxSourcesHereOrder.union(rows, BtrxRecentSources.list(snap.sources, nowUs: snap.tUs).map(\.key))
+            let here = pinnedRows.resolve(keys, live: byKey).filter { !$0.superseded && !$0.ignored }
+            let listed = order.arrange(here)
             VStack(alignment: .leading, spacing: 4) {
             // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
-            BtrxPopupHeader(onDismiss: onDismiss) { Text(BtrxBearingText.panelTitle).font(.headline) }
-            BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 4) {
-                let recent = BtrxRecentSources.list(snap.sources, nowUs: snap.tUs)
-                if !recent.isEmpty {
-                    BtrxRecentHeader(order: panelRecentOrder)
-                    ForEach(panelRecentOrder.merge(recent.map(\.key)).compactMap { k in recent.first { $0.key == k } }) { src in
-                        BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src) }
-                    }
-                }
+            BtrxPopupHeader(onDismiss: onDismiss) {
                 HStack {
-                    Text(BtrxBearingText.panelSources).font(.caption.weight(.semibold))
+                    Text(BtrxBearingText.panelTitle).font(.headline)
                     Spacer(minLength: 4)
                     Button(BtrxRc39Display.refresh) { order.requestRefresh(); refreshEpoch += 1 }
                         .font(.caption2)
                         .buttonStyle(.plain)
                 }
+            }
+            BtrxScrollsWhenCapped { VStack(alignment: .leading, spacing: 4) {
                 if listed.isEmpty { Text(BtrxBearingText.panelAllStale).font(.footnote) }
                 ForEach(listed) { src in
                     HStack {
-                        BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey,
-                                             deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(src.uiName).fontWeight(.semibold).lineLimit(1)
+                            Text(BtrxRecentSources.heard(nowUs: snap.tUs, lastUs: src.lastHeardUs).text + " · " + BtrxBearingText.reports(src.reportsInWindow)
+                                 + (src.lastRssiDbm.map { " · \($0) dBm" } ?? ""))
+                                .font(.caption).lineLimit(1)
+                        }
                         Spacer(minLength: 4)
                         Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
-                        Button(BtrxRc39Display.mute) {
-                            let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources)) }
-                            if let subject = subjects.first(where: { $0.key == src.key }) {
-                                BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
-                            }
-                        }.font(.footnote)
+                        // Shading hidden reversibly, the same as Mute all / Unmute all.
+                        Button(src.muted ? BtrxBearingText.unmute : BtrxBearingText.muteRow) { center.bearing.setMuted([src.key], muted: !src.muted) }
+                            .font(.footnote)
                     }
                     .opacity(0.4 + 0.6 * Double(BtrxStaleness.presence(src, nowUs: snap.tUs)))
-                }
-                if older > 0 || showOlder {
-                    Button(showOlder ? BtrxBearingText.hideOlder : BtrxBearingText.showOlder(older)) { showOlder.toggle() }.font(.footnote)
                 }
                 HStack(spacing: 8) {
                     Button(BtrxBearingText.muteAll) { center.bearing.setMuted(listed.map(\.key), muted: true) }.buttonStyle(.bordered)
@@ -949,8 +940,6 @@ struct BtrxBearingPanel: View {
                     Button(BtrxBearingText.done, action: onDismiss)
                 }
             } }
-            // A long press holds the order. A zero-distance drag takes the scroll gesture.
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.25).updating($holding) { value, state, _ in state = value })
             }
             .padding(12)
             .frame(maxWidth: 420, alignment: .leading)

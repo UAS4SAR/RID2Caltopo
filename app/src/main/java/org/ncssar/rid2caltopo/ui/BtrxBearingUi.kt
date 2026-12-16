@@ -2,12 +2,7 @@ package org.ncssar.rid2caltopo.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import org.ncssar.rid2caltopo.btrx.BtrxPanelOrder
 import org.ncssar.rid2caltopo.btrx.BtrxStaleness
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -420,61 +415,47 @@ fun BtrxBearingPanel(
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
     val s = snap ?: return
-    val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
+    val byKey = s.sources.filter { !it.superseded && !it.ignored }.associateBy { it.key }
     // Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
     val pinned = remember { org.ncssar.rid2caltopo.btrx.BtrxPinnedRows() }
-    val here = pinned.resolve(rows, byKey)
-    // Nov 23 (Ken): strongest and freshest first, stale ones sink and leave; re-sorted at most
-    // every 12 s and never under a finger, so a row does not move as it is tapped.
-    val order = remember { BtrxPanelOrder() }
-    var holding by remember { mutableStateOf(false) }
-    var showOlder by rememberSaveable { mutableStateOf(false) }
+    // Build 491: one list, the tapped rows plus the Recent sources.
+    val keys = org.ncssar.rid2caltopo.btrx.BtrxSourcesHereOrder.union(rows, BtrxRecentSources.list(s.sources, s.tUs).map { it.key })
+    val here = pinned.resolve(keys, byKey).filter { !it.superseded && !it.ignored }
+    val order = remember { org.ncssar.rid2caltopo.btrx.BtrxSourcesHereOrder() }
     var refreshTick by remember { mutableStateOf(0) }
-    val listed = if (refreshTick >= 0) order.arrange(here, s.tUs, holding, showOlder, s.focusKey) else emptyList()
-    val older = order.olderCount(here, s.tUs, s.focusKey)
+    val listed = if (refreshTick >= 0) order.arrange(here) else emptyList()
     Surface(modifier.widthIn(max = 420.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 6.dp, shadowElevation = 6.dp) {
         Column(Modifier.padding(12.dp)) {
         // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
         BtrxPopupHeader(onDismiss = onDismiss) {
-            Text(BtrxBearingText.PANEL_TITLE, style = MaterialTheme.typography.titleMedium)
-        }
-        Column(
-            Modifier.weight(1f, fill = false)
-                .pointerInput(Unit) {
-                    // Watch only (nothing consumed): a finger on the list holds the order.
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        holding = true
-                        do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
-                        holding = false
-                    }
-                }
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            BtrxRecentList(s.sources, s.tUs, onFocus)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(BtrxBearingText.PANEL_SOURCES, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(BtrxBearingText.PANEL_TITLE, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { order.requestRefresh(); refreshTick++ }) {
                     Text(BtrxRc39Display.REFRESH, style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             if (listed.isEmpty()) Text(BtrxBearingText.PANEL_ALL_STALE, style = MaterialTheme.typography.bodySmall)
             listed.forEach { src ->
                 val presence = BtrxStaleness.presence(src, s.tUs)
+                val (heard, _) = BtrxRecentSources.heard(s.tUs, src.lastHeardUs)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(0.4f + 0.6f * presence)) {
-                    Box(Modifier.weight(1f)) {
-                        BtrxBearingSourceRow(src, s.tUs, s.focusKey, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
+                    Column(Modifier.weight(1f)) {
+                        Text(src.uiName, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "$heard · ${BtrxBearingText.reports(src.reportsInWindow)}" + (src.lastRssiDbm?.let { " · $it dBm" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     TextButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
-                        Text(BtrxRc39Display.MUTE, style = MaterialTheme.typography.bodySmall)
+                    // Shading hidden reversibly, the same as Mute all / Unmute all.
+                    TextButton(onClick = { BtrxManager.bearing.setMuted(listOf(src.key), !src.muted) }) {
+                        Text(if (src.muted) BtrxBearingText.UNMUTE else BtrxBearingText.MUTE_ROW, style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            }
-            if (older > 0 || showOlder) {
-                TextButton(onClick = { showOlder = !showOlder }) {
-                    Text(if (showOlder) BtrxBearingText.HIDE_OLDER else BtrxBearingText.showOlder(older), style = MaterialTheme.typography.bodySmall)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

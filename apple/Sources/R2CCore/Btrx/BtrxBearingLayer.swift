@@ -2125,6 +2125,9 @@ public enum BtrxBearingText {
     public static let panelTitle = "BTRX sources here"
     public static let muteAll = "Mute all"
     public static let unmuteAll = "Unmute all"
+    /// Build 491: per-row shading toggle in the sources panel.
+    public static let unmute = "Unmute"
+    public static let muteRow = "Mute"
     public static let done = "Done"
     public static let section = "Bearing map layer"
     public static let layerTitle = "Bearing layer"
