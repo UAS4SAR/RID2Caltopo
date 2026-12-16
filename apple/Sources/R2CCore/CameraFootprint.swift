@@ -109,8 +109,11 @@ public struct CameraFootprintAttempt: Sendable, Equatable {
     public let hideReason: String?
     public let aglMeters: Double?
     public let source: String?
-    public init(id: String, input: CameraFootprintInput?, hideReason: String?, aglMeters: Double?, source: String?) {
+    /// Build 494: reusing the last good input through a short gap.
+    let holdFlag: Bool
+    public init(id: String, input: CameraFootprintInput?, hideReason: String?, aglMeters: Double?, source: String?, held: Bool = false) {
         self.id = id; self.input = input; self.hideReason = hideReason; self.aglMeters = aglMeters; self.source = source
+        self.holdFlag = held
     }
 }
 
@@ -736,4 +739,87 @@ public func cameraCrosshairToTarget(_ center: CameraFootprintVertex, _ targetLat
     let y = sin(dl) * cos(p2), x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
     let b = (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
     return (d, b)
+}
+
+/// Build 494: keeps the last good footprint through short gaps. A single invalid or stale sample
+/// (no_telemetry, no_height, agl<=0) no longer hides the footprint; the last good input is reused
+/// (marked held) until `holdMs` has passed with no valid sample.
+public final class CameraFootprintHold: @unchecked Sendable {
+    public static let holdMs: Int64 = 3_000
+    private struct Entry { var attempt: CameraFootprintAttempt; var lastGoodMs: Int64 }
+    private var entries: [String: Entry] = [:]
+    private let hold: Int64
+    private let lock = NSLock()
+
+    public init(holdMs: Int64 = CameraFootprintHold.holdMs) { hold = holdMs }
+
+    /// Returns the attempts to draw. A held attempt carries the last good input and `held == true`.
+    public func apply(nowMs: Int64, attempts: [CameraFootprintAttempt]) -> [CameraFootprintAttempt] {
+        lock.lock(); defer { lock.unlock() }
+        var result: [CameraFootprintAttempt] = []
+        var active = Set<String>()
+        for attempt in attempts {
+            active.insert(attempt.id)
+            if attempt.input != nil {
+                entries[attempt.id] = Entry(attempt: attempt, lastGoodMs: nowMs)
+                result.append(attempt)
+            } else if let entry = entries[attempt.id], nowMs - entry.lastGoodMs <= hold {
+                result.append(entry.attempt.heldCopy())
+            } else {
+                entries[attempt.id] = nil
+                result.append(attempt)
+            }
+        }
+        for id in entries.keys where !active.contains(id) { entries[id] = nil }
+        return result
+    }
+}
+
+extension CameraFootprintAttempt {
+    /// True when this attempt reuses the last good input through a short gap.
+    public var held: Bool { holdFlag }
+    func heldCopy() -> CameraFootprintAttempt {
+        CameraFootprintAttempt(id: id, input: input, hideReason: nil, aglMeters: aglMeters, source: source, held: true)
+    }
+}
+
+/// Build 494: hysteresis for the camera-centre crosshair. A change of crosshair visibility
+/// (centre_at_max_range) is applied only after the new state has held for `dwellMs`, so a centre
+/// hovering at maximum range cannot flip the crosshair on every update.
+public final class CameraFootprintCrosshairHysteresis: @unchecked Sendable {
+    public static let dwellMs: Int64 = 1_500
+    private struct State { var shown: Bool; var pending: Bool?; var pendingSinceMs: Int64; var lastCenter: CameraFootprintVertex? }
+    private var states: [String: State] = [:]
+    private let dwell: Int64
+    private let lock = NSLock()
+
+    public init(dwellMs: Int64 = CameraFootprintCrosshairHysteresis.dwellMs) { dwell = dwellMs }
+
+    /// Stabilises `outline.center` for aircraft `id`. Returns the outline unchanged when no change is needed.
+    public func apply(id: String, nowMs: Int64, outline: CameraFootprintOutline) -> CameraFootprintOutline {
+        lock.lock(); defer { lock.unlock() }
+        let raw = outline.center != nil
+        guard var state = states[id] else {
+            states[id] = State(shown: raw, pending: nil, pendingSinceMs: nowMs, lastCenter: outline.center)
+            return outline
+        }
+        if raw == state.shown {
+            state.pending = nil
+        } else if state.pending != raw {
+            state.pending = raw; state.pendingSinceMs = nowMs
+        } else if nowMs - state.pendingSinceMs >= dwell {
+            state.shown = raw; state.pending = nil
+        }
+        if raw { state.lastCenter = outline.center }
+        states[id] = state
+        if state.shown == raw { return outline }
+        return CameraFootprintOutline(vertices: outline.vertices, closed: outline.closed,
+                                      nearGroundMeters: outline.nearGroundMeters, farGroundMeters: outline.farGroundMeters,
+                                      clamped: outline.clamped, center: state.shown ? state.lastCenter : nil)
+    }
+
+    public func retain(_ active: Set<String>) {
+        lock.lock(); defer { lock.unlock() }
+        for id in states.keys where !active.contains(id) { states[id] = nil }
+    }
 }

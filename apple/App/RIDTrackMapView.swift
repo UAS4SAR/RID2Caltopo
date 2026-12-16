@@ -4649,6 +4649,9 @@ private final class CameraFootprintMapView: UIView {
     private var cacheGeneration = -1
     private var laidOutSize = CGSize.zero
     private let overlayBook = CameraFootprintOverlayBook()
+    /// Build 494: hold the last good footprint through short gaps; crosshair hysteresis.
+    private let footprintHold = CameraFootprintHold()
+    private let crosshairHysteresis = CameraFootprintCrosshairHysteresis()
     private let debugThrottle = CameraFootprintDebugThrottle()
     private let solidHalo = CAShapeLayer()
     private let solidStroke = CAShapeLayer()
@@ -4748,7 +4751,8 @@ private final class CameraFootprintMapView: UIView {
             cacheGeneration = AppleUnifiedMapCache.generation
             terrain = [:]
         }
-        let nextAttempts = inputProvider()
+        let nextAttempts = footprintHold.apply(
+            nowMs: Int64(ProcessInfo.processInfo.systemUptime * 1000), attempts: inputProvider())
         attempts = nextAttempts
         var next: [String: CameraFootprintInput] = [:]
         for attempt in nextAttempts {
@@ -4872,7 +4876,16 @@ private final class CameraFootprintMapView: UIView {
             updateCrossLabels(labels)
         }
         // One outline per aircraft. Unbounded far edges stay open (no far segment, no dash).
-        let outlines = overlayBook.sync(inputs: inputs, terrain: terrain)
+        var outlines = overlayBook.sync(inputs: inputs, terrain: terrain)
+        let hysteresisNowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
+        for (id, outline) in outlines {
+            outlines[id] = crosshairHysteresis.apply(id: id, nowMs: hysteresisNowMs, outline: outline)
+        }
+        crosshairHysteresis.retain(Set(inputs.keys))
+        let heldIDs = Set(attempts.filter { $0.held }.map(\.id))
+        let allHeld = !inputs.isEmpty && inputs.keys.allSatisfy { heldIDs.contains($0) }
+        solidStroke.opacity = allHeld ? 0.5 : 1
+        solidHalo.opacity = allHeld ? 0.5 : 1
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         debugThrottle.retain(activeKeys: Set(inputs.keys))
         for (id, input) in inputs {
