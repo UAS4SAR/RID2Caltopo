@@ -1078,8 +1078,9 @@ final class RIDTrackViewModel: ObservableObject {
         guard let coordinator = altitudeCoordinatorByAircraftID[remoteID] else { return .unavailable }
         let display = coordinator.display
         let anchor = coordinator.aolInput.takeoff
-        return selectCameraFootprintHeight(
-            positionStale: display.positionStale || !coordinator.hasFreshAOLTelemetry,
+        let positionStale = display.positionStale || !coordinator.hasFreshAOLTelemetry
+        let choice = selectCameraFootprintHeight(
+            positionStale: positionStale,
             currentLatitude: coordinator.currentCoordinate?.latitude ?? .nan,
             currentLongitude: coordinator.currentCoordinate?.longitude ?? .nan,
             aglUsesDem: display.aglUsesTerrain,
@@ -1091,7 +1092,13 @@ final class RIDTrackViewModel: ObservableObject {
             anchorLongitude: anchor?.longitude,
             atoMeters: coordinator.aolInput.height
         )
+        // Build 490: hold the last good DEM height 3 s through stale or pending lookups, and smooth it.
+        let filter = footprintHeightFilters[remoteID] ?? CameraFootprintHeightFilter()
+        footprintHeightFilters[remoteID] = filter
+        return filter.apply(nowMs: Int64(ProcessInfo.processInfo.systemUptime * 1000), choice: choice, positionStale: positionStale)
     }
+
+    private var footprintHeightFilters: [String: CameraFootprintHeightFilter] = [:]
 
     func canCalibrateAltitude(remoteID: String) -> Bool {
         altitudeCoordinatorByAircraftID[remoteID]?.canManualCalibrate == true

@@ -1693,6 +1693,7 @@ object BtrxBearingText {
     const val SOURCES = "Sources"
     const val NO_SOURCES = "No sources yet."
     /** Nov 23: the panel's sources were all not heard for a minute (Show N older lists them). */
+    const val PANEL_SOURCES = "Sources"
     const val PANEL_ALL_STALE = "Not heard in the last minute."
     const val HIDE_OLDER = "Hide older"
     fun showOlder(n: Int): String = "Show $n older (not heard for 1 min)"

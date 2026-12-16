@@ -365,15 +365,21 @@ public final class BtrxPanelOrder {
     private var keys: [UInt64] = []
     private var sortedAtUs: Int64?
     private var older = false
+    private var refreshRequested = false
 
     public init() {}
+
+    /// Build 490: the Refresh button. The next ``arrange`` re-ranks, even with a finger down (a tap is a finger).
+    public func requestRefresh() { refreshRequested = true }
 
     public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, showOlder: Bool, focusKey: UInt64 = 0) -> [BtrxBearingSource] {
         let byKey = Dictionary(sources.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = { (s: BtrxBearingSource) in showOlder || !BtrxStaleness.stale(s, nowUs: nowUs) || BtrxBearingView.keyFocused(s, focusKey: focusKey) }
-        // No 12 s resort. Order changes on the first pass and when Show older flips.
-        let due = sortedAtUs.map { _ in showOlder != older } ?? true
-        if due && (!holding || sortedAtUs == nil) {
+        // No 12 s resort. Order changes on the first pass, when Show older flips, and on Refresh.
+        let refresh = refreshRequested
+        refreshRequested = false
+        let due = sortedAtUs.map { _ in showOlder != older || refresh } ?? true
+        if due && (!holding || sortedAtUs == nil || refresh) {
             keys = BtrxStaleness.rank(sources.filter(shown), nowUs: nowUs).map(\.key)
             sortedAtUs = nowUs
             older = showOlder
@@ -388,6 +394,22 @@ public final class BtrxPanelOrder {
     /// Sources left out as stale (the "Show N older" button). The watched source stays listed.
     public func olderCount(_ sources: [BtrxBearingSource], nowUs: Int64, focusKey: UInt64 = 0) -> Int {
         sources.filter { BtrxStaleness.stale($0, nowUs: nowUs) && !BtrxBearingView.keyFocused($0, focusKey: focusKey) }.count
+    }
+}
+
+/// Build 490: the tapped-source rows keep their places. The live snapshot drops a source (or marks it
+/// superseded) for a pass now and then; ``BtrxPanelOrder`` then forgot its key and appended it at the end
+/// when it came back, so rows swapped places and vanished and reappeared. This keeps the last-known copy of
+/// every row key seen, and returns it when the live list lacks it, so the row stays put (dimmed by its age).
+public final class BtrxPinnedRows {
+    private var last: [UInt64: BtrxBearingSource] = [:]
+    public init() {}
+
+    public func resolve(_ rows: [UInt64], live: [UInt64: BtrxBearingSource]) -> [BtrxBearingSource] {
+        rows.compactMap { key in
+            if let src = live[key] { last[key] = src; return src }
+            return last[key]
+        }
     }
 }
 

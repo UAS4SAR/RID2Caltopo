@@ -895,11 +895,15 @@ struct BtrxBearingPanel: View {
     @State private var showOlder = false
     /// Build 489: remembered Recent-list order.
     @State private var panelRecentOrder = BtrxRecentOrder()
+    /// Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
+    @State private var pinnedRows = BtrxPinnedRows()
+    @State private var refreshEpoch = 0
 
     var body: some View {
         if let snap = center.bearingSnapshot {
             let byKey = Dictionary(snap.sources.filter { !$0.superseded }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-            let here = rows.compactMap { byKey[$0] }
+            let _ = refreshEpoch
+            let here = pinnedRows.resolve(rows, live: byKey)
             let listed = order.arrange(here, nowUs: snap.tUs, holding: holding, showOlder: showOlder, focusKey: snap.focusKey)
             let older = order.olderCount(here, nowUs: snap.tUs, focusKey: snap.focusKey)
             VStack(alignment: .leading, spacing: 4) {
@@ -912,6 +916,13 @@ struct BtrxBearingPanel: View {
                     ForEach(panelRecentOrder.merge(recent.map(\.key)).compactMap { k in recent.first { $0.key == k } }) { src in
                         BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src) }
                     }
+                }
+                HStack {
+                    Text(BtrxBearingText.panelSources).font(.caption.weight(.semibold))
+                    Spacer(minLength: 4)
+                    Button(BtrxRc39Display.refresh) { order.requestRefresh(); refreshEpoch += 1 }
+                        .font(.caption2)
+                        .buttonStyle(.plain)
                 }
                 if listed.isEmpty { Text(BtrxBearingText.panelAllStale).font(.footnote) }
                 ForEach(listed) { src in
@@ -998,6 +1009,7 @@ struct BtrxRecentHeader: View {
     /// Bumped on Refresh so the list redraws in the new order.
     @State private var epoch = 0
     var body: some View {
+        let _ = epoch
         HStack {
             Text(BtrxRecentSources.title).font(.caption.weight(.semibold))
             Spacer(minLength: 4)

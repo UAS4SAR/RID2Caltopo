@@ -63,6 +63,46 @@ public func selectCameraFootprintHeight(
     return .unavailable
 }
 
+/// Build 490: steadies the footprint height. DEM AGL is smoothed with a time-based EMA (a real change
+/// converges within a few seconds), and the last good DEM height is held for `holdMs` through a stale or
+/// pending DEM lookup before the ATO fallback is allowed. Same as Android.
+public final class CameraFootprintHeightFilter: @unchecked Sendable {
+    public static let holdMs: Int64 = 3_000
+    public static let tauMs: Double = 2_000
+    private let hold: Int64
+    private let tau: Double
+    private var smoothed: Double?
+    private var latitude = 0.0, longitude = 0.0
+    private var lastGoodMs: Int64 = 0, lastMs: Int64 = 0
+    private let lock = NSLock()
+
+    public init(holdMs: Int64 = CameraFootprintHeightFilter.holdMs, tauMs: Double = CameraFootprintHeightFilter.tauMs) {
+        hold = holdMs; tau = tauMs
+    }
+
+    public func apply(nowMs: Int64, choice: CameraFootprintHeightChoice, positionStale: Bool) -> CameraFootprintHeightChoice {
+        lock.lock(); defer { lock.unlock() }
+        if case let .ready(lat, lng, height, source) = choice, source == .demAgl {
+            let next: Double
+            if let prev = smoothed, nowMs - lastGoodMs <= hold {
+                let dt = Double(max(0, nowMs - lastMs))
+                next = prev + (1 - exp(-dt / tau)) * (height - prev)
+            } else {
+                next = height
+            }
+            smoothed = next; latitude = lat; longitude = lng; lastGoodMs = nowMs; lastMs = nowMs
+            return .ready(latitude: lat, longitude: lng, heightMeters: next, source: .demAgl)
+        }
+        var demNonPositive = false
+        if case let .nonPositive(_, source) = choice, source == .demAgl { demNonPositive = true }
+        if let prev = smoothed, !positionStale, !demNonPositive, nowMs - lastGoodMs <= hold {
+            return .ready(latitude: latitude, longitude: longitude, heightMeters: prev, source: .demAgl)
+        }
+        smoothed = nil
+        return choice
+    }
+}
+
 public struct CameraFootprintAttempt: Sendable, Equatable {
     public let id: String
     public let input: CameraFootprintInput?
@@ -122,7 +162,7 @@ public func cameraFootprintShowLine(source: String, aglMeters: Double) -> String
 
 public final class CameraFootprintTransitionLog: @unchecked Sendable {
     private let sink: (String) -> Void
-    private struct Prior: Equatable { var footprint: String; var crosshair: String? }
+    private struct Prior: Equatable { var footprint: String; var crosshair: String?; var key: String }
     private var prior: [String: Prior] = [:]
     public init(sink: @escaping (String) -> Void) { self.sink = sink }
 
@@ -133,9 +173,11 @@ public final class CameraFootprintTransitionLog: @unchecked Sendable {
         let crosshair: String? = (shown && crosshairShown != nil)
             ? (crosshairShown! ? "crosshair show" : "crosshair hide reason=centre_at_max_range") : nil
         let previous = prior[aircraft]
-        if previous?.footprint != footprint { sink("\(footprint) aircraft=\(aircraft)") }
+        // Build 490: a shown footprint logs on a source change, not on every height change.
+        let key = shown ? "footprint show src=\(source ?? "-")" : footprint
+        if previous?.key != key { sink("\(footprint) aircraft=\(aircraft)") }
         if let crosshair, previous?.crosshair != crosshair { sink("\(crosshair) aircraft=\(aircraft)") }
-        prior[aircraft] = Prior(footprint: footprint, crosshair: crosshair)
+        prior[aircraft] = Prior(footprint: footprint, crosshair: crosshair, key: key)
     }
 
     public func retain(_ active: Set<String>) {

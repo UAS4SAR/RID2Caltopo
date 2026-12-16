@@ -69,6 +69,53 @@ internal fun selectCameraFootprintHeight(
 }
 
 /**
+ * Build 490: steadies the footprint height. DEM AGL is smoothed with a time-based EMA (a real change
+ * converges within a few seconds), and the last good DEM height is held for [HOLD_MS] through a stale or
+ * pending DEM lookup before the ATO fallback is allowed. Pure and clock-injected, so it is unit tested.
+ */
+internal class CameraFootprintHeightFilter(
+    private val holdMs: Long = HOLD_MS,
+    private val tauMs: Long = TAU_MS,
+) {
+    private var smoothed: Double? = null
+    private var latitude = 0.0
+    private var longitude = 0.0
+    private var lastGoodMs = 0L
+    private var lastMs = 0L
+
+    @Synchronized
+    fun apply(nowMs: Long, choice: CameraFootprintHeightChoice, positionStale: Boolean): CameraFootprintHeightChoice {
+        if (choice is CameraFootprintHeightChoice.Ready && choice.source == CameraFootprintHeightSource.DEM_AGL) {
+            val prev = smoothed
+            val next = if (prev == null || nowMs - lastGoodMs > holdMs) {
+                choice.heightMeters
+            } else {
+                val dt = (nowMs - lastMs).coerceAtLeast(0L).toDouble()
+                prev + (1.0 - exp(-dt / tauMs)) * (choice.heightMeters - prev)
+            }
+            smoothed = next
+            latitude = choice.latitude
+            longitude = choice.longitude
+            lastGoodMs = nowMs
+            lastMs = nowMs
+            return choice.copy(heightMeters = next)
+        }
+        val prev = smoothed
+        val demNonPositive = choice is CameraFootprintHeightChoice.NonPositive && choice.source == CameraFootprintHeightSource.DEM_AGL
+        if (prev != null && !positionStale && !demNonPositive && nowMs - lastGoodMs <= holdMs) {
+            return CameraFootprintHeightChoice.Ready(latitude, longitude, prev, CameraFootprintHeightSource.DEM_AGL)
+        }
+        smoothed = null
+        return choice
+    }
+
+    companion object {
+        const val HOLD_MS = 3_000L
+        const val TAU_MS = 2_000L
+    }
+}
+
+/**
  * Camera pose plus the ground reference. [launchLatitude]/[launchLongitude] are the point whose
  * DEM elevation, plus [height], is the aircraft altitude: the current aircraft position for DEM
  * AGL, or the launch anchor for the ATO fallback. [heightSource] is `dem_agl` or `ato_fallback`.
@@ -563,7 +610,7 @@ internal fun cameraFootprintShowLine(source: String, aglMeters: Double): String 
     String.format(Locale.US, "footprint show src=%s agl_m=%.1f", source, aglMeters)
 
 internal class CameraFootprintTransitionLog(private val sink: (String) -> Unit) {
-    private data class Prior(val footprint: String, val crosshair: String?)
+    private data class Prior(val footprint: String, val crosshair: String?, val key: String)
     private val prior = HashMap<String, Prior>()
 
     fun note(
@@ -580,9 +627,11 @@ internal class CameraFootprintTransitionLog(private val sink: (String) -> Unit) 
             if (crosshairShown) "crosshair show" else "crosshair hide reason=centre_at_max_range"
         } else null
         val previous = prior[aircraft]
-        if (previous?.footprint != footprint) sink("$footprint aircraft=$aircraft")
+        // Build 490: a shown footprint logs on a source change, not on every height change.
+        val key = if (shown) "footprint show src=${source ?: "-"}" else footprint
+        if (previous?.key != key) sink("$footprint aircraft=$aircraft")
         if (crosshair != null && previous?.crosshair != crosshair) sink("$crosshair aircraft=$aircraft")
-        prior[aircraft] = Prior(footprint, crosshair)
+        prior[aircraft] = Prior(footprint, crosshair, key)
     }
 
     fun retain(active: Set<String>) {

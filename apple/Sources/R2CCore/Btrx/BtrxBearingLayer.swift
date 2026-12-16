@@ -2131,6 +2131,7 @@ public enum BtrxBearingText {
     public static let layerHint = "Always on while BTRX is enabled, with no switch; drawn on the map while the map is the primary view. Shades where each BTRX source is likely to be; tap the shading to show or hide sources."
     public static let layerRetry = "Try again"
     /// Nov 23: the panel's sources were all not heard for a minute (Show N older lists them).
+    public static let panelSources = "Sources"
     public static let panelAllStale = "Not heard in the last minute."
     public static let hideOlder = "Hide older"
     public static func showOlder(_ n: Int) -> String { "Show \(n) older (not heard for 1 min)" }

@@ -320,11 +320,12 @@ private fun BtrxRecentList(
     // Build 489: keep a remembered order so rows do not jump; Refresh re-sorts by most recent.
     val order = remember { org.ncssar.rid2caltopo.btrx.BtrxRecentOrder() }
     val byKey = ranked.associateBy { it.key }
-    val recent = order.merge(ranked.map { it.key }).mapNotNull { byKey[it] }
+    var refreshTick by remember { mutableStateOf(0) }
+    val recent = (if (refreshTick >= 0) order.merge(ranked.map { it.key }) else emptyList()).mapNotNull { byKey[it] }
     if (recent.isEmpty()) return
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(BtrxBearingText.RECENT, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { order.requestRefresh() }) {
+        TextButton(onClick = { order.requestRefresh(); refreshTick++ }) {
             Text(BtrxRc39Display.REFRESH, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -420,13 +421,16 @@ fun BtrxBearingPanel(
     val pod by BtrxManager.snapshot.collectAsState()
     val s = snap ?: return
     val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
-    val here = rows.mapNotNull { byKey[it] }
+    // Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
+    val pinned = remember { org.ncssar.rid2caltopo.btrx.BtrxPinnedRows() }
+    val here = pinned.resolve(rows, byKey)
     // Nov 23 (Ken): strongest and freshest first, stale ones sink and leave; re-sorted at most
     // every 12 s and never under a finger, so a row does not move as it is tapped.
     val order = remember { BtrxPanelOrder() }
     var holding by remember { mutableStateOf(false) }
     var showOlder by rememberSaveable { mutableStateOf(false) }
-    val listed = order.arrange(here, s.tUs, holding, showOlder, s.focusKey)
+    var refreshTick by remember { mutableStateOf(0) }
+    val listed = if (refreshTick >= 0) order.arrange(here, s.tUs, holding, showOlder, s.focusKey) else emptyList()
     val older = order.olderCount(here, s.tUs, s.focusKey)
     Surface(modifier.widthIn(max = 420.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 6.dp, shadowElevation = 6.dp) {
         Column(Modifier.padding(12.dp)) {
@@ -449,6 +453,12 @@ fun BtrxBearingPanel(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             BtrxRecentList(s.sources, s.tUs, onFocus)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(BtrxBearingText.PANEL_SOURCES, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { order.requestRefresh(); refreshTick++ }) {
+                    Text(BtrxRc39Display.REFRESH, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if (listed.isEmpty()) Text(BtrxBearingText.PANEL_ALL_STALE, style = MaterialTheme.typography.bodySmall)
             listed.forEach { src ->
                 val presence = BtrxStaleness.presence(src, s.tUs)

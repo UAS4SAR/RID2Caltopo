@@ -347,14 +347,20 @@ class BtrxPanelOrder {
     private var keys: List<Long> = emptyList()
     private var sortedAtUs: Long? = null
     private var older: Boolean = false
+    private var refreshRequested = false
+
+    /** Build 490: the Refresh button. The next [arrange] re-ranks, even with a finger down (a tap is a finger). */
+    fun requestRefresh() { refreshRequested = true }
 
     fun arrange(sources: List<BtrxBearingSource>, nowUs: Long, holding: Boolean, showOlder: Boolean, focusKey: Long = 0L): List<BtrxBearingSource> {
         val byKey = sources.associateBy { it.key }
         val at = sortedAtUs
-        // No 12 s resort. Order changes on the first pass and when Show older flips.
-        val due = at == null || showOlder != older
+        // No 12 s resort. Order changes on the first pass, when Show older flips, and on Refresh.
+        val refresh = refreshRequested
+        refreshRequested = false
+        val due = at == null || showOlder != older || refresh
         fun shown(s: BtrxBearingSource) = showOlder || !BtrxStaleness.stale(s, nowUs) || BtrxBearingView.keyFocused(s, focusKey)
-        if (due && (!holding || at == null)) {
+        if (due && (!holding || at == null || refresh)) {
             keys = BtrxStaleness.rank(sources.filter(::shown), nowUs).map { it.key }
             sortedAtUs = nowUs
             older = showOlder
@@ -369,6 +375,21 @@ class BtrxPanelOrder {
     /** Sources left out as stale (the "Show N older" button). The watched source stays listed. */
     fun olderCount(sources: List<BtrxBearingSource>, nowUs: Long, focusKey: Long = 0L): Int =
         sources.count { BtrxStaleness.stale(it, nowUs) && !BtrxBearingView.keyFocused(it, focusKey) }
+}
+
+/**
+ * Build 490: the tapped-source rows keep their places. The live snapshot drops a source (or marks it
+ * superseded) for a pass now and then; [BtrxPanelOrder] then forgot its key and appended it at the end
+ * when it came back, so rows swapped places and vanished and reappeared. This keeps the last-known copy of
+ * every row key seen, and returns it when the live list lacks it, so the row stays put (dimmed by its age).
+ */
+class BtrxPinnedRows {
+    private val last = HashMap<Long, BtrxBearingSource>()
+
+    fun resolve(rows: List<Long>, live: Map<Long, BtrxBearingSource>): List<BtrxBearingSource> =
+        rows.mapNotNull { key ->
+            live[key]?.also { last[key] = it } ?: last[key]
+        }
 }
 
 /**

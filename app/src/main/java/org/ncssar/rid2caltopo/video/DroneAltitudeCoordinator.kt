@@ -1,4 +1,5 @@
 import org.ncssar.rid2caltopo.video.CameraFootprintHeightChoice
+import org.ncssar.rid2caltopo.video.CameraFootprintHeightFilter
 import org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry
 import org.ncssar.rid2caltopo.video.selectCameraFootprintHeight
 import org.ncssar.rid2caltopo.video.surface.MeasurementStatus
@@ -377,7 +378,7 @@ internal class DroneAltitudeCoordinator(
         val display = displayStateByDesignator[designator] ?: return CameraFootprintHeightChoice.Unavailable
         val point = latestLocalPointByDesignator[designator]
         val anchor = aolAnchors[state.remoteId]
-        return selectCameraFootprintHeight(
+        val choice = selectCameraFootprintHeight(
             positionStale = display.positionStale,
             currentLatitude = point?.lat ?: state.lastLat,
             currentLongitude = point?.lng ?: state.lastLng,
@@ -390,7 +391,12 @@ internal class DroneAltitudeCoordinator(
             anchorLongitude = anchor?.second,
             atoMeters = display.atoFt?.times(FT_TO_METERS),
         )
+        // Build 490: hold the last good DEM height 3 s through stale or pending lookups, and smooth it.
+        return footprintHeightFilters.getOrPut(designator) { CameraFootprintHeightFilter() }
+            .apply(System.currentTimeMillis(), choice, display.positionStale)
     }
+
+    private val footprintHeightFilters = java.util.concurrent.ConcurrentHashMap<String, CameraFootprintHeightFilter>()
 
     fun canCalibrateOverLaunch(designator: String): Boolean {
         val state = droneStates[designator] ?: return false
