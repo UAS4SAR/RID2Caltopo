@@ -108,7 +108,8 @@ class BtrxRc33Test {
         val stale = src(4, rssi = -20, last = now - 130_000_000L)
         val ignored = src(5, rssi = -10, last = now, flags = BtrxBearingNative.SRC_IGNORED)
         val ranked = BtrxRc33.rankSignals(listOf(quiet, older, stale, ignored, loud), now, emptySet())
-        assertEquals(listOf(1L, 2L, 3L), ranked.map { it.key })
+        // Build 492: an ignored source is listed (it is migrated to a mute, which stays listed).
+        assertEquals(listOf(5L, 1L, 2L, 3L), ranked.map { it.key })
         assertEquals(1L, BtrxRc33.strongestKey(ranked, now))
     }
 

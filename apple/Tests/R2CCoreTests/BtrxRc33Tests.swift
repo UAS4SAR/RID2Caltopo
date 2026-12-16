@@ -146,7 +146,8 @@ final class BtrxRc33Tests: XCTestCase {
         let ancient = src(4, last: now - 130_000_000, rssi: -20)
         let ignored = src(5, last: now, rssi: -10, flags: UInt32(BTRX_BEARING_SRC_IGNORED))
         let listed = BtrxSignalsOrder().arrange([quiet, older, ancient, ignored, loud], nowUs: now, holding: false) { _ in false }
-        XCTAssertEqual(listed.map(\.key), [1, 2, 3])
+        // Build 492: an ignored source is listed (migrated to a mute, which stays listed).
+        XCTAssertEqual(listed.map(\.key), [5, 1, 2, 3])
         XCTAssertEqual(BtrxSignalsOrder.strongestKey([quiet, loud, older], nowUs: now), 1)
         var samples: [(Int64, Int)] = []
         BtrxRssiTrend.note(&samples, tUs: 0, rssi: -70)

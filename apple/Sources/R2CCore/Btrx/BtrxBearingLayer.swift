@@ -1271,9 +1271,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         snap = noteContinuity(snap)
         snap = noteEllipses(snap)
         snap = guardFocus(snap)
+        applySessionReleases(snap)
         snap = applyRc33(snap)
         snap = releaseUnaskedMutes(snap)
         snap = noteAppLinks(snap)
+        snap = migrateIgnoresToMutes(snap)
         logDrawn(snap)
         snapLock.lock(); current = snap; haveSnap = true; snapLock.unlock()
         onSnapshot?(snap)
@@ -1609,6 +1611,69 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    /// Build 492: keys hidden by a session mute (Nearby "Mute", "Mute all except this").
+    public var sessionMutedKeys: Set<UInt64> { stateLock.lock(); defer { stateLock.unlock() }; return rc33Hidden }
+
+    /// Build 492: keys whose session mute the UI asked to release; applied at the next publish.
+    private var sessionRelease = Set<UInt64>()
+
+    /// Build 492: "Unmute" on a source muted for this session. Same as Android.
+    public func releaseSessionMute(_ key: UInt64) {
+        stateLock.lock(); sessionRelease.insert(key); stateLock.unlock()
+    }
+
+    /// Worker, before the session hides are applied: drop released keys from the store.
+    private func applySessionReleases(_ snap: BtrxBearingSnapshot) {
+        stateLock.lock(); let keys = sessionRelease; sessionRelease = []; stateLock.unlock()
+        guard !keys.isEmpty else { return }
+        let subjects = snap.sources.map { BtrxIgnoreSubject(source: $0, info: deviceInfoFor(source: $0, sources: snap.sources)) }
+        let linked = Set(subjects.filter { s in
+            keys.contains(s.key) || subjects.contains { keys.contains($0.key) && s.logicalId != 0 && s.logicalId == $0.logicalId }
+        }.map(\.key))
+        BtrxIgnoreStore.shared.release(subjects.filter { linked.contains($0.key) })
+    }
+
+    /// Build 492: Focus on a muted source unmutes it, so the focused source is drawn.
+    /// A session-muted source is released as well.
+    private func unmuteForFocus(_ key: UInt64) {
+        guard let src = currentSnapshot()?.sources.first(where: { $0.key == key }) else { return }
+        if src.muted { setMuted([key], muted: false) }
+        if sessionMutedKeys.contains(key) { releaseSessionMute(key) }
+    }
+
+    /// Build 492: no ignore in the UI. Any source the app ignored becomes a reversible mute, so it shows
+    /// again, muted, and can be unmuted. Same as Android.
+    private func migrateIgnoresToMutes(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
+        stateLock.lock(); let carried = appIgnored; stateLock.unlock()
+        // Session mutes also set SRC_IGNORED in the engine; they are reversible mutes and stay as they are.
+        stateLock.lock(); let session = rc33Hidden; stateLock.unlock()
+        let ignored = snap.sources.filter { ($0.ignored && !session.contains($0.key)) || ($0.srcId != 0 && carried.contains($0.srcId)) }
+        let plan = BtrxIgnoreMigration.plan(ignored.map { BtrxIgnoreMigration.Source(key: $0.key, srcId: $0.srcId, ignored: true) })
+        guard !plan.keys.isEmpty else { return snap }
+        let mutedMask = UInt32(BTRX_BEARING_SRC_MUTED)
+        let ignoredMask = UInt32(BTRX_BEARING_SRC_IGNORED)
+        withHandle(()) { h in
+            plan.keys.withUnsafeBufferPointer { _ = btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, mutedMask, mutedMask) }
+            plan.keys.withUnsafeBufferPointer { _ = btrx_bearing_set_source_flags(h, $0.baseAddress, $0.count, ignoredMask, 0) }
+        }
+        rememberUserMute(plan.keys, muted: true)
+        stateLock.lock()
+        appIgnored.subtract(plan.srcIds)
+        ownOp3.subtract(plan.srcIds)
+        _ignoredByAll = []
+        stateLock.unlock()
+        log("BBIGN migrated \(plan.keys.count) ignored source(s) to muted")
+        var out = snap
+        let keys = Set(plan.keys)
+        out.sources = snap.sources.map { s in
+            guard keys.contains(s.key) else { return s }
+            var c = s
+            c.flags = (s.flags | mutedMask) & ~ignoredMask
+            return c
+        }
+        return out
+    }
+
     /// BTRX pane: own aircraft (never accumulated).
     public func setIgnored(_ key: UInt64, ignored: Bool) {
         let mask = UInt32(BTRX_BEARING_SRC_IGNORED)
@@ -1633,6 +1698,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// Main thread: "Focus this source" (0 = clear). Applied at the next tick, which publishes.
     public func setFocus(_ key: UInt64) {
         stateLock.lock(); explicitFocusKey = key; stateLock.unlock()
+        if key != 0 { unmuteForFocus(key) }
         withHandle(()) { h in _ = btrx_bearing_set_focus(h, key) }
     }
 
@@ -1965,10 +2031,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// on grid work.
     public func answerOwnSuggestion(_ src: BtrxBearingSource, own: Bool) {
         stateLock.lock(); _ownAnswers = _ownAnswers.plus(key: src.key, srcId: src.srcId); stateLock.unlock()
-        if own {
-            setIgnored(src.key, ignored: true)
-            if src.srcId != 0 { ownOp3.insert(src.srcId) }
-        } else { clearOwnSuspect(src.key) }
+        // Build 492: own aircraft is a reversible Mute, not an ignore.
+        if own { setMuted([src.key], muted: true) } else { clearOwnSuspect(src.key) }
         log("BBOWN \(src.shortID) answered \(own ? "own aircraft" : "not mine")" + (src.srcId != 0 ? " (id \(src.srcId))" : ""))
     }
 

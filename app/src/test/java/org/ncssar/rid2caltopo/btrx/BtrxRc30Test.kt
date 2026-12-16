@@ -286,7 +286,8 @@ class BtrxRc30Test {
         val brandNew = src(key = 4L, last = now - 200_000_000L, first = now - 179_000_000L)
         val ignored = src(key = 5L, last = now, flags = BtrxBearingNative.SRC_IGNORED)
         val rows = BtrxRecentSources.list(listOf(heard, tooOld, brandNew, fresh, ignored), now)
-        assertEquals(listOf(1L, 2L), rows.map { it.key })
+        // Build 492: an ignored source is listed (it is migrated to a mute, which stays listed).
+        assertEquals(listOf(5L, 1L, 2L), rows.map { it.key })
         val (text, dim) = BtrxRecentSources.heard(now, now - 6_000_000L)
         assertEquals("heard 6 s ago", text)
         assertTrue(dim)

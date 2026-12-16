@@ -52,7 +52,7 @@ public enum BtrxQuietReason {
         if othersIgnored && healthHears {
             return "Only this one is quiet (\(q)); the Drone Pod still hears others: it may have changed address or stopped"
         }
-        if othersIgnored { return "Quiet for \(q); the others are ignored, so the cause is unknown" }
+        if othersIgnored { return "Quiet for \(q); the others are muted, so the cause is unknown" }
         return "Nothing heard for \(q): likely reception (range, height or blocking)"
     }
 

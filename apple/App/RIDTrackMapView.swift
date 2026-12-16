@@ -1920,17 +1920,16 @@ struct RIDTrackMapView: View {
                 titleVisibility: .visible
             ) {
                 if btrxActionSource != nil {
-                    Button(BtrxRc39Display.mute) {
-                        guard let src = btrxActionSource, let center = btrxCenter, let snap = center.bearingSnapshot else { return }
-                        let subjects = snap.sources.map {
-                            BtrxIgnoreSubject(source: $0, info: center.bearing.deviceInfoFor(source: $0, sources: snap.sources))
-                        }
-                        if let subject = subjects.first(where: { $0.key == src.key }) {
-                            BtrxIgnoreStore.shared.ignoreRow(subject, among: subjects).forEach { center.bearing.logDebug($0) }
-                        }
+                    // Build 492: a reversible Mute/Unmute (shading hidden), the same as the sources panel.
+                    let sessionMuted = btrxActionSource.map { btrxCenter?.bearing.sessionMutedKeys.contains($0.key) == true } ?? false
+                    let actionMuted = btrxActionSource?.muted == true || sessionMuted
+                    Button(actionMuted ? BtrxBearingText.unmute : BtrxRc39Display.mute) {
+                        guard let src = btrxActionSource, let center = btrxCenter else { return }
+                        if sessionMuted { center.bearing.releaseSessionMute(src.key) }
+                        center.bearing.setMuted([src.key], muted: !actionMuted)
                         btrxSourceAction = nil
                     }
-                    Button(btrxActionFocused ? BtrxBearingText.clearFocus : BtrxRc39Display.focus) {
+                    Button(btrxActionFocused ? BtrxRc39Display.unfocus : BtrxRc39Display.focus) {
                         if btrxActionFocused {
                             btrxCenter?.bearing.clearFocus()
                         } else if let src = btrxActionSource {

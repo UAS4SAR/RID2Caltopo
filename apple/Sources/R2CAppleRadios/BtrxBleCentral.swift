@@ -1844,7 +1844,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func answerOwnSuggestion(_ src: BtrxBearingSource, own: Bool) {
         bearing.answerOwnSuggestion(src, own: own)
         ownAnswers = bearing.ownAnswers
-        if own && snapshot.savedIgnoreSupported && src.srcId != 0 { ignoreSourceSaved(src.srcId) }
+        // Build 492: own aircraft is a reversible Mute; nothing is sent to the pod.
     }
     public func unignoreSourceSaved(_ srcId: Int) { central.unignoreSourceSaved(srcId) }
     /// Keys "Ignore all except this" ignored here, published so "Restore ignored" shows at once (Nov 17).

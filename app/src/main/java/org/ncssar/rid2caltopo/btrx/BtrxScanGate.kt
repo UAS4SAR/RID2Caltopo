@@ -17,8 +17,8 @@ object BtrxScanGate {
 
     const val HINT_DESK = "Desk Pod not connected"
     const val HINT_NO_POD = "No Drone Pod paired"
-    const val NEW_SIGNALS = "New signals: Ignore / Scan"
-    const val MODE_IGNORE = "Ignore"
+    const val NEW_SIGNALS = "New signals: Mute / Scan"
+    const val MODE_IGNORE = "Muted"
     const val MODE_SCAN = "Scan"
 
     data class Decision(val state: State, val hint: String?)

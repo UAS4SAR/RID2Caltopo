@@ -59,7 +59,7 @@ object BtrxRc35 {
     const val CLOSE_MARK = "×"
     const val FOCUS = "Focus"
     const val NEXT = "Next"
-    const val CHIP_A11Y = "Scan or ignore new signals"
+    const val CHIP_A11Y = "Scan or mute new signals"
     const val CHIP_HEIGHT_DP = 32
     const val BREAKPOINT_DP = 600
     const val CHIP_SCAN_RGB = 0x2E7D32

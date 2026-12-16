@@ -322,7 +322,8 @@ final class BtrxRc30Tests: XCTestCase {
         let gone = src(6, last: now, link: BtrxIdentText.linkSuperseded)
         let newest = src(7, last: now - 1_000_000)
         let list = BtrxRecentSources.list([quiet, fresh, brandNew, oldNew, ignoredSrc, gone, newest], nowUs: now)
-        XCTAssertEqual(list.map { $0.key }, [7, 1])
+        // Build 492: an ignored source is listed (migrated to a mute, which stays listed).
+        XCTAssertEqual(list.map { $0.key }, [5, 7, 1])
         XCTAssertEqual(BtrxRecentSources.heard(nowUs: now, lastUs: now - 5_000_000).text, "heard 5 s ago")
         XCTAssertFalse(BtrxRecentSources.heard(nowUs: now, lastUs: now - 5_000_000).dimmed)
         XCTAssertTrue(BtrxRecentSources.heard(nowUs: now, lastUs: now - 6_000_000).dimmed)

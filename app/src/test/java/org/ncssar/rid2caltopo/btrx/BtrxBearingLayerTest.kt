@@ -735,7 +735,8 @@ class BtrxBearingLayerTest {
         val other = BtrxOwnSuggestionTest.src(8L, "Ab12Cd", srcId = 0, flags = BtrxBearingNative.SRC_OWN_SUSPECT)
         assertEquals(own, BtrxOwnSuggestion.pick(listOf(own, other), l.ownAnswers.value))
         l.answerOwnSuggestion(own, own = true)
-        assertEquals(Triple(listOf(7L), BtrxBearingNative.SRC_IGNORED, BtrxBearingNative.SRC_IGNORED), e.flags.last())
+        // Build 492: own aircraft is a reversible Mute, not an ignore.
+        assertEquals(Triple(listOf(7L), BtrxBearingNative.SRC_MUTED, BtrxBearingNative.SRC_MUTED), e.flags.last())
         assertTrue(logs.last().startsWith("BBOWN QBXFvg answered own aircraft (id 50203)"))
         // The same snapshot (flags not yet ignored) no longer shows it; the next suspect does.
         assertEquals(other, BtrxOwnSuggestion.pick(listOf(own, other), l.ownAnswers.value))

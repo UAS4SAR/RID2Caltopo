@@ -18,14 +18,16 @@ public enum BtrxRc39Display {
     /// The strongest-here star and label. Independent of `showFocusTrail`.
     public static func strongestHereDrawn() -> Bool { showStrongestHere }
 
-    public static let chipIgnoring = "BTRX: Ignoring reports"
-    public static let reportsIgnoredTitle = "Reports are ignored"
+    public static let chipIgnoring = "BTRX: Reports muted"
+    public static let reportsIgnoredTitle = "Reports are muted"
     public static let reportsIgnoredBody =
         "The Desk Pod and Drone Pod are connected. New reports stay off the map until you enable them."
     public static let enableReports = "Enable reports"
     public static let notNow = "Not now"
     public static let ignoreMute = "Ignore / Mute"
     public static let focus = "Focus"
+    /// Build 492: the focused source's Focus button.
+    public static let unfocus = "Unfocus"
     public static let cancel = "Cancel"
     public static let refresh = "Refresh"
     public static let dismiss = "Dismiss"

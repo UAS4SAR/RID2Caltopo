@@ -14,11 +14,11 @@ object BtrxIgnoreWarning {
     /** The button that removes the notice. A notice is dismissed, not closed. */
     const val DISMISS = "Dismiss"
 
-    fun unconfirmed(id: String) = "The Drone Pod did not confirm ignoring $id; it may still report it."
+    fun unconfirmed(id: String) = "The Drone Pod did not confirm muting $id; it may still report it."
 
-    fun refused(id: String) = "The Drone Pod refused to ignore $id (not heard in the last 60 s, or its list is full)."
+    fun refused(id: String) = "The Drone Pod refused to mute $id (not heard in the last 60 s, or its list is full)."
 
     fun bulk(failed: Int, total: Int) = "The Drone Pod did not take $failed of $total mutes; they may still report."
 
-    fun linkLost() = "No answer from the Drone Pod: the link to the Desk Pod was lost; ignores may not be saved."
+    fun linkLost() = "No answer from the Drone Pod: the link to the Desk Pod was lost; mutes may not be saved."
 }

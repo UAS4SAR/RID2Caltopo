@@ -319,7 +319,7 @@ object BtrxRc33 {
     ): List<BtrxBearingSource> {
         fun rank(s: BtrxBearingSource) = BtrxRc477.categoryRank(categories[s.key] ?: BtrxCategory.UNKNOWN)
         val eligible = sources.filter { s ->
-            !s.ignored && !s.superseded && s.key !in hiddenKeys && heardSeconds(nowUs, s.lastHeardUs) * 1_000_000L <= OLD_US
+            !s.superseded && s.key !in hiddenKeys && heardSeconds(nowUs, s.lastHeardUs) * 1_000_000L <= OLD_US
         }
         val fresh = eligible.filter { BtrxRc34.ageMs(nowUs, it.lastHeardUs) <= BtrxRc34.LIVE_MS }
             .sortedWith(

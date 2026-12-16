@@ -12,7 +12,7 @@ public enum BtrxScanGate {
 
     public static let deskNotConnected = "Desk Pod not connected"
     public static let noPod = "No Drone Pod paired"
-    public static let sheetTitle = "New signals: Ignore / Scan"
+    public static let sheetTitle = "New signals: Mute / Scan"
 
     public struct Result: Equatable, Sendable {
         public let state: State
@@ -50,8 +50,8 @@ public enum BtrxScanGate {
     }
 
     public static func sheetRow(mode: BtrxListenMode, gate: Result) -> SheetRow {
-        let name = mode == .scan ? "Scan" : "Ignore"
-        let other = mode == .scan ? "Ignore" : "Scan"
+        let name = mode == .scan ? "Scan" : "Muted"
+        let other = mode == .scan ? "Muted" : "Scan"
         return SheetRow(title: sheetTitle, mode: name, switchLabel: other, hint: gate.state == .READY ? nil : gate.hint)
     }
 

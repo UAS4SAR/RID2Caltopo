@@ -865,7 +865,7 @@ public enum BtrxRecentSources {
 
     public static func list(_ sources: [BtrxBearingSource], nowUs: Int64) -> [BtrxBearingSource] {
         sources.filter { s in
-            !s.ignored && !s.superseded && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
+            !s.superseded && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
         }.sorted { a, b in
             if a.lastHeardUs != b.lastHeardUs { return a.lastHeardUs > b.lastHeardUs }
             return a.key < b.key

@@ -182,23 +182,8 @@ fun BtrxBearingSection() {
         if (listed.isEmpty()) Text(BtrxBearingText.NO_SOURCES, style = MaterialTheme.typography.bodySmall)
         listed.forEach { src ->
             BtrxBearingSourceRow(src, s.tUs, s.focusKey, onShownChange = { shown -> BtrxManager.bearing.setMuted(listOf(src.key), !shown) })
-            if (pod.savedIgnoreSupported && src.srcId != 0) {
-                // Drone Pod 0x0106+: saved on the pod by src_id (STEER_MUTE op 3 / 4).
-                if (src.srcId in pod.savedIgnores) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${BtrxDeskPodText.OWN_SAVED}: ${BtrxDeskPodText.OWN_SAVED_DONE}", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { BtrxManager.unignoreSourceSaved(src.srcId) }, enabled = !pod.filterPendingFor(src.srcId)) {
-                        Text(BtrxDeskPodText.OWN_SAVED_REMOVE, style = MaterialTheme.typography.bodySmall)
-                    }
-                } else TextButton(onClick = { BtrxManager.ignoreSourceSaved(src.srcId) }, enabled = !pod.filterPendingFor(src.srcId)) {
-                    Text(BtrxDeskPodText.OWN_SAVED, style = MaterialTheme.typography.bodySmall)
-                }
-            } else TextButton(onClick = { BtrxManager.bearing.setIgnored(src.key, !src.ignored) }) {
-                // Older Drone Pod firmware: this device only.
-                Text(if (src.ignored) BtrxBearingText.UNIGNORE else BtrxBearingText.IGNORE, style = MaterialTheme.typography.bodySmall)
-            }
         }
     }
-    if (pod.savedIgnoreSupported || pod.savedIgnores.isNotEmpty()) BtrxSavedOwnAircraft(pod)
 }
 
 /**
@@ -224,23 +209,6 @@ private fun BtrxBearingDisplaySettings() {
         value = minRpt, onValueChange = { minRpt = it }, valueRange = 1f..D.MAX_MIN_REPORTS.toFloat(), steps = D.MAX_MIN_REPORTS - 2,
         onValueChangeFinished = { BtrxManager.setBearingDisplay(d.copy(minReports = minRpt.roundToInt())) },
     )
-}
-
-/** The paired Drone Pod's saved own aircraft (build 0x0106), each with Remove, and the latest result. */
-@Composable
-private fun BtrxSavedOwnAircraft(pod: org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.Snapshot) {
-    Text(BtrxDeskPodText.ownSavedTitle(pod.savedIgnores.size), fontWeight = FontWeight.SemiBold)
-    Text(BtrxDeskPodText.OWN_SAVED_HINT, style = MaterialTheme.typography.bodySmall)
-    pod.savedIgnores.forEach { id ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(BtrxDeskPodText.srcIdText(id), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { BtrxManager.unignoreSourceSaved(id) }, enabled = !pod.filterPendingFor(id) && pod.savedIgnoreSupported) {
-                Text(BtrxDeskPodText.OWN_SAVED_REMOVE, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-    pod.filterMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    pod.ignoreWarning?.let { BtrxIgnoreWarningRow(it, onDismiss = { BtrxManager.dismissIgnoreWarning() }) }
 }
 
 /** Status lines for "Link health" (spec 3.4): reports lost while no app, and the lag stats. */
@@ -309,6 +277,7 @@ fun BtrxPopupHost(
 private fun BtrxRecentList(
     sources: List<BtrxBearingSource>,
     nowUs: Long,
+    focusKey: Long,
     onFocus: (BtrxBearingSource) -> Unit,
 ) {
     val ranked = BtrxRecentSources.list(sources, nowUs)
@@ -334,8 +303,17 @@ private fun BtrxRecentList(
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
                 )
             }
-            TextButton(onClick = { onFocus(src) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(BtrxBearingText.FOCUS)
+            // Build 492: Focus and Mute are toggles, the same as the sources panel.
+            val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, focusKey)
+            TextButton(onClick = { if (rowFocused) BtrxManager.bearing.clearFocus() else onFocus(src) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxBearingText.FOCUS)
+            }
+            val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
+            TextButton(onClick = {
+                if (sessionMuted) BtrxManager.unmuteSession(src)
+                BtrxManager.bearing.setMuted(listOf(src.key), !(src.muted || sessionMuted))
+            }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (src.muted || sessionMuted) BtrxBearingText.UNMUTE else BtrxBearingText.MUTE_ROW)
             }
         }
     }
@@ -415,12 +393,12 @@ fun BtrxBearingPanel(
     val snap by BtrxManager.bearing.snapshot.collectAsState()
     val pod by BtrxManager.snapshot.collectAsState()
     val s = snap ?: return
-    val byKey = s.sources.filter { !it.superseded && !it.ignored }.associateBy { it.key }
+    val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
     // Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
     val pinned = remember { org.ncssar.rid2caltopo.btrx.BtrxPinnedRows() }
     // Build 491: one list, the tapped rows plus the Recent sources.
     val keys = org.ncssar.rid2caltopo.btrx.BtrxSourcesHereOrder.union(rows, BtrxRecentSources.list(s.sources, s.tUs).map { it.key })
-    val here = pinned.resolve(keys, byKey).filter { !it.superseded && !it.ignored }
+    val here = pinned.resolve(keys, byKey).filter { !it.superseded }
     val order = remember { org.ncssar.rid2caltopo.btrx.BtrxSourcesHereOrder() }
     var refreshTick by remember { mutableStateOf(0) }
     val listed = if (refreshTick >= 0) order.arrange(here) else emptyList()
@@ -445,16 +423,28 @@ fun BtrxBearingPanel(
                 val (heard, _) = BtrxRecentSources.heard(s.tUs, src.lastHeardUs)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(0.4f + 0.6f * presence)) {
                     Column(Modifier.weight(1f)) {
-                        Text(src.uiName, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(src.uiName, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            // Build 492: signal strength always shown, right after the name.
+                            Text("  " + org.ncssar.rid2caltopo.btrx.BtrxSourcesHereOrder.rssiText(src), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false)
+                        }
                         Text(
-                            "$heard · ${BtrxBearingText.reports(src.reportsInWindow)}" + (src.lastRssiDbm?.let { " · $it dBm" } ?: ""),
+                            "$heard · ${BtrxBearingText.reports(src.reportsInWindow)}",
                             style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall) }
+                    // Build 492: Focus/Unfocus toggle.
+                    val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, s.focusKey)
+                    TextButton(onClick = { if (rowFocused) BtrxManager.bearing.clearFocus() else onFocus(src) }) {
+                        Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall)
+                    }
                     // Shading hidden reversibly, the same as Mute all / Unmute all.
-                    TextButton(onClick = { BtrxManager.bearing.setMuted(listOf(src.key), !src.muted) }) {
-                        Text(if (src.muted) BtrxBearingText.UNMUTE else BtrxBearingText.MUTE_ROW, style = MaterialTheme.typography.bodySmall)
+                    val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
+                    TextButton(onClick = {
+                        if (sessionMuted) BtrxManager.unmuteSession(src)
+                        BtrxManager.bearing.setMuted(listOf(src.key), !(src.muted || sessionMuted))
+                    }) {
+                        Text(if (src.muted || sessionMuted) BtrxBearingText.UNMUTE else BtrxBearingText.MUTE_ROW, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -490,9 +480,8 @@ private fun BtrxPopupHeader(onDismiss: () -> Unit, title: @Composable () -> Unit
  * not ignored, so the suggestion card stayed up.
  */
 fun btrxSaveOwnAircraft(src: BtrxBearingSource) {
-    BtrxManager.bearing.setIgnored(src.key, true)
-    val pod = BtrxManager.snapshot.value
-    if (pod.savedIgnoreSupported && src.srcId != 0) BtrxManager.ignoreSourceSaved(src.srcId)
+    // Build 492: no ignore in the UI. Own aircraft is a reversible Mute, and nothing is sent to the pod.
+    BtrxManager.bearing.setMuted(listOf(src.key), true)
 }
 
 /** The own-aircraft suggestion answered: recorded (never shown again for this source), then saved when it is ours. */
@@ -564,7 +553,11 @@ fun BtrxPinnedInspectCard(
                 Text(line, style = MaterialTheme.typography.bodySmall)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onFocus(src) }) { Text(BtrxBearingText.FOCUS) }
+                // Build 492: Focus/Unfocus toggle.
+                val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, s.focusKey)
+                OutlinedButton(onClick = { if (rowFocused) BtrxManager.bearing.clearFocus() else onFocus(src) }) {
+                    Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxBearingText.FOCUS)
+                }
                 BtrxIgnoreAllExceptButton(src)
                 TextButton(onClick = onDismiss) { Text(BtrxBearingText.CLOSE) }
             }
@@ -634,7 +627,8 @@ fun BtrxFocusChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
             )
         } else if (s != null && hidden) {
             val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-            val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
+            // Build 492: a muted source stays in the Nearby list (its Mute button reads Unmute).
+    val hiddenKeys = emptySet<Long>()
             val active = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys).size
             val muted = BtrxRc39Display.mutedCount(ignores, btrxRc33Subjects(s), s.focusKey)
             BtrxSignalsSummaryChip(
@@ -726,7 +720,7 @@ private fun BtrxFocusMenu(s: org.ncssar.rid2caltopo.btrx.BtrxBearingSnapshot, on
         title = { Text(V.FOCUS_MENU_TITLE) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                BtrxRecentList(s.sources, s.tUs) { src ->
+                BtrxRecentList(s.sources, s.tUs, s.focusKey) { src ->
                     BtrxManager.bearing.setFocus(src.key)
                     onDismiss()
                 }
@@ -871,7 +865,8 @@ private fun BtrxSignalsPanel(
     val listen by BtrxManager.listenUi.collectAsState()
     val trackAlias by BtrxManager.trackAlias.collectAsState()
     val listenHidden = if (listen.mode == BtrxRc35.ListenMode.IGNORE) s.sources.map { it.key }.toSet() else emptySet()
-    val hiddenKeys = btrxRc33HiddenKeys(s, ignores) + BtrxRc34.muteFollowKeys(s.sources, s.tUs, s.focusKey) + listenHidden
+    // Build 492: a muted source stays in the Nearby list (its Mute button reads Unmute).
+    val hiddenKeys = emptySet<Long>()
     val deviceInfo = s.sources.associate { it.key to BtrxManager.bearing.deviceInfoFor(it, s.sources) }
     val categories = s.sources.associate { it.key to org.ncssar.rid2caltopo.btrx.BtrxRc477.categoryOf(it, deviceInfo[it.key]) }
     val ranked = BtrxRc33.rankSignals(s.sources, s.tUs, hiddenKeys, categories)
@@ -1006,13 +1001,19 @@ private fun BtrxSignalsPanel(
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { BtrxManager.ignoreSignalRow(src, s.sources) }) {
-                                Text(BtrxRc39Display.MUTE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                            val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
+                            // Build 492: reversible Mute/Unmute, the same as the sources panel.
+                            TextButton(onClick = {
+                                if (sessionMuted) { BtrxManager.unmuteSession(src); BtrxManager.bearing.setMuted(listOf(src.key), false) }
+                                else if (src.muted) BtrxManager.bearing.setMuted(listOf(src.key), false)
+                                else { BtrxManager.bearing.setMuted(listOf(src.key), true); BtrxManager.ignoreSignalRow(src, s.sources) }
+                            }) {
+                                Text(if (src.muted || sessionMuted) BtrxBearingText.UNMUTE else BtrxRc39Display.MUTE, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                             }
                             TextButton(onClick = {
                                 if (rowFocused) onClear() else BtrxManager.bearing.setFocus(src.key)
                             }) {
-                                Text(if (rowFocused) BtrxRc33.CLEAR_FOCUS else BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
+                                Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                             }
                             Box {
                                 TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }

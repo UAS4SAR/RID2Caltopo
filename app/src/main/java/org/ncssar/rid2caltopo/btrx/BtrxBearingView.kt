@@ -446,6 +446,12 @@ class BtrxSourcesHereOrder {
     companion object {
         fun rssi(s: BtrxBearingSource): Int = s.lastRssiDbm ?: s.maxRssiDbm ?: -127
 
+        /** Build 492: "-67 dBm", or "— dBm" when no RSSI is known. */
+        fun rssiText(s: BtrxBearingSource): String {
+            val r = s.lastRssiDbm ?: s.maxRssiDbm
+            return if (r == null) "— dBm" else "$r dBm"
+        }
+
         fun rank(sources: List<BtrxBearingSource>): List<BtrxBearingSource> =
             sources.sortedWith(
                 compareByDescending<BtrxBearingSource> { rssi(it) }

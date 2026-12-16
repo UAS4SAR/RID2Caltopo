@@ -701,56 +701,12 @@ struct BtrxBearingSection: View {
                 ForEach(listed) { src in
                     BtrxBearingSourceRow(source: src, nowUs: snap.tUs, focusKey: snap.focusKey,
                                          deviceInfoLine: btrxDeviceInfoLine(center, src, snap)) { shown in center.bearing.setMuted([src.key], muted: !shown) }
-                    ownAircraftControl(src)
                 }
             }
-            if pod.savedIgnoreSupported || !pod.savedIgnores.isEmpty { savedOwnAircraft }
         }
     }
 
     private var pod: BtrxDeskPodModel.Snapshot { center.snapshot }
-
-    /// Drone Pod 0x0106+: "Own aircraft (saved)" by src_id (STEER_MUTE op 3 / 4); older firmware:
-    /// the local "Own aircraft" on this device only. Same as Android.
-    @ViewBuilder
-    private func ownAircraftControl(_ src: BtrxBearingSource) -> some View {
-        if pod.savedIgnoreSupported && src.srcId != 0 {
-            if pod.savedIgnores.contains(src.srcId) {
-                HStack {
-                    Text("\(BtrxDeskPodText.ownSaved): \(BtrxDeskPodText.ownSavedDone)").font(.footnote)
-                    Button(BtrxDeskPodText.ownSavedRemove) { center.unignoreSourceSaved(src.srcId) }
-                        .font(.footnote).disabled(pod.filterPendingFor(src.srcId))
-                }
-            } else {
-                Button(BtrxDeskPodText.ownSaved) { center.ignoreSourceSaved(src.srcId) }
-                    .font(.footnote).disabled(pod.filterPendingFor(src.srcId))
-            }
-        } else {
-            Button(src.ignored ? BtrxBearingText.unignore : BtrxBearingText.ignore) {
-                center.bearing.setIgnored(src.key, ignored: !src.ignored)
-            }
-            .font(.footnote)
-        }
-    }
-
-    /// The paired Drone Pod's saved own aircraft (build 0x0106), each with Remove, and the latest result.
-    @ViewBuilder
-    private var savedOwnAircraft: some View {
-        Text(BtrxDeskPodText.ownSavedTitle(pod.savedIgnores.count)).fontWeight(.semibold)
-        Text(BtrxDeskPodText.ownSavedHint).font(.footnote).foregroundStyle(.secondary)
-        ForEach(pod.savedIgnores, id: \.self) { id in
-            HStack {
-                Text(BtrxDeskPodText.srcIdText(id)).font(.footnote)
-                Spacer()
-                Button(BtrxDeskPodText.ownSavedRemove) { center.unignoreSourceSaved(id) }
-                    .font(.footnote).disabled(pod.filterPendingFor(id) || !pod.savedIgnoreSupported)
-            }
-        }
-        if let m = pod.filterMessage { Text(m).font(.footnote) }
-        if let warning = pod.ignoreWarning {
-            BtrxIgnoreWarningRow(text: warning) { center.dismissIgnoreWarning() }
-        }
-    }
 }
 
 /// "Link health" lines (spec 3.4): reports lost while no app, and the lag stats.
@@ -898,12 +854,12 @@ struct BtrxBearingPanel: View {
 
     var body: some View {
         if let snap = center.bearingSnapshot {
-            let byKey = Dictionary(snap.sources.filter { !$0.superseded && !$0.ignored }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            let byKey = Dictionary(snap.sources.filter { !$0.superseded }.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             let _ = refreshEpoch
             // Build 491: one list, the tapped rows plus the Recent sources. Build 490: a row the snapshot
             // drops for a pass keeps its place (last-known copy).
             let keys = BtrxSourcesHereOrder.union(rows, BtrxRecentSources.list(snap.sources, nowUs: snap.tUs).map(\.key))
-            let here = pinnedRows.resolve(keys, live: byKey).filter { !$0.superseded && !$0.ignored }
+            let here = pinnedRows.resolve(keys, live: byKey).filter { !$0.superseded }
             let listed = order.arrange(here)
             VStack(alignment: .leading, spacing: 4) {
             // Title and × stay put while the rows scroll (Ken, Nov 23: Done was below the fold).
@@ -921,15 +877,26 @@ struct BtrxBearingPanel: View {
                 ForEach(listed) { src in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(src.uiName).fontWeight(.semibold).lineLimit(1)
-                            Text(BtrxRecentSources.heard(nowUs: snap.tUs, lastUs: src.lastHeardUs).text + " · " + BtrxBearingText.reports(src.reportsInWindow)
-                                 + (src.lastRssiDbm.map { " · \($0) dBm" } ?? ""))
+                            HStack(spacing: 6) {
+                                Text(src.uiName).fontWeight(.semibold).lineLimit(1)
+                                // Build 492: signal strength always shown, right after the name.
+                                Text(BtrxSourcesHereOrder.rssiText(src)).font(.caption.weight(.semibold)).lineLimit(1)
+                            }
+                            Text(BtrxRecentSources.heard(nowUs: snap.tUs, lastUs: src.lastHeardUs).text + " · " + BtrxBearingText.reports(src.reportsInWindow))
                                 .font(.caption).lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        Button(BtrxBearingText.focus) { onFocus(src) }.font(.footnote)
+                        // Build 492: Focus/Unfocus toggle.
+                        let rowFocused = BtrxBearingView.keyFocused(src, focusKey: snap.focusKey)
+                        Button(rowFocused ? BtrxRc39Display.unfocus : BtrxBearingText.focus) {
+                            if rowFocused { center.bearing.clearFocus() } else { onFocus(src) }
+                        }.font(.footnote)
                         // Shading hidden reversibly, the same as Mute all / Unmute all.
-                        Button(src.muted ? BtrxBearingText.unmute : BtrxBearingText.muteRow) { center.bearing.setMuted([src.key], muted: !src.muted) }
+                        let sessionMuted = center.bearing.sessionMutedKeys.contains(src.key)
+                        Button(src.muted || sessionMuted ? BtrxBearingText.unmute : BtrxBearingText.muteRow) {
+                            if sessionMuted { center.bearing.releaseSessionMute(src.key) }
+                            center.bearing.setMuted([src.key], muted: !(src.muted || sessionMuted))
+                        }
                             .font(.footnote)
                     }
                     .opacity(0.4 + 0.6 * Double(BtrxStaleness.presence(src, nowUs: snap.tUs)))
@@ -954,8 +921,8 @@ struct BtrxBearingPanel: View {
 /// ignored, so the suggestion card stayed up. Same as Android's btrxSaveOwnAircraft.
 @MainActor
 func btrxSaveOwnAircraft(_ center: BtrxDeskPodCenter, _ src: BtrxBearingSource) {
-    center.bearing.setIgnored(src.key, ignored: true)
-    if center.snapshot.savedIgnoreSupported && src.srcId != 0 { center.ignoreSourceSaved(src.srcId) }
+    // Build 492: no ignore in the UI. Own aircraft is a reversible Mute, and nothing is sent to the pod.
+    center.bearing.setMuted([src.key], muted: true)
 }
 
 /// Own-aircraft suggestion (Nov 16 watch test): a source stronger than about -40 dBm for a
@@ -1012,6 +979,11 @@ struct BtrxRecentHeader: View {
 struct BtrxRecentRow: View {
     let source: BtrxBearingSource
     let nowUs: Int64
+    /// Build 492: Focus/Unfocus and Mute/Unmute toggles.
+    var focused: Bool = false
+    var sessionMuted: Bool = false
+    var onUnfocus: () -> Void = {}
+    var onMute: () -> Void = {}
     let onFocus: () -> Void
     var body: some View {
         let heard = BtrxRecentSources.heard(nowUs: nowUs, lastUs: source.lastHeardUs)
@@ -1022,7 +994,10 @@ struct BtrxRecentRow: View {
                 Text(BtrxBearingText.reports(source.reportsIn)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button(BtrxBearingText.focus, action: onFocus)
+            Button(focused ? BtrxRc39Display.unfocus : BtrxBearingText.focus) { if focused { onUnfocus() } else { onFocus() } }
+                .buttonStyle(.bordered)
+                .frame(minWidth: 44, minHeight: 44)
+            Button(source.muted || sessionMuted ? BtrxBearingText.unmute : BtrxBearingText.muteRow, action: onMute)
                 .buttonStyle(.bordered)
                 .frame(minWidth: 44, minHeight: 44)
         }
@@ -1079,7 +1054,11 @@ struct BtrxPinnedInspectCard: View {
                 let extra = BtrxRc35.deviceInfoRows(center.bearing.deviceInfoFor(source: src, sources: snap.sources))
                 ForEach(extra, id: \.self) { Text($0).font(.footnote) }
                 HStack(spacing: 8) {
-                    Button(BtrxBearingText.focus) { onFocus(src) }.buttonStyle(.bordered)
+                    // Build 492: Focus/Unfocus toggle.
+                    let rowFocused = BtrxBearingView.keyFocused(src, focusKey: snap.focusKey)
+                    Button(rowFocused ? BtrxRc39Display.unfocus : BtrxBearingText.focus) {
+                        if rowFocused { center.bearing.clearFocus() } else { onFocus(src) }
+                    }.buttonStyle(.bordered)
                     BtrxIgnoreAllExceptButton(center: center, source: src)
                     Button(BtrxBearingText.close, action: onDismiss)
                 }
@@ -1438,9 +1417,10 @@ struct BtrxFocusChip: View {
         let snap = shown ? center.bearingSnapshot : nil
         if let snap {
             let linkedAway = appLinkedAway(snap)
-            let hiddenKeys = Set(snap.sources.filter { cueHidden($0, snap) || linkedAway.contains($0.key) }.map(\.key))
+            // Build 492: a muted source stays in the Nearby list (its Mute button reads Unmute).
+            let hiddenKeys = linkedAway
             let pool = snap.sources.filter { s in
-                !s.ignored && !s.superseded && !hiddenKeys.contains(s.key)
+                !s.superseded && !hiddenKeys.contains(s.key)
                     && snap.tUs >= s.lastHeardUs && snap.tUs - s.lastHeardUs <= BtrxRc33.keepUs
             }
             let maps = signalLabelMaps(snap)
@@ -1948,8 +1928,14 @@ struct BtrxFocusChip: View {
             }
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Button(BtrxRc39Display.mute) { ignore(src, snap) }.font(.caption2)
-                Button(focused ? BtrxBearingText.clearFocus : BtrxRc39Display.focus) {
+                // Build 492: reversible Mute/Unmute, the same as the sources panel.
+                let sessionMuted = center.bearing.sessionMutedKeys.contains(src.key)
+                Button(src.muted || sessionMuted ? BtrxBearingText.unmute : BtrxRc39Display.mute) {
+                    if sessionMuted { center.bearing.releaseSessionMute(src.key) }
+                    if src.muted || sessionMuted { center.bearing.setMuted([src.key], muted: false) }
+                    else { center.bearing.setMuted([src.key], muted: true); ignore(src, snap) }
+                }.font(.caption2)
+                Button(focused ? BtrxRc39Display.unfocus : BtrxRc39Display.focus) {
                     if focused { center.bearing.clearFocus() } else { onFocus(src) }
                 }.font(.caption2)
                 Menu {
@@ -2270,7 +2256,15 @@ struct BtrxFocusMenu: View {
                 if !recent.isEmpty, let snap {
                     Section {
                         ForEach(orderedRecent) { src in
-                            BtrxRecentRow(source: src, nowUs: snap.tUs) { onFocus(src); dismiss() }
+                            BtrxRecentRow(source: src, nowUs: snap.tUs,
+                                          focused: BtrxBearingView.focusedSource(snap.sources, focusKey: snap.focusKey)?.key == src.key,
+                                          sessionMuted: center.bearing.sessionMutedKeys.contains(src.key),
+                                          onUnfocus: { center.bearing.clearFocus() },
+                                          onMute: {
+                                              let session = center.bearing.sessionMutedKeys.contains(src.key)
+                                              if session { center.bearing.releaseSessionMute(src.key) }
+                                              center.bearing.setMuted([src.key], muted: !(src.muted || session))
+                                          }) { onFocus(src); dismiss() }
                         }
                     } header: {
                         BtrxRecentHeader(order: focusRecentOrder)

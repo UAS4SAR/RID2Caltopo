@@ -1206,6 +1206,22 @@ object BtrxManager {
     fun restoreRc33Ignores() = Unit
 
     /** A source with no src id (no row token) is session-key only. A src id is an in-memory row plus op 1. */
+    init {
+        // Build 492: Focus on a session-muted source releases its session mute.
+        bearing.sessionUnmute = { src -> worker.execute { releaseSessionMute(src) } }
+    }
+
+    /** Build 492: "Unmute" on a source muted for this session. */
+    fun unmuteSession(source: BtrxBearingSource) = worker.execute { releaseSessionMute(source) }
+
+    private fun releaseSessionMute(source: BtrxBearingSource) {
+        val token = BtrxRc33.rowToken(source.srcId, source.logicalId)
+        val cur = _ignores.value
+        _ignores.value = cur.copy(sessionKeys = cur.sessionKeys - source.key, rows = if (token == null) cur.rows else cur.rows - token)
+        syncSessionMutes()
+        publish()
+    }
+
     private fun withSessionMute(current: BtrxRc33.IgnoreState, source: BtrxBearingSource): BtrxRc33.IgnoreState {
         val token = BtrxRc33.rowToken(source.srcId, source.logicalId)
         return if (token == null) current.copy(sessionKeys = current.sessionKeys + source.key)

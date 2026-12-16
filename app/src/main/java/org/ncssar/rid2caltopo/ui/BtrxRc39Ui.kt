@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Column
+import org.ncssar.rid2caltopo.btrx.BtrxBearingText
 import org.ncssar.rid2caltopo.btrx.BtrxBearingView
 import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
 import org.ncssar.rid2caltopo.btrx.BtrxManager
@@ -83,15 +84,17 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
         title = { Column { lines.forEach { Text(it) } } },
         confirmButton = {
             Row {
+                // Build 492: a reversible Mute/Unmute (shading hidden), the same as the sources panel.
+                val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
                 TextButton(onClick = {
-                    val shot = snap
-                    if (shot != null) BtrxManager.ignoreSignalRow(src, shot.sources)
+                    if (sessionMuted) BtrxManager.unmuteSession(src)
+                    BtrxManager.bearing.setMuted(listOf(src.key), !(src.muted || sessionMuted))
                     onDismiss()
-                }) { Text(BtrxRc39Display.MUTE) }
+                }) { Text(if (src.muted || sessionMuted) BtrxBearingText.UNMUTE else BtrxRc39Display.MUTE) }
                 TextButton(onClick = {
                     if (focused) BtrxManager.bearing.clearFocus() else BtrxManager.bearing.setFocus(src.key)
                     onDismiss()
-                }) { Text(if (focused) BtrxRc33.CLEAR_FOCUS else BtrxRc39Display.FOCUS) }
+                }) { Text(if (focused) BtrxRc39Display.UNFOCUS else BtrxRc39Display.FOCUS) }
                 if (estimateShown) {
                     TextButton(onClick = {
                         val est = src.estimate

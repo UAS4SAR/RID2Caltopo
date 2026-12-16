@@ -13,18 +13,18 @@ public enum BtrxIgnoreWarning {
     public static let DISMISS = "Dismiss"
 
     public static func unconfirmed(_ id: String) -> String {
-        "The Drone Pod did not confirm ignoring \(id); it may still report it."
+        "The Drone Pod did not confirm muting \(id); it may still report it."
     }
 
     public static func refused(_ id: String) -> String {
-        "The Drone Pod refused to ignore \(id) (not heard in the last 60 s, or its list is full)."
+        "The Drone Pod refused to mute \(id) (not heard in the last 60 s, or its list is full)."
     }
 
     public static func bulk(failed: Int, total: Int) -> String {
-        "The Drone Pod did not take \(failed) of \(total) ignores; they may still report."
+        "The Drone Pod did not take \(failed) of \(total) mutes; they may still report."
     }
 
     public static func linkLost() -> String {
-        "No answer from the Drone Pod: the link to the Desk Pod was lost; ignores may not be saved."
+        "No answer from the Drone Pod: the link to the Desk Pod was lost; mutes may not be saved."
     }
 }

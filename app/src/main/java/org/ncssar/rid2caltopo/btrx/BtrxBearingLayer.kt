@@ -710,6 +710,44 @@ class BtrxBearingLayer(
         }
     }
 
+    /**
+     * Build 492: Focus on a muted source unmutes it, so the focused source is drawn.
+     * A session-muted source (Nearby "Mute", "Mute all except this") is released as well.
+     */
+    private fun unmuteForFocus(key: Long) {
+        val src = _snapshot.value?.sources?.firstOrNull { it.key == key } ?: return
+        if (src.muted) setMuted(listOf(key), false)
+        if (src.key in sessionMutedKeys) sessionUnmute?.invoke(src)
+    }
+
+    /** Build 492: set by BtrxManager; drops the source's session mute rows. */
+    @Volatile var sessionUnmute: ((BtrxBearingSource) -> Unit)? = null
+
+    /**
+     * Build 492: no ignore in the UI. Any source the app ignored (own aircraft, "Ignore all except this",
+     * a carried decision) becomes a reversible mute, so it shows again, muted, and can be unmuted.
+     * Returns [snap] with those flags changed, so the published snapshot is already migrated.
+     */
+    private fun migrateIgnoresToMutes(snap: BtrxBearingSnapshot): BtrxBearingSnapshot {
+        // Session mutes also set SRC_IGNORED in the engine; they are reversible mutes and stay as they are.
+        val ignored = snap.sources.filter { (it.ignored && it.key !in rc33Hidden) || (it.srcId != 0 && it.srcId in appIgnored) }
+        val plan = BtrxIgnoreMigration.plan(ignored.map { BtrxIgnoreMigration.Source(it.key, it.srcId, ignored = true) })
+        if (plan.keys.isEmpty()) return snap
+        withHandle(Unit) { h ->
+            engine.setSourceFlags(h, plan.keys.toLongArray(), BtrxBearingNative.SRC_MUTED, BtrxBearingNative.SRC_MUTED)
+            engine.setSourceFlags(h, plan.keys.toLongArray(), BtrxBearingNative.SRC_IGNORED, 0)
+        }
+        rememberUserMute(plan.keys, true)
+        appIgnored.removeAll(plan.srcIds.toSet())
+        ownOp3.removeAll(plan.srcIds.toSet())
+        _ignoredByAll.value = emptySet()
+        log("BBIGN migrated ${plan.keys.size} ignored source(s) to muted")
+        val keys = plan.keys.toHashSet()
+        return snap.revised(snap.sources.map {
+            if (it.key in keys) it.copy(flags = (it.flags or BtrxBearingNative.SRC_MUTED) and BtrxBearingNative.SRC_IGNORED.inv()) else it
+        })
+    }
+
     private fun refreshSignalDecisions() {
         val snap = _snapshot.value ?: return
         for (s in snap.sources) {
@@ -1048,6 +1086,7 @@ class BtrxBearingLayer(
             snap = guardFocus(snap)
             logDrawn(snap)
             applyCarriedIgnores(snap)
+            snap = migrateIgnoresToMutes(snap)
             noteSearchRays(snap)
             logAppLinks(snap)
             _snapshot.value = snap
@@ -1212,6 +1251,9 @@ class BtrxBearingLayer(
     }
 
     private val rc33Hidden = HashSet<Long>()
+
+    /** Build 492: keys hidden by a session mute (Nearby "Mute", "Mute all except this"). */
+    val sessionMutedKeys: Set<Long> get() = synchronized(rc33Hidden) { rc33Hidden.toSet() }
 
     /**
      * Worker: hide RC-33 row and rule matches from map shading. Does not clear an own-aircraft
@@ -1459,6 +1501,7 @@ class BtrxBearingLayer(
     /** UI thread: "Focus this source" (0 = clear). Applied at the next tick, which publishes. */
     fun setFocus(key: Long) {
         explicitFocusKey = key
+        if (key != 0L) unmuteForFocus(key)
         withHandle(Unit) { h -> engine.setFocus(h, key) }
     }
 
@@ -1514,10 +1557,8 @@ class BtrxBearingLayer(
      */
     fun answerOwnSuggestion(src: BtrxBearingSource, own: Boolean) {
         _ownAnswers.update { it.plus(src.key, src.srcId) }
-        if (own) {
-            setIgnored(src.key, true)
-            if (src.srcId != 0 && djiOwnPath() == BtrxOwnIgnore.Path.SAVED_IGNORE) ownOp3.add(src.srcId)
-        } else clearOwnSuspect(src.key)
+        // Build 492: own aircraft is a reversible Mute, not an ignore.
+        if (own) setMuted(listOf(src.key), true) else clearOwnSuspect(src.key)
         log("BBOWN ${src.shortId} answered ${if (own) "own aircraft" else "not mine"}" + if (src.srcId != 0) " (id ${src.srcId})" else "")
     }
 

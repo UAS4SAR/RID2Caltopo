@@ -263,8 +263,8 @@ final class BtrxRc38Tests: XCTestCase {
     func testR4_12_statusSheetRow() {
         let waiting = BtrxScanGate.evaluate(deskReady: true, paired: true, status: .UNKNOWN, podReporting: false)
         let row = BtrxScanGate.sheetRow(mode: .ignore, gate: waiting)
-        XCTAssertEqual(row.title, "New signals: Ignore / Scan")
-        XCTAssertEqual(row.mode, "Ignore")
+        XCTAssertEqual(row.title, "New signals: Mute / Scan")
+        XCTAssertEqual(row.mode, "Muted")
         XCTAssertEqual(row.switchLabel, "Scan")
         XCTAssertEqual(row.hint, BtrxPodBuild.WAITING_FOR_POD)
         let ready = BtrxScanGate.evaluate(deskReady: true, paired: true, status: .OK(build: 0x0111), podReporting: true)

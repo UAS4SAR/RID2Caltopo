@@ -50,6 +50,8 @@ public enum BtrxRc33 {
     public static let nearby = "Nearby signals"
     public static let signalsPill = "Signals"
     public static let focus = "Focus"
+    /// Build 492: the focused source's Focus button.
+    public static let unfocus = "Unfocus"
     public static let ignore = "Ignore"
     public static let strongest = "strongest"
     public static let restoreTitle = "Restore all ignored signals?"
@@ -615,6 +617,15 @@ public final class BtrxIgnoreStore: @unchecked Sendable {
         return on ? BtrxRc33.ruleOn(id) : BtrxRc33.ruleOff(id)
     }
 
+    /// Build 492: "Unmute" / Focus on a session-muted source drops its rows and session keys.
+    public func release(_ subjects: [BtrxIgnoreSubject]) {
+        lock.lock(); defer { lock.unlock() }
+        for s in subjects {
+            sessionKeys.remove(s.key)
+            rows.removeAll { $0.matches(s) }
+        }
+    }
+
     /// Rows, session keys, and Hide… rules. Scan entry. Nothing is written.
     @discardableResult
     public func clearAllForScan() -> Int {
@@ -670,7 +681,7 @@ public final class BtrxSignalsOrder {
     public func arrange(_ sources: [BtrxBearingSource], nowUs: Int64, holding: Bool, hidden: (BtrxBearingSource) -> Bool) -> [BtrxBearingSource] {
         _ = holding
         let pool = sources.filter { s in
-            !s.ignored && !s.superseded && !hidden(s) && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
+            !s.superseded && !hidden(s) && BtrxFreshness.freshUs(hostNowUs: nowUs, lastHeardHostUs: s.lastHeardUs)
         }
         let ranked = Self.rank(pool, nowUs: nowUs)
         let byKey = Dictionary(ranked.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })

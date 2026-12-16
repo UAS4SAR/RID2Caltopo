@@ -23,13 +23,15 @@ object BtrxRc39Display {
     /** The strongest-here star and label. Independent of [showFocusTrail]. */
     fun strongestHereDrawn(): Boolean = showStrongestHere
 
-    const val CHIP_IGNORING = "BTRX: Ignoring reports"
-    const val REPORTS_IGNORED_TITLE = "Reports are ignored"
+    const val CHIP_IGNORING = "BTRX: Reports muted"
+    const val REPORTS_IGNORED_TITLE = "Reports are muted"
     const val REPORTS_IGNORED_BODY =
         "The Desk Pod and Drone Pod are connected. New reports stay off the map until you enable them."
     const val ENABLE_REPORTS = "Enable reports"
     const val NOT_NOW = "Not now"
     const val FOCUS = "Focus"
+    /** Build 492: the focused source's Focus button. */
+    const val UNFOCUS = "Unfocus"
     const val CANCEL = "Cancel"
     const val REFRESH = "Refresh"
     const val DISMISS = "Dismiss"

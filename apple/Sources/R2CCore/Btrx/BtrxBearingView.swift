@@ -451,6 +451,12 @@ public final class BtrxSourcesHereOrder {
 
     public static func rssi(_ s: BtrxBearingSource) -> Int { s.lastRssiDbm ?? s.maxRssiDbm ?? -127 }
 
+    /// Build 492: "-67 dBm", or "— dBm" when no RSSI is known.
+    public static func rssiText(_ s: BtrxBearingSource) -> String {
+        guard let r = s.lastRssiDbm ?? s.maxRssiDbm else { return "— dBm" }
+        return "\(r) dBm"
+    }
+
     public static func rank(_ sources: [BtrxBearingSource]) -> [BtrxBearingSource] {
         sources.sorted { a, b in
             let ra = rssi(a), rb = rssi(b)
@@ -464,5 +470,24 @@ public final class BtrxSourcesHereOrder {
     public static func union(_ rows: [UInt64], _ recent: [UInt64]) -> [UInt64] {
         var seen = Set<UInt64>()
         return (rows + recent).filter { seen.insert($0).inserted }
+    }
+}
+
+/// Build 492: turns app-side ignores into mutes. Pure, so it is unit tested. Same as Android.
+public enum BtrxIgnoreMigration {
+    public struct Source: Sendable, Equatable {
+        public let key: UInt64, srcId: Int, ignored: Bool
+        public init(key: UInt64, srcId: Int, ignored: Bool) { self.key = key; self.srcId = srcId; self.ignored = ignored }
+    }
+    public struct Plan: Sendable, Equatable {
+        public let keys: [UInt64]
+        public let srcIds: [Int]
+    }
+
+    /// The ignored sources among `sources`: their keys become muted and their ignore is cleared.
+    public static func plan(_ sources: [Source]) -> Plan {
+        var seen = Set<UInt64>()
+        let hit = sources.filter { $0.ignored && seen.insert($0.key).inserted }
+        return Plan(keys: hit.map(\.key), srcIds: hit.map(\.srcId).filter { $0 != 0 })
     }
 }

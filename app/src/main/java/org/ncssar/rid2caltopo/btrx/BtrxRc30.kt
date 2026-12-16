@@ -75,7 +75,7 @@ object BtrxRecentSources {
 
     fun list(sources: List<BtrxBearingSource>, nowUs: Long): List<BtrxBearingSource> =
         sources.filter { s ->
-            !s.ignored && !s.superseded && BtrxFreshness.freshUs(nowUs, s.lastHeardUs)
+            !s.superseded && BtrxFreshness.freshUs(nowUs, s.lastHeardUs)
         }.sortedWith(compareByDescending<BtrxBearingSource> { it.lastHeardUs }.thenBy { it.key })
 
     /** `heard <n> s ago`, and whether it should be dimmed (last heard more than 5 s ago). */
