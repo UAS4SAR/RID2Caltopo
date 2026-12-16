@@ -272,6 +272,9 @@ public enum BtrxBearingFeed {
 /// `noteRendered` from the main thread. Every C call holds a read lock; only `stop`
 /// takes the write lock, so the UI never waits on grid work.
 public final class BtrxBearingLayer: @unchecked Sendable {
+    /// Build 493: lowercase hex, "-" when empty.
+    static func hexBytes(_ b: [UInt8]) -> String { b.isEmpty ? "-" : b.map { String(format: "%02x", $0) }.joined() }
+
     public static let tickMs = 200
     public static let pingBurst = 3
     public static let pingBurstSpacingUs: Int64 = 1_000_000
@@ -796,6 +799,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             let advBytes = e.adv ?? []
             let rspBytes = e.rsp ?? []
             let parsedAdv = BtrxDetect2Fields.advertFromAd(adv: advBytes, rsp: rspBytes, infoHash: e.infoHash)
+            // Build 493: one diagnostic line per full record (no coordinates).
+            log(String(format: "BBSIGFULL src=0x%04x company=0x%04x adv=%@ rsp=%@", e.srcId, parsedAdv.companyId,
+                       Self.hexBytes(advBytes), Self.hexBytes(rspBytes)))
             var info = BtrxDeviceInfoParser.parse(adv: advBytes, rsp: rspBytes)
             info.manufacturerName = e.manufacturer
             info.modelNumber = e.model
@@ -962,6 +968,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         BtrxTrendCache.shared.clear()
         backlogBurst.reset()
         if isRunning { reset() }
+        // Build 493: also forget the engine's src_id map, so SRC_REPORT ids look unmapped and the
+        // existing needFull path asks the pod (SIGNAL_ACK op=need) to resend full NEW_SIGNAL records.
+        withHandle(()) { _ = btrx_bearing_signal_unmap_all($0) }
         snapLock.lock()
         var published: BtrxBearingSnapshot?
         if var snap = current {

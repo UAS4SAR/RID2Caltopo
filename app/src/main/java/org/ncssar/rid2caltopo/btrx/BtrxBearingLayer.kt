@@ -668,6 +668,9 @@ class BtrxBearingLayer(
             for (e in parsed.entries) {
                 if (!e.full) continue
                 val ad = engine.advertFromAd(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0), e.infoHash)
+                // Build 493: one diagnostic line per full record (no coordinates).
+                log("BBSIGFULL src=0x%04x company=0x%04x adv=%s rsp=%s".format(
+                    java.util.Locale.US, e.srcId, ad.companyId, hexBytes(e.adv), hexBytes(e.rsp)))
                 engine.pushAdvert(
                     h, arrivalUs, 0, 0, e.mac, e.addrType, 0, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash,
                     P.RSSI_NOT_HEARD, P.RSSI_NOT_HEARD, ad.name, ad.nameShortened,
@@ -882,6 +885,9 @@ class BtrxBearingLayer(
         startBurst(now)
     }
 
+    private fun hexBytes(b: ByteArray?): String =
+        if (b == null || b.isEmpty()) "-" else b.joinToString("") { "%02x".format(java.util.Locale.US, it) }
+
     /**
      * Drop in-memory sources, the signal book, device-info rows, pinpoint, session mutes,
      * and list order inputs. Paired pod, saved keys, and own-aircraft answers stay.
@@ -903,6 +909,9 @@ class BtrxBearingLayer(
         explicitFocusKey = 0L
         backlogBurst.reset()
         if (handle != 0L) reset()
+        // Build 493: also forget the engine's src_id map, so SRC_REPORT ids look unmapped and the
+        // existing needFull path asks the pod (SIGNAL_ACK op=need) to resend full NEW_SIGNAL records.
+        withHandle(Unit) { engine.signalUnmapAll(it) }
         val published = synchronized(snapLock) {
             val snap = _snapshot.value ?: return@synchronized null
             val cleared = snap.revised(emptyList(), focusKey = 0L, focusActive = false)
