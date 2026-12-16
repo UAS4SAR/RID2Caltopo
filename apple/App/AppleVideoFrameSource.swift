@@ -309,6 +309,8 @@ private final class NativeDisplayFeed: @unchecked Sendable {
         let presentationTimeMicroseconds: Int64
         let djiTelemetry: AppleDJICameraTelemetry?
         let djiTelemetrySequence: UInt64
+        /// Build 494: the SEI tag-4 azimuth exactly as decoded (not normalized), for the BTRX bearing feed.
+        let djiRawAzimuthDegrees: Double?
         let gimbalPitchDegrees: Double?
         let cameraYawDegrees: Double?
         let streamHeadingDegrees: Double?
@@ -714,6 +716,7 @@ private final class NativeDisplayFeed: @unchecked Sendable {
             presentationTimeMicroseconds: presentationTimeMicroseconds,
             djiTelemetry: djiTelemetry,
             djiTelemetrySequence: djiTelemetrySequence,
+            djiRawAzimuthDegrees: djiTelemetry == nil ? nil : cameraValues[0],
             gimbalPitchDegrees: gimbalPitchDegrees,
             cameraYawDegrees: cameraYawDegrees,
             streamHeadingDegrees: streamHeadingDegrees
@@ -1421,18 +1424,21 @@ final class AppleVideoFrameSource: ObservableObject {
     /// BTRX bearing layer (Developer Tools): aircraft yaw of this stream; the layer keeps it only for
     /// the "Drone Pod is on this drone" stream. Non-blocking. Also records the SEI yaw line (sei_t_ms).
     /// Shared by pullFrame and the live display path (build 494).
-    private func feedBearingFromSei(rawAzimuthDegrees: Double, tiltDegrees: Double?, attitudeAnglesDegrees: [Double]) {
+    /// Mirrors Android StreamCameraTelemetryRegistry.update: the raw SEI tag-4 azimuth (not normalized),
+    /// yaw = azimuth - 90 normalized, then gimbal pitch as the raw SEI tilt and the tag-4 roll word
+    /// attitudeAngles[1]. Stamped with the wall time at decode. Same for live and file playback.
+    private func feedBearingFromSei(rawAzimuthDegrees: Double, rawTiltDegrees: Double?, attitudeAnglesDegrees: [Double]) {
         let tMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let gimbalRoll = attitudeAnglesDegrees.count > 1 ? attitudeAnglesDegrees[1] : nil
-        BtrxBearingFeed.sink?.onStreamPose(
-            designator: streamDesignator,
-            atMs: tMs,
-            gimbalPitchDeg: tiltDegrees,
-            gimbalRollDeg: gimbalRoll)
         if let yaw = OperationalClueGeometry.djiAircraftYawTrueNorthDegrees(seiCameraAzimuthDegrees: rawAzimuthDegrees) {
             BtrxYawLog.noteSei(tMs: tMs, yawTrueDeg: yaw, stream: streamDesignator)
             BtrxBearingFeed.sink?.onYaw(designator: streamDesignator, yawTrueDeg: yaw, decodedAtWallMs: tMs, rawCamYawDeg: rawAzimuthDegrees)
         }
+        let gimbalRoll = attitudeAnglesDegrees.count > 1 ? attitudeAnglesDegrees[1] : nil
+        BtrxBearingFeed.sink?.onStreamPose(
+            designator: streamDesignator,
+            atMs: tMs,
+            gimbalPitchDeg: rawTiltDegrees.flatMap { $0.isFinite ? $0 : nil },
+            gimbalRollDeg: gimbalRoll.flatMap { $0.isFinite ? $0 : nil })
     }
 
     /// MainActor telemetry apply. The sample was already enqueued on the display-feed queue.
@@ -1454,10 +1460,12 @@ final class AppleVideoFrameSource: ObservableObject {
                 .map { Date(timeIntervalSince1970: Double($0) / 1_000) }
             latestDJICameraTelemetry = applied
             // Build 494: live streams use this display path; feed the BTRX bearing layer as pullFrame does.
-            feedBearingFromSei(
-                rawAzimuthDegrees: telemetry.rawAzimuthCandidateDegrees,
-                tiltDegrees: telemetry.tiltDegrees,
-                attitudeAnglesDegrees: telemetry.attitudeAnglesDegrees)
+            if let rawAzimuth = sample.djiRawAzimuthDegrees {
+                feedBearingFromSei(
+                    rawAzimuthDegrees: rawAzimuth,
+                    rawTiltDegrees: telemetry.rawTiltDegrees,
+                    attitudeAnglesDegrees: telemetry.attitudeAnglesDegrees)
+            }
         }
         if let gimbal = sample.gimbalPitchDegrees, latestGimbalPitchDegrees != gimbal {
             latestGimbalPitchDegrees = gimbal
@@ -1621,7 +1629,7 @@ final class AppleVideoFrameSource: ObservableObject {
                 // Also record a machine-readable SEI yaw line for the 0x010C gyro-yaw drift test.
                 feedBearingFromSei(
                     rawAzimuthDegrees: djiAzimuthDegrees,
-                    tiltDegrees: latestDJICameraTelemetry?.tiltDegrees,
+                    rawTiltDegrees: djiTiltDegrees,
                     attitudeAnglesDegrees: djiAttitudeAngles)
             }
             var gimbalPitchDegrees = 0.0
