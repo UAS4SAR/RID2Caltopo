@@ -102,7 +102,7 @@ class BtrxBearingMapOverlay(
     }
     private val glyphFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF000000.toInt() }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * density; color = 0xCCFFFFFF.toInt() }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * density; color = 0xFF000000.toInt() }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = LABEL_TEXT_DP * density; color = 0xFF000000.toInt() }
     private val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9FFFFFF.toInt() }
     private val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * density }
     private val pinFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -336,7 +336,7 @@ class BtrxBearingMapOverlay(
         }
     }
 
-    /** A label to place. The box includes the 12 dp category icon, as [drawMapLabel] draws it. */
+    /** A label to place. The box includes the category icon, as [drawMapLabel] draws it. */
     private fun addLabel(meta: LabelMeta) {
         val pad = 3f * density
         val icon = ICON_DP * density
@@ -417,7 +417,7 @@ class BtrxBearingMapOverlay(
         c.drawLine(nx, ny, ax, ay, leaderPaint)
     }
 
-    /** Dark text on a light box, amber when the category is a priority one, with a 12 dp glyph. */
+    /** Dark text on a light box, amber when the category is a priority one, with a category glyph the size of the label text. */
     private fun drawMapLabel(c: Canvas, text: String, category: String, box: BtrxLabelLayout.Box) {
         val pad = 3f * density
         val icon = ICON_DP * density
@@ -527,7 +527,9 @@ class BtrxBearingMapOverlay(
         /** Spec 5.2: a 24 pt touch radius, converted to metres at the current zoom. */
         const val TOUCH_RADIUS_DP = 24f
         const val PIN_RADIUS_DP = 9f
-        const val ICON_DP = 12f
+        /** Build 495: BTRX source label text size (was 12 dp). The label box and category icon use it too. */
+        const val LABEL_TEXT_DP = 20f
+        const val ICON_DP = LABEL_TEXT_DP
 
         /** Off the main thread: the snapshot's premultiplied RGBA as an ARGB_8888 bitmap. */
         fun bitmapOf(snap: BtrxBearingSnapshot): Bitmap? {

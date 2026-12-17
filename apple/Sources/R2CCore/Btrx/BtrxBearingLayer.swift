@@ -2276,9 +2276,10 @@ public enum BtrxBearingText {
     }
 
     /// Distance and true bearing from the camera crosshair to a target: "42 m · 135°".
-    public static func crosshairToTarget(distanceM: Double, bearingDeg: Double) -> String {
+    /// Build 495: the distance follows the Display units setting (ft or mi when imperial).
+    public static func crosshairToTarget(distanceM: Double, bearingDeg: Double, units: DisplayUnits = .current) -> String {
         let b = Int((bearingDeg.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360).rounded()) % 360
-        return "\(Int(distanceM.rounded())) m · \(b)°"
+        return "\(units.distance(distanceM)) · \(b)°"
     }
 
     public static func className(_ devClass: Int) -> String {

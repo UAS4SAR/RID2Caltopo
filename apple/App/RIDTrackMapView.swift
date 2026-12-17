@@ -1881,7 +1881,16 @@ struct RIDTrackMapView: View {
                     GeometryReader { g in
                         BtrxPopupLayout(tapAt: request.point, obstacle: btrxPipObstacle(in: g), reservedBottom: mapAttributionHeight) {
                             BtrxBearingPanel(center: btrxCenter, rows: request.keys, onDismiss: { btrxPanel = nil },
-                                             onFocus: { src in btrxPanel = nil; btrxFocusRequest = BtrxFocusRequest(source: src) })
+                                             onFocus: { src in btrxPanel = nil; btrxFocusRequest = BtrxFocusRequest(source: src) },
+                                             canSubmitClue: { src in
+                                                 BtrxBearingView.estimateShown(src, btrxCenter.bearingDisplay, focusKey: btrxCenter.bearingSnapshot?.focusKey ?? 0)
+                                             },
+                                             onSubmitClue: { src in
+                                                 // Same path as the source menu's Submit clue.
+                                                 btrxSourceAction = src.key
+                                                 beginBtrxClue()
+                                                 btrxPanel = nil
+                                             })
                         }
                     }
                     .id(request.id)
@@ -5499,6 +5508,19 @@ private struct OperationalMKMapView: UIViewRepresentable {
         let footprintView = CameraFootprintMapView()
         let btrxMap = BtrxBearingMapController()
         var btrxFocusHandled: UUID?
+        /// Build 495: static overlays from the previous state, removed once the new ones are added.
+        private var staleStaticOverlays: [MKOverlay] = []
+
+        /// Build 495: add an .aboveLabels overlay below the BTRX overlay when that is on the map, so the
+        /// BTRX overlay stays on top without being removed and re-added (which blinked the layers under it).
+        fileprivate func addAboveLabels(_ overlay: MKOverlay, on map: MKMapView) {
+            let btrx = btrxMap.overlay
+            if map.overlays(in: .aboveLabels).contains(where: { $0 === btrx }) {
+                map.insertOverlay(overlay, below: btrx)
+            } else {
+                map.addOverlay(overlay, level: .aboveLabels)
+            }
+        }
         private var tileFingerprint = ""
         private var mappingLayerFingerprint: [MappingLayer] = []
         private var mappingBoundaryFingerprint: [Bool] = []
@@ -5718,7 +5740,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
             base.canReplaceMapContent = true
             map.insertOverlay(base, at: 0, level: .aboveRoads)
             if contours {
-                map.addOverlay(CachedMapTileOverlay(contours: true), level: .aboveLabels)
+                addAboveLabels(CachedMapTileOverlay(contours: true), on: map)
             }
         }
 
@@ -5761,7 +5783,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                 radius: OperationalFacilityMap.operatingRadiusStatuteMiles * 1_609.344
             )
             self.operatorCoordinate = coordinate
-            if let operatorCircle { map.addOverlay(operatorCircle, level: .aboveLabels) }
+            if let operatorCircle { addAboveLabels(operatorCircle, on: map) }
 
             if operatorAnnotation == nil || insetChanged {
                 if let operatorAnnotation { map.removeAnnotation(operatorAnnotation) }
@@ -5888,11 +5910,12 @@ private struct OperationalMKMapView: UIViewRepresentable {
             let staticChanged = nextStaticState != staticRenderState
             if staticChanged {
                 staticRenderState = nextStaticState
-                map.removeOverlays(map.overlays.filter { overlay in
+                // Build 495: old static overlays are removed after the new ones are added (no gap).
+                staleStaticOverlays = map.overlays.filter { overlay in
                     guard !(overlay is CachedMapTileOverlay) else { return false }
                     return (overlay as? StyledPolyline)?.layer == .staticMap
                         || (overlay as? StyledPolygon)?.layer == .staticMap
-                })
+                }
                 map.removeAnnotations(map.annotations.filter { annotation in
                     annotation is ClueAnnotation ? false :
                         (annotation as? MapLayerAnnotation)?.mapLayer == .staticMap
@@ -6098,7 +6121,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                             layer: .aircraft
                         )
                         aircraftFlightPolylinesByID[track.aircraftID] = flightLine
-                        map.addOverlay(flightLine, level: .aboveLabels)
+                        addAboveLabels(flightLine, on: map)
                     }
                     let cutoff = Date().addingTimeInterval(-30)
                     let firstRecentIndex = renderedPoints.firstIndex { $0.receivedAt >= cutoff }
@@ -6113,7 +6136,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                             layer: .aircraft
                         )
                         aircraftActivePolylinesByID[track.aircraftID] = activeLine
-                        map.addOverlay(activeLine, level: .aboveLabels)
+                        addAboveLabels(activeLine, on: map)
                     }
                 }
                 if !renderedPoints.isEmpty,
@@ -6133,7 +6156,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                                 layer: .aircraft
                             )
                             aircraftBearingPolylinesByID[track.aircraftID] = bearingLine
-                            map.addOverlay(bearingLine, level: .aboveLabels)
+                            addAboveLabels(bearingLine, on: map)
                         }
                     }
                     let anchorPoint = map.convert(aircraftCoordinate, toPointTo: map)
@@ -6240,7 +6263,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
             }
             for artifact in artifacts.lines {
                 let coordinates = artifact.coordinates.map(\.clCoordinate)
-                map.addOverlay(
+                addAboveLabels(
                     StyledPolyline(
                         coordinates: coordinates,
                         count: coordinates.count,
@@ -6249,12 +6272,12 @@ private struct OperationalMKMapView: UIViewRepresentable {
                         artifactTitle: artifact.title,
                         artifactDescription: artifact.description
                     ),
-                    level: .aboveLabels
+                    on: map
                 )
             }
             for artifact in artifacts.polygons {
                 let coordinates = artifact.coordinates.map(\.clCoordinate)
-                map.addOverlay(
+                addAboveLabels(
                     StyledPolygon(
                         coordinates: coordinates,
                         count: coordinates.count,
@@ -6264,7 +6287,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                         artifactTitle: artifact.title,
                         artifactDescription: artifact.description
                     ),
-                    level: .aboveLabels
+                    on: map
                 )
             }
             for record in airspaceState.records {
@@ -6279,6 +6302,10 @@ private struct OperationalMKMapView: UIViewRepresentable {
                 for area in landRestrictionState.areas {
                     addLandRestriction(area, to: map)
                 }
+            }
+            if !staleStaticOverlays.isEmpty {
+                map.removeOverlays(staleStaticOverlays)
+                staleStaticOverlays = []
             }
             }
             syncClueAnnotations(on: map, clues: clues)
@@ -6329,7 +6356,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                     CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
                 }
                 guard coordinates.count >= 3 else { continue }
-                map.addOverlay(
+                addAboveLabels(
                     StyledPolygon(
                         coordinates: coordinates,
                         count: coordinates.count,
@@ -6337,7 +6364,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                         fill: fill,
                         width: record.ceilingFeet == 0 ? 4 : 2
                     ),
-                    level: .aboveLabels
+                    on: map
                 )
             }
         }
@@ -6356,13 +6383,13 @@ private struct OperationalMKMapView: UIViewRepresentable {
                 case let .line(values):
                     let coordinates = values.map(\.clCoordinate)
                     if coordinates.count >= 2 {
-                        map.addOverlay(StyledPolyline(coordinates: coordinates, count: coordinates.count, color: style.0, width: 5, artifactTitle: notice.title, artifactDescription: notice.details, notice: notice), level: .aboveLabels)
+                        addAboveLabels(StyledPolyline(coordinates: coordinates, count: coordinates.count, color: style.0, width: 5, artifactTitle: notice.title, artifactDescription: notice.details, notice: notice), on: map)
                     }
                 case let .polygon(rings):
                     guard let outer = rings.first else { return }
                     let coordinates = outer.map(\.clCoordinate)
                     if coordinates.count >= 3 {
-                        map.addOverlay(StyledPolygon(coordinates: coordinates, count: coordinates.count, stroke: style.0, fill: style.1, width: 4, artifactTitle: notice.title, artifactDescription: notice.details, notice: notice), level: .aboveLabels)
+                        addAboveLabels(StyledPolygon(coordinates: coordinates, count: coordinates.count, stroke: style.0, fill: style.1, width: 4, artifactTitle: notice.title, artifactDescription: notice.details, notice: notice), on: map)
                     }
                 case let .collection(values): values.forEach(add)
                 }
@@ -6382,7 +6409,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                 guard let outer = polygon.first else { continue }
                 let coordinates = outer.map(\.clCoordinate)
                 guard coordinates.count >= 3 else { continue }
-                map.addOverlay(
+                addAboveLabels(
                     StyledPolygon(
                         coordinates: coordinates,
                         count: coordinates.count,
@@ -6390,7 +6417,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
                         fill: fill,
                         width: area.containsOperator ? 4 : 2
                     ),
-                    level: .aboveLabels
+                    on: map
                 )
             }
         }
@@ -8127,6 +8154,18 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         return labelHits.hit(Float(p.x), Float(p.y))
     }
 
+    /// Build 495: about 10 pt of hit padding around each label box; the nearest padded label wins.
+    static let labelHitPaddingPt: CGFloat = 10
+
+    func paddedLabelHit(at location: CGPoint, in map: MKMapView) -> UInt64? {
+        let coord = map.convert(location, toCoordinateFrom: map)
+        let p = point(for: MKMapPoint(coord))
+        let one = map.convert(CGPoint(x: location.x + 1, y: location.y), toCoordinateFrom: map)
+        let q = point(for: MKMapPoint(one))
+        let mapPointsPerPt = max(hypot(q.x - p.x, q.y - p.y), 1e-9)
+        return labelHits.paddedHit(Float(p.x), Float(p.y), padding: Float(Self.labelHitPaddingPt * mapPointsPerPt))
+    }
+
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in ctx: CGContext) {
         labelHits.clear()
         lock.lock(); let snap = snapshot; let img = image; lock.unlock()
@@ -8340,22 +8379,32 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         addLabel(s, BtrxBearingView.lastHeardLabel(s, nowUs: snap.tUs, name: name), c)
     }
 
-    /// A label's box: the text plus padding, as `drawLabelBox` draws it. Map labels add a 12 pt icon.
+    /// Build 495: BTRX source label text size (was 12 pt), scaled with Dynamic Type. The label box and
+    /// category icon use the same size.
+    static let labelPointSize: CGFloat = 20
+    static func labelFont(px: CGFloat) -> UIFont {
+        UIFontMetrics(forTextStyle: .headline).scaledFont(for: UIFont.systemFont(ofSize: labelPointSize * px))
+    }
+    /// Category icon side: matches the label text size.
+    static func labelIconSide(px: CGFloat) -> CGFloat { labelFont(px: px).pointSize }
+
+    /// A label's box: the text plus padding, as `drawLabelBox` draws it. Map labels add a category icon.
     static func labelSize(_ text: String, px: CGFloat, icon: Bool = false) -> CGSize {
-        let font = UIFont.systemFont(ofSize: 12 * px)
+        let font = Self.labelFont(px: px)
         let size = (text as NSString).size(withAttributes: [.font: font])
         let pad = 3 * px
-        let extra = icon ? (12 * px + 2 * px) : 0
-        return CGSize(width: size.width + extra + 2 * pad, height: max(size.height, icon ? 12 * px : 0) + pad)
+        let iconSide = labelIconSide(px: px)
+        let extra = icon ? (iconSide + 2 * px) : 0
+        return CGSize(width: size.width + extra + 2 * pad, height: max(size.height, icon ? iconSide : 0) + pad)
     }
 
     /// `at` is the top-left of the label box. Priority categories use the amber box.
     private func drawLabelBox(_ text: String, category: String, at o: CGPoint, px: CGFloat) {
-        let font = UIFont.systemFont(ofSize: 12 * px)
+        let font = Self.labelFont(px: px)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
         let size = Self.labelSize(text, px: px, icon: true)
         let pad = 3 * px
-        let icon = 12 * px
+        let icon = Self.labelIconSide(px: px)
         let bg = BtrxRc477.labelBackground(category)
         UIColor(red: CGFloat((bg >> 16) & 0xFF) / 255, green: CGFloat((bg >> 8) & 0xFF) / 255,
                 blue: CGFloat(bg & 0xFF) / 255, alpha: CGFloat((bg >> 24) & 0xFF) / 255).setFill()
@@ -8426,13 +8475,13 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let at = CGPoint(x: p.x + r + 4 * px, y: p.y + 4 * px)
         drawLabel(text, at: at, px: px)
         let size = Self.labelSize(text, px: px)
-        let top = at.y - UIFont.systemFont(ofSize: 12 * px).ascender - 1.5 * px
+        let top = at.y - Self.labelFont(px: px).ascender - 1.5 * px
         return BtrxLabelLayout.Box(left: Float(at.x - 3 * px), top: Float(top), right: Float(at.x - 3 * px + size.width), bottom: Float(top + size.height))
     }
 
     /// `at` is the text baseline start, as on Android.
     private func drawLabel(_ text: String, at p: CGPoint, px: CGFloat) {
-        let font = UIFont.systemFont(ofSize: 12 * px)
+        let font = Self.labelFont(px: px)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
         let size = (text as NSString).size(withAttributes: attrs)
         let pad = 3 * px
@@ -8697,6 +8746,11 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         let location = gesture.location(in: map)
         if annotationHit?(location, map) == true { return }
         if !inset, let renderer, let key = renderer.labelHit(at: location, in: map) {
+            onSelect?(location, [key])
+            return
+        }
+        // Build 495: a tap just outside a label counts as that label (single source, opens the source menu).
+        if !inset, let renderer, let key = renderer.paddedLabelHit(at: location, in: map) {
             onSelect?(location, [key])
             return
         }

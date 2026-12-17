@@ -1808,8 +1808,13 @@ object BtrxBearingText {
     }
 
     /** Distance and true bearing from the camera crosshair to a target: "42 m · 135°". */
-    fun crosshairToTarget(distanceM: Double, bearingDeg: Double): String =
-        "${distanceM.roundToInt()} m · ${((bearingDeg % 360 + 360) % 360).roundToInt() % 360}°"
+    /** Build 495: the distance follows the Display units setting (ft or mi when imperial). */
+    fun crosshairToTarget(
+        distanceM: Double,
+        bearingDeg: Double,
+        units: org.ncssar.rid2caltopo.data.DisplayUnits = org.ncssar.rid2caltopo.data.Units.current,
+    ): String =
+        "${units.distance(distanceM)} · ${((bearingDeg % 360 + 360) % 360).roundToInt() % 360}°"
 
     fun className(devClass: Int): String = when (devClass) {
         1 -> "phone"

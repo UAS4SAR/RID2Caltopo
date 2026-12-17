@@ -394,6 +394,10 @@ fun BtrxBearingPanel(
     val pod by BtrxManager.snapshot.collectAsState()
     val s = snap ?: return
     val byKey = s.sources.filter { !it.superseded }.associateBy { it.key }
+    // Build 495: "Submit clue" per row, only when that source's estimate is drawn (same rule as the source menu).
+    val display by BtrxManager.bearingDisplay.collectAsState()
+    var askIgnored by remember { mutableStateOf<String?>(null) }
+    var pendingDraft by remember { mutableStateOf<org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.Draft?>(null) }
     // Build 490: a row the snapshot drops for a pass keeps its place (last-known copy).
     val pinned = remember { org.ncssar.rid2caltopo.btrx.BtrxPinnedRows() }
     // Build 491: one list, the tapped rows plus the Recent sources.
@@ -438,6 +442,39 @@ fun BtrxBearingPanel(
                     TextButton(onClick = { if (rowFocused) BtrxManager.bearing.clearFocus() else onFocus(src) }) {
                         Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (BtrxBearingView.estimateShown(src, display, s.focusKey)) {
+                        TextButton(onClick = {
+                            val est = src.estimate
+                            if (est != null && est.lat.isFinite() && est.lon.isFinite()) {
+                                val submitter = org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.submitter
+                                if (submitter == null) {
+                                    org.ncssar.rid2caltopo.data.CaltopoClient.ShowToast(BtrxRc39Display.CLUE_UNAVAILABLE)
+                                } else {
+                                    val info = BtrxManager.bearing.deviceInfoFor(src, s.sources)
+                                    val text = org.ncssar.rid2caltopo.btrx.BtrxRc477.clueText(
+                                        src, info, BtrxManager.bearing.addressChanges(src.key), est.plusMinus2sM,
+                                        org.ncssar.rid2caltopo.data.CluePhotoUploadPolicy.formatClueMarkerTime(System.currentTimeMillis()),
+                                    )
+                                    val draft = org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.Draft(
+                                        title = org.ncssar.rid2caltopo.btrx.BtrxRc477.clueTitle(org.ncssar.rid2caltopo.btrx.BtrxRc477.shownLabel(src, info)),
+                                        description = org.ncssar.rid2caltopo.btrx.BtrxRc477.clueDescription(text),
+                                        lat = est.lat,
+                                        lon = est.lon,
+                                        ringRadiusM = org.ncssar.rid2caltopo.btrx.BtrxRc477.ringRadiusM(est.plusMinus2sM),
+                                        plusMinus2sM = est.plusMinus2sM,
+                                        mapLabel = org.ncssar.rid2caltopo.btrx.BtrxRc477.labelName(src, info),
+                                    )
+                                    when (val result = submitter(draft)) {
+                                        is org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.Result.AskIgnored -> {
+                                            pendingDraft = draft
+                                            askIgnored = result.remoteId
+                                        }
+                                        else -> onDismiss()
+                                    }
+                                }
+                            }
+                        }) { Text(BtrxRc39Display.SUBMIT_CLUE, style = MaterialTheme.typography.bodySmall) }
+                    }
                     // Shading hidden reversibly, the same as Mute all / Unmute all.
                     val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
                     TextButton(onClick = {
@@ -455,6 +492,28 @@ fun BtrxBearingPanel(
             }
         }
         }
+    }
+    askIgnored?.let { remoteId ->
+        AlertDialog(
+            onDismissRequest = { askIgnored = null },
+            title = { Text(org.ncssar.rid2caltopo.data.IgnoredFlightClue.TITLE) },
+            text = { Text(org.ncssar.rid2caltopo.data.IgnoredFlightClue.MESSAGE) },
+            confirmButton = {
+                TextButton(onClick = {
+                    org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.reviewIgnored?.invoke(remoteId)
+                    askIgnored = null
+                    onDismiss()
+                }) { Text(org.ncssar.rid2caltopo.data.IgnoredFlightClue.YES) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val draft = pendingDraft?.copy(keepIgnored = true)
+                    askIgnored = null
+                    if (draft != null) org.ncssar.rid2caltopo.btrx.BtrxDeviceClue.submitter?.invoke(draft)
+                    onDismiss()
+                }) { Text(org.ncssar.rid2caltopo.data.IgnoredFlightClue.NO) }
+            },
+        )
     }
 }
 

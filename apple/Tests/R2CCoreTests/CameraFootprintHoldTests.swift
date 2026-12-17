@@ -75,3 +75,18 @@ final class CameraFootprintHoldTests: XCTestCase {
         XCTAssertNotNil(h.apply(id: "A", nowMs: 3_500, outline: outline(center: true)).center)
     }
 }
+
+/// Build 495: label hit padding.
+final class BtrxLabelHitPaddingTests: XCTestCase {
+    func testPaddingAndNearestLabel() {
+        let hits = BtrxRc39Display.LabelHits()
+        hits.add(key: 1, left: 0, top: 0, right: 40, bottom: 20)
+        hits.add(key: 2, left: 60, top: 0, right: 100, bottom: 20)
+        XCTAssertEqual(hits.paddedHit(20, 10, padding: 10), 1)      // inside
+        XCTAssertEqual(hits.paddedHit(47, 10, padding: 10), 1)      // 7 pt right of label 1
+        XCTAssertNil(hits.paddedHit(47, 40, padding: 10))           // outside the padding
+        XCTAssertEqual(hits.paddedHit(56, 10, padding: 10), 2)      // nearer label 2
+        XCTAssertNil(hits.paddedHit(50, 10, padding: 5))            // gap of 20 pt, padding 5
+        XCTAssertNil(hits.hit(47, 10))                             // exact hit unchanged
+    }
+}

@@ -148,6 +148,23 @@ public enum BtrxRc39Display {
             }
             return nil
         }
+
+        /// Build 495: the label whose box, grown by `padding` on each side, contains (x, y). A point inside a
+        /// box itself wins; otherwise the nearest padded box. Nil when none is within the padding.
+        public func paddedHit(_ x: Float, _ y: Float, padding: Float) -> UInt64? {
+            lock.lock(); defer { lock.unlock() }
+            var best: UInt64?
+            var bestDistance = Float.infinity
+            for box in boxes.reversed() {
+                guard x >= box.left - padding, x <= box.right + padding,
+                      y >= box.top - padding, y <= box.bottom + padding else { continue }
+                let dx = max(box.left - x, 0, x - box.right)
+                let dy = max(box.top - y, 0, y - box.bottom)
+                let d = (dx * dx + dy * dy).squareRoot()
+                if d < bestDistance { bestDistance = d; best = box.key }
+            }
+            return best
+        }
     }
 
     /// Keeps `previous` order for ids still in `current` and drops the rest. New ids wait for

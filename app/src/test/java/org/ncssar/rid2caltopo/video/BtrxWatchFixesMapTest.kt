@@ -55,8 +55,13 @@ class BtrxWatchFixesMapTest {
         val (d2, b2) = cameraCrosshairToTarget(c, 39.0, -121.0 + dLon)
         assertEquals(30.0, d2, 0.2)
         assertEquals(90.0, b2, 0.05)
-        assertEquals("50 m · 180°", BtrxBearingText.crosshairToTarget(50.2, 180.0))
-        assertEquals("12 m · 0°", BtrxBearingText.crosshairToTarget(12.0, 359.7))
+        assertEquals("50 m · 180°", BtrxBearingText.crosshairToTarget(50.2, 180.0, org.ncssar.rid2caltopo.data.DisplayUnits.METRIC))
+        assertEquals("12 m · 0°", BtrxBearingText.crosshairToTarget(12.0, 359.7, org.ncssar.rid2caltopo.data.DisplayUnits.METRIC))
+        // Build 495: imperial shows feet, or miles from one mile.
+        assertEquals("165 ft · 180°", BtrxBearingText.crosshairToTarget(50.2, 180.0, org.ncssar.rid2caltopo.data.DisplayUnits.IMPERIAL))
+        assertEquals("39 ft · 0°", BtrxBearingText.crosshairToTarget(12.0, 359.7, org.ncssar.rid2caltopo.data.DisplayUnits.IMPERIAL))
+        assertEquals("1.24 mi · 90°", BtrxBearingText.crosshairToTarget(2000.0, 90.0, org.ncssar.rid2caltopo.data.DisplayUnits.IMPERIAL))
+        assertEquals("2.00 km · 90°", BtrxBearingText.crosshairToTarget(2000.0, 90.0, org.ncssar.rid2caltopo.data.DisplayUnits.METRIC))
     }
 
     private fun src(key: Long, est: BtrxBearingEstimate?, strongest: Pair<Double, Double>? = null, pinned: Boolean = false, logicalId: Int = key.toInt()) = BtrxBearingSource(

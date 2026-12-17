@@ -844,6 +844,9 @@ struct BtrxBearingPanel: View {
     let rows: [UInt64]
     let onDismiss: () -> Void
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
+    /// Build 495: "Submit clue" per row, shown only when that source's estimate is drawn. Nil hides it.
+    var canSubmitClue: ((BtrxBearingSource) -> Bool)? = nil
+    var onSubmitClue: (BtrxBearingSource) -> Void = { _ in }
     // Nov 23 (Ken): strongest and freshest first, stale ones sink and leave; re-sorted at most
     // every 12 s and never under a finger, so a row does not move as it is tapped. Same as Android.
     /// Build 491: one list, ordered by RSSI then age when the panel opens and on Refresh.
@@ -891,6 +894,9 @@ struct BtrxBearingPanel: View {
                         Button(rowFocused ? BtrxRc39Display.unfocus : BtrxBearingText.focus) {
                             if rowFocused { center.bearing.clearFocus() } else { onFocus(src) }
                         }.font(.footnote)
+                        if let canSubmitClue, canSubmitClue(src) {
+                            Button(BtrxRc39Display.submitClue) { onSubmitClue(src) }.font(.footnote)
+                        }
                         // Shading hidden reversibly, the same as Mute all / Unmute all.
                         let sessionMuted = center.bearing.sessionMutedKeys.contains(src.key)
                         Button(src.muted || sessionMuted ? BtrxBearingText.unmute : BtrxBearingText.muteRow) {

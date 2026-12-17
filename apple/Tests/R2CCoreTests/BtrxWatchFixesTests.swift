@@ -119,8 +119,13 @@ final class BtrxWatchFixesTests: XCTestCase {
         let r = cameraCrosshairToTarget(c, 39 - 50 / m * 180 / .pi, -121)
         XCTAssertEqual(r.distanceM, 50, accuracy: 0.2)
         XCTAssertEqual(r.bearingDeg, 180, accuracy: 0.01)
-        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 50.2, bearingDeg: 180), "50 m · 180°")
-        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 12, bearingDeg: 359.7), "12 m · 0°")
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 50.2, bearingDeg: 180, units: .metric), "50 m · 180°")
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 12, bearingDeg: 359.7, units: .metric), "12 m · 0°")
+        // Build 495: imperial shows feet, or miles from one mile.
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 50.2, bearingDeg: 180, units: .imperial), "165 ft · 180°")
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 12, bearingDeg: 359.7, units: .imperial), "39 ft · 0°")
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 2000, bearingDeg: 90, units: .imperial), "1.24 mi · 90°")
+        XCTAssertEqual(BtrxBearingText.crosshairToTarget(distanceM: 2000, bearingDeg: 90, units: .metric), "2.00 km · 90°")
     }
 
     func testInspectCardLinesMatchAndroid() {
