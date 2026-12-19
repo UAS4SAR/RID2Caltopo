@@ -59,7 +59,7 @@ public class TrackerOutageRecoveryTest {
     @Test public void activityDuringHandshakeMustNotSuppressNextRetry() throws Exception {
         TrackerPeerCoordinator.setLegacyImmediateAckRetryForTesting(false);
         TrackerPeerCoordinator.setReconnectJitterForTesting(true, 0.0);
-        coordinator.stopBackgroundTimersForTesting();
+        coordinator.stopBackgroundTimersAndResetHeartbeatStateForTesting();
         coordinator.setSuppressReconnectTimerForTesting(true);
         now += 10_001;
         coordinator.checkAckLivenessForTesting();
