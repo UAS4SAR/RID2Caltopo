@@ -1127,6 +1127,93 @@ public actor CaltopoLiveClient {
         )
     }
 
+    /// Signed POST with a single `json` form field, used by coverage Map Sheet publishing.
+    func makeCoveragePostRequest(path: String, payload: String, now: Date) throws -> URLRequest {
+        let expires = Int64(now.timeIntervalSince1970 * 1_000) + CaltopoRequestSigner.validityMilliseconds
+        let signature = try configuration.personalSessionID == nil ? CaltopoRequestSigner.signature(
+            method: "POST", path: path, expiresMilliseconds: expires, payload: payload,
+            credentialSecretBase64: configuration.credentialSecretBase64
+        ) : ""
+        guard let url = httpsURL(path: path) else { throw CaltopoLiveClientError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("RID2Caltopo/Apple", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.formBody(configuration.personalSessionID != nil ? ["json": payload] : [
+            "id": configuration.credentialID,
+            "expires": String(expires),
+            "signature": signature,
+            "json": payload,
+        ])
+        return request
+    }
+
+    /// Signed DELETE (signature over method + path, empty payload), used to remove a coverage Map Sheet.
+    func makeCoverageDeleteRequest(path: String, now: Date) throws -> URLRequest {
+        let expires = Int64(now.timeIntervalSince1970 * 1_000) + CaltopoRequestSigner.validityMilliseconds
+        let signature = try configuration.personalSessionID == nil ? CaltopoRequestSigner.signature(
+            method: "DELETE", path: path, expiresMilliseconds: expires, payload: "",
+            credentialSecretBase64: configuration.credentialSecretBase64
+        ) : ""
+        guard var components = URLComponents(url: httpsURL(path: path) ?? URL(string: "https://invalid")!, resolvingAgainstBaseURL: false)
+        else { throw CaltopoLiveClientError.invalidURL }
+        guard httpsURL(path: path) != nil else { throw CaltopoLiveClientError.invalidURL }
+        components.percentEncodedQuery = configuration.personalSessionID == nil ? CaltopoRequestSigner.percentEncodedQuery([
+            ("id", configuration.credentialID),
+            ("expires", String(expires)),
+            ("signature", signature),
+        ]) : nil
+        guard let url = components.url else { throw CaltopoLiveClientError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("RID2Caltopo/Apple", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// Coverage Map Sheet publishing transport: returns HTTP status and the response `result` object.
+    public func coveragePublishTransport() -> MapCoveragePublisher.Transport {
+        CaltopoCoveragePublishTransport(client: self)
+    }
+
+    fileprivate func coverageRequest(method: String, path: String, payload: String?, now: Date) async -> MapCoveragePublisher.Response {
+        do {
+            var request: URLRequest
+            if method == "POST" {
+                request = try makeCoveragePostRequest(path: path, payload: payload ?? "{}", now: now)
+            } else if method == "DELETE" {
+                request = try makeCoverageDeleteRequest(path: path, now: now)
+            } else {
+                request = try makeSignedGetRequest(path: path, now: now)
+                request.httpMethod = "GET"
+                request.setValue("RID2Caltopo/Apple", forHTTPHeaderField: "User-Agent")
+            }
+            let (data, status) = try await performReturningStatus(request, timeout: 120)
+            let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return MapCoveragePublisher.Response(ok: true, httpCode: status, result: envelope?["result"] as? [String: Any], error: nil)
+        } catch let CaltopoLiveClientError.httpStatus(code, detail) {
+            return MapCoveragePublisher.Response(ok: false, httpCode: code, result: nil, error: detail)
+        } catch {
+            return MapCoveragePublisher.Response(ok: false, httpCode: 0, result: nil, error: error.localizedDescription)
+        }
+    }
+
+    /// Dated "Drone Tracks <ddMMM>" archive folder for a flight: adopt from the map snapshot, otherwise create.
+    /// Returns nil when it cannot be resolved; publishing then leaves the sheet at the map root.
+    public func coverageArchiveFolderID(trackFolderName: String, flightStartMs: Int64) async -> String? {
+        let date = flightStartMs > 0 ? Date(timeIntervalSince1970: Double(flightStartMs) / 1000.0) : Date()
+        let archiveName = CaltopoTrackFolderResolver.archiveFolderName(trackFolderName: trackFolderName, date: date)
+        do {
+            let snapshot = try await fetchMapArtifacts(refresh: false)
+            if let adopted = CaltopoTrackFolderResolver.adoptedFolderID(named: archiveName, in: snapshot), !adopted.isEmpty {
+                return adopted
+            }
+            let created = try await createFolder(title: archiveName, visible: false, labelVisible: false)
+            return created.isEmpty ? nil : created
+        } catch {
+            return nil
+        }
+    }
+
     private func makeSignedGetRequest(path: String, now: Date) throws -> URLRequest {
         guard let url = httpsURL(path: path), var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { throw CaltopoLiveClientError.invalidURL }
@@ -1588,6 +1675,7 @@ public actor CaltopoLiveClient {
             guard let url = request.url, url.scheme == "https", url.host == "caltopo.com", url.port == nil,
                   url.user == nil, url.password == nil,
                   url.path.hasPrefix("/api/v1/map/\(configuration.mapID)/") || url.path.hasPrefix("/api/v1/position/report/") || CaltopoPersonalProbe.mediaID(url.path) != nil
+                  || MapCoveragePublisher.isCoveragePublishPath(url.path)
             else { throw CaltopoLiveClientError.invalidURL }
             let isPosition = url.path.hasPrefix("/api/v1/position/report/")
             let cookieURL = isPosition ? CaltopoPersonalProbe.endpoint(configuration.mapID)! : url
@@ -1731,5 +1819,18 @@ actor CaltopoNetworkLane {
             throw CancellationError()
         }
         return result
+    }
+}
+
+private struct CaltopoCoveragePublishTransport: MapCoveragePublisher.Transport {
+    let client: CaltopoLiveClient
+    func post(path: String, json: String) async -> MapCoveragePublisher.Response {
+        await client.coverageRequest(method: "POST", path: path, payload: json, now: Date())
+    }
+    func get(path: String) async -> MapCoveragePublisher.Response {
+        await client.coverageRequest(method: "GET", path: path, payload: nil, now: Date())
+    }
+    func delete(path: String) async -> MapCoveragePublisher.Response {
+        await client.coverageRequest(method: "DELETE", path: path, payload: nil, now: Date())
     }
 }

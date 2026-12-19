@@ -606,7 +606,8 @@ public class CaltopoSession {
                             ? "/api/v1/map/" + op.personalAuthorization.getMapID() + "/since/0" : op.url);
                     if (!finalUrl.host().equals("caltopo.com") || !finalUrl.isHttps() || finalUrl.port() != 443)
                         throw new IllegalStateException("Personal session cannot be sent to another server");
-                    if (!op.goNaked && !finalUrl.encodedPath().startsWith("/api/v1/map/" + op.personalAuthorization.getMapID() + "/") && CaltopoPersonalSession.mediaID(finalUrl.encodedPath()) == null)
+                    if (!op.goNaked && !finalUrl.encodedPath().startsWith("/api/v1/map/" + op.personalAuthorization.getMapID() + "/") && CaltopoPersonalSession.mediaID(finalUrl.encodedPath()) == null
+                            && !org.ncssar.rid2caltopo.coverage.MapCoveragePublisher.isCoveragePublishPath(finalUrl.encodedPath()))
                         throw new IllegalStateException("Personal request left the selected map");
                     if (!op.goNaked) requestBuilder.header("Cookie", cookie)
                             .header("Origin", "https://caltopo.com")
@@ -621,7 +622,8 @@ public class CaltopoSession {
                     if (!finalUrl.host().equals("caltopo.com") || !finalUrl.isHttps() || finalUrl.port() != 443)
                         throw new IllegalStateException("Personal account credential cannot be sent to another server");
                     if (!op.goNaked && !finalUrl.encodedPath().startsWith("/api/v1/map/" + op.personalAuthorization.getMapID() + "/")
-                            && CaltopoPersonalSession.mediaID(finalUrl.encodedPath()) == null)
+                            && CaltopoPersonalSession.mediaID(finalUrl.encodedPath()) == null
+                            && !org.ncssar.rid2caltopo.coverage.MapCoveragePublisher.isCoveragePublishPath(finalUrl.encodedPath()))
                         throw new IllegalStateException("Personal request left the selected map");
                     requestClient = clientBuilder.followRedirects(false).followSslRedirects(false).build();
                 }
@@ -775,6 +777,16 @@ public class CaltopoSession {
         op.payload = payload;
         BgSendRequest(op);
         return op;
+    }
+
+    /**
+     * Blocking signed request for coverage GeoTIFF publishing (Map Sheet upload). Uses the same
+     * credential selection and HMAC-SHA256 signing as every other request. Call off the UI thread.
+     */
+    @NonNull
+    public static CaltopoOp BgCoverageRequest(@NonNull CtsMethod_t method, @NonNull String path,
+                                              @Nullable JSONObject payload) {
+        return BgOp(method, path, payload, false);
     }
 
     /**

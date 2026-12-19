@@ -155,6 +155,63 @@ class MapCoverageTest {
     }
 }
 
+class MapCoverageLowerHalfTest {
+    private fun sample(lat: Double = 39.0, lon: Double = -121.0, agl: Double? = 60.0, heading: Double = 0.0, pitch: Double = -45.0,
+                       t: Long = 0) = MapCoverageSample(
+        latitude = lat, longitude = lon, aglMeters = agl, headingDegrees = heading, pitchDegrees = pitch,
+        horizontalFovDegrees = 70.0, verticalFovDegrees = 40.0, sensorPackage = "M4T", hasSEI = true,
+        pilot = "P1", drone = "D1", timeMs = t)
+
+    private val on = MapCoverageSettings(enabled = true)
+    /** Cell at (east, north) metres from (39, -121). */
+    private fun cellAt(grid: MapCoverageGrid, east: Double, north: Double) =
+        grid.cellIndex(39.0 + north / 111195.0, -121.0 + east / (111195.0 * kotlin.math.cos(Math.toRadians(39.0))))
+            .let { grid.cell(it.first, it.second) }
+
+    @Test fun stationaryFramePaintsCentrelineDownToBottomEdge() {
+        val grid = MapCoverageGrid(); val brush = MapCoverageBrush()
+        val s = sample()
+        assertEquals(MapCoverageGateResult.PAINT, brush.process(s, grid, on))
+        val centre = brush.groundHit(s, 0.0, 0.0)!!
+        val bottom = brush.groundHit(s, 0.0, -1.0)!!
+        assertTrue(bottom.second < centre.second) // heading north: bottom edge is nearer, south of the centreline
+        for (f in listOf(0.0, 0.25, 0.5, 0.75, 1.0)) {
+            val n = centre.second + (bottom.second - centre.second) * f
+            assertNotNull("lower half at fraction $f", cellAt(grid, 0.0, n))
+        }
+        // Nothing beyond the centreline toward the far edge.
+        assertNull(cellAt(grid, 0.0, centre.second + 15.0))
+    }
+
+    @Test fun cellsNearBottomEdgeHaveHigherResolution() {
+        val grid = MapCoverageGrid(); val brush = MapCoverageBrush()
+        val s = sample()
+        brush.process(s, grid, on)
+        val centre = brush.groundHit(s, 0.0, 0.0)!!
+        val bottom = brush.groundHit(s, 0.0, -1.0)!!
+        val c = cellAt(grid, 0.0, centre.second)!!.bestPixelsPerFoot[0]
+        val b = cellAt(grid, 0.0, bottom.second)!!.bestPixelsPerFoot[0]
+        assertTrue("bottom $b > centreline $c", b > c)
+    }
+
+    @Test fun steepPitchPastNadirDoesNotPaintBackwardsOrBlowUp() {
+        for (pitch in listOf(-80.0, -90.0)) {
+            val grid = MapCoverageGrid(); val brush = MapCoverageBrush()
+            val s = sample(pitch = pitch)
+            assertEquals(MapCoverageGateResult.PAINT, brush.process(s, grid, on))
+            assertTrue(grid.count > 5)
+            assertTrue(grid.count < 5000)
+            val bottom = brush.groundHit(s, 0.0, -1.0)!!
+            assertTrue("bottom edge lands behind the drone at $pitch", bottom.second < 0)
+            assertNotNull(cellAt(grid, 0.0, bottom.second / 2))
+            // Nothing far ahead of the centreline.
+            val centre = brush.groundHit(s, 0.0, 0.0)!!
+            assertNull(cellAt(grid, 0.0, centre.second + 20.0))
+            grid.snapshotCells().forEach { (_, _, c) -> assertTrue(c.bestPixelsPerFoot[0].isFinite()) }
+        }
+    }
+}
+
 class MapCoverageStatusTest {
     private class MemStore : MapCoverageSettingsStore {
         var s = MapCoverageSettings()

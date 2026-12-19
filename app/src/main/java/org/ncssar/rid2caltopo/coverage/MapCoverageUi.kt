@@ -1,15 +1,29 @@
 package org.ncssar.rid2caltopo.coverage
 
+import android.content.Intent
 import android.graphics.Canvas
+import androidx.core.content.FileProvider
 import android.graphics.Paint
 import android.graphics.Point
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -18,7 +32,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +43,10 @@ import androidx.compose.ui.unit.dp
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlinx.coroutines.launch
 
 // Map coverage Phase 1 UI helpers for Android. Nothing here touches MapPane.kt; see the hook spec
@@ -62,33 +81,70 @@ fun MapCoverageDialogHost() {
 
 /** Coverage dialog: on/off toggle (disabled without SEI), pitch gate, bidirectional, Reset with confirmation. */
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     remember { MapCoverageRuntime.noteContext(context); MapCoverageRuntime.ensureStarted(context); true }
     val settings by MapCoverageRuntime.settings.collectAsState()
     val sei by MapCoverageRuntime.seiAvailable.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
+    var showRestore by remember { mutableStateOf(false) }
+    var restoreEntries by remember { mutableStateOf<List<MapCoverageArchiveEntry>>(emptyList()) }
+    var pendingRestore by remember { mutableStateOf<MapCoverageArchiveEntry?>(null) }
+    var archivesVersion by remember { mutableStateOf(0) }
     var pitchText by remember { mutableStateOf(formatDeg(settings.pitchGateDegrees)) }
+    val revision by MapCoverageRuntime.revision.collectAsState()
+    val archiveSummary by MapCoverageRuntime.archiveSummary.collectAsState()
+    var actionMessage by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var archiveCount by remember { mutableStateOf(0) }
+    val uiScope = rememberCoroutineScope()
+    LaunchedEffect(revision, archiveSummary, archivesVersion) {
+        val list = MapCoverageRuntime.listArchivesNow()
+        archiveCount = list.size
+        restoreEntries = list
+    }
+    fun doRestore(entry: MapCoverageArchiveEntry) {
+        busy = true
+        uiScope.launch {
+            val res = MapCoverageRuntime.restoreNow(entry)
+            busy = false
+            actionMessage = res.fold(
+                onSuccess = { e -> "Restored ${MapCoverageRuntime.archiveLabel(e)}." },
+                onFailure = { err -> "Restore failed: ${err.message ?: "unknown error"}" },
+            )
+        }
+    }
+    val cellCount = remember(revision) { MapCoverageRuntime.controller.grid.count }
+    val selectedMode = remember(revision) { MapCoverageRuntime.controller.selectedMode }
+    val visualCount = remember(revision) { MapCoverageRuntime.controller.cellCount(CoverageSensorMode.VISUAL) }
+    val irCount = remember(revision) { MapCoverageRuntime.controller.cellCount(CoverageSensorMode.IR) }
+    val modeArchiveCount = remember(revision, archiveSummary, archivesVersion, selectedMode) {
+        restoreEntries.count { MapCoverageRuntime.archiveMode(it) == selectedMode }
+    }
+    val unarchived = remember(revision, archiveSummary) { MapCoverageRuntime.controller.hasUnarchivedChanges }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Coverage") },
         text = {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Coverage", modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = settings.enabled && sei,
-                        enabled = sei || settings.enabled,
-                        onCheckedChange = { MapCoverageRuntime.setEnabled(it) },
-                    )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    CoverageSensorMode.entries.forEachIndexed { i, m ->
+                        SegmentedButton(
+                            selected = selectedMode == m,
+                            onClick = { MapCoverageRuntime.selectMode(m); actionMessage = null },
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = CoverageSensorMode.entries.size),
+                            enabled = !busy,
+                        ) { Text("${m.displayName} (${if (m == CoverageSensorMode.VISUAL) visualCount else irCount})") }
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
                 val status by MapCoverageRuntime.status.collectAsState()
                 Text(
                     when {
                         !sei -> "Coverage needs SEI telemetry from the drone's video stream."
-                        settings.enabled -> "Status: ${status ?: "Waiting for drone telemetry"}"
-                        else -> "Coverage is off."
+                        else -> "Status: ${status ?: "Waiting for drone telemetry"}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -107,21 +163,271 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     Text("Bidirectional requirement", modifier = Modifier.weight(1f))
                     Switch(checked = settings.bidirectional, onCheckedChange = { MapCoverageRuntime.setBidirectional(it) })
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("Target Size", style = MaterialTheme.typography.bodyMedium)
+                val targetPreset = settings.targetPresetEnum
+                val imperialTargets = MapCoverageUnits.imperialPreferred()
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    MapCoverageTargetPreset.entries.forEachIndexed { i, preset ->
+                        SegmentedButton(
+                            selected = targetPreset == preset,
+                            onClick = { MapCoverageRuntime.setTargetPreset(preset) },
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = MapCoverageTargetPreset.entries.size),
+                        ) { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                val activeTargetPpf = if (selectedMode == CoverageSensorMode.IR) settings.requiredIRPixelsPerFoot else settings.requiredPixelsPerFoot
+                if (targetPreset == MapCoverageTargetPreset.CUSTOM) {
+                    val targetKey = "$selectedMode-$imperialTargets-$targetPreset"
+                    var customText by remember(targetKey) {
+                        mutableStateOf(MapCoverageTargetUnits.display(activeTargetPpf, imperialTargets).toInt().toString())
+                    }
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { v ->
+                            customText = v
+                            v.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let {
+                                MapCoverageRuntime.setCustomTarget(selectedMode, MapCoverageTargetUnits.toPxPerFoot(it, imperialTargets))
+                            }
+                        },
+                        label = { Text("Custom ${selectedMode.displayName} target (${if (imperialTargets) "px/ft" else "px/m"})") },
+                        singleLine = true,
+                    )
+                }
+                Text(
+                    "Visual: ${MapCoverageTargetUnits.displayText(settings.requiredPixelsPerFoot, imperialTargets)} • " +
+                        "IR: ${MapCoverageTargetUnits.displayText(settings.requiredIRPixelsPerFoot, imperialTargets)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        cellCount == 0 && modeArchiveCount == 0 -> "No coverage recorded yet."
+                        cellCount == 0 -> "No active ${selectedMode.displayName} coverage ($modeArchiveCount archived)."
+                        unarchived -> "Active: $cellCount cells (unarchived)" + if (modeArchiveCount > 0) " • $modeArchiveCount archived" else ""
+                        else -> "Active: $cellCount cells (archived)" + if (modeArchiveCount > 0) " • $modeArchiveCount archived" else ""
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            actionMessage = null
+                            uiScope.launch {
+                                val res = MapCoverageRuntime.archiveNow()
+                                busy = false
+                                actionMessage = res.fold(
+                                    onSuccess = { e -> "Saved ${e.droneDesignator} (${e.cellCount} cells, ${(e.geoTiffBytes + 1023L) / 1024L} KB GeoTIFF)." },
+                                    onFailure = { err -> "Save failed: ${err.message ?: "unknown error"}" },
+                                )
+                            }
+                        },
+                        enabled = !busy && cellCount > 0,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Save") }
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            actionMessage = null
+                            uiScope.launch {
+                                val res = MapCoverageRuntime.preparePublishNow()
+                                busy = false
+                                res.fold(
+                                    onSuccess = { req ->
+                                        runCatching {
+                                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", req.geoTiffFile)
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = req.contentType
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                putExtra(Intent.EXTRA_SUBJECT, req.title)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Publish / Export Coverage GeoTIFF"))
+                                        }.onFailure { err ->
+                                            actionMessage = "Export failed: ${err.message ?: "cannot share GeoTIFF"}"
+                                        }.onSuccess {
+                                            actionMessage = "GeoTIFF exported (${(req.byteCount + 1023L) / 1024L} KB, EPSG:3857)."
+                                        }
+                                    },
+                                    onFailure = { err ->
+                                        actionMessage = "Publish failed: ${err.message ?: "unknown error"}"
+                                    },
+                                )
+                            }
+                        },
+                        enabled = !busy && cellCount > 0,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Export GeoTIFF") }
+                    OutlinedButton(
+                        onClick = { pendingRestore = null; showRestore = true },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Restore") }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        busy = true
+                        actionMessage = null
+                        MapCoverageRuntime.clearPublishStatus()
+                        uiScope.launch {
+                            val res = MapCoverageRuntime.publishNow()
+                            busy = false
+                            actionMessage = null
+                            archivesVersion++
+                        }
+                    },
+                    enabled = !busy && (cellCount > 0 || modeArchiveCount > 0),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Publish ${selectedMode.displayName} to CalTopo") }
+                val bothAvailable = remember(revision, archiveSummary, archivesVersion) { MapCoverageRuntime.bothModesAvailable() }
+                if (bothAvailable) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            actionMessage = null
+                            MapCoverageRuntime.clearPublishStatus()
+                            uiScope.launch {
+                                MapCoverageRuntime.publishBothNow()
+                                busy = false
+                                actionMessage = null
+                                archivesVersion++
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Publish Both to CalTopo") }
+                }
+                val publishStatus by MapCoverageRuntime.publishStatus.collectAsState()
+                OutlinedButton(
+                    onClick = {
+                        busy = true
+                        actionMessage = null
+                        MapCoverageRuntime.clearPublishStatus()
+                        uiScope.launch {
+                            val res = MapCoverageRuntime.removeFromCaltopoNow()
+                            busy = false
+                            actionMessage = res.fold(onSuccess = { null }, onFailure = { err -> err.message ?: "Remove failed." })
+                            archivesVersion++
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Remove ${selectedMode.displayName} from CalTopo") }
+                (actionMessage ?: publishStatus ?: archiveSummary)?.let { msg ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(msg, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = { TextButton(onClick = { confirmReset = true }) { Text("Reset…") } },
     )
     if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text("Reset coverage?") },
-            text = { Text("All recorded coverage for this incident is deleted.") },
-            confirmButton = {
-                TextButton(onClick = { MapCoverageRuntime.reset(); confirmReset = false }) { Text("Reset") }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
-        )
+        val resetUnarchived = MapCoverageRuntime.controller.hasUnarchivedChanges && MapCoverageRuntime.controller.grid.count > 0
+        if (resetUnarchived) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Coverage not saved") },
+                text = {
+                    Column {
+                        Text("The current ${selectedMode.displayName} coverage for this incident has not been saved yet. Reset deletes it from the map.")
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = {
+                            busy = true
+                            uiScope.launch {
+                                val res = MapCoverageRuntime.archiveNow()
+                                busy = false
+                                res.fold(
+                                    onSuccess = { e ->
+                                        MapCoverageRuntime.reset()
+                                        archivesVersion++
+                                        actionMessage = "Saved ${e.droneDesignator} and reset coverage."
+                                    },
+                                    onFailure = { err -> actionMessage = "Save failed: ${err.message ?: "unknown error"}. Coverage was not reset." },
+                                )
+                            }
+                            confirmReset = false
+                        }) { Text("Save & Reset") }
+                        TextButton(onClick = { MapCoverageRuntime.reset(); confirmReset = false; actionMessage = "Coverage reset without saving." }) {
+                            Text("Discard & Reset")
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("Reset ${selectedMode.displayName} coverage?") },
+                text = { Text("All recorded ${selectedMode.displayName} coverage for this incident is deleted. Saved coverage can still be restored.") },
+                confirmButton = {
+                    TextButton(onClick = { MapCoverageRuntime.reset(); confirmReset = false }) { Text("Reset") }
+                },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            )
+        }
+    }
+    if (showRestore) {
+        val pending = pendingRestore
+        if (pending == null) {
+            AlertDialog(
+                onDismissRequest = { showRestore = false },
+                title = { Text("Restore coverage") },
+                text = {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        if (restoreEntries.isEmpty()) {
+                            Text("No saved coverage for this incident.")
+                        } else {
+                            restoreEntries.forEach { entry ->
+                                TextButton(
+                                    onClick = {
+                                        val m = MapCoverageRuntime.archiveMode(entry)
+                                        val unsaved = MapCoverageRuntime.controller.hasUnarchivedChanges(m) &&
+                                            MapCoverageRuntime.controller.cellCount(m) > 0
+                                        if (unsaved) pendingRestore = entry else { doRestore(entry); showRestore = false }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(MapCoverageRuntime.archiveLabel(entry), modifier = Modifier.fillMaxWidth()) }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showRestore = false }) { Text("Close") } },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { pendingRestore = null },
+                title = { Text("Replace unsaved coverage?") },
+                text = {
+                    Column {
+                        Text("The current coverage has not been saved yet. Restoring ${MapCoverageRuntime.archiveLabel(pending)} replaces it.")
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = {
+                            busy = true
+                            uiScope.launch {
+                                val res = MapCoverageRuntime.archiveNow()
+                                busy = false
+                                res.fold(
+                                    onSuccess = { doRestore(pending); archivesVersion++ },
+                                    onFailure = { err -> actionMessage = "Save failed: ${err.message ?: "unknown error"}. Coverage was not replaced." },
+                                )
+                            }
+                            pendingRestore = null; showRestore = false
+                        }) { Text("Save & Restore") }
+                        TextButton(onClick = { doRestore(pending); pendingRestore = null; showRestore = false }) { Text("Replace") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } },
+            )
+        }
     }
 }
 
@@ -181,6 +487,55 @@ class MapCoverageMapOverlay : Overlay() {
             if (p1.x < 0 || p0.x > mapView.width || p1.y < 0 || p0.y > mapView.height) continue
             paint.color = argb
             canvas.drawRect(p0.x.toFloat(), p0.y.toFloat(), p1.x.toFloat() + 1f, p1.y.toFloat() + 1f, paint)
+            if (controller.settings.bidirectional && !cell.bidirectionalCovered) {
+                val w = abs(p1.x - p0.x).toFloat()
+                val h = abs(p1.y - p0.y).toFloat()
+                val minPx = 14f * mapView.context.resources.displayMetrics.density
+                if (w >= minPx && h >= minPx) {
+                    val az = MapCoverageDirection.singleDirectionAzimuthDeg(cell.sectorMask)
+                    if (az != null) drawArrow(canvas, grid, proj, ix, iy, size, latScale, lonScale, minOf(w, h), az)
+                }
+            }
+        }
+    }
+
+    private val arrowHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0x66FFFFFF; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0x73303030; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val arrowPts = Array(3) { Point() }
+
+    /** Faint arrow centred in the cell, pointing along [azimuthDeg] (clockwise from north), ~55% of the cell width. */
+    private fun drawArrow(canvas: Canvas, grid: MapCoverageGrid, proj: org.osmdroid.views.Projection,
+                          ix: Int, iy: Int, size: Double, latScale: Double, lonScale: Double, cellPx: Float, azimuthDeg: Double) {
+        val cx = (ix + 0.5) * size; val cy = (iy + 0.5) * size
+        val half = size * 0.275
+        val a = Math.toRadians(azimuthDeg)
+        val dx = sin(a); val dy = cos(a)
+        fun px(ex: Double, ny: Double, out: Point) =
+            proj.toPixels(GeoPoint(grid.originLatitude + ny / latScale, grid.originLongitude + ex / lonScale), out)
+        px(cx - dx * half, cy - dy * half, arrowPts[0])
+        px(cx + dx * half, cy + dy * half, arrowPts[1])
+        // Arrowhead: two short segments back from the tip, +/- 150 degrees.
+        val head = half * 0.45
+        for ((k, paint) in listOf(arrowHalo, arrowStroke).withIndex()) {
+            paint.strokeWidth = cellPx * (if (k == 0) 0.11f else 0.06f)
+            val x0 = arrowPts[0].x.toFloat(); val y0 = arrowPts[0].y.toFloat()
+            val x1 = arrowPts[1].x.toFloat(); val y1 = arrowPts[1].y.toFloat()
+            canvas.drawLine(x0, y0, x1, y1, paint)
+            val vx = (x1 - x0); val vy = (y1 - y0)
+            val len = hypot(vx, vy)
+            if (len <= 0f) continue
+            val ux = vx / len; val uy = vy / len
+            val hl = (head / size * cellPx)
+            for (side in listOf(150.0, -150.0)) {
+                val r = Math.toRadians(side)
+                val hx = ux * cos(r) - uy * sin(r)
+                val hy = ux * sin(r) + uy * cos(r)
+                canvas.drawLine(x1, y1, x1 + (hx * hl).toFloat(), y1 + (hy * hl).toFloat(), paint)
+            }
         }
     }
 }

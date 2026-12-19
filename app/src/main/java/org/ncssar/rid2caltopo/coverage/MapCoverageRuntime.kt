@@ -46,6 +46,8 @@ object MapCoverageRuntime {
     val status: StateFlow<String?> = _status
     private val _settings = MutableStateFlow(MapCoverageSettings())
     val settings: StateFlow<MapCoverageSettings> = _settings
+    private val _archiveSummary = MutableStateFlow<String?>(null)
+    val archiveSummary: StateFlow<String?> = _archiveSummary
 
     val controller: MapCoverageController get() = controllerRef
 
@@ -172,7 +174,7 @@ object MapCoverageRuntime {
                 latitude = lat, longitude = lon, aglMeters = demAgl,
                 headingDegrees = heading, pitchDegrees = camera.tiltDeg,
                 horizontalFovDegrees = camera.horizontalFovDeg, verticalFovDegrees = camera.verticalFovDeg,
-                sensor = MapCoverageSensor.WIDE, sensorPackage = "DJI-SEI", hasSEI = true,
+                sensor = MapCoverageSensorDetect.detect(camera.horizontalFovDeg, camera.verticalFovDeg), sensorPackage = "DJI-SEI", hasSEI = true,
                 pilot = state.pilotCallsign ?: "", drone = state.mappedId.ifBlank { designator },
                 timeMs = camera.receivedAtMs,
             )
@@ -198,6 +200,8 @@ object MapCoverageRuntime {
 
     fun setPitchGateDegrees(deg: Double) { controllerRef.setPitchGateDegrees(deg); changed() }
     fun setBidirectional(on: Boolean) { controllerRef.setBidirectional(on); changed() }
+    fun setTargetPreset(preset: MapCoverageTargetPreset) { controllerRef.setTargetPreset(preset); changed() }
+    fun setCustomTarget(mode: CoverageSensorMode, pxPerFoot: Double) { controllerRef.setCustomTarget(mode, pxPerFoot); changed() }
 
     fun reset() {
         controllerRef.reset(cluesDir())
@@ -208,5 +212,268 @@ object MapCoverageRuntime {
     fun saveNow() {
         if (!started) return
         try { controllerRef.save(cluesDir()); dirty = false } catch (_: Throwable) {}
+    }
+
+    /** Archives current coverage as a GeoTIFF + restorable snapshot on IO dispatcher. */
+    suspend fun archiveNow(): Result<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            val entry = controllerRef.archive(cluesDir())
+            val kb = (entry.geoTiffBytes + 1023L) / 1024L
+            _archiveSummary.value = "Archived ${entry.droneDesignator} (${entry.cellCount} cells, ${kb} KB GeoTIFF)"
+            entry
+        }
+    }
+
+    /** Ensures current coverage is archived as GeoTIFF and returns a ready-to-share publish request. */
+    suspend fun preparePublishNow(): Result<MapCoveragePublishRequest> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = controllerRef.preparePublish(cluesDir())
+            val kb = (req.byteCount + 1023L) / 1024L
+            _archiveSummary.value = "GeoTIFF ready: ${req.droneDesignator} (${req.cellCount} cells, ${kb} KB)"
+            req
+        }
+    }
+
+    private val _publishStatus = MutableStateFlow<String?>(null)
+    /** Live publish progress / result shown in the Coverage dialog. */
+    val publishStatus: StateFlow<String?> = _publishStatus
+    fun clearPublishStatus() { _publishStatus.value = null }
+
+    private val publishTransport = object : MapCoveragePublisher.Transport {
+        private fun run(method: org.ncssar.rid2caltopo.data.CaltopoSession.CtsMethod_t, path: String, json: org.json.JSONObject?): MapCoveragePublisher.Response {
+            val op = org.ncssar.rid2caltopo.data.CaltopoSession.BgCoverageRequest(method, path, json)
+            return MapCoveragePublisher.Response(op.goodResponse && op.responseCode in 200..299, op.responseCode, op.responseJson, op.response)
+        }
+        override fun post(path: String, json: org.json.JSONObject) =
+            run(org.ncssar.rid2caltopo.data.CaltopoSession.CtsMethod_t.POST, path, json)
+        override fun get(path: String) =
+            run(org.ncssar.rid2caltopo.data.CaltopoSession.CtsMethod_t.GET, path, null)
+        override fun delete(path: String) =
+            run(org.ncssar.rid2caltopo.data.CaltopoSession.CtsMethod_t.DELETE, path, null)
+    }
+
+    private fun deviceName(): String = runCatching { org.ncssar.rid2caltopo.app.R2CActivity.MyDeviceName }.getOrDefault("")
+    private fun deviceId(): String = runCatching { CaltopoMap.GetMyUUID() }.getOrDefault("")
+
+    fun coverageSheetTitle(): String = coverageSheetTitle(controllerRef.selectedMode)
+    fun coverageSheetTitle(mode: CoverageSensorMode): String = MapCoveragePublisher.sheetTitle(deviceName(), mode)
+
+    /** Selects the Visual or IR coverage shown and acted on. */
+    fun selectMode(mode: CoverageSensorMode) {
+        controllerRef.selectMode(mode)
+        changed()
+    }
+
+    /** Archive mode, resolving legacy archives without sensorMode from their grid. */
+    fun archiveMode(entry: MapCoverageArchiveEntry): CoverageSensorMode =
+        runCatching { MapCoverageArchiveStore.sensorModeOf(cluesDir(), entry) }.getOrDefault(CoverageSensorMode.VISUAL)
+
+    fun archiveLabel(entry: MapCoverageArchiveEntry): String = MapCoverageArchiveLabel.format(entry, archiveMode(entry))
+
+    /** MapGeoImage features currently on the connected map (id + title). */
+    private fun mapSheets(): List<MapCoveragePublisher.MapSheet> = runCatching {
+        CaltopoMap.GetArtifactFeatureSnapshot().mapNotNull { f ->
+            val p = f.optJSONObject("properties") ?: return@mapNotNull null
+            if (p.optString("class") != "MapGeoImage") return@mapNotNull null
+            val id = f.optString("id", "").trim()
+            if (id.isEmpty()) null else MapCoveragePublisher.MapSheet(id, p.optString("title", ""))
+        }
+    }.getOrDefault(emptyList())
+
+    /** Stored sheet id for this map from any archive of this incident. */
+    private fun storedSheetId(mapId: String, mode: CoverageSensorMode): String? = runCatching {
+        controllerRef.listArchives(cluesDir()).firstOrNull {
+            !it.publishedSheetId.isNullOrBlank() && it.publishedMapId == mapId && archiveMode(it) == mode
+        }?.publishedSheetId
+    }.getOrNull()
+
+    /** Other mode's deterministic id; the legacy (pre-split) sheet id is never a candidate for either mode. */
+    private fun otherModeId(mapId: String, mode: CoverageSensorMode) =
+        MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, if (mode == CoverageSensorMode.IR) CoverageSensorMode.VISUAL else CoverageSensorMode.IR)
+
+    /** Candidate ids of this device's coverage sheet, best first. */
+    private fun sheetCandidates(mapId: String, mode: CoverageSensorMode): List<String> {
+        val det = MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, mode)
+        val stored = storedSheetId(mapId, mode)
+        val matched = MapCoveragePublisher.matchExistingSheet(
+            mapSheets().filterNot { it.id.equals(otherModeId(mapId, mode), true) }, det, stored, coverageSheetTitle(mode))
+        return listOfNotNull(matched, stored, det).filterNot { it.equals(otherModeId(mapId, mode), true) }
+    }
+
+    /** True when a coverage sheet for this device+map is known or present. */
+    suspend fun hasRemovableSheetNow(): Boolean = withContext(Dispatchers.IO) {
+        val mapId = runCatching { CaltopoMap.GetMapId() }.getOrDefault("")
+        mapId.isNotBlank()
+    }
+
+    /** Deletes this device's coverage sheet from the connected CalTopo map. */
+    suspend fun removeFromCaltopoNow(): Result<String> = withContext(Dispatchers.IO) {
+        val tag = "MapCoveragePublish"
+        val mode = controllerRef.selectedMode
+        val title = coverageSheetTitle(mode)
+        val mapId = runCatching { CaltopoMap.GetMapId() }.getOrDefault("")
+        if (mapId.isBlank()) {
+            val msg = "Remove failed: no CalTopo map is connected."
+            _publishStatus.value = msg
+            return@withContext Result.failure(Exception(msg))
+        }
+        _publishStatus.value = "Removing from CalTopo…"
+        when (val r = MapCoveragePublisher.remove(mapId, sheetCandidates(mapId, mode), publishTransport)) {
+            is MapCoveragePublisher.RemoveOutcome.Removed -> {
+                runCatching { controllerRef.clearPublished(cluesDir(), mode) }
+                val msg = "Removed from CalTopo: $title"
+                _publishStatus.value = msg
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag, "remove ok")
+                Result.success(msg)
+            }
+            MapCoveragePublisher.RemoveOutcome.NotFound -> {
+                runCatching { controllerRef.clearPublished(cluesDir(), mode) }
+                val msg = "No ${mode.displayName} coverage sheet for this device was found on the CalTopo map."
+                _publishStatus.value = msg
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag, "remove: sheet not found")
+                Result.failure(Exception(msg))
+            }
+            is MapCoveragePublisher.RemoveOutcome.Failed -> {
+                val msg = "Remove failed" + (if (r.httpCode > 0) " (HTTP ${r.httpCode})" else "") + ": ${r.message}"
+                _publishStatus.value = msg
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, "remove failed http=${r.httpCode}")
+                Result.failure(Exception(msg))
+            }
+        }
+    }
+
+    /**
+     * Saves current coverage, then uploads its GeoTIFF to CalTopo and attaches it as a Map Sheet in
+     * the dated archive folder. Progress and the result are published on [publishStatus].
+     */
+    /**
+     * Runs publish on the runtime's own scope so closing the Coverage dialog cannot cancel it and leave the
+     * status stuck on a progress label. Always ends with a final status.
+     */
+    suspend fun publishNow(): Result<MapCoveragePublisher.Outcome.Published> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.withContext(publishScope.coroutineContext) { publishNowInternal() } }
+
+    /** True when both Visual and IR have current cells or a saved archive. */
+    fun bothModesAvailable(): Boolean = CoverageSensorMode.entries.all { m ->
+        controllerRef.cellCount(m) > 0 || runCatching { controllerRef.listArchives(cluesDir()).any { archiveMode(it) == m } }.getOrDefault(false)
+    }
+
+    /**
+     * Publishes Visual then IR sequentially, each to its own sheet. Ends with a final status that names
+     * which modes succeeded and which failed.
+     */
+    suspend fun publishBothNow(): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            kotlinx.coroutines.withContext(publishScope.coroutineContext) {
+                val results = LinkedHashMap<CoverageSensorMode, Result<MapCoveragePublisher.Outcome.Published>>()
+                try {
+                    for (mode in listOf(CoverageSensorMode.VISUAL, CoverageSensorMode.IR)) {
+                        _publishStatus.value = "Publishing ${mode.displayName} to CalTopo…"
+                        results[mode] = try {
+                            publishModeInternal(mode, "Publishing ${mode.displayName} to CalTopo")
+                        } catch (e: Throwable) {
+                            Result.failure(Exception(e.message ?: "unknown error"))
+                        }
+                    }
+                } finally {
+                    _publishStatus.value = publishBothSummary(results.mapValues { (_, r) -> r.exceptionOrNull()?.message })
+                }
+                results.values.all { it.isSuccess }
+            }
+        }
+
+    /** Summary for Publish Both. [failures] maps each attempted mode to its error message, or null on success. */
+    fun publishBothSummary(failures: Map<CoverageSensorMode, String?>): String {
+        val ok = failures.filterValues { it == null }.keys
+        val bad = failures.filterValues { it != null }
+        if (bad.isEmpty() && ok.size == 2) return "Published Visual and IR to CalTopo"
+        val parts = ArrayList<String>()
+        if (ok.isNotEmpty()) parts.add("Published " + ok.joinToString(" and ") { it.displayName } + " to CalTopo")
+        for ((mode, msg) in bad) parts.add("${mode.displayName} failed: ${msg ?: "unknown error"}")
+        return parts.joinToString(". ").ifEmpty { "Publish failed." }
+    }
+
+    private val publishScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    private suspend fun publishNowInternal(): Result<MapCoveragePublisher.Outcome.Published> =
+        publishModeInternal(controllerRef.selectedMode, null)
+
+    /** Publishes one mode. [label] prefixes progress text (Publish Both); null keeps the single-publish wording. */
+    private suspend fun publishModeInternal(mode: CoverageSensorMode, label: String?): Result<MapCoveragePublisher.Outcome.Published> = withContext(Dispatchers.IO) {
+        val tag = "MapCoveragePublish"
+        val prefix = if (label != null) "$label: " else ""
+        _publishStatus.value = if (label != null) "$label…" else "Saving coverage…"
+        val req = try {
+            controllerRef.preparePublish(cluesDir(), mode, System.currentTimeMillis())
+        } catch (e: Throwable) {
+            val reason = e.message ?: "unknown error"
+            val msg = if (reason.startsWith("No coverage")) "No coverage cells to publish." else "Publish failed while saving coverage: $reason"
+            _publishStatus.value = msg
+            org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, msg)
+            return@withContext Result.failure(Exception(msg))
+        }
+        val entry = controllerRef.listArchives(cluesDir()).firstOrNull { it.archiveId == req.archiveId } ?: controllerRef.lastArchiveEntry
+        val mapId = runCatching { CaltopoMap.GetMapId() }.getOrDefault("")
+        if (mapId.isBlank()) {
+            val msg = "Publish failed: no CalTopo map is connected. Coverage is saved locally."
+            _publishStatus.value = msg
+            org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, "publish aborted: no map connected")
+            return@withContext Result.failure(Exception(msg))
+        }
+        val folderStart = entry?.startTimeMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val folderId = runCatching { CaltopoMap.resolveArchiveFolderIdForFlight(folderStart) }.getOrNull()?.takeIf { it.isNotBlank() }
+        org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag,
+            "publish start archive=${req.archiveId} bytes=${req.byteCount} folder=${if (folderId != null) "archive" else "none"}")
+        val title = coverageSheetTitle(mode)
+        val det = MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, mode)
+        val matched = MapCoveragePublisher.matchExistingSheet(
+            mapSheets().filterNot { it.id.equals(otherModeId(mapId, mode), true) }, det, storedSheetId(mapId, mode), title)
+        val outcome = MapCoveragePublisher.publish(
+            mapId = mapId,
+            geoTiff = req.geoTiffFile,
+            title = title,
+            folderId = folderId,
+            transport = publishTransport,
+            targetSheetId = matched ?: det,
+            allowNullIdFallback = matched == null,
+            replaceExisting = matched != null,
+            onProgress = { _publishStatus.value = prefix + it },
+        )
+        when (outcome) {
+            is MapCoveragePublisher.Outcome.Published -> {
+                if (entry != null && entry.archiveId == req.archiveId) runCatching { controllerRef.markPublished(cluesDir(), entry, sheetId = outcome.mapGeoImageId, mapId = mapId) }
+                val msg = "Published to CalTopo: ${outcome.title}" + if (outcome.updatedInPlace) " (updated in place)" else ""
+                _publishStatus.value = msg
+                _archiveSummary.value = msg
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag, "publish ok archive=${req.archiveId} folder=${if (outcome.folderId != null) "archive" else "none"}")
+                Result.success(outcome)
+            }
+            is MapCoveragePublisher.Outcome.Failed -> {
+                val msg = outcome.describe() + " Coverage is saved locally."
+                _publishStatus.value = msg
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, "publish failed step=${outcome.step} http=${outcome.httpCode}")
+                Result.failure(Exception(msg))
+            }
+        }
+    }
+
+    /** Saved coverage archives for the current incident, newest first. */
+    suspend fun listArchivesNow(): List<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
+        runCatching { controllerRef.listArchives(cluesDir()) }.getOrDefault(emptyList())
+    }
+
+    /** Restores a saved archive onto the map. */
+    suspend fun restoreNow(entry: MapCoverageArchiveEntry): Result<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(controllerRef.restoreArchive(entry, cluesDir())) { "Saved coverage file is missing." }
+            dirty = false
+            _revision.value++
+            _archiveSummary.value = "Restored ${archiveLabel(entry)}."
+            entry
+        }
+    }
+
+    suspend fun archiveCountNow(): Int = withContext(Dispatchers.IO) {
+        runCatching { controllerRef.listArchives(cluesDir()).size }.getOrDefault(0)
     }
 }

@@ -100,15 +100,15 @@ internal fun BoxScope.MapPaneSettingsMenus(
                 enabled = hasMapFolders
             )
             DropdownMenuItem(text={Text("Local maps…")},onClick=onOpenLocalMappingLayers)
-            org.ncssar.rid2caltopo.coverage.MapCoverageGearMenuItem(
-                onMenuDismiss = { onSettingsMenuExpandedChange(false) }
-            )
             DropdownMenuItem(
                 text = { Text("Map Management...") },
                 onClick = {
                     onSettingsMenuExpandedChange(false)
                     onMapManagementMenuExpandedChange(true)
                 }
+            )
+            org.ncssar.rid2caltopo.coverage.MapCoverageGearMenuItem(
+                onMenuDismiss = { onSettingsMenuExpandedChange(false) }
             )
         }
         DropdownMenu(

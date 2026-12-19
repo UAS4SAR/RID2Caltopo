@@ -499,6 +499,12 @@ public struct CaltopoPolygonArtifact: Identifiable, Codable, Sendable, Equatable
     }
 }
 
+public struct CaltopoMapSheetRef: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    public init(id: String, title: String) { self.id = id; self.title = title }
+}
+
 public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
     public let folders: [CaltopoArtifactFolder]
     public let points: [CaltopoPointArtifact]
@@ -507,6 +513,8 @@ public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
     public let items: [CaltopoArtifactItem]
     public let totalFeatureCount: Int
     public let ignoredTrackCount: Int
+    /// Map Sheet (MapGeoImage) features on the map, including folderless ones that `items` skips.
+    public let mapSheets: [CaltopoMapSheetRef]
 
     public init(
         folders: [CaltopoArtifactFolder] = [],
@@ -515,7 +523,8 @@ public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
         polygons: [CaltopoPolygonArtifact] = [],
         items: [CaltopoArtifactItem] = [],
         totalFeatureCount: Int = 0,
-        ignoredTrackCount: Int = 0
+        ignoredTrackCount: Int = 0,
+        mapSheets: [CaltopoMapSheetRef] = []
     ) {
         self.folders = folders
         self.points = points
@@ -524,6 +533,23 @@ public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
         self.items = items
         self.totalFeatureCount = totalFeatureCount
         self.ignoredTrackCount = ignoredTrackCount
+        self.mapSheets = mapSheets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case folders, points, lines, polygons, items, totalFeatureCount, ignoredTrackCount, mapSheets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        folders = try c.decodeIfPresent([CaltopoArtifactFolder].self, forKey: .folders) ?? []
+        points = try c.decodeIfPresent([CaltopoPointArtifact].self, forKey: .points) ?? []
+        lines = try c.decodeIfPresent([CaltopoLineArtifact].self, forKey: .lines) ?? []
+        polygons = try c.decodeIfPresent([CaltopoPolygonArtifact].self, forKey: .polygons) ?? []
+        items = try c.decodeIfPresent([CaltopoArtifactItem].self, forKey: .items) ?? []
+        totalFeatureCount = try c.decodeIfPresent(Int.self, forKey: .totalFeatureCount) ?? 0
+        ignoredTrackCount = try c.decodeIfPresent(Int.self, forKey: .ignoredTrackCount) ?? 0
+        mapSheets = try c.decodeIfPresent([CaltopoMapSheetRef].self, forKey: .mapSheets) ?? []
     }
 
     public func occurrenceCount(ofItemID itemID: String) -> Int {
@@ -575,7 +601,8 @@ public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
             polygons: polygons.filter { !hiddenFolders.contains($0.folderID) && !itemIDs.contains($0.itemID) },
             items: items,
             totalFeatureCount: totalFeatureCount,
-            ignoredTrackCount: ignoredTrackCount
+            ignoredTrackCount: ignoredTrackCount,
+            mapSheets: mapSheets
         )
     }
 
@@ -624,7 +651,8 @@ public struct CaltopoArtifactSnapshot: Codable, Sendable, Equatable {
             polygons: polygons,
             items: items,
             totalFeatureCount: totalFeatureCount,
-            ignoredTrackCount: ignoredTrackCount
+            ignoredTrackCount: ignoredTrackCount,
+            mapSheets: mapSheets
         )
     }
 }
@@ -792,6 +820,13 @@ public enum CaltopoArtifactDecoder {
         var polygons: [CaltopoPolygonArtifact] = []
         var items: [CaltopoArtifactItem] = []
         var ignoredTracks = 0
+        var mapSheets: [CaltopoMapSheetRef] = []
+        for feature in features {
+            guard let properties = feature["properties"] as? [String: Any],
+                  string(properties["class"]) == "MapGeoImage" else { continue }
+            let id = string(feature["id"])
+            if !id.isEmpty { mapSheets.append(CaltopoMapSheetRef(id: id, title: string(properties["title"]))) }
+        }
 
         for feature in features {
             guard let properties = feature["properties"] as? [String: Any] else { continue }
@@ -914,7 +949,8 @@ public enum CaltopoArtifactDecoder {
             polygons: polygons,
             items: items.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending },
             totalFeatureCount: features.count,
-            ignoredTrackCount: ignoredTracks
+            ignoredTrackCount: ignoredTracks,
+            mapSheets: mapSheets
         )
     }
 

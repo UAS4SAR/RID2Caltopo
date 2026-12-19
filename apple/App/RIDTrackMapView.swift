@@ -1246,7 +1246,7 @@ struct RIDTrackMapView: View {
         }
         .sheet(isPresented: $showMapCoverage) {
             NavigationStack {
-                MapCoverageSettingsView()
+                MapCoverageSettingsView(caltopoSettings: caltopoSettings, trackFolderName: orgSettings.trackFolder)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showMapCoverage = false } } }
             }
         }
