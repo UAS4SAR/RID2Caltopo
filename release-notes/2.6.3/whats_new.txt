@@ -1,0 +1,4 @@
+Latest changes:
+- The camera footprint and its centre crosshair now use the drone's height above the ground from terrain data, so they stay visible when the drone is below its takeoff height.
+- Recording status is more reliable, with fewer false "not recording" warnings.
+- Logs no longer contain precise coordinates.

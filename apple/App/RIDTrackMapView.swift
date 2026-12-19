@@ -915,6 +915,7 @@ struct RIDTrackMapView: View {
     let onReturnToMain: () -> Void
     let onConfirmPairedDrone: (RidAircraftIdentity) -> Void
     @State private var mapSettingsOpen = false
+    @State private var showMapCoverage = false
     @State private var pendingMapSettingsAction: (() -> Void)?
     @State private var showRegisteredDesignators = false
     @State private var showAddAircraft = false
@@ -1242,6 +1243,12 @@ struct RIDTrackMapView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(caltopoSettings.mapOptionsText(teamLabel: teamCredentialLabel))
+        }
+        .sheet(isPresented: $showMapCoverage) {
+            NavigationStack {
+                MapCoverageSettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showMapCoverage = false } } }
+            }
         }
         .sheet(isPresented: $showLocalMapping) { AppleLocalMappingView(incidentID:caltopoConfiguration.mapID,location:locationProvider.lastLocation,assignments:artifacts.snapshot.items.compactMap{try? artifacts.mappingMission(for:$0,launchLocation:locationProvider.lastLocation)},mapName:liveViewMapTitle) }
         .sheet(isPresented: $showMutualAidExport) {
@@ -1766,6 +1773,9 @@ struct RIDTrackMapView: View {
                 altitudeDisplay: model.altitudeDisplayByAircraftID,
                 cameraFovByAircraftID: cameraFovByAircraftID,
                 cameraFootprintInputProvider: { currentCameraFootprintAttempts() },
+                mapCoverageFeedProvider: { mapCoverageFeed() },
+                mapCoverageIncidentID: caltopoConfiguration.mapID,
+                mapCoverageRefreshToken: cameraTelemetryRefreshToken,
                 clues: clueStore.records,
                 artifacts: renderedArtifacts,
                 airspaceState: airspace.enabled ? airspace.state : OperationalAirspaceState(),
@@ -2030,6 +2040,8 @@ struct RIDTrackMapView: View {
                         mapSettingsMenu
                     }
                     Spacer()
+                    MapCoverageStatusPill()
+                        .padding(.bottom, 28)
                 }
                 .padding(6)
             }
@@ -2063,6 +2075,8 @@ struct RIDTrackMapView: View {
                 Button("Map Folders…") { selectMapSettingsAction { showMapItems = true } }
                     .disabled(artifacts.snapshot.folders.isEmpty || !artifacts.visibilityReady)
                 Button("Map Management…") { selectMapSettingsAction { showMapManagement = true } }
+                Divider()
+                Button("Coverage…") { selectMapSettingsAction { showMapCoverage = true } }
             }
             .buttonStyle(.plain)
             .padding(20)
@@ -2389,6 +2403,26 @@ struct RIDTrackMapView: View {
                 scanZone: scanZone))
         }
         return result
+    }
+
+    /// Map coverage: fresh SEI camera telemetry per stream, with DEM height above ground only.
+    private func mapCoverageFeed() -> (samples: [MapCoverageFeedSample], anySEI: Bool) {
+        var samples: [MapCoverageFeedSample] = []
+        var anySEI = false
+        for session in streamRegistry.sessions {
+            guard let telemetry = session.model.freshCameraFootprintTelemetry() else { continue }
+            anySEI = true
+            guard let id = aircraftID(for: session.id) else { continue }
+            let choice = model.cameraFootprintReference(remoteID: id)
+            var demAgl: Double? = nil
+            if case let .ready(_, _, height, source) = choice, source == .demAgl { demAgl = height }
+            let identity = identityStore.identity(for: id)
+            let mapped = identity?.mappedID.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            samples.append(MapCoverageFeedSample(
+                streamKey: session.id, drone: mapped.isEmpty ? id : mapped,
+                pilot: identity?.pilotCallsign ?? "", telemetry: telemetry, demAglMeters: demAgl))
+        }
+        return (samples, anySEI)
     }
 
     private var activeSEITrackPointsByAircraftID: [String: [AppleSEIMapPoint]] {
@@ -5273,6 +5307,9 @@ private struct OperationalMKMapView: UIViewRepresentable {
     let altitudeDisplay: [String: OperationalAircraftAltitudeDisplay]
     let cameraFovByAircraftID: [String: CameraFovBoundaryBearings]
     let cameraFootprintInputProvider: () -> [CameraFootprintAttempt]
+    var mapCoverageFeedProvider: () -> (samples: [MapCoverageFeedSample], anySEI: Bool) = { ([], false) }
+    var mapCoverageIncidentID: String = ""
+    var mapCoverageRefreshToken: Int = 0
     let clues: [OperationalClueRecord]
     let artifacts: CaltopoArtifactSnapshot
     let airspaceState: OperationalAirspaceState
@@ -5376,6 +5413,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
 
     static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
         coordinator.footprintView.stop()
+        MapCoverageRuntime.shared.saveIfDirty()
         // Capture synchronously into reference storage so a full/PiP replacement
         // cannot outrun SwiftUI binding delivery. Do not write a Binding here:
         // doing so re-enters StoredLocation teardown and can trigger an
@@ -5471,6 +5509,15 @@ private struct OperationalMKMapView: UIViewRepresentable {
         )
         context.coordinator.footprintView.target = { [weak btrxMap = context.coordinator.btrxMap] in btrxMap?.crosshairTarget() }
         context.coordinator.footprintView.bind(on: map, inputs: cameraFootprintInputProvider)
+        _ = mapCoverageRefreshToken
+        let coverageFeed = mapCoverageFeedProvider
+        let coverageIncident = mapCoverageIncidentID
+        Task { @MainActor in
+            let feed = coverageFeed()
+            MapCoverageRuntime.shared.openIncident(coverageIncident)
+            MapCoverageRuntime.shared.ingest(feed.samples, anySEI: feed.anySEI)
+            context.coordinator.coverageAttachment.update(on: map, below: context.coordinator.btrxMap.overlay)
+        }
         context.coordinator.updateOperationalOverlays(
             on: map,
             tracks: tracks,
@@ -5506,6 +5553,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
         private let viewportMemory: AppleMapViewportMemory
         @Binding private var operatorAdjustedViewport: Bool
         let footprintView = CameraFootprintMapView()
+        let coverageAttachment = MapCoverageMapAttachment()
         let btrxMap = BtrxBearingMapController()
         var btrxFocusHandled: UUID?
         /// Build 495: static overlays from the previous state, removed once the new ones are added.
@@ -6721,6 +6769,7 @@ private struct OperationalMKMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: tiles) }
             if let bearing = btrxMap.renderer(for: overlay) { return bearing }
+            if overlay is MapCoverageOverlay { return coverageAttachment.makeRenderer() }
             if let circle = overlay as? MKCircle, circle === operatorCircle {
                 let renderer = MKCircleRenderer(circle: circle)
                 renderer.strokeColor = .systemBlue

@@ -60,6 +60,7 @@ internal fun BoxScope.MapPaneSettingsMenus(
             .align(Alignment.TopEnd)
             .padding(6.dp)
     ) {
+        org.ncssar.rid2caltopo.coverage.MapCoverageDialogHost()
         IconButton(
             onClick = { onSettingsMenuExpandedChange(true) },
             modifier = Modifier
@@ -99,6 +100,9 @@ internal fun BoxScope.MapPaneSettingsMenus(
                 enabled = hasMapFolders
             )
             DropdownMenuItem(text={Text("Local maps…")},onClick=onOpenLocalMappingLayers)
+            org.ncssar.rid2caltopo.coverage.MapCoverageGearMenuItem(
+                onMenuDismiss = { onSettingsMenuExpandedChange(false) }
+            )
             DropdownMenuItem(
                 text = { Text("Map Management...") },
                 onClick = {

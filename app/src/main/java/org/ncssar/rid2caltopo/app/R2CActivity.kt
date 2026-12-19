@@ -1489,6 +1489,8 @@ class R2CActivity :
                 ScanningService.ScannerUptime
             ))[R2CViewModel::class.java]
         streamsViewModel = ViewModelProvider(this)[StreamsViewModel::class.java]
+        // Map coverage: direct, reliable source of live SEI camera telemetry.
+        org.ncssar.rid2caltopo.coverage.MapCoverageRuntime.attachViewModel(this, streamsViewModel)
         streamsViewModel.onPairedDroneSetup = localViewModel::requestPairedDroneSetup
         streamsViewModel.onNewDronePairingSetup = localViewModel::requestNewDronePairing
         localViewModel.onAcceptStreamPairing = streamsViewModel::bindStreamTelemetry

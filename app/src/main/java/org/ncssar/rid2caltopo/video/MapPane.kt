@@ -4138,6 +4138,10 @@ internal fun SplitMapPane(
                     mapView.overlays.add(btrxOverlay)
                     managedOverlays.add(btrxOverlay)
                 }
+                org.ncssar.rid2caltopo.coverage.MapCoverageOverlayInstaller.sync(
+                    mapView,
+                    if (btrxBearingOn) btrxOverlay else null,
+                )
 
                 viewModel.localMapMarkers.forEach { point ->
                     val markerTitle = when (point.uploadState) {
