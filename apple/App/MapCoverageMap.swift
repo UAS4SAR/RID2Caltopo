@@ -150,6 +150,7 @@ final class MapCoverageRuntime: ObservableObject {
         let entry = try controller.archive(directory: directory)
         let kb = (entry.geoTiffBytes + 1023) / 1024
         archiveSummary = "Archived \(entry.droneDesignator) (\(entry.cellCount) cells, \(kb) KB GeoTIFF)"
+        revision &+= 1
         objectWillChange.send()
         return entry
     }
@@ -234,7 +235,7 @@ final class MapCoverageRuntime: ObservableObject {
 
     /// True when both Visual and IR have current cells or a saved archive.
     func bothModesAvailable() -> Bool {
-        CoverageSensorMode.allCases.allSatisfy { controller.cellCount(for: $0) > 0 || archiveCount(for: $0) > 0 }
+        controller.bothModesPublishable(directory: directory)
     }
 
     /// Publishes Visual then IR sequentially, each to its own sheet, ending with a status naming successes and failures.
@@ -518,17 +519,17 @@ struct MapCoverageSettingsView: View {
     @State private var confirmReset = false
     @State private var pitchText = ""
     @State private var actionMessage: String?
+    @State private var saveMessage: String?
     @State private var exportedURL: URL?
     @State private var showRestore = false
     @State private var pendingRestore: MapCoverageArchiveEntry?
-    @State private var restoreEntries: [MapCoverageArchiveEntry] = []
 
     var body: some View {
         Form {
             Section {
                 let _ = runtime.revision
                 Picker("Coverage sensor", selection: Binding(get: { runtime.controller.selectedMode },
-                                                             set: { runtime.selectMode($0); actionMessage = nil })) {
+                                                             set: { runtime.selectMode($0); actionMessage = nil; saveMessage = nil })) {
                     ForEach(CoverageSensorMode.allCases, id: \.self) { m in
                         Text("\(m.displayName) (\(runtime.controller.cellCount(for: m)))").tag(m)
                     }
@@ -599,12 +600,20 @@ struct MapCoverageSettingsView: View {
                     do {
                         let e = try runtime.archiveNow()
                         let kb = (e.geoTiffBytes + 1023) / 1024
-                        actionMessage = "Saved \(e.droneDesignator) (\(e.cellCount) cells, \(kb) KB GeoTIFF)."
+                        saveMessage = "Saved \(e.droneDesignator) (\(e.cellCount) cells, \(kb) KB GeoTIFF)."
+                        actionMessage = nil
                     } catch {
-                        actionMessage = "Save failed: \(error.localizedDescription)"
+                        saveMessage = "Save failed: \(error.localizedDescription)"
+                        actionMessage = nil
                     }
                 }
                 .disabled(cells == 0)
+                if let msg = saveMessage {
+                    Text(msg)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(msg.hasPrefix("Save failed") ? Color.red : Color.primary)
+                        .accessibilityIdentifier("coverageSaveResult")
+                }
                 Button("Export GeoTIFF…") {
                     do {
                         let req = try runtime.preparePublishNow()
@@ -635,9 +644,9 @@ struct MapCoverageSettingsView: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                if runtime.bothModesAvailable() {
-                    HStack {
-                        Button("Publish Both to CalTopo") {
+                // Always shown; enabled only when both Visual and IR have coverage (cells or a saved archive).
+                HStack {
+                    Button("Publish Both to CalTopo") {
                             publishing = true
                             actionMessage = nil
                             publishResult = nil
@@ -647,11 +656,10 @@ struct MapCoverageSettingsView: View {
                                 publishing = false
                             }
                         }
-                        .disabled(publishing || runtime.publishBusy)
+                        .disabled(!runtime.bothModesAvailable() || publishing)
                         Spacer()
                     }
                     .buttonStyle(.borderless)
-                }
                 Button("Remove \(runtime.controller.selectedMode.displayName) from CalTopo", role: .destructive) {
                     publishing = true
                     actionMessage = nil
@@ -668,7 +676,6 @@ struct MapCoverageSettingsView: View {
                     Text(msg).font(.callout.weight(.semibold))
                 }
                 Button("Restore Coverage…") {
-                    restoreEntries = runtime.listArchives()
                     pendingRestore = nil
                     showRestore = true
                 }
@@ -687,8 +694,9 @@ struct MapCoverageSettingsView: View {
         }
         .navigationTitle("Coverage")
         .onAppear { pitchText = Self.format(runtime.settings.pitchGateDegrees) }
-        .confirmationDialog(resetNeedsWarning ? "Coverage not saved" : "Reset \(runtime.controller.selectedMode.displayName) coverage for this incident?",
-                            isPresented: $confirmReset, titleVisibility: .visible) {
+        .alert(resetNeedsWarning ? "Coverage not saved"
+                            : "Reset \(runtime.controller.selectedMode.displayName) coverage for this incident?",
+                            isPresented: $confirmReset) {
             if resetNeedsWarning {
                 Button("Save & Reset") {
                     do {
@@ -714,6 +722,10 @@ struct MapCoverageSettingsView: View {
         }
         .sheet(isPresented: $showRestore) {
             NavigationStack {
+                // Read the archive list when the sheet is shown, not from a snapshot taken by the
+                // button: a presented sheet can render with the state captured before the button
+                // action's assignment, which showed "No saved coverage" while archives existed.
+                let entries = runtime.listArchives()
                 List {
                     if let pending = pendingRestore {
                         Section {
@@ -736,10 +748,10 @@ struct MapCoverageSettingsView: View {
                             }
                             Button("Cancel", role: .cancel) { pendingRestore = nil }
                         }
-                    } else if restoreEntries.isEmpty {
+                    } else if entries.isEmpty {
                         Text("No saved coverage for this incident.").foregroundStyle(.secondary)
                     } else {
-                        ForEach(restoreEntries) { entry in
+                        ForEach(entries) { entry in
                             Button(runtime.archiveLabel(entry)) {
                                 if restoreNeedsWarning(entry) {
                                     pendingRestore = entry

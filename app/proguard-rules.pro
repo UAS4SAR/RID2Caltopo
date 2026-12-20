@@ -52,3 +52,14 @@
 -keep class * implements org.ncssar.rid2caltopo.mapping.MappingSurfaceNative$StageProgress { *; }
 
 -keep interface org.ncssar.rid2caltopo.mapping.MappingSurfaceNative$StageProgress { *; }
+
+# Map Coverage persistence uses Gson reflection on these models. Keep their names,
+# fields and constructors so release JSON uses the canonical keys (debug and release
+# builds must read each other's coverage and archive files).
+-keep class org.ncssar.rid2caltopo.coverage.MapCoverageArchiveEntry { *; }
+-keep class org.ncssar.rid2caltopo.coverage.MapCoverageCell { *; }
+-keep class org.ncssar.rid2caltopo.coverage.MapCoverageGrid$Stored { *; }
+-keep class org.ncssar.rid2caltopo.coverage.MapCoverageGrid$StoredCell { *; }
+-keepclassmembers class org.ncssar.rid2caltopo.coverage.** {
+    @com.google.gson.annotations.SerializedName <fields>;
+}

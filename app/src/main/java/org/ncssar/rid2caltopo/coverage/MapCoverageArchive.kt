@@ -1,6 +1,7 @@
 package org.ncssar.rid2caltopo.coverage
 
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -400,23 +401,39 @@ object MapCoverageTiffTags {
  * date/time range so Reset can warn about unarchived work and Restore can list archives per incident.
  */
 data class MapCoverageArchiveEntry(
+    @SerializedName("archiveId")
     val archiveId: String,
+    @SerializedName("incidentId")
     val incidentId: String,
+    @SerializedName("droneDesignator")
     val droneDesignator: String,
+    @SerializedName("drones")
     val drones: List<String>,
+    @SerializedName("pilots")
     val pilots: List<String>,
+    @SerializedName("startTimeMs")
     val startTimeMs: Long,
+    @SerializedName("endTimeMs")
     val endTimeMs: Long,
+    @SerializedName("archivedAtMs")
     val archivedAtMs: Long,
+    @SerializedName("cellCount")
     val cellCount: Int,
+    @SerializedName("geoTiffFileName")
     val geoTiffFileName: String,
+    @SerializedName("gridFileName")
     val gridFileName: String,
+    @SerializedName("geoTiffBytes")
     val geoTiffBytes: Long,
+    @SerializedName("publishedAtMs")
     val publishedAtMs: Long? = null,
     /** CalTopo MapGeoImage id of this device's coverage sheet, and the map it was published to. */
+    @SerializedName("publishedSheetId")
     val publishedSheetId: String? = null,
+    @SerializedName("publishedMapId")
     val publishedMapId: String? = null,
     /** "visual" or "ir"; null in archives saved before separate Visual/IR coverage (inferred from the grid). */
+    @SerializedName("sensorMode")
     val sensorMode: String? = null,
 )
 
@@ -535,7 +552,7 @@ object MapCoverageArchiveStore {
         val dir = archivesDirectory(cluesDirectory, incidentId)
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".meta.json") } ?: return emptyList()
         return files.mapNotNull { f ->
-            runCatching { gson.fromJson(f.readText(), MapCoverageArchiveEntry::class.java) }.getOrNull()
+            runCatching { gson.fromJson(MapCoverageJsonCompat.archiveMeta(f.readText()), MapCoverageArchiveEntry::class.java) }.getOrNull()
         }.sortedWith(compareByDescending<MapCoverageArchiveEntry> { it.archivedAtMs }.thenByDescending { it.endTimeMs })
     }
 

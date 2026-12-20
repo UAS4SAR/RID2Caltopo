@@ -261,6 +261,20 @@ public final class MapCoverageGrid: @unchecked Sendable {
     public func reset() {
         lock.lock(); defer { lock.unlock() }
         cells.removeAll(); hasOrigin = false
+        firstSampleTimeMs = nil; lastSampleTimeMs = nil
+    }
+
+    /// Time range of the samples that painted this grid, persisted in the incident grid file so a restart
+    /// keeps the coverage Start/Finish. Nil in files written before these fields existed.
+    public var firstSampleTimeMs: Int64?
+    public var lastSampleTimeMs: Int64?
+
+    /// Oldest and newest cell passLastSeenMs (> 0), used when neither the grid file nor an archive has the range.
+    public func passSeenRangeMs() -> (Int64, Int64)? {
+        lock.lock(); defer { lock.unlock() }
+        let seen = cells.values.compactMap { $0.passLastSeenMs }.filter { $0 > 0 }
+        guard let a = seen.min(), let b = seen.max() else { return nil }
+        return (a, b)
     }
 
     // MARK: Persistence (one JSON file per incident)
@@ -276,6 +290,9 @@ public final class MapCoverageGrid: @unchecked Sendable {
         var originLongitude: Double
         var hasOrigin: Bool
         var cells: [StoredCell]
+        /// Coverage time range; absent in files written before these fields existed.
+        var firstSampleTimeMs: Int64?
+        var lastSampleTimeMs: Int64?
     }
 
     public func encoded() throws -> Data {
@@ -283,8 +300,13 @@ public final class MapCoverageGrid: @unchecked Sendable {
         let stored = Stored(version: 1, cellSizeMeters: cellSizeMeters, originLatitude: originLatitude,
                             originLongitude: originLongitude, hasOrigin: hasOrigin,
                             cells: cells.map { k, v in let (x, y) = Self.index(k); return StoredCell(x: x, y: y, c: v) }
-                                .sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y })
-        return try JSONEncoder().encode(stored)
+                                .sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y },
+                            firstSampleTimeMs: firstSampleTimeMs, lastSampleTimeMs: lastSampleTimeMs)
+        // Sorted keys make the encoding deterministic, so byte comparison of re-encoded grids is reliable
+        // (JSONEncoder otherwise does not guarantee key order).
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(stored)
     }
 
     public func load(_ data: Data) throws {
@@ -293,6 +315,8 @@ public final class MapCoverageGrid: @unchecked Sendable {
         cellSizeMeters = s.cellSizeMeters
         originLatitude = s.originLatitude; originLongitude = s.originLongitude; hasOrigin = s.hasOrigin
         cells.removeAll()
+        firstSampleTimeMs = s.firstSampleTimeMs
+        lastSampleTimeMs = s.lastSampleTimeMs
         for c in s.cells {
             var cell = c.c
             // Legacy files have no pass arrays: one pass at the best px/ft.

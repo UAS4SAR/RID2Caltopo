@@ -226,22 +226,41 @@ public final class MapCoverageController {
         for m in CoverageSensorMode.allCases {
             let g = grid(for: m)
             let state = st(m)
-            if let latest = archives.first(where: { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == m }),
-               g.count > 0, latest.cellCount == g.count {
+            let latest = archives.first(where: { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == m })
+            let matches = latest != nil && g.count > 0
+                && MapCoverageArchiveState.matchesArchive(directory: directory, incidentID: id, mode: m, grid: g, latest: latest!)
+            if matches, let latest {
                 state.lastArchiveEntry = latest
                 state.lastArchivedAtMs = latest.archivedAtMs
-                state.firstSampleTimeMs = latest.startTimeMs
-                state.lastSampleTimeMs = latest.endTimeMs
                 state.lastDroneDesignator = latest.droneDesignator
                 state.hasUnarchivedChanges = false
             } else {
                 state.hasUnarchivedChanges = g.count > 0
+            }
+            // Coverage time range: the grid file first, then the matching archive, then the cells' last-seen times.
+            if g.count > 0 {
+                if g.firstSampleTimeMs != nil || g.lastSampleTimeMs != nil {
+                    state.firstSampleTimeMs = g.firstSampleTimeMs
+                    state.lastSampleTimeMs = g.lastSampleTimeMs
+                } else if matches, let latest {
+                    state.firstSampleTimeMs = latest.startTimeMs
+                    state.lastSampleTimeMs = latest.endTimeMs
+                } else if let (a, b) = g.passSeenRangeMs() {
+                    state.firstSampleTimeMs = a
+                    state.lastSampleTimeMs = b
+                }
+                g.firstSampleTimeMs = state.firstSampleTimeMs
+                g.lastSampleTimeMs = state.lastSampleTimeMs
             }
         }
         if visualGrid.count == 0 && irGrid.count > 0 { selectedMode = .ir }
     }
 
     public func save(directory: URL) throws {
+        for m in CoverageSensorMode.allCases {
+            grid(for: m).firstSampleTimeMs = st(m).firstSampleTimeMs
+            grid(for: m).lastSampleTimeMs = st(m).lastSampleTimeMs
+        }
         if !incidentID.isEmpty {
             try MapCoverageStore.save(visualGrid, to: directory, incidentID: incidentID, mode: .visual)
             try MapCoverageStore.save(irGrid, to: directory, incidentID: incidentID, mode: .ir)
@@ -277,6 +296,8 @@ public final class MapCoverageController {
             let t = sample.timeMs
             state.firstSampleTimeMs = state.firstSampleTimeMs.map { min($0, t) } ?? t
             state.lastSampleTimeMs = state.lastSampleTimeMs.map { max($0, t) } ?? t
+            grid(for: mode).firstSampleTimeMs = state.firstSampleTimeMs
+            grid(for: mode).lastSampleTimeMs = state.lastSampleTimeMs
             if !sample.drone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 state.lastDroneDesignator = sample.drone
             }
@@ -344,6 +365,7 @@ public final class MapCoverageController {
             sensorMode: selectedMode
         )
         hasUnarchivedChanges = false
+        MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: selectedMode, grid: grid)
         lastArchivedAtMs = entry.archivedAtMs
         lastArchiveEntry = entry
         return entry
@@ -371,6 +393,7 @@ public final class MapCoverageController {
             sensorMode: mode
         )
         state.hasUnarchivedChanges = false
+        MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: mode, grid: grid(for: mode))
         state.lastArchivedAtMs = entry.archivedAtMs
         state.lastArchiveEntry = entry
         return entry
@@ -448,6 +471,15 @@ public final class MapCoverageController {
         }
     }
 
+    /// True when both Visual and IR can be published: each has current cells, or a saved archive for this incident.
+    /// Independent of which mode is currently selected.
+    public func bothModesPublishable(directory: URL) -> Bool {
+        let archives = listArchives(directory: directory)
+        return CoverageSensorMode.allCases.allSatisfy { mode in
+            grid(for: mode).count > 0 || archives.contains { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == mode }
+        }
+    }
+
     public func listArchives(directory: URL) -> [MapCoverageArchiveEntry] {
         let inc = incidentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incidentID
         return MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: inc)
@@ -463,10 +495,13 @@ public final class MapCoverageController {
             brush(for: mode).reset()
             firstSampleTimeMs = entry.startTimeMs
             lastSampleTimeMs = entry.endTimeMs
+            grid(for: mode).firstSampleTimeMs = entry.startTimeMs
+            grid(for: mode).lastSampleTimeMs = entry.endTimeMs
             lastDroneDesignator = entry.droneDesignator
             lastArchivedAtMs = entry.archivedAtMs
             lastArchiveEntry = entry
             hasUnarchivedChanges = false
+            MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: mode, grid: grid(for: mode))
             try save(directory: directory)
         }
         return ok
@@ -491,5 +526,44 @@ public final class MapCoverageController {
         let minAlpha = min(Self.minShadingAlpha, maxAlpha)
         let alpha = scored > 0 ? minAlpha + (maxAlpha - minAlpha) * min(1, ratio) : minAlpha
         return MapCoverageColor.rgba(pixelsPerFoot: ratio, required: 1, alpha: alpha)
+    }
+}
+
+/// Tracks whether a mode's grid changed since it was last archived, by content rather than cell count.
+/// The archived grid snapshot is stored next to the incident file so the state survives restarts.
+enum MapCoverageArchiveState {
+    static func markerURL(directory: URL, incidentID: String, mode: CoverageSensorMode) -> URL {
+        let base = MapCoverageStore.fileName(incidentID: incidentID, mode: mode)
+        let stem = base.hasSuffix(".json") ? String(base.dropLast(5)) : base
+        return directory.appendingPathComponent("\(stem).archived.grid.json")
+    }
+
+    static func record(directory: URL, incidentID: String, mode: CoverageSensorMode, grid: MapCoverageGrid) {
+        guard let data = try? grid.encoded() else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: markerURL(directory: directory, incidentID: incidentID, mode: mode), options: .atomic)
+    }
+
+    private static func sameContent(_ a: MapCoverageGrid, _ b: MapCoverageGrid) -> Bool {
+        guard a.count == b.count, let da = try? a.encoded(), let db = try? b.encoded() else { return false }
+        let ga = MapCoverageGrid(); let gb = MapCoverageGrid()
+        guard (try? ga.load(da)) != nil, (try? gb.load(db)) != nil else { return false }
+        // The coverage time range is metadata, not grid content.
+        ga.firstSampleTimeMs = nil; ga.lastSampleTimeMs = nil
+        gb.firstSampleTimeMs = nil; gb.lastSampleTimeMs = nil
+        guard let na = try? ga.encoded(), let nb = try? gb.encoded() else { return false }
+        return na == nb
+    }
+
+    /// True when `grid` is identical to the grid recorded at the last archive (or, for older data, to `latest`'s snapshot).
+    static func matchesArchive(directory: URL, incidentID: String, mode: CoverageSensorMode, grid: MapCoverageGrid, latest: MapCoverageArchiveEntry) -> Bool {
+        let marker = markerURL(directory: directory, incidentID: incidentID, mode: mode)
+        if let data = try? Data(contentsOf: marker) {
+            let recorded = MapCoverageGrid()
+            if (try? recorded.load(data)) != nil { return sameContent(recorded, grid) }
+        }
+        let archived = MapCoverageGrid()
+        let loaded = (try? MapCoverageArchiveStore.loadGrid(archived, cluesDirectory: directory, entry: latest, mode: mode)) ?? false
+        return loaded && sameContent(archived, grid)
     }
 }

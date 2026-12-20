@@ -1,6 +1,7 @@
 package org.ncssar.rid2caltopo.coverage
 
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
@@ -93,18 +94,28 @@ object MapCoverageGate {
 
 /** Per-cell record. Best values are kept, so a repeat pass can improve a cell. */
 data class MapCoverageCell(
+    @SerializedName("bestPixelsPerFoot")
     var bestPixelsPerFoot: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0), // wide, zoom, ir
+    @SerializedName("sensorPackage")
     var sensorPackage: String = "",
     /** Bit i set: viewed while the camera heading was in sector i (16 sectors of 22.5 degrees). */
+    @SerializedName("sectorMask")
     var sectorMask: Int = 0,
+    @SerializedName("pilots")
     val pilots: MutableList<String> = mutableListOf(),
+    @SerializedName("drones")
     val drones: MutableList<String> = mutableListOf(),
     /** Peak px/ft of each distinct pass (at most [MAX_PASSES] highest). Null in legacy files. */
+    @SerializedName("passPeaks")
     var passPeaks: MutableList<Double>? = null,
     /** Active pass state (persisted so a restart does not invent passes). */
+    @SerializedName("passLastSeenMs")
     var passLastSeenMs: Long = 0L,
+    @SerializedName("passStartHeading")
     var passStartHeading: Double = 0.0,
+    @SerializedName("passActivePeak")
     var passActivePeak: Double = 0.0,
+    @SerializedName("passActive")
     var passActive: Boolean = false,
 ) {
     fun copyDeep() = MapCoverageCell(bestPixelsPerFoot.copyOf(), sensorPackage, sectorMask, pilots.toMutableList(), drones.toMutableList(),
@@ -240,28 +251,56 @@ class MapCoverageGrid(cellSizeMeters: Double = 5.0) {
 
     /** Reset: clears all cells and the origin. */
     @Synchronized
-    fun reset() { cells.clear(); hasOrigin = false }
+    fun reset() { cells.clear(); hasOrigin = false; firstSampleTimeMs = null; lastSampleTimeMs = null }
+
+    /**
+     * Time range of the samples that painted this grid, persisted in the incident grid file so a restart
+     * keeps the coverage Start/Finish. Null in files written before these fields existed.
+     */
+    @Volatile var firstSampleTimeMs: Long? = null
+    @Volatile var lastSampleTimeMs: Long? = null
+
+    /** Oldest and newest cell passLastSeenMs (> 0), used when neither the grid file nor an archive has the range. */
+    @Synchronized
+    fun passSeenRangeMs(): Pair<Long, Long>? {
+        val seen = cells.values.map { it.passLastSeenMs }.filter { it > 0L }
+        return if (seen.isEmpty()) null else seen.min() to seen.max()
+    }
 
     // Persistence (one JSON file per incident)
 
-    private data class StoredCell(val x: Int, val y: Int, val c: MapCoverageCell)
-    private data class Stored(val version: Int, val cellSizeMeters: Double, val originLatitude: Double,
-                              val originLongitude: Double, val hasOrigin: Boolean, val cells: List<StoredCell>)
+    internal data class StoredCell(
+        @SerializedName("x") val x: Int,
+        @SerializedName("y") val y: Int,
+        @SerializedName("c") val c: MapCoverageCell,
+    )
+    internal data class Stored(
+        @SerializedName("version") val version: Int,
+        @SerializedName("cellSizeMeters") val cellSizeMeters: Double,
+        @SerializedName("originLatitude") val originLatitude: Double,
+        @SerializedName("originLongitude") val originLongitude: Double,
+        @SerializedName("hasOrigin") val hasOrigin: Boolean,
+        @SerializedName("cells") val cells: List<StoredCell>,
+        @SerializedName("firstSampleTimeMs") val firstSampleTimeMs: Long? = null,
+        @SerializedName("lastSampleTimeMs") val lastSampleTimeMs: Long? = null,
+    )
 
     @Synchronized
     fun encoded(): String {
         val list = cells.map { (k, v) -> val (x, y) = index(k); StoredCell(x, y, v) }
             .sortedWith(compareBy({ it.x }, { it.y }))
-        return Gson().toJson(Stored(1, cellSizeMeters, originLatitude, originLongitude, hasOrigin, list))
+        return Gson().toJson(Stored(1, cellSizeMeters, originLatitude, originLongitude, hasOrigin, list, firstSampleTimeMs, lastSampleTimeMs))
     }
 
     @Synchronized
     fun load(json: String) {
-        val s = Gson().fromJson(json, Stored::class.java) ?: throw IllegalArgumentException("invalid coverage file")
+        val s = Gson().fromJson(MapCoverageJsonCompat.grid(json), Stored::class.java) ?: throw IllegalArgumentException("invalid coverage file")
         if (s.version != 1) throw IllegalArgumentException("unsupported coverage version")
         cellSizeMeters = s.cellSizeMeters
         originLatitude = s.originLatitude; originLongitude = s.originLongitude; hasOrigin = s.hasOrigin
         cells.clear()
+        firstSampleTimeMs = s.firstSampleTimeMs
+        lastSampleTimeMs = s.lastSampleTimeMs
         for (c in s.cells ?: emptyList()) {
             val cell = c.c
             // Gson may leave defaults null for missing fields in older files.
