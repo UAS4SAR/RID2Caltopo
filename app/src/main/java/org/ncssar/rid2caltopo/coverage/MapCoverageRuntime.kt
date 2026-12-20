@@ -30,6 +30,8 @@ object MapCoverageRuntime {
     private const val SAVE_EVERY_MS = 10_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val saveLock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
     private var app: Application? = null
     private lateinit var controllerRef: MapCoverageController
@@ -67,13 +69,19 @@ object MapCoverageRuntime {
         if (started) return
         val application = context.applicationContext as Application
         app = application
+        // Stored settings are read on Dispatchers.IO, never on the main thread (StrictMode startup check).
         controllerRef = MapCoverageController(
-            SharedPreferencesCoverageSettingsStore(application.getSharedPreferences("map_coverage", Context.MODE_PRIVATE))
+            SharedPreferencesCoverageSettingsStore(application.getSharedPreferences("map_coverage", Context.MODE_PRIVATE)),
+            loadSettingsNow = false,
         )
         _settings.value = controllerRef.settings
         started = true
         registerActivityTracking(application)
-        scope.launch { loop(application) }
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { controllerRef.loadStoredSettings() } }
+            changed()
+            loop(application)
+        }
     }
 
     // Activities seen through Application lifecycle callbacks (no hidden-API reflection).
@@ -90,7 +98,7 @@ object MapCoverageRuntime {
             override fun onActivityStarted(activity: android.app.Activity) { synchronized(activities) { activities.add(activity) } }
             override fun onActivityResumed(activity: android.app.Activity) { synchronized(activities) { activities.add(activity) } }
             override fun onActivityPaused(activity: android.app.Activity) {}
-            override fun onActivityStopped(activity: android.app.Activity) { saveNow() }
+            override fun onActivityStopped(activity: android.app.Activity) { saveNowAsync() }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) { synchronized(activities) { activities.remove(activity) } }
         })
@@ -141,7 +149,7 @@ object MapCoverageRuntime {
                 if (viewModel == null && controllerRef.displayVisible && controllerRef.seiAvailable) _status.value = "Waiting for drone telemetry"
                 if (dirty && now - lastSave >= SAVE_EVERY_MS) {
                     lastSave = now
-                    withContext(Dispatchers.IO) { controllerRef.save(cluesDir()) }
+                    withContext(Dispatchers.IO) { synchronized(saveLock) { controllerRef.save(cluesDir()) } }
                     dirty = false
                 }
             } catch (_: Throwable) {
@@ -204,14 +212,29 @@ object MapCoverageRuntime {
     fun setCustomTarget(mode: CoverageSensorMode, pxPerFoot: Double) { controllerRef.setCustomTarget(mode, pxPerFoot); changed() }
 
     fun reset() {
-        controllerRef.reset(cluesDir())
+        controllerRef.reset(null)
         dirty = false
         _revision.value++
     }
 
     fun saveNow() {
         if (!started) return
-        try { controllerRef.save(cluesDir()); dirty = false } catch (_: Throwable) {}
+        try { synchronized(saveLock) { controllerRef.save(cluesDir()) }; dirty = false } catch (_: Throwable) {}
+    }
+
+    /** Lifecycle save (onActivityStopped): writes on Dispatchers.IO so the main thread does no disk I/O. */
+    fun saveNowAsync() {
+        if (!started) return
+        ioScope.launch { saveNow() }
+    }
+
+    /** Reset after the user confirms; the incident file rewrite runs on Dispatchers.IO. */
+    fun resetAsync() {
+        if (!started) return
+        controllerRef.reset(null)
+        dirty = false
+        _revision.value++
+        ioScope.launch { saveNow() }
     }
 
     /** Archives current coverage as a GeoTIFF + restorable snapshot on IO dispatcher. */
@@ -264,9 +287,22 @@ object MapCoverageRuntime {
         changed()
     }
 
+    /** Archive modes resolved on Dispatchers.IO, so UI reads never touch disk. */
+    private val archiveModes = java.util.concurrent.ConcurrentHashMap<String, CoverageSensorMode>()
+
     /** Archive mode, resolving legacy archives without sensorMode from their grid. */
-    fun archiveMode(entry: MapCoverageArchiveEntry): CoverageSensorMode =
-        runCatching { MapCoverageArchiveStore.sensorModeOf(cluesDir(), entry) }.getOrDefault(CoverageSensorMode.VISUAL)
+    fun archiveMode(entry: MapCoverageArchiveEntry): CoverageSensorMode {
+        CoverageSensorMode.fromKey(entry.sensorMode)?.let { return it }
+        return archiveModes[entry.archiveId] ?: CoverageSensorMode.VISUAL
+    }
+
+    /** Resolves and caches archive modes; disk reads happen here, so call on an I/O thread. */
+    private fun cacheArchiveModes(entries: List<MapCoverageArchiveEntry>) {
+        for (e in entries) {
+            if (CoverageSensorMode.fromKey(e.sensorMode) != null || archiveModes.containsKey(e.archiveId)) continue
+            archiveModes[e.archiveId] = runCatching { MapCoverageArchiveStore.sensorModeOf(cluesDir(), e) }.getOrDefault(CoverageSensorMode.VISUAL)
+        }
+    }
 
     fun archiveLabel(entry: MapCoverageArchiveEntry): String = MapCoverageArchiveLabel.format(entry, archiveMode(entry))
 
@@ -353,9 +389,12 @@ object MapCoverageRuntime {
     suspend fun publishNow(): Result<MapCoveragePublisher.Outcome.Published> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.withContext(publishScope.coroutineContext) { publishNowInternal() } }
 
-    /** True when both Visual and IR have current cells or a saved archive. */
-    fun bothModesAvailable(): Boolean = CoverageSensorMode.entries.all { m ->
-        controllerRef.cellCount(m) > 0 || runCatching { controllerRef.listArchives(cluesDir()).any { archiveMode(it) == m } }.getOrDefault(false)
+    /** True when both Visual and IR have current cells or a saved archive. Reads archives on Dispatchers.IO. */
+    suspend fun bothModesAvailableNow(): Boolean = withContext(Dispatchers.IO) {
+        val archives = runCatching { controllerRef.listArchives(cluesDir()) }.getOrDefault(emptyList()).also { cacheArchiveModes(it) }
+        CoverageSensorMode.entries.all { m ->
+            controllerRef.cellCount(m) > 0 || archives.any { archiveMode(it) == m }
+        }
     }
 
     /**
@@ -459,7 +498,7 @@ object MapCoverageRuntime {
 
     /** Saved coverage archives for the current incident, newest first. */
     suspend fun listArchivesNow(): List<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
-        runCatching { controllerRef.listArchives(cluesDir()) }.getOrDefault(emptyList())
+        runCatching { controllerRef.listArchives(cluesDir()) }.getOrDefault(emptyList()).also { cacheArchiveModes(it) }
     }
 
     /** Restores a saved archive onto the map. */

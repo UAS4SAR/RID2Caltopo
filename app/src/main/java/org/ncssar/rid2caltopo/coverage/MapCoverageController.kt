@@ -10,6 +10,8 @@ class MapCoverageController(
     private val prefs: MapCoverageSettingsStore,
     private val visualGrid: MapCoverageGrid = MapCoverageGrid(),
     private val visualBrush: MapCoverageBrush = MapCoverageBrush(),
+    /** When false, stored settings are not read here (no disk I/O); call [loadStoredSettings] later, e.g. on an I/O thread. */
+    loadSettingsNow: Boolean = true,
 ) {
     private val irGrid = MapCoverageGrid()
     private val irBrush = MapCoverageBrush()
@@ -64,8 +66,12 @@ class MapCoverageController(
         selectedMode = mode
         userChoseModeWithCells = false
     }
-    var settings: MapCoverageSettings = prefs.load()
+    @Volatile var settings: MapCoverageSettings = if (loadSettingsNow) prefs.load() else MapCoverageSettings(enabled = true)
         private set
+    /** False until stored settings have been read (always true when loaded in the constructor). */
+    @Volatile var storedSettingsLoaded: Boolean = loadSettingsNow
+        private set
+    private var settingsChangedBeforeLoad = false
     var incidentId: String = ""
         private set
     /** True when the current stream carries SEI telemetry; without it coverage is unsupported. */
@@ -117,13 +123,34 @@ class MapCoverageController(
     val toggleUnavailableReason: String?
         get() = if (seiAvailable) null else "Coverage needs SEI telemetry from the drone's video stream."
 
+    /**
+     * Reads stored settings (disk I/O; call off the main thread) and applies them unless settings were
+     * changed after construction, in which case the newer in-memory settings win and are saved.
+     */
+    @Synchronized
+    fun loadStoredSettings() {
+        if (storedSettingsLoaded) return
+        val loaded = prefs.load()
+        val explicit = prefs.hasExplicitEnabled()
+        if (settingsChangedBeforeLoad) {
+            prefs.save(settings)
+        } else {
+            settings = loaded
+            userChoseEnabled = explicit
+        }
+        storedSettingsLoaded = true
+    }
+
+    @Synchronized
     fun updateSettings(transform: (MapCoverageSettings) -> MapCoverageSettings) {
+        if (!storedSettingsLoaded) settingsChangedBeforeLoad = true
         settings = transform(settings)
         prefs.save(settings)
     }
 
-    private var userChoseEnabled = prefs.hasExplicitEnabled()
+    private var userChoseEnabled = if (loadSettingsNow) prefs.hasExplicitEnabled() else false
 
+    @Synchronized
     fun setSeiAvailable(available: Boolean) {
         seiAvailable = available
         if (available) seiSeen = true
@@ -132,6 +159,7 @@ class MapCoverageController(
     }
 
     /** Toggle. Turning on fails (returns false) when SEI telemetry is unavailable. */
+    @Synchronized
     fun setEnabled(enabled: Boolean): Boolean {
         if (enabled && !seiAvailable) return false
         updateSettings { it.copy(enabled = enabled) }

@@ -285,7 +285,8 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     enabled = !busy && (cellCount > 0 || modeArchiveCount > 0),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Publish ${selectedMode.displayName} to CalTopo") }
-                val bothAvailable = remember(revision, archiveSummary, archivesVersion) { MapCoverageRuntime.bothModesAvailable() }
+                var bothAvailable by remember { mutableStateOf(false) }
+                LaunchedEffect(revision, archiveSummary, archivesVersion) { bothAvailable = MapCoverageRuntime.bothModesAvailableNow() }
                 if (bothAvailable) {
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
@@ -346,7 +347,7 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                                 busy = false
                                 res.fold(
                                     onSuccess = { e ->
-                                        MapCoverageRuntime.reset()
+                                        MapCoverageRuntime.resetAsync()
                                         archivesVersion++
                                         actionMessage = "Saved ${e.droneDesignator} and reset coverage."
                                     },
@@ -355,7 +356,7 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                             }
                             confirmReset = false
                         }) { Text("Save & Reset") }
-                        TextButton(onClick = { MapCoverageRuntime.reset(); confirmReset = false; actionMessage = "Coverage reset without saving." }) {
+                        TextButton(onClick = { MapCoverageRuntime.resetAsync(); confirmReset = false; actionMessage = "Coverage reset without saving." }) {
                             Text("Discard & Reset")
                         }
                     }
@@ -368,7 +369,7 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                 title = { Text("Reset ${selectedMode.displayName} coverage?") },
                 text = { Text("All recorded ${selectedMode.displayName} coverage for this incident is deleted. Saved coverage can still be restored.") },
                 confirmButton = {
-                    TextButton(onClick = { MapCoverageRuntime.reset(); confirmReset = false }) { Text("Reset") }
+                    TextButton(onClick = { MapCoverageRuntime.resetAsync(); confirmReset = false }) { Text("Reset") }
                 },
                 dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
             )
