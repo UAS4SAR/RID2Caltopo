@@ -38,6 +38,12 @@ public final class UserDefaultsCoverageSettingsStore: MapCoverageSettingsStore {
         if let preset = defaults.string(forKey: "coverage_target_preset") {
             s.targetPreset = MapCoverageTargetPreset.fromKey(preset).rawValue
         }
+        if defaults.object(forKey: "coverage_view_depth") != nil {
+            s.viewDepth = MapCoverageSettings.clampViewDepth(defaults.double(forKey: "coverage_view_depth"))
+        }
+        if defaults.object(forKey: "coverage_min_dwell_s") != nil {
+            s.minDwellSeconds = MapCoverageSettings.clampMinDwell(defaults.double(forKey: "coverage_min_dwell_s"))
+        }
         return s
     }
 
@@ -48,6 +54,8 @@ public final class UserDefaultsCoverageSettingsStore: MapCoverageSettingsStore {
         defaults.set(settings.requiredPixelsPerFoot, forKey: "coverage_required_ppf")
         defaults.set(settings.requiredIRPixelsPerFoot, forKey: "coverage_required_ir_ppf")
         defaults.set(settings.targetPreset, forKey: "coverage_target_preset")
+        defaults.set(MapCoverageSettings.clampViewDepth(settings.viewDepth), forKey: "coverage_view_depth")
+        defaults.set(MapCoverageSettings.clampMinDwell(settings.minDwellSeconds), forKey: "coverage_min_dwell_s")
     }
 }
 
@@ -66,6 +74,8 @@ public final class MapCoverageController {
         var hasUnarchivedChanges = false
         var lastArchivedAtMs: Int64?
         var lastArchiveEntry: MapCoverageArchiveEntry?
+        /// Counts content changes of this mode, so an archive finished later does not mark newer painting as archived.
+        var contentVersion = 0
         func clearSession() {
             firstSampleTimeMs = nil; lastSampleTimeMs = nil; lastDroneDesignator = ""
             lastArchivedAtMs = nil; lastArchiveEntry = nil
@@ -192,6 +202,18 @@ public final class MapCoverageController {
 
     public func setBidirectional(_ on: Bool) { updateSettings { $0.bidirectional = on } }
 
+    /// View Depth: fraction of the camera view, from the bottom edge upward, painted as coverage (25%-100%).
+    public func setViewDepth(_ depth: Double) {
+        guard depth.isFinite else { return }
+        updateSettings { $0.viewDepth = MapCoverageSettings.clampViewDepth(depth) }
+    }
+
+    /// Min Dwell in seconds (0.5-5.0): dwell at which a pass gets full credit.
+    public func setMinDwellSeconds(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        updateSettings { $0.minDwellSeconds = MapCoverageSettings.clampMinDwell(seconds) }
+    }
+
     /// Target Size preset. Named presets set both Visual and IR thresholds; Custom keeps the current thresholds.
     public func setTargetPreset(_ preset: MapCoverageTargetPreset) {
         updateSettings { s in
@@ -221,14 +243,47 @@ public final class MapCoverageController {
         userChoseModeWithCells = false
         lastLiveMode = nil
         for m in CoverageSensorMode.allCases { st(m).clearSession() }
-        try MapCoverageStore.loadModes(visual: visualGrid, ir: irGrid, from: directory, incidentID: id)
-        let archives = MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: id)
+        let loaded = try Self.loadIncidentData(id, directory: directory)
+        visualGrid.copyFrom(loaded.visual); irGrid.copyFrom(loaded.ir)
+        installIncidentState(id, loaded: loaded)
+    }
+
+    /// Resets in-memory state for switching to an incident (no disk I/O).
+    public func beginOpenIncident(_ id: String) {
+        incidentID = id
+        visualGrid.reset(); irGrid.reset(); visualBrush.reset(); irBrush.reset()
+        selectedMode = .visual
+        userChoseModeWithCells = false
+        lastLiveMode = nil
+        for m in CoverageSensorMode.allCases { st(m).clearSession(); st(m).contentVersion += 1 }
+    }
+
+    /// Installs incident data loaded off the main thread, merging anything painted while it loaded.
+    public func installLoadedIncident(_ id: String, loaded: LoadedIncident) {
+        guard incidentID == id else { return }
+        var data = loaded
+        for m in CoverageSensorMode.allCases {
+            let g = grid(for: m)
+            if g.count > 0 {
+                let painted = g.snapshotCopy()
+                let base = m == .ir ? loaded.ir : loaded.visual
+                let merged = base.snapshotCopy()
+                if merged.hasOrigin || !painted.hasOrigin { merged.merge(from: painted) } else { merged.copyFrom(painted) }
+                data = m == .ir ? data.replacing(ir: merged) : data.replacing(visual: merged)
+                data.paintedDuringLoad[m] = painted
+            }
+        }
+        visualGrid.copyFrom(data.visual); irGrid.copyFrom(data.ir)
+        visualBrush.reset(); irBrush.reset()
+        installIncidentState(id, loaded: data)
+    }
+
+    private func installIncidentState(_ id: String, loaded: LoadedIncident) {
         for m in CoverageSensorMode.allCases {
             let g = grid(for: m)
             let state = st(m)
-            let latest = archives.first(where: { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == m })
-            let matches = latest != nil && g.count > 0
-                && MapCoverageArchiveState.matchesArchive(directory: directory, incidentID: id, mode: m, grid: g, latest: latest!)
+            let latest = loaded.latest[m]
+            let matches = (loaded.matchesLatest[m] ?? false) && loaded.paintedDuringLoad[m] == nil
             if matches, let latest {
                 state.lastArchiveEntry = latest
                 state.lastArchivedAtMs = latest.archivedAtMs
@@ -267,6 +322,66 @@ public final class MapCoverageController {
         }
     }
 
+    /// Independent copies of both grids for writing off the main thread.
+    public struct SaveSnapshot: @unchecked Sendable {
+        let incidentID: String
+        let visual: MapCoverageGrid
+        let ir: MapCoverageGrid
+        public func write(directory: URL) throws {
+            guard !incidentID.isEmpty else { return }
+            try MapCoverageStore.save(visual, to: directory, incidentID: incidentID, mode: .visual)
+            try MapCoverageStore.save(ir, to: directory, incidentID: incidentID, mode: .ir)
+        }
+    }
+
+    public func makeSaveSnapshot() -> SaveSnapshot {
+        for m in CoverageSensorMode.allCases {
+            grid(for: m).firstSampleTimeMs = st(m).firstSampleTimeMs
+            grid(for: m).lastSampleTimeMs = st(m).lastSampleTimeMs
+        }
+        return SaveSnapshot(incidentID: incidentID, visual: visualGrid.snapshotCopy(), ir: irGrid.snapshotCopy())
+    }
+
+    /// True when switching from a different open incident, whose grid is saved before the switch.
+    public func incidentToSaveBeforeOpening(_ id: String) -> Bool {
+        !incidentID.isEmpty && incidentID != id
+    }
+
+    public struct LoadedIncident: @unchecked Sendable {
+        let visual: MapCoverageGrid
+        let ir: MapCoverageGrid
+        let archives: [MapCoverageArchiveEntry]
+        /// Per mode: newest archive covering it, and whether the loaded grid equals that archive.
+        var latest: [CoverageSensorMode: MapCoverageArchiveEntry] = [:]
+        var matchesLatest: [CoverageSensorMode: Bool] = [:]
+        /// Samples painted into a mode while its incident was loading (merged in on install).
+        var paintedDuringLoad: [CoverageSensorMode: MapCoverageGrid] = [:]
+
+        func replacing(visual g: MapCoverageGrid) -> LoadedIncident {
+            LoadedIncident(visual: g, ir: ir, archives: archives, latest: latest, matchesLatest: matchesLatest, paintedDuringLoad: paintedDuringLoad)
+        }
+        func replacing(ir g: MapCoverageGrid) -> LoadedIncident {
+            LoadedIncident(visual: visual, ir: g, archives: archives, latest: latest, matchesLatest: matchesLatest, paintedDuringLoad: paintedDuringLoad)
+        }
+    }
+
+    /// Loads the stored grids and archive list for an incident (disk I/O; call off the main thread).
+    public static func loadIncidentData(_ id: String, directory: URL) throws -> LoadedIncident {
+        let visual = MapCoverageGrid()
+        let ir = MapCoverageGrid()
+        try MapCoverageStore.loadModes(visual: visual, ir: ir, from: directory, incidentID: id)
+        let archives = MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: id)
+        var loaded = LoadedIncident(visual: visual, ir: ir, archives: archives)
+        for m in CoverageSensorMode.allCases {
+            let g = m == .ir ? ir : visual
+            let latest = archives.first(where: { MapCoverageArchiveStore.covers($0, mode: m, cluesDirectory: directory) })
+            loaded.latest[m] = latest
+            loaded.matchesLatest[m] = latest != nil && g.count > 0
+                && MapCoverageArchiveState.matchesArchive(directory: directory, incidentID: id, mode: m, grid: g, latest: latest!)
+        }
+        return loaded
+    }
+
     private var lastSample: MapCoverageSample?
     private var lastResult: MapCoverageGateResult?
     private var lastSampleAtMs: Int64 = 0
@@ -302,6 +417,7 @@ public final class MapCoverageController {
                 state.lastDroneDesignator = sample.drone
             }
             state.hasUnarchivedChanges = true
+            state.contentVersion += 1
         }
         lastSample = sample
         lastResult = result
@@ -349,6 +465,65 @@ public final class MapCoverageController {
         if let directory { try save(directory: directory) }
     }
 
+    /// Reset Coverage: resets both Visual and IR coverage. Also rewrites the incident file so the reset survives a restart.
+    public func resetAll(directory: URL?) throws {
+        for m in CoverageSensorMode.allCases {
+            grid(for: m).reset(); brush(for: m).reset()
+            let state = st(m)
+            state.firstSampleTimeMs = nil
+            state.lastSampleTimeMs = nil
+            state.lastDroneDesignator = ""
+            state.hasUnarchivedChanges = false
+        }
+        if let directory { try save(directory: directory) }
+    }
+
+    private func modeRange(_ mode: CoverageSensorMode) -> (Int64?, Int64?) {
+        let state = st(mode)
+        let g = grid(for: mode)
+        return (state.firstSampleTimeMs ?? g.firstSampleTimeMs, state.lastSampleTimeMs ?? g.lastSampleTimeMs)
+    }
+
+    /// Archive Coverage: snapshots the current dataset of this incident, whichever modes have cells: Visual only,
+    /// IR only, or one combined "Visual + IR" snapshot. The snapshot is stamped with the latest coverage sample
+    /// time of the snapshotted mode(s), or the wall clock when no sample time is known.
+    @discardableResult
+    public func archiveSnapshot(directory: URL, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> MapCoverageArchiveEntry {
+        let hasVisual = visualGrid.count > 0
+        let hasIR = irGrid.count > 0
+        if !(hasVisual && hasIR) {
+            let mode: CoverageSensorMode = hasIR ? .ir : .visual
+            let (first, last) = modeRange(mode)
+            return try archiveMode(mode, directory: directory, nowMs: last ?? first ?? nowMs)
+        }
+        let inc = incidentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incidentID
+        let (vFirst, vLast) = modeRange(.visual)
+        let (iFirst, iLast) = modeRange(.ir)
+        let stamp = [vLast, iLast].compactMap { $0 }.max() ?? [vFirst, iFirst].compactMap { $0 }.max() ?? nowMs
+        let entry = try MapCoverageArchiveStore.archiveBoth(
+            visual: visualGrid,
+            ir: irGrid,
+            settings: settings,
+            cluesDirectory: directory,
+            incidentID: inc,
+            visualDrone: st(.visual).lastDroneDesignator,
+            irDrone: st(.ir).lastDroneDesignator,
+            visualStartMs: vFirst,
+            visualEndMs: vLast,
+            irStartMs: iFirst,
+            irEndMs: iLast,
+            archivedAtMs: stamp
+        )
+        for m in CoverageSensorMode.allCases {
+            let state = st(m)
+            state.hasUnarchivedChanges = false
+            MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: m, grid: grid(for: m))
+            state.lastArchivedAtMs = entry.archivedAtMs
+            state.lastArchiveEntry = entry
+        }
+        return entry
+    }
+
     /// Archives current coverage as a GeoTIFF + restorable grid snapshot + metadata.
     @discardableResult
     public func archive(directory: URL, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> MapCoverageArchiveEntry {
@@ -370,6 +545,154 @@ public final class MapCoverageController {
         lastArchiveEntry = entry
         return entry
     }
+
+
+    // MARK: - Background-I/O variants (snapshot on the main thread, disk work elsewhere, finish on the main thread)
+
+    public struct ArchiveJob: @unchecked Sendable {
+        enum Kind { case single(CoverageSensorMode), both }
+        let kind: Kind
+        let visual: MapCoverageGrid
+        let ir: MapCoverageGrid
+        let settings: MapCoverageSettings
+        let incidentID: String
+        let visualDrone: String
+        let irDrone: String
+        let visualStart: Int64?
+        let visualEnd: Int64?
+        let irStart: Int64?
+        let irEnd: Int64?
+        let stamp: Int64?
+        let nowMs: Int64
+        let versions: [CoverageSensorMode: Int]
+        let directory: URL
+
+        /// Disk I/O: writes the archive files. Call off the main thread.
+        public func run() throws -> MapCoverageArchiveEntry {
+            switch kind {
+            case .both:
+                let stamp = [visualEnd, irEnd].compactMap { $0 }.max() ?? [visualStart, irStart].compactMap { $0 }.max() ?? nowMs
+                let entry = try MapCoverageArchiveStore.archiveBoth(
+                    visual: visual, ir: ir, settings: settings, cluesDirectory: directory, incidentID: incidentID,
+                    visualDrone: visualDrone, irDrone: irDrone,
+                    visualStartMs: visualStart, visualEndMs: visualEnd, irStartMs: irStart, irEndMs: irEnd,
+                    archivedAtMs: stamp)
+                for m in CoverageSensorMode.allCases {
+                    MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: m, grid: m == .ir ? ir : visual)
+                }
+                return entry
+            case .single(let mode):
+                let g = mode == .ir ? ir : visual
+                let entry = try MapCoverageArchiveStore.archive(
+                    grid: g, settings: settings, cluesDirectory: directory, incidentID: incidentID,
+                    droneDesignator: mode == .ir ? irDrone : visualDrone,
+                    startTimeMs: mode == .ir ? irStart : visualStart,
+                    endTimeMs: mode == .ir ? irEnd : visualEnd,
+                    archivedAtMs: stamp ?? nowMs,
+                    sensorMode: mode)
+                MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: mode, grid: g)
+                return entry
+            }
+        }
+    }
+
+    private var standaloneIncidentID: String {
+        incidentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incidentID
+    }
+
+    private func makeArchiveJob(kind: ArchiveJob.Kind, stamp: Int64?, nowMs: Int64, directory: URL) -> ArchiveJob {
+        let (vFirst, vLast) = modeRange(.visual)
+        let (iFirst, iLast) = modeRange(.ir)
+        return ArchiveJob(kind: kind, visual: visualGrid.snapshotCopy(), ir: irGrid.snapshotCopy(), settings: settings,
+                          incidentID: standaloneIncidentID,
+                          visualDrone: st(.visual).lastDroneDesignator, irDrone: st(.ir).lastDroneDesignator,
+                          visualStart: vFirst, visualEnd: vLast, irStart: iFirst, irEnd: iLast,
+                          stamp: stamp, nowMs: nowMs,
+                          versions: Dictionary(uniqueKeysWithValues: CoverageSensorMode.allCases.map { ($0, st($0).contentVersion) }),
+                          directory: directory)
+    }
+
+    /// Archive Coverage snapshot job (same scope rules as archiveSnapshot).
+    public func makeArchiveSnapshotJob(directory: URL, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> ArchiveJob {
+        if !(visualGrid.count > 0 && irGrid.count > 0) {
+            let mode: CoverageSensorMode = irGrid.count > 0 ? .ir : .visual
+            let (first, last) = modeRange(mode)
+            return makeArchiveJob(kind: .single(mode), stamp: last ?? first ?? nowMs, nowMs: nowMs, directory: directory)
+        }
+        return makeArchiveJob(kind: .both, stamp: nil, nowMs: nowMs, directory: directory)
+    }
+
+    /// Archive job for one mode.
+    public func makeArchiveJob(mode: CoverageSensorMode, directory: URL, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> ArchiveJob {
+        makeArchiveJob(kind: .single(mode), stamp: nowMs, nowMs: nowMs, directory: directory)
+    }
+
+    /// Records a finished archive job; modes painted since the snapshot stay marked unarchived.
+    public func finishArchive(_ job: ArchiveJob, entry: MapCoverageArchiveEntry) {
+        let modes: [CoverageSensorMode]
+        switch job.kind {
+        case .both: modes = CoverageSensorMode.allCases
+        case .single(let m): modes = [m]
+        }
+        for m in modes {
+            let state = st(m)
+            if state.contentVersion == job.versions[m] { state.hasUnarchivedChanges = false }
+            state.lastArchivedAtMs = entry.archivedAtMs
+            state.lastArchiveEntry = entry
+        }
+    }
+
+    public struct PublishPlan: Sendable {
+        public let mode: CoverageSensorMode
+        public let empty: Bool
+        public let last: MapCoverageArchiveEntry?
+        public let unarchived: Bool
+        public let incidentID: String
+    }
+
+    public func publishPlan(mode: CoverageSensorMode) -> PublishPlan {
+        PublishPlan(mode: mode, empty: grid(for: mode).count == 0, last: st(mode).lastArchiveEntry,
+                    unarchived: st(mode).hasUnarchivedChanges, incidentID: incidentID)
+    }
+
+    public enum PublishStep: @unchecked Sendable {
+        case done(MapCoveragePublishRequest)
+        case archive
+    }
+
+    /// Disk I/O for preparePublish that does not need the live grid. Call off the main thread.
+    public static func publishStep(_ plan: PublishPlan, directory: URL, settings: MapCoverageSettings,
+                                   nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> PublishStep {
+        if plan.empty {
+            let saved = listArchivesFor(plan, directory: directory).first { entry in
+                guard MapCoverageArchiveStore.covers(entry, mode: plan.mode, cluesDirectory: directory) else { return false }
+                let url = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: entry, mode: plan.mode)
+                let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+                return size > 0
+            }
+            guard let saved else { throw MapCoveragePublishError.noCoverage }
+            return .done(try MapCoveragePublishRequest.build(entry: saved, geoTiffURL: renderPublishGeoTiff(directory: directory, entry: saved, mode: plan.mode, settings: settings)))
+        }
+        let last = plan.last.flatMap { MapCoverageArchiveStore.covers($0, mode: plan.mode, cluesDirectory: directory) ? $0 : nil }
+        if plan.unarchived || last == nil { return .archive }
+        if let existing = last, FileManager.default.fileExists(atPath: MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: existing, mode: plan.mode).path) {
+            return .done(try MapCoveragePublishRequest.build(entry: existing, geoTiffURL: renderPublishGeoTiff(directory: directory, entry: existing, mode: plan.mode, settings: settings)))
+        }
+        return .archive
+    }
+
+    private static func listArchivesFor(_ plan: PublishPlan, directory: URL) -> [MapCoverageArchiveEntry] {
+        let inc = plan.incidentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : plan.incidentID
+        return MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: inc)
+    }
+
+    /// Disk I/O: renders the GeoTIFF to publish and builds the request. Call off the main thread.
+    public static func publishRequest(entry: MapCoverageArchiveEntry, directory: URL, mode: CoverageSensorMode,
+                                      settings: MapCoverageSettings) throws -> MapCoveragePublishRequest {
+        try MapCoveragePublishRequest.build(entry: entry, geoTiffURL: renderPublishGeoTiff(directory: directory, entry: entry, mode: mode, settings: settings))
+    }
+
+    public var currentSettings: MapCoverageSettings { settings }
 
     /// Ensures current coverage is archived to GeoTIFF and builds a publish/export request.
     public func preparePublish(directory: URL, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> MapCoveragePublishRequest {
@@ -406,25 +729,65 @@ public final class MapCoverageController {
         // bottom legend card, even when reusing an archive written by an older build.
         if grid(for: mode).count == 0 {
             let saved = listArchives(directory: directory).first { entry in
-                guard MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: directory) == mode else { return false }
-                let url = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: entry)
+                guard MapCoverageArchiveStore.covers(entry, mode: mode, cluesDirectory: directory) else { return false }
+                let url = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: entry, mode: mode)
                 let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
                 return size > 0
             }
             guard let saved else { throw MapCoveragePublishError.noCoverage }
-            return try MapCoveragePublishRequest.build(entry: saved, geoTiffURL: MapCoverageArchiveStore.refreshGeoTiff(cluesDirectory: directory, entry: saved, settings: settings))
+            return try MapCoveragePublishRequest.build(entry: saved, geoTiffURL: publishGeoTiff(directory: directory, entry: saved, mode: mode))
         }
         let entry: MapCoverageArchiveEntry
         let state = st(mode)
-        let last = state.lastArchiveEntry.flatMap { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == mode ? $0 : nil }
+        let last = state.lastArchiveEntry.flatMap { MapCoverageArchiveStore.covers($0, mode: mode, cluesDirectory: directory) ? $0 : nil }
         if state.hasUnarchivedChanges || last == nil {
             entry = try archiveMode(mode, directory: directory, nowMs: nowMs)
-        } else if let existing = last, FileManager.default.fileExists(atPath: MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: existing).path) {
+        } else if let existing = last, FileManager.default.fileExists(atPath: MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: existing, mode: mode).path) {
             entry = existing
         } else {
             entry = try archiveMode(mode, directory: directory, nowMs: nowMs)
         }
-        return try MapCoveragePublishRequest.build(entry: entry, geoTiffURL: MapCoverageArchiveStore.refreshGeoTiff(cluesDirectory: directory, entry: entry, settings: settings))
+        return try MapCoveragePublishRequest.build(entry: entry, geoTiffURL: publishGeoTiff(directory: directory, entry: entry, mode: mode))
+    }
+
+    /// GeoTIFF to publish for `mode`. A combined snapshot's IR half is written beside its IR archive grid so the
+    /// snapshot's own GeoTIFFs are left as archived.
+    static func renderPublishGeoTiff(directory: URL, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode, settings: MapCoverageSettings) throws -> URL {
+        guard entry.isBoth, mode == .ir else {
+            return MapCoverageArchiveStore.refreshGeoTiff(cluesDirectory: directory, entry: entry, settings: settings)
+        }
+        let target = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: entry, mode: mode)
+        let g = MapCoverageGrid()
+        guard (try? MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: directory, entry: entry, mode: mode)) == true, g.hasOrigin, g.count > 0 else { return target }
+        let tmpDir = directory.appendingPathComponent("coverage-publish-tmp", isDirectory: true)
+        let tmp = try MapCoverageArchiveStore.archive(
+            grid: g, settings: settings, cluesDirectory: tmpDir, incidentID: entry.incidentId,
+            droneDesignator: entry.irDroneDesignator ?? entry.droneDesignator,
+            startTimeMs: entry.irStartTimeMs, endTimeMs: entry.irEndTimeMs, archivedAtMs: entry.archivedAtMs, sensorMode: .ir)
+        let rendered = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: tmpDir, entry: tmp)
+        if FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.removeItem(at: target) }
+        try FileManager.default.copyItem(at: rendered, to: target)
+        try? FileManager.default.removeItem(at: tmpDir)
+        return target
+    }
+
+    private func publishGeoTiff(directory: URL, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode) throws -> URL {
+        guard entry.isBoth, mode == .ir else {
+            return MapCoverageArchiveStore.refreshGeoTiff(cluesDirectory: directory, entry: entry, settings: settings)
+        }
+        let target = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: entry, mode: mode)
+        let g = MapCoverageGrid()
+        guard (try? MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: directory, entry: entry, mode: mode)) == true, g.hasOrigin, g.count > 0 else { return target }
+        let tmpDir = directory.appendingPathComponent("coverage-publish-tmp", isDirectory: true)
+        let tmp = try MapCoverageArchiveStore.archive(
+            grid: g, settings: settings, cluesDirectory: tmpDir, incidentID: entry.incidentId,
+            droneDesignator: entry.irDroneDesignator ?? entry.droneDesignator,
+            startTimeMs: entry.irStartTimeMs, endTimeMs: entry.irEndTimeMs, archivedAtMs: entry.archivedAtMs, sensorMode: .ir)
+        let rendered = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: tmpDir, entry: tmp)
+        if FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.removeItem(at: target) }
+        try FileManager.default.copyItem(at: rendered, to: target)
+        try? FileManager.default.removeItem(at: tmpDir)
+        return target
     }
 
     @discardableResult
@@ -440,6 +803,11 @@ public final class MapCoverageController {
             sheetID: sheetID.map { Optional($0) } ?? nil, mapID: mapID.map { Optional($0) } ?? nil)
         for m in CoverageSensorMode.allCases where st(m).lastArchiveEntry?.archiveId == updated.archiveId { st(m).lastArchiveEntry = updated }
         return updated
+    }
+
+    /// Records an archive entry whose published marks were rewritten off the main thread.
+    public func noteArchiveUpdated(_ updated: MapCoverageArchiveEntry) {
+        for m in CoverageSensorMode.allCases where st(m).lastArchiveEntry?.archiveId == updated.archiveId { st(m).lastArchiveEntry = updated }
     }
 
     /// Clears published marks and stored sheet ids for this incident's archives after removal from CalTopo.
@@ -476,7 +844,7 @@ public final class MapCoverageController {
     public func bothModesPublishable(directory: URL) -> Bool {
         let archives = listArchives(directory: directory)
         return CoverageSensorMode.allCases.allSatisfy { mode in
-            grid(for: mode).count > 0 || archives.contains { MapCoverageArchiveStore.sensorMode(of: $0, cluesDirectory: directory) == mode }
+            grid(for: mode).count > 0 || archives.contains { MapCoverageArchiveStore.covers($0, mode: mode, cluesDirectory: directory) }
         }
     }
 
@@ -485,8 +853,209 @@ public final class MapCoverageController {
         return MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: inc)
     }
 
+    /// With `merge` and an active grid that already has cells, the archived cells are merged into it instead of replacing it.
+    /// Writes restored archive-state markers. Disk I/O: call off the main thread.
+    public static func recordRestoredMarkers(directory: URL, incidentID: String, markers: [(CoverageSensorMode, MapCoverageGrid)]) {
+        for (m, g) in markers { MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: m, grid: g) }
+    }
+
+    /// Modes whose grid equals the archive just restored into them (not merged). Their archive-state marker is
+    /// written off the main thread by the caller, matching the synchronous restore paths.
+    public func restoredMarkerModes() -> [CoverageSensorMode] {
+        CoverageSensorMode.allCases.filter { !st($0).hasUnarchivedChanges && grid(for: $0).count > 0 && st($0).lastArchiveEntry != nil }
+    }
+
+    /// Applies archive grids already read off the main thread, mirroring restoreArchive(_:directory:merge:modeFilter:).
+    /// The incident save and archive-state records are left to the caller (background I/O).
+    @discardableResult
+    public func installRestored(_ entry: MapCoverageArchiveEntry, data: RestoreData, merge: Bool) -> Bool {
+        func applyBothMode(_ archived: MapCoverageGrid, _ m: CoverageSensorMode) {
+            let (start, end) = MapCoverageArchiveStore.timeRange(of: entry, mode: m)
+            let target = grid(for: m)
+            let state = st(m)
+            brush(for: m).reset()
+            if merge && target.count > 0 {
+                if target.firstSampleTimeMs == nil { target.firstSampleTimeMs = state.firstSampleTimeMs }
+                if target.lastSampleTimeMs == nil { target.lastSampleTimeMs = state.lastSampleTimeMs }
+                if archived.firstSampleTimeMs == nil { archived.firstSampleTimeMs = start }
+                if archived.lastSampleTimeMs == nil { archived.lastSampleTimeMs = end }
+                target.merge(from: archived)
+                state.firstSampleTimeMs = target.firstSampleTimeMs
+                state.lastSampleTimeMs = target.lastSampleTimeMs
+                state.hasUnarchivedChanges = true
+            } else {
+                target.copyFrom(archived)
+                target.firstSampleTimeMs = start
+                target.lastSampleTimeMs = end
+                state.firstSampleTimeMs = start
+                state.lastSampleTimeMs = end
+                state.lastDroneDesignator = m == .ir ? (entry.irDroneDesignator ?? entry.droneDesignator) : entry.droneDesignator
+                state.lastArchivedAtMs = entry.archivedAtMs
+                state.lastArchiveEntry = entry
+                state.hasUnarchivedChanges = false
+                state.contentVersion &+= 1
+            }
+        }
+        if let both = data.both {
+            for m in CoverageSensorMode.allCases {
+                guard let g = both[m] else { return false }
+                applyBothMode(g, m)
+            }
+            userChoseModeWithCells = grid(for: selectedMode).count > 0
+            return true
+        }
+        guard let archived = data.single, let m = data.mode else { return false }
+        if entry.isBoth {
+            applyBothMode(archived, m)
+            userChoseModeWithCells = grid(for: selectedMode).count > 0
+            return true
+        }
+        if merge && grid(for: m).count > 0 {
+            let target = grid(for: m)
+            if target.firstSampleTimeMs == nil { target.firstSampleTimeMs = st(m).firstSampleTimeMs }
+            if target.lastSampleTimeMs == nil { target.lastSampleTimeMs = st(m).lastSampleTimeMs }
+            if archived.firstSampleTimeMs == nil { archived.firstSampleTimeMs = entry.startTimeMs }
+            if archived.lastSampleTimeMs == nil { archived.lastSampleTimeMs = entry.endTimeMs }
+            target.merge(from: archived)
+            let state = st(m)
+            state.firstSampleTimeMs = target.firstSampleTimeMs
+            state.lastSampleTimeMs = target.lastSampleTimeMs
+            selectedMode = m
+            userChoseModeWithCells = target.count > 0
+            brush(for: m).reset()
+            state.hasUnarchivedChanges = true
+            return true
+        }
+        let target = grid(for: m)
+        target.copyFrom(archived)
+        selectedMode = m
+        userChoseModeWithCells = target.count > 0
+        brush(for: m).reset()
+        firstSampleTimeMs = entry.startTimeMs
+        lastSampleTimeMs = entry.endTimeMs
+        target.firstSampleTimeMs = entry.startTimeMs
+        target.lastSampleTimeMs = entry.endTimeMs
+        lastDroneDesignator = entry.droneDesignator
+        lastArchivedAtMs = entry.archivedAtMs
+        lastArchiveEntry = entry
+        hasUnarchivedChanges = false
+        return true
+    }
+
+    public func restoreArchive(_ entry: MapCoverageArchiveEntry, directory: URL, merge: Bool) throws -> Bool {
+        try restoreArchive(entry, directory: directory, merge: merge, modeFilter: nil)
+    }
+
+    /// Restores an archived snapshot. With `modeFilter`, only that mode's coverage is restored (from a combined
+    /// "Visual + IR" snapshot, or from a single-mode snapshot of that mode); the other mode is left untouched.
+    @discardableResult
+    public func restoreArchive(_ entry: MapCoverageArchiveEntry, directory: URL, merge: Bool, modeFilter: CoverageSensorMode?) throws -> Bool {
+        if entry.isBoth, let modeFilter { return try restoreBothMode(entry, directory: directory, merge: merge, mode: modeFilter) }
+        if entry.isBoth { return try restoreBoth(entry, directory: directory, merge: merge) }
+        if let modeFilter, MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: directory) != modeFilter { return false }
+        let mode = MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: directory)
+        if merge && grid(for: mode).count > 0 { return try mergeArchive(entry, directory: directory, mode: mode) }
+        return try restoreArchive(entry, directory: directory)
+    }
+
+    private func mergeArchive(_ entry: MapCoverageArchiveEntry, directory: URL, mode: CoverageSensorMode) throws -> Bool {
+        let archived = MapCoverageGrid()
+        guard try MapCoverageArchiveStore.loadGrid(archived, cluesDirectory: directory, entry: entry, mode: mode) else { return false }
+        let target = grid(for: mode)
+        if target.firstSampleTimeMs == nil { target.firstSampleTimeMs = st(mode).firstSampleTimeMs }
+        if target.lastSampleTimeMs == nil { target.lastSampleTimeMs = st(mode).lastSampleTimeMs }
+        if archived.firstSampleTimeMs == nil { archived.firstSampleTimeMs = entry.startTimeMs }
+        if archived.lastSampleTimeMs == nil { archived.lastSampleTimeMs = entry.endTimeMs }
+        target.merge(from: archived)
+        let state = st(mode)
+        state.firstSampleTimeMs = target.firstSampleTimeMs
+        state.lastSampleTimeMs = target.lastSampleTimeMs
+        selectedMode = mode
+        userChoseModeWithCells = target.count > 0
+        brush(for: mode).reset()
+        state.hasUnarchivedChanges = true
+        try save(directory: directory)
+        return true
+    }
+
+    /// Restores only `mode` from a combined "Visual + IR" snapshot; the other mode's grid and state are untouched.
+    private func restoreBothMode(_ entry: MapCoverageArchiveEntry, directory: URL, merge: Bool, mode: CoverageSensorMode) throws -> Bool {
+        let archived = MapCoverageGrid()
+        guard try MapCoverageArchiveStore.loadModeGrid(archived, cluesDirectory: directory, entry: entry, mode: mode) else { return false }
+        let (start, end) = MapCoverageArchiveStore.timeRange(of: entry, mode: mode)
+        let target = grid(for: mode)
+        let state = st(mode)
+        brush(for: mode).reset()
+        if merge && target.count > 0 {
+            if target.firstSampleTimeMs == nil { target.firstSampleTimeMs = state.firstSampleTimeMs }
+            if target.lastSampleTimeMs == nil { target.lastSampleTimeMs = state.lastSampleTimeMs }
+            if archived.firstSampleTimeMs == nil { archived.firstSampleTimeMs = start }
+            if archived.lastSampleTimeMs == nil { archived.lastSampleTimeMs = end }
+            target.merge(from: archived)
+            state.firstSampleTimeMs = target.firstSampleTimeMs
+            state.lastSampleTimeMs = target.lastSampleTimeMs
+            state.hasUnarchivedChanges = true
+        } else {
+            target.copyFrom(archived)
+            target.firstSampleTimeMs = start
+            target.lastSampleTimeMs = end
+            state.firstSampleTimeMs = start
+            state.lastSampleTimeMs = end
+            state.lastDroneDesignator = mode == .ir ? (entry.irDroneDesignator ?? entry.droneDesignator) : entry.droneDesignator
+            state.lastArchivedAtMs = entry.archivedAtMs
+            state.lastArchiveEntry = entry
+            state.hasUnarchivedChanges = false
+            MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: mode, grid: target)
+        }
+        userChoseModeWithCells = grid(for: selectedMode).count > 0
+        try save(directory: directory)
+        return true
+    }
+
+    /// Restores a combined "Visual + IR" snapshot into both modes (merging each mode that already has cells when `merge`).
+    private func restoreBoth(_ entry: MapCoverageArchiveEntry, directory: URL, merge: Bool) throws -> Bool {
+        var loaded: [CoverageSensorMode: MapCoverageGrid] = [:]
+        for m in CoverageSensorMode.allCases {
+            let g = MapCoverageGrid()
+            guard try MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: directory, entry: entry, mode: m) else { return false }
+            loaded[m] = g
+        }
+        for m in CoverageSensorMode.allCases {
+            guard let archived = loaded[m] else { return false }
+            let (start, end) = MapCoverageArchiveStore.timeRange(of: entry, mode: m)
+            let target = grid(for: m)
+            let state = st(m)
+            brush(for: m).reset()
+            if merge && target.count > 0 {
+                if target.firstSampleTimeMs == nil { target.firstSampleTimeMs = state.firstSampleTimeMs }
+                if target.lastSampleTimeMs == nil { target.lastSampleTimeMs = state.lastSampleTimeMs }
+                if archived.firstSampleTimeMs == nil { archived.firstSampleTimeMs = start }
+                if archived.lastSampleTimeMs == nil { archived.lastSampleTimeMs = end }
+                target.merge(from: archived)
+                state.firstSampleTimeMs = target.firstSampleTimeMs
+                state.lastSampleTimeMs = target.lastSampleTimeMs
+                state.hasUnarchivedChanges = true
+            } else {
+                target.copyFrom(archived)
+                target.firstSampleTimeMs = start
+                target.lastSampleTimeMs = end
+                state.firstSampleTimeMs = start
+                state.lastSampleTimeMs = end
+                state.lastDroneDesignator = m == .ir ? (entry.irDroneDesignator ?? entry.droneDesignator) : entry.droneDesignator
+                state.lastArchivedAtMs = entry.archivedAtMs
+                state.lastArchiveEntry = entry
+                state.hasUnarchivedChanges = false
+                MapCoverageArchiveState.record(directory: directory, incidentID: incidentID, mode: m, grid: target)
+            }
+        }
+        userChoseModeWithCells = grid(for: selectedMode).count > 0
+        try save(directory: directory)
+        return true
+    }
+
     @discardableResult
     public func restoreArchive(_ entry: MapCoverageArchiveEntry, directory: URL) throws -> Bool {
+        if entry.isBoth { return try restoreBoth(entry, directory: directory, merge: false) }
         let mode = MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: directory)
         let ok = try MapCoverageArchiveStore.loadGrid(grid(for: mode), cluesDirectory: directory, entry: entry, mode: mode)
         if ok {
@@ -515,17 +1084,21 @@ public final class MapCoverageController {
         let irRatio = settings.requiredIRPixelsPerFoot > 0 ? ir / settings.requiredIRPixelsPerFoot : 0
         guard max(vRatio, irRatio) > 0 else { return (0, 0, 0, 0) }
         // Cumulative POD across distinct passes, against the target of the sensor that saw the cell.
-        let passes = cell.scoringPasses()
-        let pod = max(visible > 0 ? MapCoveragePod.cumulative(passes, target: settings.requiredPixelsPerFoot) : 0,
-                      ir > 0 ? MapCoveragePod.cumulative(passes, target: settings.requiredIRPixelsPerFoot) : 0)
+        let passes = cell.scoringPassDwells()
+        let md = settings.minDwellSeconds
+        let pod = max(visible > 0 ? MapCoveragePod.cumulativeDwell(passes, target: settings.requiredPixelsPerFoot, minDwellSeconds: md) : 0,
+                      ir > 0 ? MapCoveragePod.cumulativeDwell(passes, target: settings.requiredIRPixelsPerFoot, minDwellSeconds: md) : 0)
         let scored = MapCoveragePod.colorRatio(pod)
+        // Seen only in passes shorter than 0.2 s of dwell: not scored, transparent.
+        if !(scored > 0), MapCoveragePod.dwellUnscored(passes) { return (0, 0, 0, 0) }
         // Only passes below the resolvability floor: still show the cell as weak (red).
         let ratio = scored > 0 ? scored : 0.01
+        let greenDepth = MapCoveragePod.greenDepth(pod: pod, passes: passes, minDwellSeconds: md)
         // Bidirectional on: cells seen from one direction only are dimmed, as in the GeoTIFF.
         let maxAlpha = (settings.bidirectional && !cell.bidirectionalCovered) ? MapCoverageGeoTiff.singleDirectionAlpha : 0.45
         let minAlpha = min(Self.minShadingAlpha, maxAlpha)
         let alpha = scored > 0 ? minAlpha + (maxAlpha - minAlpha) * min(1, ratio) : minAlpha
-        return MapCoverageColor.rgba(pixelsPerFoot: ratio, required: 1, alpha: alpha)
+        return MapCoverageColor.rgba(pixelsPerFoot: ratio, required: 1, alpha: alpha, greenDepth: greenDepth)
     }
 }
 
@@ -558,12 +1131,26 @@ enum MapCoverageArchiveState {
     /// True when `grid` is identical to the grid recorded at the last archive (or, for older data, to `latest`'s snapshot).
     static func matchesArchive(directory: URL, incidentID: String, mode: CoverageSensorMode, grid: MapCoverageGrid, latest: MapCoverageArchiveEntry) -> Bool {
         let marker = markerURL(directory: directory, incidentID: incidentID, mode: mode)
-        if let data = try? Data(contentsOf: marker) {
+        if let data = try? MapCoverageGzip.readJSON(marker) {
             let recorded = MapCoverageGrid()
             if (try? recorded.load(data)) != nil { return sameContent(recorded, grid) }
         }
         let archived = MapCoverageGrid()
         let loaded = (try? MapCoverageArchiveStore.loadGrid(archived, cluesDirectory: directory, entry: latest, mode: mode)) ?? false
         return loaded && sameContent(archived, grid)
+    }
+}
+
+
+/// Archive grids read off the main thread for a restore: "both" for a combined snapshot restored into both modes,
+/// otherwise "single" with its "mode".
+public struct RestoreData: @unchecked Sendable {
+    public let mode: CoverageSensorMode?
+    public let single: MapCoverageGrid?
+    public let both: [CoverageSensorMode: MapCoverageGrid]?
+    public init(mode: CoverageSensorMode?, single: MapCoverageGrid?, both: [CoverageSensorMode: MapCoverageGrid]?) {
+        self.mode = mode
+        self.single = single
+        self.both = both
     }
 }

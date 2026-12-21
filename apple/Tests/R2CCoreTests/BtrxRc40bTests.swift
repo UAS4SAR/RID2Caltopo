@@ -91,6 +91,7 @@ final class BtrxRc40bTests: XCTestCase {
         XCTAssertNil(rig.model.snapshot().pairedPod)
         XCTAssertNil(rig.model.snapshot().gateDroneBuild)
         rig.live(P.NEW_SIGNAL)
+        rig.podKeys()
         let s = rig.model.snapshot()
         XCTAssertEqual(s.pairedPod?.node, rig.pod)
         XCTAssertEqual(s.podBuild, .OK(build: 0x0115))
@@ -113,6 +114,7 @@ final class BtrxRc40bTests: XCTestCase {
         rig.model.restorePairedPod(Model.PairedPod(node: rig.pod, podId: rig.podId, devA: 1, devB: 2))
         rig.health(build: 0x010F, backlog: true)
         rig.live(P.STEER)
+        rig.podKeys()
         let s = rig.model.snapshot()
         XCTAssertEqual(s.podBuild, .OLD(build: 0x010F))
         XCTAssertTrue(s.podBuildTooOld)
@@ -154,6 +156,17 @@ final class BtrxRc40bTests: XCTestCase {
             p[8] = 1
             let frame = try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: 1, podId: podId, payload: p))
             model.onFrame(frame, meta: BtrxRadioMeta(fromNode: pod, toNode: 0xFFFF_FFFF, rxRssi: -40, rxSnr: 8, arrivalMs: now, backlog: backlog))
+        }
+
+        /// The Desk Pod lists this pod as paired (state 1); only then is the saved hint adopted.
+        func podKeys() {
+            var k = [UInt8](repeating: 0, count: 12 + 11)
+            k[0] = 1; k[2] = 6; k[11] = 1
+            P.putU32(&k, 12, pod)
+            k[16] = 1
+            k[22] = 1
+            model.onFrame(try! P.decodeFrame(P.encodeFrame(P.POD_KEYS, seq: 3, payload: k)),
+                          meta: BtrxRadioMeta(fromNode: desk, toNode: desk, rxRssi: -40, rxSnr: 8, arrivalMs: now, backlog: false))
         }
 
         func live(_ type: Int) {

@@ -76,6 +76,7 @@ object MapCoverageRuntime {
         )
         _settings.value = controllerRef.settings
         started = true
+        scheduleStorageLifecycle(application)
         registerActivityTracking(application)
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { controllerRef.loadStoredSettings() } }
@@ -83,6 +84,25 @@ object MapCoverageRuntime {
             loop(application)
         }
     }
+
+    /** Once per process: coverage storage lifecycle on a low-priority background thread (never the main thread). */
+    private fun scheduleStorageLifecycle(application: Application) {
+        Thread({
+            runCatching {
+                val prefs = application.getSharedPreferences("map_coverage", Context.MODE_PRIVATE)
+                val active = if (::controllerRef.isInitialized) controllerRef.incidentId.ifEmpty { null } else null
+                MapCoverageStorageLifecycle.run(
+                    MapCoverageStore.cluesDirectory(application.filesDir),
+                    active,
+                    MapCoverageStorageSettings.archiveAfterDays(prefs),
+                    MapCoverageStorageSettings.deleteAfterDays(prefs),
+                )
+            }
+        }, "coverage-storage-lifecycle").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+    }
+
+    /** Directory holding coverage files (for Manage Storage). */
+    fun coverageDirectory(context: Context): java.io.File = MapCoverageStore.cluesDirectory(context.applicationContext.filesDir)
 
     // Activities seen through Application lifecycle callbacks (no hidden-API reflection).
     private val activities = java.util.Collections.newSetFromMap(java.util.WeakHashMap<android.app.Activity, Boolean>())
@@ -208,8 +228,16 @@ object MapCoverageRuntime {
 
     fun setPitchGateDegrees(deg: Double) { controllerRef.setPitchGateDegrees(deg); changed() }
     fun setBidirectional(on: Boolean) { controllerRef.setBidirectional(on); changed() }
+    fun setViewDepth(depth: Double) { controllerRef.setViewDepth(depth); changed() }
+    fun setMinDwellSeconds(seconds: Double) { controllerRef.setMinDwellSeconds(seconds); changed() }
     fun setTargetPreset(preset: MapCoverageTargetPreset) { controllerRef.setTargetPreset(preset); changed() }
     fun setCustomTarget(mode: CoverageSensorMode, pxPerFoot: Double) { controllerRef.setCustomTarget(mode, pxPerFoot); changed() }
+
+    fun resetAll() {
+        controllerRef.resetAll(null)
+        dirty = false
+        _revision.value++
+    }
 
     fun reset() {
         controllerRef.reset(null)
@@ -237,12 +265,20 @@ object MapCoverageRuntime {
         ioScope.launch { saveNow() }
     }
 
+    /** Reset Coverage after the user confirms: resets both Visual and IR; the incident file rewrite runs on Dispatchers.IO. */
+    fun resetAllAsync() {
+        if (!started) return
+        controllerRef.resetAll(null)
+        dirty = false
+        _revision.value++
+        ioScope.launch { saveNow() }
+    }
+
     /** Archives current coverage as a GeoTIFF + restorable snapshot on IO dispatcher. */
     suspend fun archiveNow(): Result<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
         runCatching {
-            val entry = controllerRef.archive(cluesDir())
-            val kb = (entry.geoTiffBytes + 1023L) / 1024L
-            _archiveSummary.value = "Archived ${entry.droneDesignator} (${entry.cellCount} cells, ${kb} KB GeoTIFF)"
+            val entry = controllerRef.archiveSnapshot(cluesDir())
+            _archiveSummary.value = MapCoverageArchiveSummary.archived(cluesDir(), entry, archiveMode(entry))
             entry
         }
     }
@@ -305,6 +341,17 @@ object MapCoverageRuntime {
     }
 
     fun archiveLabel(entry: MapCoverageArchiveEntry): String = MapCoverageArchiveLabel.format(entry, archiveMode(entry))
+
+    /** Modes a snapshot restores: Visual and IR for a combined snapshot, otherwise its single mode. */
+    fun archiveModes(entry: MapCoverageArchiveEntry): List<CoverageSensorMode> =
+        if (entry.isBoth) listOf(CoverageSensorMode.VISUAL, CoverageSensorMode.IR) else listOf(archiveMode(entry))
+
+    /** True when any mode the snapshot restores already has active cells (prompt Merge or Replace). */
+    fun restoreTargetHasCells(entry: MapCoverageArchiveEntry): Boolean = restoreTargetHasCells(entry, null)
+
+    /** True when any target mode being restored already has active cells (prompt Merge or Replace). */
+    fun restoreTargetHasCells(entry: MapCoverageArchiveEntry, modeFilter: CoverageSensorMode?): Boolean =
+        archiveModes(entry).filter { modeFilter == null || it == modeFilter }.any { controllerRef.cellCount(it) > 0 }
 
     /** MapGeoImage features currently on the connected map (id + title). */
     private fun mapSheets(): List<MapCoveragePublisher.MapSheet> = runCatching {
@@ -393,7 +440,7 @@ object MapCoverageRuntime {
     suspend fun bothModesAvailableNow(): Boolean = withContext(Dispatchers.IO) {
         val archives = runCatching { controllerRef.listArchives(cluesDir()) }.getOrDefault(emptyList()).also { cacheArchiveModes(it) }
         CoverageSensorMode.entries.all { m ->
-            controllerRef.cellCount(m) > 0 || archives.any { archiveMode(it) == m }
+            controllerRef.cellCount(m) > 0 || archives.any { m in archiveModes(it) }
         }
     }
 
@@ -502,9 +549,13 @@ object MapCoverageRuntime {
     }
 
     /** Restores a saved archive onto the map. */
-    suspend fun restoreNow(entry: MapCoverageArchiveEntry): Result<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
+    suspend fun restoreNow(entry: MapCoverageArchiveEntry, merge: Boolean = false): Result<MapCoverageArchiveEntry> =
+        restoreNow(entry, merge, null)
+
+    /** Restores a saved archive; with [modeFilter], only that mode's coverage is restored. */
+    suspend fun restoreNow(entry: MapCoverageArchiveEntry, merge: Boolean, modeFilter: CoverageSensorMode?): Result<MapCoverageArchiveEntry> = withContext(Dispatchers.IO) {
         runCatching {
-            check(controllerRef.restoreArchive(entry, cluesDir())) { "Saved coverage file is missing." }
+            check(controllerRef.restoreArchive(entry, cluesDir(), merge, modeFilter)) { "Saved coverage file is missing." }
             dirty = false
             _revision.value++
             _archiveSummary.value = "Restored ${archiveLabel(entry)}."

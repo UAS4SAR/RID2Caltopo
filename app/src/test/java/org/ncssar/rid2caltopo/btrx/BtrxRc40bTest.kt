@@ -93,6 +93,7 @@ class BtrxRc40bTest {
         rig.health(0x0115, backlog = true)
         assertNull(rig.model.snapshot().pairedPod)
         assertTrue(rig.model.podBuildStatus() is BtrxPodBuild.Status.Unknown)
+        rig.podKeys()
         rig.hear()
         assertEquals(rig.node, rig.model.snapshot().pairedPod!!.node)
         rig.src()
@@ -124,6 +125,7 @@ class BtrxRc40bTest {
         rig.model.rememberPairedHint(BtrxDeskPodModel.PairedPod(rig.node, rig.podId, 1L, 2L))
         rig.model.setLink(LinkStatus(LinkKind.BLUETOOTH, LinkPhase.READY))
         rig.health(0x0110, backlog = true)
+        rig.podKeys()
         rig.hear()
         val adopted = rig.model.podBuildStatus() as BtrxPodBuild.Status.Old
         assertEquals(0x0110, adopted.build)
@@ -174,6 +176,19 @@ class BtrxRc40bTest {
             payload[5] = ((build ushr 8) and 0xFF).toByte()
             val frame = P.decodeFrame(P.encodeFrame(P.HEALTH, seq = 1, podId = podId, payload = payload))
             model.onFrame(frame, BtrxClient.RadioMeta(node, 0xFFFFFFFFL, -40, 8f, now, backlog))
+        }
+
+        /** The Desk Pod lists this pod as paired (state 1); only then is it adopted. */
+        fun podKeys() {
+            val payload = ByteArray(12 + 11)
+            payload[0] = 1
+            payload[2] = 6
+            payload[11] = 1
+            P.putU32(payload, 12, node)
+            payload[16] = 1
+            payload[22] = 1
+            model.onFrame(P.decodeFrame(P.encodeFrame(P.POD_KEYS, seq = 9, podId = desk, payload = payload)),
+                BtrxClient.RadioMeta(desk, desk, -40, 8f, now, false))
         }
 
         fun hear() {

@@ -37,10 +37,39 @@ final class MapCoverageRuntime: ObservableObject {
     private var saveTimer: Timer?
     private var dirty = false
     private var started = false
+    /// Serial background queue for coverage disk I/O (incident load/save, archive, publish prep, restore).
+    private let ioQueue = DispatchQueue(label: "org.ncssar.rid2caltopo.coverage.io", qos: .utility)
+    /// True while an incident's stored grids are loading in the background.
+    private var incidentLoading = false
+
+    /// Runs blocking disk work on the coverage I/O queue.
+    private func io<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            ioQueue.async { cont.resume(with: Result { try work() }) }
+        }
+    }
+
+    private func ioRun(_ work: @escaping @Sendable () -> Void) {
+        ioQueue.async(execute: work)
+    }
 
     var settings: MapCoverageSettings { controller.settings }
     var toggleEnabled: Bool { controller.toggleEnabled }
     var unavailableReason: String? { controller.toggleUnavailableReason }
+
+    /// Coverage storage lifecycle (gzip old incidents, delete long-archived ones) on a utility background task.
+    func runStorageLifecycle() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = documents.appendingPathComponent("RID2Caltopo/FlightStorage", isDirectory: true)
+        let archiveDays = MapCoverageStorageSettings.archiveAfterDays()
+        let deleteDays = MapCoverageStorageSettings.deleteAfterDays()
+        Task.detached(priority: .utility) {
+            let active = await MainActor.run { MapCoverageRuntime.shared.controller.incidentID }
+            MapCoverageStorageLifecycle.run(directory: directory, activeIncidentID: active.isEmpty ? nil : active,
+                                            archiveAfterDays: archiveDays, deleteAfterDays: deleteDays)
+        }
+    }
 
     private func startIfNeeded() {
         guard !started else { return }
@@ -64,13 +93,29 @@ final class MapCoverageRuntime: ObservableObject {
         startIfNeeded()
         let id = mapID.isEmpty ? "standalone" : mapID
         guard id != controller.incidentID else { return }
-        do { try controller.openIncident(id, directory: directory) } catch {
-            AppleLog.warning("MapCoverage", "coverage file could not be loaded")
+        let dir = directory
+        // Save the previous incident's grids in the background (snapshot taken now, before switching).
+        if controller.incidentToSaveBeforeOpening(id) {
+            let previous = controller.makeSaveSnapshot()
+            ioRun { try? previous.write(directory: dir) }
         }
+        controller.beginOpenIncident(id)
+        incidentLoading = true
         lastReceivedAt.removeAll()
         dirty = false
         refreshStatus()
         revision &+= 1
+        Task { [weak self] in
+            guard let self else { return }
+            let loaded = try? await self.io { try MapCoverageController.loadIncidentData(id, directory: dir) }
+            guard self.controller.incidentID == id else { return }
+            if let loaded { self.controller.installLoadedIncident(id, loaded: loaded) }
+            else { AppleLog.warning("MapCoverage", "coverage file could not be loaded") }
+            await self.refreshArchiveIndex()
+            self.incidentLoading = false
+            self.refreshStatus()
+            self.revision &+= 1
+        }
     }
 
     /// Live SEI feed. `anySEI` is true while any stream carries fresh DJI SEI camera telemetry.
@@ -120,6 +165,14 @@ final class MapCoverageRuntime: ObservableObject {
         controller.setBidirectional(on)
         revision &+= 1
     }
+    func setViewDepth(_ depth: Double) {
+        controller.setViewDepth(depth)
+        revision &+= 1
+    }
+    func setMinDwellSeconds(_ seconds: Double) {
+        controller.setMinDwellSeconds(seconds)
+        revision &+= 1
+    }
 
     func setTargetPreset(_ preset: MapCoverageTargetPreset) {
         controller.setTargetPreset(preset)
@@ -132,27 +185,89 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     func reset() {
-        do { try controller.reset(directory: directory) } catch {
+        do { try controller.reset(directory: nil) } catch {
             AppleLog.warning("MapCoverage", "coverage reset could not be saved")
         }
         dirty = false
         revision &+= 1
+        saveInBackground()
+    }
+
+    /// Reset Coverage: resets both Visual and IR.
+    func resetAll() {
+        do { try controller.resetAll(directory: nil) } catch {
+            AppleLog.warning("MapCoverage", "coverage reset could not be saved")
+        }
+        dirty = false
+        revision &+= 1
+        saveInBackground()
     }
 
     func saveIfDirty() {
         guard dirty else { return }
-        do { try controller.save(directory: directory); dirty = false } catch {
-            AppleLog.warning("MapCoverage", "coverage file could not be saved")
+        dirty = false
+        saveInBackground()
+    }
+
+    /// Snapshots both grids on the main actor, then encodes and writes them on the coverage I/O queue.
+    private func saveInBackground() {
+        let snap = controller.makeSaveSnapshot()
+        let dir = directory
+        ioRun {
+            do { try snap.write(directory: dir) } catch {
+                AppleLog.warning("MapCoverage", "coverage file could not be saved")
+            }
         }
     }
 
+    /// Archive Coverage confirmation naming the snapshot scope, with both cell counts for combined snapshots.
+    func archivedSummary(_ e: MapCoverageArchiveEntry) -> String {
+        func n(_ v: Int) -> String { v.formatted(.number.locale(Locale(identifier: "en_US")).grouping(.automatic)) }
+        func kb(_ b: Int64) -> Int64 { (b + 1023) / 1024 }
+        if e.isBoth {
+            let irURL = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: directory, entry: e, mode: .ir)
+            let irBytes = ((try? FileManager.default.attributesOfItem(atPath: irURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            let irDrone = e.irDroneDesignator ?? e.droneDesignator
+            let drone = irDrone.isEmpty || irDrone == e.droneDesignator ? e.droneDesignator : "\(e.droneDesignator) + \(irDrone)"
+            return "Archived \(drone) (\(n(e.cellCount)) Visual + \(n(e.irCellCount ?? 0)) IR cells, \(kb(e.geoTiffBytes + irBytes)) KB GeoTIFFs)"
+        }
+        return "Archived \(e.droneDesignator) (\(n(e.cellCount)) \(archiveMode(e).displayName) cells, \(kb(e.geoTiffBytes)) KB GeoTIFF)"
+    }
+
     func archiveNow() throws -> MapCoverageArchiveEntry {
-        let entry = try controller.archive(directory: directory)
-        let kb = (entry.geoTiffBytes + 1023) / 1024
-        archiveSummary = "Archived \(entry.droneDesignator) (\(entry.cellCount) cells, \(kb) KB GeoTIFF)"
+        let entry = try controller.archiveSnapshot(directory: directory)
+        archiveSummary = archivedSummary(entry)
         revision &+= 1
         objectWillChange.send()
         return entry
+    }
+
+    /// Archive Coverage with the disk writes on the coverage I/O queue.
+    func archiveNowAsync() async throws -> MapCoverageArchiveEntry {
+        let job = controller.makeArchiveSnapshotJob(directory: directory)
+        let entry = try await io { try job.run() }
+        controller.finishArchive(job, entry: entry)
+        await refreshArchiveIndex()
+        archiveSummary = archivedSummary(entry)
+        revision &+= 1
+        objectWillChange.send()
+        return entry
+    }
+
+    /// preparePublish for one mode with archive/GeoTIFF disk I/O on the coverage I/O queue.
+    func preparePublishInBackground(mode: CoverageSensorMode) async throws -> MapCoveragePublishRequest {
+        let dir = directory
+        let settings = controller.currentSettings
+        let plan = controller.publishPlan(mode: mode)
+        switch try await io({ try MapCoverageController.publishStep(plan, directory: dir, settings: settings) }) {
+        case .done(let req):
+            return req
+        case .archive:
+            let job = controller.makeArchiveJob(mode: mode, directory: dir)
+            let entry = try await io { try job.run() }
+            controller.finishArchive(job, entry: entry)
+            return try await io { try MapCoverageController.publishRequest(entry: entry, directory: dir, mode: mode, settings: settings) }
+        }
     }
 
     func preparePublishNow() throws -> MapCoveragePublishRequest {
@@ -173,6 +288,30 @@ final class MapCoverageRuntime: ObservableObject {
         MapCoveragePublisher.sheetTitle(deviceName: AppleDeviceIdentity.displayName, mode: mode)
     }
 
+    /// Clears published marks for one mode's archives with the listing and meta writes on the coverage I/O queue.
+    private func clearPublishedInBackground(mode: CoverageSensorMode) async {
+        let dir = directory
+        let incident = controller.incidentID
+        let inc = incident.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incident
+        let updated = (try? await io { () -> [MapCoverageArchiveEntry] in
+            var out: [MapCoverageArchiveEntry] = []
+            for e in MapCoverageArchiveStore.list(cluesDirectory: dir, incidentID: inc) where MapCoverageArchiveStore.sensorMode(of: e, cluesDirectory: dir) == mode {
+                guard e.publishedAtMs != nil || e.publishedSheetID != nil else { continue }
+                var u = e
+                u.publishedAtMs = nil
+                u.publishedSheetID = nil
+                u.publishedMapID = nil
+                let url = MapCoverageArchiveStore.metaURL(cluesDirectory: dir, entry: u)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if let data = try? JSONEncoder().encode(u) { try? data.write(to: url, options: .atomic) }
+                out.append(u)
+            }
+            return out
+        }) ?? []
+        if controller.incidentID == incident { updated.forEach { controller.noteArchiveUpdated($0) } }
+        await refreshArchiveIndex()
+    }
+
     /// Selects the Visual or IR coverage shown and acted on.
     func selectMode(_ mode: CoverageSensorMode) {
         controller.selectMode(mode)
@@ -180,9 +319,58 @@ final class MapCoverageRuntime: ObservableObject {
         objectWillChange.send()
     }
 
+
+    /// Archive listing and per-archive legacy sensor modes, read on the coverage I/O queue so the main thread
+    /// never lists directories or reads archive grids. Refreshed after incident open, archive, restore and publish.
+    private var archiveIndex: ArchiveIndex?
+    private var archiveIndexRefresh: Task<Void, Never>?
+
+    private struct ArchiveIndex: Sendable {
+        let incident: String
+        let entries: [MapCoverageArchiveEntry]
+        let modes: [String: CoverageSensorMode]
+    }
+
+    private nonisolated static func readArchiveIndex(incident: String, directory: URL) -> ArchiveIndex {
+        let inc = incident.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incident
+        let entries = MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: inc)
+        var modes: [String: CoverageSensorMode] = [:]
+        for e in entries where !e.isBoth {
+            modes[e.archiveId] = MapCoverageArchiveStore.sensorMode(of: e, cluesDirectory: directory)
+        }
+        return ArchiveIndex(incident: incident, entries: entries, modes: modes)
+    }
+
+    private func refreshArchiveIndex() async {
+        let id = controller.incidentID
+        let dir = directory
+        guard let idx = try? await io({ Self.readArchiveIndex(incident: id, directory: dir) }) else { return }
+        guard controller.incidentID == id else { return }
+        archiveIndex = idx
+        objectWillChange.send()
+    }
+
+    /// Cached archives for the open incident. Before the first background read completes, schedules one.
+    private var cachedArchives: [MapCoverageArchiveEntry] {
+        if let idx = archiveIndex, idx.incident == controller.incidentID { return idx.entries }
+        if archiveIndexRefresh == nil {
+            archiveIndexRefresh = Task { [weak self] in
+                await self?.refreshArchiveIndex()
+                self?.archiveIndexRefresh = nil
+            }
+        }
+        return []
+    }
+
+    private func cachedMode(_ e: MapCoverageArchiveEntry) -> CoverageSensorMode {
+        if let m = CoverageSensorMode.fromKey(e.sensorMode) { return m }
+        if let idx = archiveIndex, idx.incident == controller.incidentID, let m = idx.modes[e.archiveId] { return m }
+        return .visual
+    }
+
     /// Archive mode, resolving legacy archives without sensorMode from their grid.
     func archiveMode(_ entry: MapCoverageArchiveEntry) -> CoverageSensorMode {
-        MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: directory)
+        cachedMode(entry)
     }
 
     func archiveLabel(_ entry: MapCoverageArchiveEntry) -> String {
@@ -190,7 +378,22 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     func archiveCount(for mode: CoverageSensorMode) -> Int {
-        controller.listArchives(directory: directory).filter { archiveMode($0) == mode }.count
+        cachedArchives.filter { archiveModes($0).contains(mode) }.count
+    }
+
+    /// Modes a snapshot restores: Visual and IR for a combined snapshot, otherwise its single mode.
+    func archiveModes(_ entry: MapCoverageArchiveEntry) -> [CoverageSensorMode] {
+        entry.isBoth ? [.visual, .ir] : [archiveMode(entry)]
+    }
+
+    /// True when any mode the snapshot restores already has active cells (prompt Merge or Replace).
+    func restoreTargetHasCells(_ entry: MapCoverageArchiveEntry) -> Bool {
+        restoreTargetHasCells(entry, modeFilter: nil)
+    }
+
+    /// True when any target mode being restored already has active cells (prompt Merge or Replace).
+    func restoreTargetHasCells(_ entry: MapCoverageArchiveEntry, modeFilter: CoverageSensorMode?) -> Bool {
+        archiveModes(entry).filter { modeFilter == nil || $0 == modeFilter }.contains { controller.cellCount(for: $0) > 0 }
     }
 
     private func mapSheets(_ client: CaltopoLiveClient) async -> [MapCoveragePublisher.MapSheet] {
@@ -199,7 +402,7 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     private func storedSheetID(mapID: String, mode: CoverageSensorMode) -> String? {
-        controller.listArchives(directory: directory)
+        cachedArchives
             .first { !($0.publishedSheetID ?? "").isEmpty && $0.publishedMapID == mapID && archiveMode($0) == mode }?.publishedSheetID
     }
 
@@ -221,7 +424,7 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     private func makeClient(_ settings: AppleCaltopoSettings) -> (CaltopoLiveClient, String)? {
-        guard let live = settings.configuration.liveConfiguration, let c = try? CaltopoLiveClient(configuration: live) else { return nil }
+        guard let live = settings.configuration.liveConfiguration, let c = try? CaltopoLiveClient(configuration: live, snapshotReads: .shared) else { return nil }
         return (c, live.mapID)
     }
 
@@ -235,7 +438,10 @@ final class MapCoverageRuntime: ObservableObject {
 
     /// True when both Visual and IR have current cells or a saved archive.
     func bothModesAvailable() -> Bool {
-        controller.bothModesPublishable(directory: directory)
+        let archives = cachedArchives
+        return CoverageSensorMode.allCases.allSatisfy { mode in
+            controller.cellCount(for: mode) > 0 || archives.contains { $0.isBoth || cachedMode($0) == mode }
+        }
     }
 
     /// Publishes Visual then IR sequentially, each to its own sheet, ending with a status naming successes and failures.
@@ -243,10 +449,12 @@ final class MapCoverageRuntime: ObservableObject {
         publishBusy = true
         defer { publishBusy = false }
         var failures: [CoverageSensorMode: String?] = [:]
+        // One client for both modes, so the IR read reuses the Visual read's snapshot instead of a second full read.
+        let sharedClient = settings.configuration.liveConfiguration.flatMap { try? CaltopoLiveClient(configuration: $0, snapshotReads: .shared) }
         for mode in [CoverageSensorMode.visual, CoverageSensorMode.ir] {
             publishStatus = "Publishing \(mode.displayName) to CalTopo…"
             let r = await publishMode(mode, settings: settings, trackFolderName: trackFolderName,
-                                      label: "Publishing \(mode.displayName) to CalTopo")
+                                      label: "Publishing \(mode.displayName) to CalTopo", client: sharedClient)
             failures[mode] = r.ok ? nil : r.message
         }
         publishStatus = MapCoveragePublisher.publishBothSummary(failures)
@@ -255,12 +463,12 @@ final class MapCoverageRuntime: ObservableObject {
 
     /// Publishes one mode. Returns success and the final status message.
     private func publishMode(_ mode: CoverageSensorMode, settings: AppleCaltopoSettings, trackFolderName: String,
-                             label: String?) async -> (ok: Bool, message: String) {
+                             label: String?, client sharedClient: CaltopoLiveClient? = nil) async -> (ok: Bool, message: String) {
         let prefix = label.map { "\($0): " } ?? ""
         publishStatus = label.map { "\($0)…" } ?? "Saving coverage…"
         let req: MapCoveragePublishRequest
         do {
-            req = try controller.preparePublish(directory: directory, mode: mode)
+            req = try await preparePublishInBackground(mode: mode)
         } catch {
             let msg = (error as? MapCoveragePublishError) == .noCoverage
                 ? "No coverage cells to publish."
@@ -276,12 +484,16 @@ final class MapCoverageRuntime: ObservableObject {
             return (false, msg)
         }
         let client: CaltopoLiveClient
-        do { client = try CaltopoLiveClient(configuration: live) } catch {
+        do {
+            // Share the app-wide snapshot cache so later reads are deltas (since/<cursor>), not gated full reads.
+            if let sharedClient { client = sharedClient } else { client = try CaltopoLiveClient(configuration: live, snapshotReads: .shared) }
+        } catch {
             let msg = "Publish failed: CalTopo connection settings are incomplete. Coverage is saved locally."
             publishStatus = msg
             return (false, msg)
         }
-        let entry = controller.listArchives(directory: directory).first { $0.archiveId == req.archiveId } ?? controller.lastArchiveEntry
+        if cachedArchives.isEmpty { await refreshArchiveIndex() }
+        let entry = cachedArchives.first { $0.archiveId == req.archiveId } ?? controller.lastArchiveEntry
         let folderID = await client.coverageArchiveFolderID(trackFolderName: trackFolderName, flightStartMs: entry?.startTimeMs ?? 0)
         let title = coverageSheetTitle(mode)
         let target = await sheetTarget(client, mapID: live.mapID, mode: mode)
@@ -307,7 +519,12 @@ final class MapCoverageRuntime: ObservableObject {
         switch outcome {
         case let .published(publishedTitle, _, sheetID, _, inPlace):
             if let entry, entry.archiveId == req.archiveId {
-                _ = try? controller.markPublished(directory: directory, entry: entry, sheetID: sheetID, mapID: live.mapID)
+                let dir = directory
+                let mapID = live.mapID
+                if let updated = try? await io({ try MapCoverageArchiveStore.markPublished(cluesDirectory: dir, entry: entry, sheetID: sheetID, mapID: mapID) }) {
+                    controller.noteArchiveUpdated(updated)
+                }
+                await refreshArchiveIndex()
             }
             let msg = "Published to CalTopo: \(publishedTitle)" + (inPlace ? " (updated in place)" : "")
             publishStatus = msg
@@ -341,11 +558,11 @@ final class MapCoverageRuntime: ObservableObject {
         let target = await sheetTarget(client, mapID: mapID, mode: mode)
         switch await MapCoveragePublisher.remove(mapID: mapID, candidateIDs: target.candidates, transport: client.coveragePublishTransport()) {
         case .removed:
-            controller.clearPublished(directory: directory, mode: mode)
+            await clearPublishedInBackground(mode: mode)
             publishStatus = "Removed from CalTopo: \(title)"
             AppleLog.info("MapCoveragePublish", "remove ok")
         case .notFound:
-            controller.clearPublished(directory: directory, mode: mode)
+            await clearPublishedInBackground(mode: mode)
             publishStatus = "No \(mode.displayName) coverage sheet for this device was found on the CalTopo map."
             AppleLog.info("MapCoveragePublish", "remove: sheet not found")
         case let .failed(code, message):
@@ -356,21 +573,66 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     func listArchives() -> [MapCoverageArchiveEntry] {
-        controller.listArchives(directory: directory)
+        cachedArchives
     }
 
-    func restore(_ entry: MapCoverageArchiveEntry) throws {
-        guard try controller.restoreArchive(entry, directory: directory) else {
+    /// Restore with archive reads and the incident save on the coverage I/O queue.
+    func restoreNowAsync(_ entry: MapCoverageArchiveEntry, merge: Bool, modeFilter: CoverageSensorMode?) async throws {
+        let dir = directory
+        let incident = controller.incidentID
+        let loaded = try await io { () -> RestoreData in
+            if entry.isBoth, let m = modeFilter {
+                let g = MapCoverageGrid()
+                guard try MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: dir, entry: entry, mode: m) else { throw MapCoverageArchiveError.missingGeoTiff }
+                return RestoreData(mode: m, single: g, both: nil)
+            }
+            if entry.isBoth {
+                var both: [CoverageSensorMode: MapCoverageGrid] = [:]
+                for m in CoverageSensorMode.allCases {
+                    let g = MapCoverageGrid()
+                    guard try MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: dir, entry: entry, mode: m) else { throw MapCoverageArchiveError.missingGeoTiff }
+                    both[m] = g
+                }
+                return RestoreData(mode: nil, single: nil, both: both)
+            }
+            let m = MapCoverageArchiveStore.sensorMode(of: entry, cluesDirectory: dir)
+            if let modeFilter, m != modeFilter { throw MapCoverageArchiveError.missingGeoTiff }
+            let g = MapCoverageGrid()
+            guard try MapCoverageArchiveStore.loadGrid(g, cluesDirectory: dir, entry: entry, mode: m) else { throw MapCoverageArchiveError.missingGeoTiff }
+            return RestoreData(mode: m, single: g, both: nil)
+        }
+        guard controller.incidentID == incident else { throw MapCoverageArchiveError.missingGeoTiff }
+        guard controller.installRestored(entry, data: loaded, merge: merge) else { throw MapCoverageArchiveError.missingGeoTiff }
+        dirty = false
+        let snap = controller.makeSaveSnapshot()
+        let markers: [(CoverageSensorMode, MapCoverageGrid)] = controller.restoredMarkerModes().map { ($0, controller.grid(for: $0).snapshotCopy()) }
+        ioRun {
+            try? snap.write(directory: dir)
+            MapCoverageController.recordRestoredMarkers(directory: dir, incidentID: incident, markers: markers)
+        }
+        revision &+= 1
+        await refreshArchiveIndex()
+        archiveSummary = merge ? "Merged \(archiveLabel(entry))." : "Restored \(archiveLabel(entry))."
+        objectWillChange.send()
+    }
+
+    func restore(_ entry: MapCoverageArchiveEntry, merge: Bool = false) throws {
+        try restoreNow(entry, merge: merge, modeFilter: nil)
+    }
+
+    /// Restores a saved archive; with modeFilter, only that mode's coverage is restored.
+    func restoreNow(_ entry: MapCoverageArchiveEntry, merge: Bool, modeFilter: CoverageSensorMode?) throws {
+        guard try controller.restoreArchive(entry, directory: directory, merge: merge, modeFilter: modeFilter) else {
             throw MapCoverageArchiveError.missingGeoTiff
         }
         dirty = false
         revision &+= 1
-        archiveSummary = "Restored \(archiveLabel(entry))."
+        archiveSummary = merge ? "Merged \(archiveLabel(entry))." : "Restored \(archiveLabel(entry))."
         objectWillChange.send()
     }
 
     func archiveCount() -> Int {
-        controller.listArchives(directory: directory).count
+        cachedArchives.count
     }
 
     /// Cells to draw, with shading colours. Empty when the toggle is off.
@@ -523,6 +785,10 @@ struct MapCoverageSettingsView: View {
     @State private var exportedURL: URL?
     @State private var showRestore = false
     @State private var pendingRestore: MapCoverageArchiveEntry?
+    /// Reset Coverage (both Visual and IR) vs Reset {mode} coverage (selected mode only).
+    @State private var resetAllModes = false
+    /// Restore Coverage (all archives, all modes) vs Restore {mode} coverage (archives with the selected mode, that mode only).
+    @State private var restoreModeOnly = false
 
     var body: some View {
         Form {
@@ -545,6 +811,7 @@ struct MapCoverageSettingsView: View {
                 }
             }
             Section("Gimbal pitch gate") {
+                Text("Settings (apply to Visual & IR)").font(.footnote.weight(.semibold))
                 HStack {
                     Text("Paint at or below")
                     Spacer()
@@ -560,6 +827,38 @@ struct MapCoverageSettingsView: View {
                         in: -90...0, step: 5) {
                     Text("\(Self.format(runtime.settings.pitchGateDegrees))°")
                 }
+            }
+            Section {
+                let depth = MapCoverageSettings.clampViewDepth(runtime.settings.viewDepth)
+                let depthPct = Int((depth * 100).rounded())
+                Stepper(value: Binding(get: { depth },
+                                       set: { runtime.setViewDepth(($0 * 20).rounded() / 20) }),
+                        in: MapCoverageSettings.minViewDepth...MapCoverageSettings.maxViewDepth,
+                        step: MapCoverageSettings.viewDepthStep) {
+                    HStack {
+                        Text("View Depth")
+                        Spacer()
+                        Text("\(depthPct)%")
+                    }
+                }
+            } footer: {
+                let depthPct = Int((MapCoverageSettings.clampViewDepth(runtime.settings.viewDepth) * 100).rounded())
+                Text("Lower \(depthPct)% of camera view is marked as scanned (default 75%).")
+            }
+            Section {
+                let md = MapCoverageSettings.clampMinDwell(runtime.settings.minDwellSeconds)
+                Stepper(value: Binding(get: { md },
+                                       set: { runtime.setMinDwellSeconds(($0 * 2).rounded() / 2) }),
+                        in: MapCoverageSettings.minMinDwellSeconds...MapCoverageSettings.maxMinDwellSeconds,
+                        step: MapCoverageSettings.minDwellStepSeconds) {
+                    HStack {
+                        Text("Min Dwell")
+                        Spacer()
+                        Text(String(format: "%.1f s", md))
+                    }
+                }
+            } footer: {
+                Text(MapCoverageRuntime.minDwellHelperText(runtime.settings.minDwellSeconds))
             }
             Section {
                 Toggle("Bidirectional requirement", isOn: Binding(get: { runtime.settings.bidirectional },
@@ -590,38 +889,49 @@ struct MapCoverageSettingsView: View {
             } footer: {
                 Text("Pixels per \(DisplayUnits.current == .imperial ? "foot" : "meter") needed to count a cell as searched. Custom applies to the selected \(runtime.controller.selectedMode.displayName) sensor.")
             }
-            Section("Save & Publish") {
+            Section("Archive & Publish") {
                 let cells = runtime.controller.grid.count
+                let anyCells = CoverageSensorMode.allCases.reduce(0) { $0 + runtime.controller.cellCount(for: $1) }
                 let archived = runtime.archiveCount(for: runtime.controller.selectedMode)
-                Text(archiveStatusText(cells: cells, archived: archived, unarchived: runtime.controller.hasUnarchivedChanges))
+                Text(coverageArchiveStatus(
+                    visualCells: runtime.controller.cellCount(for: .visual),
+                    irCells: runtime.controller.cellCount(for: .ir),
+                    unarchived: CoverageSensorMode.allCases.contains {
+                        runtime.controller.cellCount(for: $0) > 0 && runtime.controller.hasUnarchivedChanges(for: $0)
+                    },
+                    snapshots: runtime.listArchives().count
+                ))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Button("Save Coverage") {
-                    do {
-                        let e = try runtime.archiveNow()
-                        let kb = (e.geoTiffBytes + 1023) / 1024
-                        saveMessage = "Saved \(e.droneDesignator) (\(e.cellCount) cells, \(kb) KB GeoTIFF)."
+                Button("Archive Coverage") {
+                    Task {
+                        do {
+                        let e = try await runtime.archiveNowAsync()
+                        saveMessage = runtime.archivedSummary(e) + "."
                         actionMessage = nil
                     } catch {
-                        saveMessage = "Save failed: \(error.localizedDescription)"
+                        saveMessage = "Archive failed: \(error.localizedDescription)"
                         actionMessage = nil
                     }
+                    }
                 }
-                .disabled(cells == 0)
+                .disabled(anyCells == 0)
                 if let msg = saveMessage {
                     Text(msg)
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(msg.hasPrefix("Save failed") ? Color.red : Color.primary)
+                        .foregroundStyle(msg.hasPrefix("Archive failed") ? Color.red : Color.primary)
                         .accessibilityIdentifier("coverageSaveResult")
                 }
-                Button("Export GeoTIFF…") {
-                    do {
-                        let req = try runtime.preparePublishNow()
+                Button("Export \(runtime.controller.selectedMode.displayName) GeoTIFF…") {
+                    Task {
+                        do {
+                        let req = try await runtime.preparePublishInBackground(mode: runtime.controller.selectedMode)
                         exportedURL = req.geoTiffURL
                         let kb = (req.byteCount + 1023) / 1024
                         actionMessage = "GeoTIFF ready (\(kb) KB, EPSG:3857). Use Share below to export."
                     } catch {
                         actionMessage = "Export failed: \(error.localizedDescription)"
+                    }
                     }
                 }
                 .disabled(cells == 0)
@@ -675,9 +985,23 @@ struct MapCoverageSettingsView: View {
                 if !publishing, let msg = publishResult {
                     Text(msg).font(.callout.weight(.semibold))
                 }
-                Button("Restore Coverage…") {
+                Button("Restore \(runtime.controller.selectedMode.displayName) coverage…") {
+                    restoreModeOnly = true
                     pendingRestore = nil
                     showRestore = true
+                }
+                Button("Reset \(runtime.controller.selectedMode.displayName) coverage…", role: .destructive) {
+                    resetAllModes = false
+                    confirmReset = true
+                }
+                Button("Restore Coverage…") {
+                    restoreModeOnly = false
+                    pendingRestore = nil
+                    showRestore = true
+                }
+                Button("Reset Coverage…", role: .destructive) {
+                    resetAllModes = true
+                    confirmReset = true
                 }
                 if let url = exportedURL {
                     ShareLink(item: url) {
@@ -688,82 +1012,87 @@ struct MapCoverageSettingsView: View {
                     Text(msg).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section {
-                Button("Reset coverage…", role: .destructive) { confirmReset = true }
-            }
         }
         .navigationTitle("Coverage")
         .onAppear { pitchText = Self.format(runtime.settings.pitchGateDegrees) }
-        .alert(resetNeedsWarning ? "Coverage not saved"
-                            : "Reset \(runtime.controller.selectedMode.displayName) coverage for this incident?",
-                            isPresented: $confirmReset) {
+        .alert(resetAlertTitle, isPresented: $confirmReset) {
             if resetNeedsWarning {
-                Button("Save & Reset") {
-                    do {
-                        let e = try runtime.archiveNow()
-                        runtime.reset()
-                        actionMessage = "Saved \(e.droneDesignator) and reset coverage."
-                    } catch {
-                        actionMessage = "Save failed: \(error.localizedDescription). Coverage was not reset."
+                Button("Archive & Reset") {
+                    Task {
+                        do {
+                            let e = try await runtime.archiveNowAsync()
+                            performReset()
+                            actionMessage = "Archived \(e.droneDesignator) and reset coverage."
+                        } catch {
+                            actionMessage = "Archive failed: \(error.localizedDescription). Coverage was not reset."
+                        }
                     }
                 }
                 Button("Discard & Reset", role: .destructive) {
-                    runtime.reset()
+                    performReset()
                     actionMessage = "Coverage reset without saving."
                 }
             } else {
-                Button("Reset", role: .destructive) { runtime.reset() }
+                Button("Reset", role: .destructive) { performReset() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(resetNeedsWarning
-                 ? "The current \(runtime.controller.selectedMode.displayName) coverage for this incident has not been saved yet. Reset deletes it from the map."
-                 : "All recorded \(runtime.controller.selectedMode.displayName) coverage for this incident is deleted. Saved coverage can still be restored.")
+            Text(resetAlertMessage)
         }
         .sheet(isPresented: $showRestore) {
             NavigationStack {
                 // Read the archive list when the sheet is shown, not from a snapshot taken by the
                 // button: a presented sheet can render with the state captured before the button
                 // action's assignment, which showed "No saved coverage" while archives existed.
-                let entries = runtime.listArchives()
+                let restoreFilter: CoverageSensorMode? = restoreModeOnly ? runtime.controller.selectedMode : nil
+                let entries = runtime.listArchives().filter { e in restoreFilter.map { runtime.archiveModes(e).contains($0) } ?? true }
                 List {
                     if let pending = pendingRestore {
                         Section {
-                            Text("The current \(runtime.archiveMode(pending).displayName) coverage has not been saved yet. Restoring \(runtime.archiveLabel(pending)) replaces it.")
-                            Button("Save & Restore") {
-                                do {
-                                    runtime.selectMode(runtime.archiveMode(pending))
-                                    _ = try runtime.archiveNow()
-                                    doRestore(pending)
-                                } catch {
-                                    actionMessage = "Save failed: \(error.localizedDescription). Coverage was not replaced."
-                                }
+                            Text("The current \(restoreFilter?.displayName ?? (pending.isBoth ? "Visual + IR" : runtime.archiveMode(pending).displayName)) coverage already has cells. Merge combines \(runtime.archiveLabel(pending)) with it; Replace substitutes it.")
+                            Button("Merge") {
+                                Task { await doRestore(pending, merge: true) }
                                 pendingRestore = nil
                                 showRestore = false
                             }
+                            if restoreNeedsWarning(pending) {
+                                Button("Archive & Replace") {
+                                    Task {
+                                        do {
+                                            runtime.selectMode(runtime.archiveMode(pending))
+                                            _ = try await runtime.archiveNowAsync()
+                                            await doRestore(pending)
+                                        } catch {
+                                            actionMessage = "Archive failed: \(error.localizedDescription). Coverage was not replaced."
+                                        }
+                                    }
+                                    pendingRestore = nil
+                                    showRestore = false
+                                }
+                            }
                             Button("Replace", role: .destructive) {
-                                doRestore(pending)
+                                Task { await doRestore(pending) }
                                 pendingRestore = nil
                                 showRestore = false
                             }
                             Button("Cancel", role: .cancel) { pendingRestore = nil }
                         }
                     } else if entries.isEmpty {
-                        Text("No saved coverage for this incident.").foregroundStyle(.secondary)
+                        Text(restoreFilter.map { "No archived \($0.displayName) coverage for this incident." } ?? "No archived coverage for this incident.").foregroundStyle(.secondary)
                     } else {
                         ForEach(entries) { entry in
                             Button(runtime.archiveLabel(entry)) {
-                                if restoreNeedsWarning(entry) {
+                                if runtime.restoreTargetHasCells(entry, modeFilter: restoreFilter) {
                                     pendingRestore = entry
                                 } else {
-                                    doRestore(entry)
+                                    Task { await doRestore(entry) }
                                     showRestore = false
                                 }
                             }
                         }
                     }
                 }
-                .navigationTitle("Restore coverage")
+                .navigationTitle(restoreModeOnly ? "Restore \(runtime.controller.selectedMode.displayName) coverage" : "Restore coverage")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close") { showRestore = false }
@@ -774,19 +1103,47 @@ struct MapCoverageSettingsView: View {
     }
 
     private var resetNeedsWarning: Bool {
-        runtime.controller.hasUnarchivedChanges && runtime.controller.grid.count > 0
+        if resetAllModes {
+            return CoverageSensorMode.allCases.contains {
+                runtime.controller.cellCount(for: $0) > 0 && runtime.controller.hasUnarchivedChanges(for: $0)
+            }
+        }
+        return runtime.controller.hasUnarchivedChanges && runtime.controller.grid.count > 0
+    }
+
+    private var resetAlertTitle: String {
+        if resetNeedsWarning && !resetAllModes { return "Coverage not archived" }
+        return resetAllModes ? "Reset Coverage…" : "Reset \(runtime.controller.selectedMode.displayName) coverage…"
+    }
+
+    private var resetAlertMessage: String {
+        let mode = runtime.controller.selectedMode.displayName
+        if resetAllModes {
+            return resetNeedsWarning
+                ? "Current coverage for this incident has not been archived yet. Resetting will delete Visual and IR coverage from the map."
+                : "This will delete all recorded Visual and IR coverage for this incident. Archived coverage can still be restored."
+        }
+        return resetNeedsWarning
+            ? "The current \(mode) coverage for this incident has not been archived yet. Resetting will delete it from the map."
+            : "This will delete all recorded \(mode) coverage for this incident. Archived coverage can still be restored."
+    }
+
+    private func performReset() {
+        if resetAllModes { runtime.resetAll() } else { runtime.reset() }
     }
 
     /// Restore replaces the archive's own mode, so warn only when that mode has unsaved coverage.
     private func restoreNeedsWarning(_ entry: MapCoverageArchiveEntry) -> Bool {
-        let m = runtime.archiveMode(entry)
-        return runtime.controller.hasUnarchivedChanges(for: m) && runtime.controller.cellCount(for: m) > 0
+        let filter: CoverageSensorMode? = restoreModeOnly ? runtime.controller.selectedMode : nil
+        return runtime.archiveModes(entry).filter { filter == nil || $0 == filter }.contains { m in
+            runtime.controller.hasUnarchivedChanges(for: m) && runtime.controller.cellCount(for: m) > 0
+        }
     }
 
-    private func doRestore(_ entry: MapCoverageArchiveEntry) {
+    private func doRestore(_ entry: MapCoverageArchiveEntry, merge: Bool = false) async {
         do {
-            try runtime.restore(entry)
-            actionMessage = "Restored \(runtime.archiveLabel(entry))."
+            try await runtime.restoreNowAsync(entry, merge: merge, modeFilter: restoreModeOnly ? runtime.controller.selectedMode : nil)
+            actionMessage = merge ? "Merged \(runtime.archiveLabel(entry))." : "Restored \(runtime.archiveLabel(entry))."
         } catch {
             actionMessage = "Restore failed: \(error.localizedDescription)"
         }
@@ -797,13 +1154,6 @@ struct MapCoverageSettingsView: View {
         pitchText = Self.format(runtime.settings.pitchGateDegrees)
     }
 
-    private func archiveStatusText(cells: Int, archived: Int, unarchived: Bool) -> String {
-        if cells == 0 && archived == 0 { return "No coverage recorded yet." }
-        if cells == 0 { return "No active coverage (\(archived) archived)." }
-        let state = unarchived ? "unarchived" : "archived"
-        let suffix = archived > 0 ? " • \(archived) archived" : ""
-        return "Active: \(cells) cells (\(state))\(suffix)"
-    }
 
     static func format(_ v: Double) -> String {
         v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
@@ -860,5 +1210,13 @@ private struct MapCoverageCustomTargetField: View {
         }
         .onAppear { text = String(Int(MapCoverageTargetUnits.display(currentPxPerFoot, imperial: imperial))) }
         .onChange(of: mode) { _, _ in text = String(Int(MapCoverageTargetUnits.display(currentPxPerFoot, imperial: imperial))) }
+    }
+}
+
+extension MapCoverageRuntime {
+    /// Helper text under the Min Dwell knob.
+    static func minDwellHelperText(_ minDwellSeconds: Double) -> String {
+        let md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        return String(format: "Full credit at %.1f s; darker green up to %.1f s (<0.2 s not scored).", md, 2 * md)
     }
 }

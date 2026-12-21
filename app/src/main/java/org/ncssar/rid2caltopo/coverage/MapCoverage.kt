@@ -46,11 +46,37 @@ data class MapCoverageSettings(
     val requiredIRPixelsPerFoot: Double = 5.0,
     /** Target Size preset key: person, backpack, cellphone or custom. */
     val targetPreset: String = MapCoverageTargetPreset.PERSON.key,
+    /** View Depth: fraction of the camera view (image height, bottom edge upward) painted as coverage. */
+    val viewDepth: Double = DEFAULT_VIEW_DEPTH,
+    /** Min Dwell (seconds): dwell at which a pass gets full credit; darker green up to 2x this. */
+    val minDwellSeconds: Double = DEFAULT_MIN_DWELL_S,
 ) {
     val targetPresetEnum: MapCoverageTargetPreset get() = MapCoverageTargetPreset.fromKey(targetPreset)
 
     companion object {
         const val DEFAULT_PITCH_GATE_DEGREES = -20.0
+        const val DEFAULT_VIEW_DEPTH = 0.75
+        const val MIN_VIEW_DEPTH = 0.25
+        const val MAX_VIEW_DEPTH = 1.0
+        const val VIEW_DEPTH_STEP = 0.05
+        const val DEFAULT_MIN_DWELL_S = 1.5
+        const val MIN_MIN_DWELL_S = 0.5
+        const val MAX_MIN_DWELL_S = 5.0
+        const val MIN_DWELL_STEP_S = 0.5
+
+        /** Keeps Min Dwell finite and within [0.5 s, 5.0 s]; non-finite values fall back to the 1.5 s default. */
+        fun clampMinDwell(v: Double): Double =
+            if (!v.isFinite()) DEFAULT_MIN_DWELL_S else v.coerceIn(MIN_MIN_DWELL_S, MAX_MIN_DWELL_S)
+
+        /** Keeps View Depth finite and within [25%, 100%]; non-finite values fall back to the 75% default. */
+        fun clampViewDepth(v: Double): Double =
+            if (!v.isFinite()) DEFAULT_VIEW_DEPTH else v.coerceIn(MIN_VIEW_DEPTH, MAX_VIEW_DEPTH)
+
+        /**
+         * Image y (in [-1, 1], -1 = near/bottom edge, +1 = far/top edge, 0 = centreline) of the far edge of the
+         * painted part of the view for View Depth [depth]. 50% -> 0 (the former centreline), 75% -> +0.5, 100% -> +1.
+         */
+        fun viewDepthImageY(depth: Double): Double = -1.0 + 2.0 * clampViewDepth(depth)
     }
 }
 
@@ -117,9 +143,19 @@ data class MapCoverageCell(
     var passActivePeak: Double = 0.0,
     @SerializedName("passActive")
     var passActive: Boolean = false,
+    /** Dwell (ms) of each committed pass, parallel to [passPeaks]. Null when no dwell was recorded (legacy: full credit). */
+    @SerializedName("passDwellMs")
+    var passDwellMs: MutableList<Double>? = null,
+    /** Dwell (ms) of the active pass. [LEGACY_DWELL_MS] (-1) marks a legacy pass without dwell data. */
+    @SerializedName("passActiveDwellMs")
+    var passActiveDwellMs: Double = 0.0,
+    /** The active pass began on the first sample of a strip, whose frame interval is unknown; add it when known. */
+    @SerializedName("passDwellPendingInterval")
+    var passDwellPendingInterval: Boolean = false,
 ) {
     fun copyDeep() = MapCoverageCell(bestPixelsPerFoot.copyOf(), sensorPackage, sectorMask, pilots.toMutableList(), drones.toMutableList(),
-        passPeaks?.toMutableList(), passLastSeenMs, passStartHeading, passActivePeak, passActive)
+        passPeaks?.toMutableList(), passLastSeenMs, passStartHeading, passActivePeak, passActive,
+        passDwellMs?.toMutableList(), passActiveDwellMs, passDwellPendingInterval)
 
     /** Distinct-pass peaks; legacy cells without pass data count as one pass at their best px/ft. */
     fun passes(): List<Double> {
@@ -130,27 +166,71 @@ data class MapCoverageCell(
     }
 
     /** Records one observation into the active pass, or starts a new distinct pass. */
-    fun recordPass(pixelsPerFoot: Double, headingDegrees: Double, timeMs: Long) {
+    fun recordPass(pixelsPerFoot: Double, headingDegrees: Double, timeMs: Long) =
+        recordPass(pixelsPerFoot, headingDegrees, timeMs, null, false)
+
+    /**
+     * Records one observation into the active pass, or starts a new distinct pass. [dwellMs] is the dwell this
+     * observation adds (null: dwell not tracked, the pass stays legacy/full credit). [unknownInterval] is true when
+     * this observation is the first sample of a strip, so its frame interval is not known yet.
+     */
+    fun recordPass(pixelsPerFoot: Double, headingDegrees: Double, timeMs: Long, dwellMs: Double?, unknownInterval: Boolean) {
         if (!(pixelsPerFoot.isFinite() && pixelsPerFoot > 0)) return
         // A new cell starts with no committed passes (bestPixelsPerFoot is already updated by observe()).
         val peaks = passPeaks ?: mutableListOf<Double>().also { passPeaks = it }
         val gap = passActive && (timeMs - passLastSeenMs >= NEW_PASS_GAP_MS || timeMs < passLastSeenMs)
         val turned = passActive && angleDiff(headingDegrees, passStartHeading) >= NEW_PASS_AZIMUTH_DEG
+        // A legacy cell (passes recorded without dwell) keeps legacy full credit on those passes.
+        if (dwellMs != null && passDwellMs == null && (peaks.isNotEmpty() || passActive)) {
+            passDwellMs = MutableList(peaks.size) { LEGACY_DWELL_MS }
+            if (passActive) passActiveDwellMs = LEGACY_DWELL_MS
+        }
         if (!passActive || gap || turned) {
             // Commit the finished active pass, then start a new one.
             if (passActive) commitActive(peaks)
             passActive = true
             passStartHeading = headingDegrees
             passActivePeak = pixelsPerFoot
-        } else if (pixelsPerFoot > passActivePeak) {
-            passActivePeak = pixelsPerFoot
+            if (dwellMs != null) {
+                if (passDwellMs == null) passDwellMs = mutableListOf()
+                passActiveDwellMs = if (dwellMs.isFinite()) max(0.0, dwellMs) else 0.0
+                passDwellPendingInterval = unknownInterval
+            }
+        } else {
+            if (pixelsPerFoot > passActivePeak) passActivePeak = pixelsPerFoot
+            if (dwellMs != null && passActiveDwellMs >= 0 && dwellMs.isFinite() && dwellMs > 0) {
+                passActiveDwellMs += dwellMs
+                if (passDwellPendingInterval) { passActiveDwellMs += dwellMs; passDwellPendingInterval = false }
+            }
         }
         passLastSeenMs = timeMs
     }
 
     private fun commitActive(peaks: MutableList<Double>) {
+        val dwells = passDwellMs
         peaks.add(passActivePeak)
-        while (peaks.size > MAX_PASSES) peaks.remove(peaks.min())
+        if (dwells != null) {
+            dwells.add(passActiveDwellMs)
+        }
+        while (peaks.size > MAX_PASSES) {
+            val i = peaks.indexOf(peaks.min())
+            peaks.removeAt(i)
+            if (dwells != null && i < dwells.size) dwells.removeAt(i)
+        }
+    }
+
+    /**
+     * Distinct passes with dwell for scoring: (peak px/ft, dwell ms or null for legacy full credit),
+     * the [MAX_PASSES] highest peaks.
+     */
+    fun scoringPassDwells(): List<Pair<Double, Double?>> {
+        val peaks = passes()
+        val dwells = passDwellMs
+        val all = ArrayList<Pair<Double, Double?>>()
+        peaks.forEachIndexed { i, p -> all.add(p to dwells?.getOrNull(i)?.takeIf { it >= 0 }) }
+        if (passActive) all.add(passActivePeak to (if (dwells == null || passActiveDwellMs < 0) null else passActiveDwellMs))
+        all.sortByDescending { it.first }
+        return if (all.size > MAX_PASSES) all.subList(0, MAX_PASSES) else all
     }
 
     /** Pass peaks including the active (not yet committed) pass, capped at the [MAX_PASSES] highest. */
@@ -182,6 +262,8 @@ data class MapCoverageCell(
 
     companion object {
         const val MAX_PASSES = 8
+        /** Dwell value stored for passes recorded before dwell tracking (full 1x Min Dwell credit). */
+        const val LEGACY_DWELL_MS = -1.0
         const val NEW_PASS_GAP_MS = 2_000L
         const val NEW_PASS_AZIMUTH_DEG = 45.0
 
@@ -227,7 +309,13 @@ class MapCoverageGrid(cellSizeMeters: Double = 5.0) {
     /** Records one observation of a cell. Best pixels-per-foot per sensor is kept. */
     @Synchronized
     fun observe(ix: Int, iy: Int, sensor: MapCoverageSensor, pixelsPerFoot: Double, headingDegrees: Double,
-                sensorPackage: String, pilot: String, drone: String, timeMs: Long = 0L) {
+                sensorPackage: String, pilot: String, drone: String, timeMs: Long = 0L) =
+        observe(ix, iy, sensor, pixelsPerFoot, headingDegrees, sensorPackage, pilot, drone, timeMs, null, false)
+
+    /** As [observe], additionally adding [dwellMs] of dwell to the cell's active pass (null: dwell not tracked). */
+    @Synchronized
+    fun observe(ix: Int, iy: Int, sensor: MapCoverageSensor, pixelsPerFoot: Double, headingDegrees: Double,
+                sensorPackage: String, pilot: String, drone: String, timeMs: Long, dwellMs: Double?, unknownInterval: Boolean) {
         val k = key(ix, iy)
         val c = cells.getOrPut(k) { MapCoverageCell() }
         if (pixelsPerFoot.isFinite() && pixelsPerFoot > c.bestPixelsPerFoot[sensor.index]) {
@@ -237,7 +325,7 @@ class MapCoverageGrid(cellSizeMeters: Double = 5.0) {
         c.sectorMask = c.sectorMask or (1 shl MapCoverageCell.sectorForHeading(headingDegrees))
         if (pilot.isNotEmpty() && !c.pilots.contains(pilot)) c.pilots.add(pilot)
         if (drone.isNotEmpty() && !c.drones.contains(drone)) c.drones.add(drone)
-        c.recordPass(pixelsPerFoot, headingDegrees, timeMs)
+        c.recordPass(pixelsPerFoot, headingDegrees, timeMs, dwellMs, unknownInterval)
     }
 
     @Synchronized
@@ -308,19 +396,104 @@ class MapCoverageGrid(cellSizeMeters: Double = 5.0) {
                 cell.bestPixelsPerFoot ?: doubleArrayOf(0.0, 0.0, 0.0), cell.sensorPackage ?: "", cell.sectorMask,
                 cell.pilots ?: mutableListOf(), cell.drones ?: mutableListOf())
             // Legacy files have no pass arrays: one pass at the best px/ft.
-            loaded.passPeaks = cell.passPeaks?.filter { it.isFinite() && it > 0 }?.sortedDescending()?.take(MapCoverageCell.MAX_PASSES)?.toMutableList()
-                ?: loaded.passes().toMutableList()
+            val storedDwells = cell.passDwellMs
+            if (cell.passPeaks != null && storedDwells != null) {
+                // Keep each dwell with its pass while sorting by peak.
+                val pairs = cell.passPeaks!!.mapIndexed { i, pk -> pk to (storedDwells.getOrNull(i) ?: MapCoverageCell.LEGACY_DWELL_MS) }
+                    .filter { it.first.isFinite() && it.first > 0 }.sortedByDescending { it.first }.take(MapCoverageCell.MAX_PASSES)
+                loaded.passPeaks = pairs.map { it.first }.toMutableList()
+                loaded.passDwellMs = pairs.map { it.second }.toMutableList()
+            } else {
+                loaded.passPeaks = cell.passPeaks?.filter { it.isFinite() && it > 0 }?.sortedDescending()?.take(MapCoverageCell.MAX_PASSES)?.toMutableList()
+                    ?: loaded.passes().toMutableList()
+                loaded.passDwellMs = null
+            }
             loaded.passLastSeenMs = cell.passLastSeenMs
             loaded.passStartHeading = cell.passStartHeading
             loaded.passActivePeak = cell.passActivePeak
             loaded.passActive = cell.passActive
+            loaded.passActiveDwellMs = cell.passActiveDwellMs
+            loaded.passDwellPendingInterval = cell.passDwellPendingInterval
             cells[key(c.x, c.y)] = loaded
         }
+    }
+
+    /**
+     * Merges [other] into this grid. Cells present in both take the per-sensor best px/ft maximum, the union of
+     * heading sectors, pilots and drones, and the highest distinct-pass peaks (at most 8). Origins that differ are
+     * handled by projecting each source cell centre into this grid. The time range is the union of both.
+     */
+    @Synchronized
+    fun mergeFrom(other: MapCoverageGrid) {
+        val sameFrame = hasOrigin && other.hasOrigin &&
+            Math.abs(originLatitude - other.originLatitude) < 1e-9 &&
+            Math.abs(originLongitude - other.originLongitude) < 1e-9 &&
+            Math.abs(cellSizeMeters - other.cellSizeMeters) < 1e-9
+        if (!hasOrigin && other.hasOrigin) setOrigin(other.originLatitude, other.originLongitude, true)
+        for ((ix, iy, src) in other.snapshotCells()) {
+            var tx = ix
+            var ty = iy
+            if (!sameFrame && other.hasOrigin && hasOrigin) {
+                val rad = Math.PI / 180.0
+                val x = (ix + 0.5) * other.cellSizeMeters
+                val y = (iy + 0.5) * other.cellSizeMeters
+                val lat = other.originLatitude + y / (EARTH_RADIUS * rad)
+                val lon = other.originLongitude + x / (EARTH_RADIUS * rad * Math.cos(other.originLatitude * rad))
+                val (lx, ly) = localXY(lat, lon)
+                tx = Math.floor(lx / cellSizeMeters).toInt()
+                ty = Math.floor(ly / cellSizeMeters).toInt()
+            }
+            val k = key(tx, ty)
+            val dst = cells[k]
+            cells[k] = if (dst == null) src.copyDeep() else mergeCells(dst, src)
+        }
+        val f1 = firstSampleTimeMs; val f2 = other.firstSampleTimeMs
+        firstSampleTimeMs = if (f1 == null) f2 else if (f2 == null) f1 else minOf(f1, f2)
+        val l1 = lastSampleTimeMs; val l2 = other.lastSampleTimeMs
+        lastSampleTimeMs = if (l1 == null) l2 else if (l2 == null) l1 else maxOf(l1, l2)
+    }
+
+    private fun mergeCells(a: MapCoverageCell, b: MapCoverageCell): MapCoverageCell {
+        val out = a.copyDeep()
+        val n = maxOf(out.bestPixelsPerFoot.size, b.bestPixelsPerFoot.size)
+        if (n != out.bestPixelsPerFoot.size) out.bestPixelsPerFoot = out.bestPixelsPerFoot.copyOf(n)
+        for (i in b.bestPixelsPerFoot.indices) out.bestPixelsPerFoot[i] = maxOf(out.bestPixelsPerFoot[i], b.bestPixelsPerFoot[i])
+        out.sectorMask = a.sectorMask or b.sectorMask
+        for (p in b.pilots) if (p !in out.pilots) out.pilots.add(p)
+        for (d in b.drones) if (d !in out.drones) out.drones.add(d)
+        if (out.sensorPackage.isEmpty()) out.sensorPackage = b.sensorPackage
+        // Distinct passes: committed peaks plus any active pass, from both cells, keeping the highest 8.
+        val pairs = (committedAndActiveDwell(a) + committedAndActiveDwell(b)).filter { it.first.isFinite() && it.first > 0 }
+            .sortedWith(compareByDescending<Pair<Double, Double?>> { it.first }.thenByDescending { it.second ?: Double.MAX_VALUE })
+            .take(MapCoverageCell.MAX_PASSES)
+        out.passPeaks = pairs.map { it.first }.toMutableList()
+        out.passDwellMs = if (pairs.any { it.second != null }) pairs.map { it.second ?: MapCoverageCell.LEGACY_DWELL_MS }.toMutableList() else null
+        out.passActive = false
+        out.passActivePeak = 0.0
+        out.passActiveDwellMs = 0.0
+        out.passDwellPendingInterval = false
+        out.passLastSeenMs = maxOf(a.passLastSeenMs, b.passLastSeenMs)
+        return out
+    }
+
+    private fun committedAndActiveDwell(c: MapCoverageCell): List<Pair<Double, Double?>> {
+        return c.scoringPassDwells()
     }
 
     /** Replaces this grid's contents with a copy of [other] (cells, origin and cell size). */
     @Synchronized
     fun copyFrom(other: MapCoverageGrid) { load(other.encoded()) }
+
+    /** Independent deep copy of the grid. */
+    @Synchronized
+    fun snapshotCopy(): MapCoverageGrid {
+        val g = MapCoverageGrid(cellSizeMeters)
+        g.originLatitude = originLatitude; g.originLongitude = originLongitude; g.hasOrigin = hasOrigin
+        for ((k, v) in cells) g.cells[k] = v.copyDeep()
+        g.firstSampleTimeMs = firstSampleTimeMs
+        g.lastSampleTimeMs = lastSampleTimeMs
+        return g
+    }
 
     /** Inserts or replaces one cell (used when splitting legacy mixed grids by sensor). */
     @Synchronized
@@ -399,6 +572,7 @@ object MapCoverageStore {
      */
     fun loadModes(visual: MapCoverageGrid, ir: MapCoverageGrid, directory: File, incidentId: String): Boolean {
         visual.reset(); ir.reset()
+        for (m in CoverageSensorMode.entries) MapCoverageStorageLifecycle.unarchiveLiveFile(directory, incidentId, m)
         val hadVisualFile = loadNamed(visual, directory, fileName(incidentId, CoverageSensorMode.VISUAL))
         if (irFileExists(directory, incidentId)) {
             loadNamed(ir, directory, fileName(incidentId, CoverageSensorMode.IR))
@@ -481,6 +655,74 @@ object MapCoveragePod {
         return 1.0 - miss
     }
 
+    // ---- Dwell-time scoring ----
+    /** Passes with less dwell than this score nothing (brief whip-pans / blur). */
+    const val MIN_SCORED_DWELL_S = 0.2
+    /** passPod at exactly the target resolution (0.90), the reference for "full resolution". */
+    const val FULL_RES_POD = 0.90
+
+    /** Dwell (s) below which a scored pass is capped in the Orange band: minDwell / 3, at least 0.2 s. */
+    fun orangeCutoffSeconds(minDwellSeconds: Double): Double =
+        max(MIN_SCORED_DWELL_S, MapCoverageSettings.clampMinDwell(minDwellSeconds) / 3.0)
+
+    /**
+     * POD of one pass combining resolution and dwell. [dwellMs] null = legacy pass (full 1x dwell credit).
+     * dwell < 0.2 s: 0. Below the orange cutoff: capped in the Orange band. Below Min Dwell: scaled through
+     * the Yellow band. At or above Min Dwell: the plain resolution POD.
+     */
+    fun dwellPassPod(pxPerFoot: Double, target: Double, dwellMs: Double?, minDwellSeconds: Double): Double {
+        val res = passPod(pxPerFoot, target)
+        if (dwellMs == null) return res
+        val d = dwellMs / 1000.0
+        if (!(d >= MIN_SCORED_DWELL_S)) return 0.0
+        val md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        if (d >= md) return res
+        if (!(res > 0)) return 0.0
+        val resFrac = min(1.0, res / FULL_RES_POD)
+        val cut = orangeCutoffSeconds(md)
+        if (d < cut) return min(res, ORANGE_BELOW - 1e-6) * resFrac
+        val t = if (md > cut) (d - cut) / (md - cut) else 1.0
+        val yellow = ORANGE_BELOW + t * (GREEN_FROM - ORANGE_BELOW)
+        return min(res, yellow * resFrac)
+    }
+
+    /** Cumulative POD across passes, each pass combining its resolution and dwell. */
+    fun cumulativeDwell(passes: List<Pair<Double, Double?>>, target: Double, minDwellSeconds: Double): Double {
+        var miss = 1.0
+        for ((p, d) in passes) miss *= 1.0 - dwellPassPod(p, target, d, minDwellSeconds)
+        return 1.0 - miss
+    }
+
+    /**
+     * True when the cell was observed with dwell tracking but no pass reached 0.2 s of dwell (and no legacy
+     * pass): the cell is not scored and stays transparent.
+     */
+    fun dwellUnscored(passes: List<Pair<Double, Double?>>): Boolean =
+        passes.isNotEmpty() && passes.all { it.second != null && it.second!! / 1000.0 < MIN_SCORED_DWELL_S }
+
+    /**
+     * Total dwell (s) across qualifying passes (dwell >= 0.2 s; legacy passes count as 1x Min Dwell), used for
+     * green darkening.
+     */
+    fun qualifyingDwellSeconds(passes: List<Pair<Double, Double?>>, minDwellSeconds: Double): Double {
+        val md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        var sum = 0.0
+        for ((_, d) in passes) {
+            if (d == null) sum += md
+            else if (d / 1000.0 >= MIN_SCORED_DWELL_S) sum += d / 1000.0
+        }
+        return sum
+    }
+
+    /** Green darkening 0..1: 0 at 1x Min Dwell total qualifying dwell, 1 at 2x and beyond. */
+    fun greenDepth(pod: Double, passes: List<Pair<Double, Double?>>, minDwellSeconds: Double): Double {
+        if (!(pod >= GREEN_FROM)) return 0.0
+        // Legacy cells (no dwell recorded on any pass) render exactly as before: standard green.
+        if (passes.none { it.second != null }) return 0.0
+        val md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        return max(0.0, min(1.0, (qualifyingDwellSeconds(passes, md) - md) / md))
+    }
+
     /** Maps POD onto the existing single-pass colour ratio scale (0.5 / 0.75 / 1.0 band edges). */
     fun colorRatio(pod: Double): Double = when {
         !(pod > 0) -> 0.0
@@ -496,27 +738,46 @@ object MapCoverageColor {
 
     data class Rgba(val r: Double, val g: Double, val b: Double, val a: Double)
 
-    fun rgba(pixelsPerFoot: Double, required: Double, alpha: Double = DEFAULT_ALPHA): Rgba {
+    /** Dark forest green at full darkening (green depth 1). */
+    val DARK_GREEN = doubleArrayOf(0.0, 0.36, 0.06)
+    /** Alpha added at full darkening so darker green reads clearly. */
+    const val DARK_GREEN_ALPHA_BOOST = 0.25
+
+    fun rgba(pixelsPerFoot: Double, required: Double, alpha: Double = DEFAULT_ALPHA): Rgba =
+        rgba(pixelsPerFoot, required, alpha, 0.0)
+
+    /** As [rgba]; [greenDepth] 0..1 darkens a green cell (ratio >= 1) toward dark forest green. */
+    fun rgba(pixelsPerFoot: Double, required: Double, alpha: Double, greenDepth: Double): Rgba {
         if (!(pixelsPerFoot > 0) || !(required > 0)) return Rgba(0.0, 0.0, 0.0, 0.0)
         val t = min(1.0, pixelsPerFoot / required) // 0 red .. 1 green
-        val r = if (t < 0.5) 1.0 else 1.0 - (t - 0.5) * 2 * 0.8
-        val g = if (t < 0.5) t * 2 * 0.85 else 0.85
-        return Rgba(r, g, 0.1, alpha)
+        var r = if (t < 0.5) 1.0 else 1.0 - (t - 0.5) * 2 * 0.8
+        var g = if (t < 0.5) t * 2 * 0.85 else 0.85
+        var b = 0.1
+        var a = alpha
+        if (t >= 1.0 && greenDepth > 0) {
+            val d = min(1.0, greenDepth)
+            r += (DARK_GREEN[0] - r) * d
+            g += (DARK_GREEN[1] - g) * d
+            b += (DARK_GREEN[2] - b) * d
+            a = min(1.0, alpha + DARK_GREEN_ALPHA_BOOST * d)
+        }
+        return Rgba(r, g, b, a)
     }
 
     /** Android ARGB int for a cell; 0 (fully transparent) when unsearched. */
-    fun argb(pixelsPerFoot: Double, required: Double, alpha: Double = DEFAULT_ALPHA): Int {
-        val c = rgba(pixelsPerFoot, required, alpha)
+    fun argb(pixelsPerFoot: Double, required: Double, alpha: Double = DEFAULT_ALPHA, greenDepth: Double = 0.0): Int {
+        val c = rgba(pixelsPerFoot, required, alpha, greenDepth)
         fun ch(v: Double) = (v * 255).toInt().coerceIn(0, 255)
         return (ch(c.a) shl 24) or (ch(c.r) shl 16) or (ch(c.g) shl 8) or ch(c.b)
     }
 }
 
 /**
- * Brush: the lower half of the camera footprint on the ground, from the view centreline (left edge to
- * right edge) down to the bottom edge, using the same camera basis and flat-ground ray intersection as
- * the camera footprint polygon (image y = -1 is the near/bottom edge). The area swept between the
- * previous lower half and the current one is painted too, so fast flight leaves no gaps.
+ * Brush: the lower part of the camera footprint on the ground, from the View Depth line (left edge to
+ * right edge, [MapCoverageSettings.viewDepth], default 75%) down to the bottom edge, using the same camera
+ * basis and flat-ground ray intersection as the camera footprint polygon (image y = -1 is the near/bottom
+ * edge). The area swept between the previous painted part and the current one is painted too, so fast
+ * flight leaves no gaps.
  */
 class MapCoverageBrush {
     private data class Quad(
@@ -532,6 +793,8 @@ class MapCoverageBrush {
     /** A gap longer than this, or a jump, starts a new strip. */
     var maxGapMs = 5_000L
     var maxJumpMeters = 300.0
+    /** Frame intervals longer than this are stream pauses and add no dwell. */
+    var MAX_DWELL_STEP_MS = 1_000.0
     /** Rays that do not reach the ground within this range end here, as the footprint polygon does. */
     var maxRangeMeters = 3000.0
     /** True when the last painted sample could not be joined to the previous one (gap or jump). */
@@ -574,6 +837,25 @@ class MapCoverageBrush {
     }
 
     /**
+     * Ground point of the View Depth line at image x [sx], east/north metres from the aircraft. The
+     * centreline keeps the former behaviour exactly: no ground hit within maxRange skips the sample. A
+     * View Depth line above the centreline that misses the ground (or lies beyond maxRange) is lowered
+     * until its ray hits, and finally falls back to the bottom-edge rule, so the sample still paints.
+     */
+    private fun farEdgePoint(s: MapCoverageSample, sx: Double, depthY: Double): Pair<Double, Double>? {
+        val hit = groundHit(s, sx, depthY, maxRangeMeters)
+        if (hit != null) return hit.first to hit.second
+        if (depthY <= 0.0) return null
+        var y = depthY - 0.05
+        while (y > -1.0) {
+            val h = groundHit(s, sx, y, maxRangeMeters)
+            if (h != null) return h.first to h.second
+            y -= 0.05
+        }
+        return bottomPoint(s, sx)
+    }
+
+    /**
      * Ground point of a bottom-edge ray, east/north metres from the aircraft. Past nadir the bottom
      * ray lands behind the aircraft and is used as is. A ray that misses the ground within maxRange
      * ends at maxRange along its ground direction, like the footprint polygon.
@@ -598,8 +880,9 @@ class MapCoverageBrush {
             if (gate != MapCoverageGateResult.DISABLED) synchronized(this) { previous.remove(key) }
             return gate
         }
-        val l = groundHit(s, -1.0, 0.0, maxRangeMeters)
-        val r = groundHit(s, 1.0, 0.0, maxRangeMeters)
+        val depthY = MapCoverageSettings.viewDepthImageY(settings.viewDepth)
+        val l = farEdgePoint(s, -1.0, depthY)
+        val r = farEdgePoint(s, 1.0, depthY)
         if (l == null || r == null) {
             synchronized(this) { previous.remove(key) }
             return MapCoverageGateResult.INVALID_SAMPLE
@@ -619,28 +902,44 @@ class MapCoverageBrush {
         lastCentrePixelsPerFoot = if (centre != null)
             pixelsPerFoot(centre.third, s.horizontalFovDegrees, s.imageWidthPixels) else 0.0
         val size = grid.cellSizeMeters
-        // The current lower half is always painted.
+        // The current painted part (bottom edge up to the View Depth line) is always painted.
         val current = quad.corners
         val polygons = mutableListOf(current)
         var broke = false
+        var joined = false
         if (prev != null && s.timeMs - prev.timeMs <= maxGapMs && s.timeMs >= prev.timeMs &&
             hypot(quad.centreLeft.first - prev.centreLeft.first, quad.centreLeft.second - prev.centreLeft.second) <= maxJumpMeters
         ) {
-            // Swept area: convex hull of the previous and current lower halves.
+            // Swept area: convex hull of the previous and current painted parts.
             polygons.add(convexHull(prev.corners + current))
+            joined = true
         } else if (prev != null) broke = true
         lastStripBroken = broke
-        for (poly in polygons) paint(poly, size, grid, s, ax to ay)
+        // Frame interval credited as dwell. The first sample of a strip has no known interval (credited later,
+        // see recordPass); an interval over MAX_DWELL_STEP_MS is a stream pause and adds no dwell.
+        val rawDt = if (prev != null && s.timeMs >= prev.timeMs) (s.timeMs - prev.timeMs).toDouble() else 0.0
+        val dt = if (rawDt > MAX_DWELL_STEP_MS) 0.0 else rawDt
+        val unknownInterval = prev == null
+        // Current frame: each cell gets this frame's interval.
+        val paintedNow = paint(current, size, grid, s, ax to ay, dt, unknownInterval, null)
+        if (joined && polygons.size > 1) {
+            // Swept gap only: cells the footprint crossed between frames get the time it took to cross one cell.
+            val moved = hypot(quad.centreLeft.first - prev!!.centreLeft.first, quad.centreLeft.second - prev.centreLeft.second)
+            val transit = if (moved > 1e-6) dt * size / moved else dt
+            paint(polygons[1], size, grid, s, ax to ay, min(dt, transit), false, paintedNow)
+        }
         return MapCoverageGateResult.PAINT
     }
 
     private fun paint(polygon: List<Pair<Double, Double>>, cellSize: Double, grid: MapCoverageGrid, s: MapCoverageSample,
-                      aircraft: Pair<Double, Double>) {
+                      aircraft: Pair<Double, Double>, dwellMs: Double, unknownInterval: Boolean,
+                      skip: HashSet<Long>?): HashSet<Long> {
+        val painted = HashSet<Long>()
         val minX = floor(polygon.minOf { it.first } / cellSize).toInt()
         val maxX = floor(polygon.maxOf { it.first } / cellSize).toInt()
         val minY = floor(polygon.minOf { it.second } / cellSize).toInt()
         val maxY = floor(polygon.maxOf { it.second } / cellSize).toInt()
-        if (maxX - minX >= 4000 || maxY - minY >= 4000) return
+        if (maxX - minX >= 4000 || maxY - minY >= 4000) return painted
         val degenerate = polygon.size < 3 || polygonArea(polygon) < cellSize * cellSize * 0.01
         for (ix in minX..maxX) for (iy in minY..maxY) {
             val cx = (ix + 0.5) * cellSize; val cy = (iy + 0.5) * cellSize
@@ -649,12 +948,16 @@ class MapCoverageBrush {
             }
             val inside = nearEdge || (!degenerate && pointInPolygon(cx, cy, polygon))
             if (!inside) continue
+            val ck = (ix.toLong() shl 32) xor (iy.toLong() and 0xffffffffL)
+            if (skip != null && skip.contains(ck)) continue
+            painted.add(ck)
             // Resolution from the slant range to this cell: nearer cells (toward the bottom edge) score higher.
             val ground = hypot(cx - aircraft.first, cy - aircraft.second)
             val slant = hypot(ground, s.aglMeters ?: 0.0)
             val ppf = pixelsPerFoot(slant, s.horizontalFovDegrees, s.imageWidthPixels)
-            grid.observe(ix, iy, s.sensor, ppf, s.headingDegrees, s.sensorPackage, s.pilot, s.drone, s.timeMs)
+            grid.observe(ix, iy, s.sensor, ppf, s.headingDegrees, s.sensorPackage, s.pilot, s.drone, s.timeMs, dwellMs, unknownInterval)
         }
+        return painted
     }
 
     companion object {

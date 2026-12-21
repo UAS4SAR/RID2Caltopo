@@ -165,6 +165,7 @@ final class BtrxRc36bModelTests: XCTestCase {
     func adoptByHint() {
         model.restorePairedPod(BtrxDeskPodModel.PairedPod(node: pod, podId: podId, devA: 1, devB: 2))
         health()
+        keys([(pod, 1)])   // only the Desk Pod's POD_KEYS table adopts the hinted pod
         XCTAssertEqual(model.snapshot().pairedPod?.node, pod)
         sender.sent.removeAll()
         log.debugs.removeAll()
@@ -259,7 +260,8 @@ final class BtrxRc36bModelTests: XCTestCase {
         keys([])
         XCTAssertNil(model.snapshot().pairedPod)
         health(confirmed: 1)
-        XCTAssertEqual(model.snapshot().pairedPod?.node, pod, "live empty table, then HEALTH")
+        XCTAssertNil(model.snapshot().pairedPod, "live empty table is authoritative: HEALTH on Channel 0 does not adopt")
+        XCTAssertNil(model.snapshot().dronePodHealth)
 
         setUp()
         keys([(pod, 1)])
@@ -276,14 +278,14 @@ final class BtrxRc36bModelTests: XCTestCase {
         XCTAssertEqual(try! P.decodeFrame(sender.sent.last!.1).type, P.POD_KEYS)
         keys([])
         health(confirmed: 1)
-        XCTAssertEqual(model.snapshot().pairedPod?.node, pod, "backlog reply, then a live empty table and HEALTH")
+        XCTAssertNil(model.snapshot().pairedPod, "backlog reply, then a live empty table: HEALTH does not adopt")
 
         setUp()
         keys([(pod, 2)], backlog: true)
         model.onConnectBacklogEnded()
-        keys([(pod, 2)])
+        keys([(pod, 2)])   // live reply to the re-request
         health(confirmed: 1)
-        XCTAssertEqual(model.snapshot().pairedPod?.node, pod, "backlog non-empty table is re-requested and HEALTH adopts")
+        XCTAssertEqual(model.snapshot().pairedPod?.node, pod, "backlog non-empty table is re-requested and the live reply adopts")
 
         setUp()
         keys([])

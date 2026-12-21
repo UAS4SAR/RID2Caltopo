@@ -466,6 +466,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     // MARK: link health
 
     func testHealthAndDetectRateComeFromLiveFrames() {
+        installCommitted()
         let health = example("HEALTH")
         let report = steerFrame()
         model.onFrame(report, meta: meta(pod, backlog: true))
@@ -519,6 +520,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testLinkDropLogsTheLastHealthUptimes() throws {
+        installCommitted()
         model.detach(sender, reason: "first")
         XCTAssertTrue(log.debugs.contains("link drop (first): no Desk Pod HEALTH this session; no Drone Pod HEALTH"), "\(log.debugs)")
         model.attach(sender)
@@ -1389,8 +1391,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
 
     private func savedIgnoreReady(_ saved: [Int] = [], build: Int = 0x0111) {
         useSavedListModel()
-        model.restorePairedPod(pod0106, savedIgnoreIds: saved)
         model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
+        installAdopted(pod0106, savedIgnoreIds: saved)
         podHealth(build)
         sender.sent.removeAll()
     }
@@ -1499,6 +1501,8 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.onConfigured(localNode: desk)
         model.setLink(Model.LinkStatus(kind: .usb, phase: .ready))
         podHealth(0x0106)
+        XCTAssertNil(model.snapshot().pairedPod, "a saved hint is not adopted from HEALTH alone")
+        deliverPodKeys([(pod0106.node, 1, 0, 0, 1)])
         XCTAssertEqual(model.snapshot().pairedPod, pod0106)
         XCTAssertEqual(model.snapshot().savedIgnores, [7, 0x148C])
         XCTAssertTrue(savedLists.isEmpty, "the ids were already saved; adoption does not write them again")
@@ -1798,12 +1802,13 @@ final class BtrxDeskPodModelTests: XCTestCase {
         log.debugs.removeAll()
         sender.sent.removeAll()
         model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
+        // A saved hint alone does not adopt; only the Desk Pod's POD_KEYS table does.
+        XCTAssertNil(model.snapshot().pairedPod)
+        deliverPodKeys([(newPod, 3, 0, 0, 1)])
         XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
         XCTAssertEqual(model.snapshot().pairedPod?.podId, newPodId)
         XCTAssertEqual(model.snapshot().pairedPod?.devA, 0x1111)
         XCTAssertEqual(model.snapshot().pairedPod?.devB, 0x2222)
-        XCTAssertTrue(log.debugs.contains(String(format: "pairing: adopted Drone Pod %@ pod_id=%08x from saved hint",
-                                                BtrxClient.nodeName(newPod), newPodId)))
         XCTAssertTrue(sender.sent.contains { (try? P.decodeFrame($0.1))?.type == P.SCAN_CFG })
     }
 
@@ -1826,20 +1831,20 @@ final class BtrxDeskPodModelTests: XCTestCase {
                       meta: BtrxRadioMeta(fromNode: newPod, toNode: 0xFFFF_FFFF, rxRssi: -40, rxSnr: 8, arrivalMs: t, backlog: false))
         XCTAssertNil(fresh.snapshot().pairedPod)
         fresh.onConfigured(localNode: desk)
-        XCTAssertEqual(fresh.snapshot().pairedPod?.node, newPod)
-        XCTAssertEqual(fresh.snapshot().pairedPod?.podId, newPodId)
-        XCTAssertTrue(localLog.debugs.contains { $0.contains("pairing: adopted") })
-        XCTAssertEqual(got.count, 1)
+        // A confirmed HEALTH never adopts, even once the Desk Pod node is known.
+        XCTAssertNil(fresh.snapshot().pairedPod)
+        XCTAssertFalse(localLog.debugs.contains { $0.contains("pairing: adopted") })
+        XCTAssertEqual(got.count, 0)
     }
 
     func testEmptyPodKeysTableIsNotAuthority() {
         ready()
         deliverPodKeys([])
         liveHealth(newPod, newPodId, confirmed: 1)
-        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
-        XCTAssertEqual(model.snapshot().pairedPod?.podId, newPodId)
+        XCTAssertNil(model.snapshot().pairedPod, "empty table is authoritative: nothing paired")
+        XCTAssertNil(model.snapshot().dronePodHealth)
         deliverPodKeys([])
-        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod, "empty table does not clear a HEALTH adoption")
+        XCTAssertNil(model.snapshot().pairedPod)
 
         model.forgetPairedPod()
         model.detach(sender, reason: "reset")
@@ -1850,9 +1855,11 @@ final class BtrxDeskPodModelTests: XCTestCase {
         model.setLink(Model.LinkStatus(kind: .bluetooth, phase: .ready))
         model.restorePairedPod(Model.PairedPod(node: newPod, podId: newPodId, devA: 0x1111, devB: 0x2222))
         model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
-        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod)
+        XCTAssertNil(model.snapshot().pairedPod, "a saved hint is not adopted without a table")
         deliverPodKeys([])
-        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod, "empty table does not clear a hint adoption")
+        XCTAssertNil(model.snapshot().pairedPod, "empty table does not adopt the hint")
+        deliverPodKeys([(newPod, 3, 0, 0, 0)])
+        XCTAssertEqual(model.snapshot().pairedPod?.node, newPod, "a table listing the hint pod adopts it")
     }
 
     func testRepairAlwaysBroadcastsPairOpenAndAcceptsAnyPod() throws {
@@ -2137,7 +2144,7 @@ final class BtrxDeskPodModelTests: XCTestCase {
     }
 
     func testDroneHealthPairingHeldIsShownAndDoesNotStartPairing() {
-        deliverPodKeys([(thirdPod, 1, 0, 0, 0)])
+        installCommitted()
         liveHealth(pod, 0x45D3_5AF0, confirmed: 1)
         var payload = [UInt8](repeating: 0, count: 44)
         P.putU32(&payload, 0, 500); payload[4] = 0x0E; payload[5] = 0x01; payload[6] = UInt8(P.roleStarboard); payload[8] = 1
@@ -2727,12 +2734,11 @@ final class BtrxDeskPodModelTests: XCTestCase {
         liveHealth(pod, pairedPodId, confirmed: 1, backlog: true)
         XCTAssertNil(model.snapshot().pairedPod)
         liveHealth(pod, pairedPodId, confirmed: 1)
-        XCTAssertEqual(sender.sent.count, before + 1, "adoption sends SCAN_CFG")
-        XCTAssertEqual(try P.decodeFrame(sender.sent.last!.1).type, P.SCAN_CFG)
-        XCTAssertEqual(model.snapshot().pairedPod, Model.PairedPod(node: pod, podId: pairedPodId, devA: 0, devB: 0))
+        // A confirmed HEALTH on the unpaired Channel 0 never adopts.
+        XCTAssertEqual(sender.sent.count, before, "no adoption, no SCAN_CFG")
+        XCTAssertNil(model.snapshot().pairedPod)
+        XCTAssertNil(model.snapshot().dronePodHealth)
 
-        // A second confirmed node makes the HEALTH-only guess ambiguous, so it is dropped.
-        // The table then takes over.
         liveHealth(otherPod, 0x1111_2222, confirmed: 1)
         XCTAssertNil(model.snapshot().pairedPod, "two confirmed nodes: adopt none")
         deliverPodKeys([(otherPod, 4, 0, 0, 0)])
@@ -3084,5 +3090,64 @@ final class BtrxDeskPodModelTests: XCTestCase {
     private func retagAck(_ a: P.ImuCalAck, tag: Int) -> P.ImuCalAck {
         P.ImuCalAck(op: a.op, tag: tag, status: a.status, flags: a.flags, rollX2: a.rollX2, pitchX2: a.pitchX2, tiltX2: a.tiltX2,
                     face: a.face, yPoints: a.yPoints, gyroBiasX10: a.gyroBiasX10, cal: a.cal, hdgQ: a.hdgQ, airframe: a.airframe, refUt: a.refUt)
+    }
+
+    // MARK: Channel 0 is the unpaired channel: no Drone Pod status until paired
+
+    func testEmptyPodKeysAndUnpairedChannel0HealthDoesNotAdoptOrShowStatus() {
+        ready()
+        deliverPodKeys([])
+        hearPod(newPod, newPodId)
+        liveHealth(newPod, newPodId, confirmed: 1)
+        for _ in 0..<3 { model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod)) }
+        let s = model.snapshot()
+        XCTAssertNil(s.pairedPod)
+        XCTAssertNil(s.dronePodHealth)
+        XCTAssertEqual(0, s.detectsLastMinute)
+    }
+
+    func testSavedHintIsNotAdoptedWhenTheDeskPodRepliesWithAnEmptyPodKeys() {
+        ready()
+        model.restorePairedPod(Model.PairedPod(node: newPod, podId: newPodId, devA: 0x1111, devB: 0x2222))
+        model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
+        liveHealth(newPod, newPodId, confirmed: 1)
+        XCTAssertNil(model.snapshot().pairedPod)
+        deliverPodKeys([])
+        model.onFrame(steerFrame(podId: newPodId), meta: meta(newPod))
+        liveHealth(newPod, newPodId, confirmed: 1)
+        XCTAssertNil(model.snapshot().pairedPod)
+        XCTAssertNil(model.snapshot().dronePodHealth)
+    }
+
+    func testPairingOverChannel0StillCompletesAndShowsTheDronePod() {
+        ready()
+        deliverPodKeys([])
+        liveHealth(pod, pairedPodId, confirmed: 1)
+        XCTAssertNil(model.snapshot().pairedPod)
+        model.startPairing()
+        deskPair(1)
+        XCTAssertEqual(step, .waitNod)
+        // Nod feedback still comes from the unpaired pod's HEALTH while pairing is active, without showing its status.
+        XCTAssertNil(model.snapshot().dronePodHealth)
+        pairReq()
+        model.confirmPod()
+        pairAck()
+        keyAck()
+        XCTAssertEqual(step, .paired)
+        XCTAssertEqual(model.snapshot().pairedPod?.node, pod)
+        XCTAssertEqual(model.snapshot().dronePodHealth?.node, pod, "the HEALTH heard before the commit is shown once paired")
+        liveHealth(pod, model.snapshot().pairedPod!.podId, confirmed: 1)
+        XCTAssertEqual(model.snapshot().dronePodHealth?.node, pod)
+    }
+
+    func testNonEmptyPodKeysStillAdoptsThePairedPod() {
+        ready()
+        hearPod(pod, pairedPodId)
+        XCTAssertNil(model.snapshot().pairedPod)
+        deliverPodKeys([(pod, 3, 0, 0, 1)])
+        XCTAssertEqual(model.snapshot().pairedPod?.node, pod)
+        XCTAssertEqual(model.snapshot().pairedPod?.podId, pairedPodId)
+        liveHealth(pod, pairedPodId, confirmed: 1)
+        XCTAssertEqual(model.snapshot().dronePodHealth?.node, pod)
     }
 }

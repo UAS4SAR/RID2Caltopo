@@ -164,7 +164,7 @@ final class MapCoverageTargetSizeTests: XCTestCase {
         let ir = detected(7680, 6144, 12000)
         var lat = 39.0
         var t: Int64 = 1_000_000
-        func feed(_ s: MapCoverageSensor) { lat += 0.0005; t += 1_000; _ = c.onSample(sample(lat: lat, t: t, sensor: s)) }
+        func feed(_ s: MapCoverageSensor) { lat += 0.0005; t += 1_000; _ = onSampleWithDwell(c, sample(lat: lat, t: t, sensor: s)) }
 
         feed(visual); feed(visual)
         XCTAssertGreaterThan(c.cellCount(for: .visual), 0)

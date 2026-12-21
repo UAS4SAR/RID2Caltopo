@@ -92,7 +92,7 @@ class MapCoverageArchiveTest {
         val grid = MapCoverageGrid()
         val brush = MapCoverageBrush()
         val settings = MapCoverageSettings(enabled = true)
-        assertEquals(MapCoverageGateResult.PAINT, brush.process(sample(), grid, settings))
+        assertEquals(MapCoverageGateResult.PAINT, brush.processWithDwell(sample(), grid, settings))
 
         val encoded = MapCoverageGeoTiff.encode(grid, settings)
         assertTrue(encoded.width >= 1 && encoded.height >= 1)
@@ -159,10 +159,10 @@ class MapCoverageArchiveTest {
 
         val t0 = 1_700_000_000_000L
         val t1 = t0 + 60_000L
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(t = t0)))
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(lat = 39.0005, t = t1)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(t = t0)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(lat = 39.0005, t = t1)))
         assertTrue(c.hasUnarchivedChanges)
-        assertEquals(t0, c.firstSampleTimeMs)
+        assertEquals(t0 - 2_000L, c.firstSampleTimeMs) // dwell pre-roll starts 2 s earlier
         assertEquals(t1, c.lastSampleTimeMs)
         assertEquals("1sar7DjMtrc4td", c.lastDroneDesignator)
 
@@ -170,7 +170,7 @@ class MapCoverageArchiveTest {
         assertFalse(c.hasUnarchivedChanges)
         assertEquals(t1 + 5_000L, c.lastArchivedAtMs)
         assertEquals("1sar7DjMtrc4td", entry.droneDesignator)
-        assertEquals(t0, entry.startTimeMs)
+        assertEquals(t0 - 2_000L, entry.startTimeMs) // dwell pre-roll starts 2 s earlier
         assertEquals(t1, entry.endTimeMs)
         assertEquals(c.grid.count, entry.cellCount)
         assertTrue(MapCoverageArchiveStore.geoTiffFile(dir, entry).isFile)
@@ -200,7 +200,7 @@ class MapCoverageArchiveTest {
         assertEquals(originalCount, c.grid.count)
         assertFalse(c.hasUnarchivedChanges)
         assertEquals("1sar7DjMtrc4td", c.lastDroneDesignator)
-        assertEquals(t0, c.firstSampleTimeMs)
+        assertEquals(t0 - 2_000L, c.firstSampleTimeMs) // dwell pre-roll starts 2 s earlier
         assertEquals(t1, c.lastSampleTimeMs)
     }
 }
@@ -240,8 +240,8 @@ class MapCoverageTiffMetadataTest {
             latitude = lat, longitude = -121.0, aglMeters = 60.0, headingDegrees = 0.0, pitchDegrees = -45.0,
             horizontalFovDegrees = 70.0, verticalFovDegrees = 40.0, sensorPackage = "M4T", hasSEI = true,
             pilot = pilot, drone = "M4TD", timeMs = t)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(s(39.0, t0, "KJT")))
-        c.onSample(s(39.0005, t0 + 60_000, "ABC"))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(s(39.0, t0, "KJT")))
+        c.onSampleWithDwell(s(39.0005, t0 + 60_000, "ABC"))
         val entry = c.archive(dir, t0 + 65_000)
         val bytes = MapCoverageArchiveStore.geoTiffFile(dir, entry).readBytes()
 

@@ -1377,6 +1377,7 @@ struct AppleStorageManagementView: View {
                 Text(localMapsLabel).accessibilityLabel(localMapsLabel)
             }
             .accessibilityIdentifier("manage-storage-local-maps")
+            AppleCoverageStorageSection()
             NavigationLink("Other") { AppleOtherStorageView() }
                 .accessibilityIdentifier("manage-storage-other")
             if let free {
@@ -2352,3 +2353,50 @@ struct AppleSettingsUnitsUIProbe: View {
     }
 }
 #endif
+
+
+/// Manage Storage → Map Coverage: total coverage storage and the archive/delete lifecycle ages.
+struct AppleCoverageStorageSection: View {
+    @State private var bytes: Int64?
+    @State private var archiveDays = String(MapCoverageStorageSettings.archiveAfterDays())
+    @State private var deleteDays = String(MapCoverageStorageSettings.deleteAfterDays())
+    @State private var message = ""
+
+    private var directory: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return documents.appendingPathComponent("RID2Caltopo/FlightStorage", isDirectory: true)
+    }
+
+    var body: some View {
+        Section("Map Coverage") {
+            Text("Coverage storage used: \(bytes.map(MapCoverageStorageLifecycle.formatBytes) ?? "Scanning…")")
+            HStack {
+                Text("Archive after (days)")
+                Spacer()
+                TextField("10", text: $archiveDays).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
+            }
+            HStack {
+                Text("Delete archived after (days)")
+                Spacer()
+                TextField("50", text: $deleteDays).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
+            }
+            Text("At startup, coverage of incidents not used for the first age is compressed; compressed coverage unused for the second age after that is deleted. The current incident is never changed.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Save Coverage Storage Settings") {
+                guard let a = Int(archiveDays), let d = Int(deleteDays), a >= 1, d >= 1 else {
+                    message = "Enter 1 or more days."
+                    return
+                }
+                MapCoverageStorageSettings.save(archiveAfterDays: a, deleteAfterDays: d)
+                archiveDays = String(MapCoverageStorageSettings.archiveAfterDays())
+                deleteDays = String(MapCoverageStorageSettings.deleteAfterDays())
+                message = "Saved."
+            }
+            if !message.isEmpty { Text(message).font(.footnote) }
+        }
+        .task {
+            let dir = directory
+            bytes = await Task.detached(priority: .utility) { MapCoverageStorageLifecycle.totalCoverageBytes(directory: dir) }.value
+        }
+    }
+}

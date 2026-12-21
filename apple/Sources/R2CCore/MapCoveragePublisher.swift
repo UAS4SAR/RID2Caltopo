@@ -119,6 +119,11 @@ public enum MapCoveragePublisher {
         return .notFound
     }
 
+    /// Concise step timing for the operational log (no ids, coordinates or secrets).
+    static func logTiming(_ message: String) {
+        OperationalBridgePacketLog.write?("INFO", "MapCoveragePublish", "timing " + message)
+    }
+
     static func isSheetIDPath(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         // "", "api", "v1", "map", <mapId>, "MapGeoImage", <sheetId>
@@ -236,6 +241,7 @@ public enum MapCoveragePublisher {
         clock: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         sleep: @Sendable (Int64) async -> Void = { ms in try? await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000) }
     ) async -> Outcome {
+        var publishStartedAt = clock()
         do {
             if mapID.trimmingCharacters(in: .whitespaces).isEmpty {
                 throw Failure(step: .upload, code: 0, message: "No CalTopo map is connected.")
@@ -244,18 +250,25 @@ public enum MapCoveragePublisher {
                 throw Failure(step: .save, code: 0, message: "Archived GeoTIFF file is missing.")
             }
             onProgress("Uploading GeoTIFF…")
+            publishStartedAt = clock()
+            let publishStart = publishStartedAt
+            var stepStart = publishStart
             let upload = await transport.post(path: renderGeoPath, json: renderGeoJSON(tifBytes: bytes, title: title))
+            logTiming("upload http=\(upload.httpCode) stepMs=\(clock() - stepStart)")
+            stepStart = clock()
             try checkOK(.upload, upload)
             guard let jobID = parseJobID(upload.result) else {
                 throw Failure(step: .upload, code: 200, message: "CalTopo did not return a processing job id.")
             }
 
             onProgress("Processing map sheet…")
+            var polls = 0
             let deadline = clock() + pollTimeoutMs
             var rendered: RenderedImage?
             while rendered == nil {
                 await sleep(pollIntervalMs)
                 let p = await transport.get(path: geoProgressPrefix + jobID)
+                polls += 1
                 try checkOK(.process, p)
                 switch parseProgress(p.result) {
                 case let .done(image): rendered = image
@@ -268,6 +281,8 @@ public enum MapCoveragePublisher {
                 }
             }
 
+            logTiming("process polls=\(polls) stepMs=\(clock() - stepStart)")
+            stepStart = clock()
             onProgress("Attaching to map…")
             let image = rendered!
             let folder = folderID?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -291,6 +306,7 @@ public enum MapCoveragePublisher {
                 }
                 if !rejected {
                     let got = (up.result?["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? target
+                    logTiming("attach http=\(up.httpCode) stepMs=\(clock() - stepStart) totalMs=\(clock() - publishStart)")
                     return .published(title: title, backendImageID: image.backendImageID, mapGeoImageID: got,
                                       folderID: folderOut, updatedInPlace: true)
                 }
@@ -298,9 +314,11 @@ public enum MapCoveragePublisher {
             let attach = await transport.post(path: mapGeoImagePath(mapID), json: mapGeoImageJSON(image: image, title: title, folderID: folderID))
             try checkOK(.attach, attach)
             let attached = (attach.result?["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            logTiming("attach http=\(attach.httpCode) stepMs=\(clock() - stepStart) totalMs=\(clock() - publishStart)")
             return .published(title: title, backendImageID: image.backendImageID, mapGeoImageID: attached,
                               folderID: folderOut, updatedInPlace: false)
         } catch let f as Failure {
+            logTiming("failed step=\(f.step.rawValue) http=\(f.code) totalMs=\(clock() - publishStartedAt)")
             return .failed(step: f.step, httpCode: f.code, message: f.message)
         } catch {
             return .failed(step: .upload, httpCode: 0, message: error.localizedDescription)

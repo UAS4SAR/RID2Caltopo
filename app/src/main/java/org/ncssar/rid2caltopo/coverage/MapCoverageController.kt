@@ -23,6 +23,8 @@ class MapCoverageController(
         var hasUnarchivedChanges: Boolean = false
         var lastArchivedAtMs: Long? = null
         var lastArchiveEntry: MapCoverageArchiveEntry? = null
+        /** Counts content changes of this mode, so an archive finished later does not mark newer painting as archived. */
+        var contentVersion = 0L
         fun clearSession() {
             firstSampleTimeMs = null; lastSampleTimeMs = null; lastDroneDesignator = ""
             lastArchivedAtMs = null; lastArchiveEntry = null
@@ -50,6 +52,7 @@ class MapCoverageController(
     fun hasUnarchivedChanges(mode: CoverageSensorMode): Boolean = st(mode).hasUnarchivedChanges
 
     /** User picked a mode in the selector. */
+    @Synchronized
     fun selectMode(mode: CoverageSensorMode) {
         selectedMode = mode
         userChoseModeWithCells = gridFor(mode).count > 0
@@ -59,6 +62,7 @@ class MapCoverageController(
      * Auto-switch: when the displayed mode has no cells and live telemetry arrives for the other mode,
      * show that mode, unless the user explicitly chose a mode that has cells.
      */
+    @Synchronized
     private fun maybeAutoSwitch(mode: CoverageSensorMode) {
         if (mode == selectedMode) return
         if (grid.count > 0) return
@@ -168,19 +172,35 @@ class MapCoverageController(
         return true
     }
 
+    @Synchronized
     fun setPitchGateDegrees(degrees: Double) {
         if (degrees.isFinite() && degrees in -90.0..0.0) updateSettings { it.copy(pitchGateDegrees = degrees) }
     }
 
+    @Synchronized
     fun setBidirectional(on: Boolean) = updateSettings { it.copy(bidirectional = on) }
 
+    /** View Depth: fraction of the camera view, from the bottom edge upward, painted as coverage (25%-100%). */
+    @Synchronized
+    fun setViewDepth(depth: Double) {
+        if (depth.isFinite()) updateSettings { it.copy(viewDepth = MapCoverageSettings.clampViewDepth(depth)) }
+    }
+
+    /** Min Dwell in seconds (0.5-5.0): dwell at which a pass gets full credit. */
+    @Synchronized
+    fun setMinDwellSeconds(seconds: Double) {
+        if (seconds.isFinite()) updateSettings { it.copy(minDwellSeconds = MapCoverageSettings.clampMinDwell(seconds)) }
+    }
+
     /** Target Size preset. Named presets set both Visual and IR thresholds; Custom keeps the current thresholds. */
+    @Synchronized
     fun setTargetPreset(preset: MapCoverageTargetPreset) = updateSettings {
         if (preset == MapCoverageTargetPreset.CUSTOM) it.copy(targetPreset = preset.key)
         else it.copy(targetPreset = preset.key, requiredPixelsPerFoot = preset.visualPxPerFoot, requiredIRPixelsPerFoot = preset.irPxPerFoot)
     }
 
     /** Custom Target Size for one mode, in px/ft. Switches the preset to Custom. */
+    @Synchronized
     fun setCustomTarget(mode: CoverageSensorMode, pxPerFoot: Double) {
         if (!pxPerFoot.isFinite() || pxPerFoot <= 0) return
         updateSettings {
@@ -191,20 +211,45 @@ class MapCoverageController(
 
     /** Switches incident: saves the previous incident's grid, then loads the new one (survives restarts). */
     fun openIncident(id: String, directory: java.io.File) {
-        if (incidentId.isNotEmpty() && incidentId != id) save(directory)
+        // Disk I/O (previous incident save, new incident load) runs outside the controller monitor.
+        synchronized(this) { if (incidentId.isNotEmpty() && incidentId != id) saveSnapshot() else null }?.write(directory)
+        val loadedVisual = MapCoverageGrid()
+        val loadedIr = MapCoverageGrid()
+        MapCoverageStore.loadModes(loadedVisual, loadedIr, directory, id)
+        val archives = MapCoverageArchiveStore.list(directory, id)
+        // Archive-match checks read archive/marker grids from disk: do them before taking the monitor, on the
+        // loaded copies, so main-thread recording never waits on disk held by the background loader.
+        val latestByMode = CoverageSensorMode.entries.associateWith { m -> archives.firstOrNull { MapCoverageArchiveStore.covers(directory, it, m) } }
+        val matchesByMode = CoverageSensorMode.entries.associateWith { m ->
+            val latest = latestByMode[m]
+            val g = if (m == CoverageSensorMode.VISUAL) loadedVisual else loadedIr
+            latest != null && g.count > 0 && MapCoverageArchiveState.matchesArchive(directory, id, m, g, latest)
+        }
+        synchronized(this) { installIncident(id, directory, loadedVisual, loadedIr, latestByMode, matchesByMode) }
+    }
+
+    @Synchronized
+    private fun installIncident(
+        id: String,
+        directory: java.io.File,
+        loadedVisual: MapCoverageGrid,
+        loadedIr: MapCoverageGrid,
+        latestByMode: Map<CoverageSensorMode, MapCoverageArchiveEntry?>,
+        matchesByMode: Map<CoverageSensorMode, Boolean>,
+    ) {
         incidentId = id
         visualGrid.reset(); irGrid.reset(); visualBrush.reset(); irBrush.reset()
+        visualGrid.copyFrom(loadedVisual); irGrid.copyFrom(loadedIr)
         selectedMode = CoverageSensorMode.VISUAL
         userChoseModeWithCells = false
         lastLiveMode = null
         for (m in CoverageSensorMode.entries) st(m).clearSession()
-        MapCoverageStore.loadModes(visualGrid, irGrid, directory, id)
-        val archives = MapCoverageArchiveStore.list(directory, id)
+        run {
         for (m in CoverageSensorMode.entries) {
             val g = gridFor(m)
             val state = st(m)
-            val latest = archives.firstOrNull { MapCoverageArchiveStore.sensorModeOf(directory, it) == m }
-            val matches = latest != null && g.count > 0 && MapCoverageArchiveState.matchesArchive(directory, incidentId, m, g, latest)
+            val latest = latestByMode[m]
+            val matches = matchesByMode[m] == true
             if (matches && latest != null) {
                 state.lastArchiveEntry = latest
                 state.lastArchivedAtMs = latest.archivedAtMs
@@ -229,20 +274,33 @@ class MapCoverageController(
             }
         }
         if (visualGrid.count == 0 && irGrid.count > 0) selectedMode = CoverageSensorMode.IR
+        }
     }
 
     fun save(directory: java.io.File) {
+        val snap = synchronized(this) { saveSnapshot() } ?: return
+        snap.write(directory)
+    }
+
+    private class SaveSnapshot(val incidentId: String, val visual: MapCoverageGrid, val ir: MapCoverageGrid) {
+        fun write(directory: java.io.File) {
+            MapCoverageStore.save(visual, directory, incidentId, CoverageSensorMode.VISUAL)
+            MapCoverageStore.save(ir, directory, incidentId, CoverageSensorMode.IR)
+        }
+    }
+
+    /** Caller holds the controller monitor. Independent copies of both grids, or null without an incident. */
+    private fun saveSnapshot(): SaveSnapshot? {
         for (m in CoverageSensorMode.entries) {
             gridFor(m).firstSampleTimeMs = st(m).firstSampleTimeMs
             gridFor(m).lastSampleTimeMs = st(m).lastSampleTimeMs
         }
-        if (incidentId.isNotEmpty()) {
-            MapCoverageStore.save(visualGrid, directory, incidentId, CoverageSensorMode.VISUAL)
-            MapCoverageStore.save(irGrid, directory, incidentId, CoverageSensorMode.IR)
-        }
+        if (incidentId.isEmpty()) return null
+        return SaveSnapshot(incidentId, visualGrid.snapshotCopy(), irGrid.snapshotCopy())
     }
 
     /** Feeds one telemetry sample. Without SEI nothing is recorded. */
+    @Synchronized
     fun onSample(s: MapCoverageSample): MapCoverageGateResult {
         val sample = if (seiAvailable) s else s.copy(hasSEI = false)
         val mode = CoverageSensorMode.of(sample.sensor)
@@ -267,6 +325,7 @@ class MapCoverageController(
             gridFor(mode).lastSampleTimeMs = state.lastSampleTimeMs
             if (sample.drone.isNotBlank()) state.lastDroneDesignator = sample.drone
             state.hasUnarchivedChanges = true
+            state.contentVersion++
         }
         lastSample = sample
         lastResult = result
@@ -281,6 +340,7 @@ class MapCoverageController(
     var statusStaleMs = 5_000L
 
     /** Live status text while coverage is enabled; null when coverage is off. */
+    @Synchronized
     fun liveStatus(nowMs: Long = System.currentTimeMillis()): String? {
         // Quiet unless coverage is on and SEI telemetry is present: no pill for non-SEI drones.
         if (!displayVisible) return null
@@ -312,35 +372,105 @@ class MapCoverageController(
 
     /** Reset after the user confirms. Also rewrites the incident file so the reset survives a restart. */
     fun reset(directory: java.io.File?) {
+        resetInMemory()
+        if (directory != null) save(directory)
+    }
+
+    @Synchronized
+    private fun resetInMemory() {
         // Resets only the selected mode's coverage.
         grid.reset(); brush.reset()
         firstSampleTimeMs = null
         lastSampleTimeMs = null
         lastDroneDesignator = ""
         hasUnarchivedChanges = false
+    }
+
+    /** Reset Coverage: resets both Visual and IR coverage. Also rewrites the incident file so the reset survives a restart. */
+    fun resetAll(directory: java.io.File?) {
+        resetAllInMemory()
         if (directory != null) save(directory)
     }
 
-    /** Archives current coverage as a GeoTIFF + restorable grid snapshot + metadata. */
-    fun archive(directory: java.io.File, nowMs: Long = System.currentTimeMillis()): MapCoverageArchiveEntry {
-        val inc = incidentId.ifBlank { "standalone" }
-        val entry = MapCoverageArchiveStore.archive(
-            grid = grid,
-            settings = settings,
+    @Synchronized
+    private fun resetAllInMemory() {
+        for (m in CoverageSensorMode.entries) {
+            gridFor(m).reset(); brushFor(m).reset()
+            val state = st(m)
+            state.firstSampleTimeMs = null
+            state.lastSampleTimeMs = null
+            state.lastDroneDesignator = ""
+            state.hasUnarchivedChanges = false
+        }
+    }
+
+    private fun modeRange(mode: CoverageSensorMode): Pair<Long?, Long?> {
+        val state = st(mode)
+        val g = gridFor(mode)
+        return Pair(state.firstSampleTimeMs ?: g.firstSampleTimeMs, state.lastSampleTimeMs ?: g.lastSampleTimeMs)
+    }
+
+    /**
+     * Archive Coverage: snapshots the current dataset of this incident, whichever modes have cells: Visual only,
+     * IR only, or one combined "Visual + IR" snapshot. The snapshot is stamped with the latest coverage sample
+     * time of the snapshotted mode(s), or the wall clock when no sample time is known.
+     */
+    fun archiveSnapshot(directory: java.io.File, nowMs: Long = System.currentTimeMillis()): MapCoverageArchiveEntry {
+        val both = synchronized(this) { visualGrid.count > 0 && irGrid.count > 0 }
+        if (!both) {
+            val (mode, stamp) = synchronized(this) {
+                val mode = if (irGrid.count > 0) CoverageSensorMode.IR else CoverageSensorMode.VISUAL
+                val (first, last) = modeRange(mode)
+                mode to (last ?: first ?: nowMs)
+            }
+            return archiveMode(directory, mode, stamp)
+        }
+        class Snap(val visual: MapCoverageGrid, val ir: MapCoverageGrid, val inc: String, val settings: MapCoverageSettings,
+                   val vDrone: String, val iDrone: String, val vFirst: Long?, val vLast: Long?, val iFirst: Long?, val iLast: Long?,
+                   val versions: Map<CoverageSensorMode, Long>)
+        val snap = synchronized(this) {
+            val (vFirst, vLast) = modeRange(CoverageSensorMode.VISUAL)
+            val (iFirst, iLast) = modeRange(CoverageSensorMode.IR)
+            Snap(visualGrid.snapshotCopy(), irGrid.snapshotCopy(), incidentId.ifBlank { "standalone" }, settings,
+                st(CoverageSensorMode.VISUAL).lastDroneDesignator, st(CoverageSensorMode.IR).lastDroneDesignator,
+                vFirst, vLast, iFirst, iLast, CoverageSensorMode.entries.associateWith { st(it).contentVersion })
+        }
+        val stamp = listOfNotNull(snap.vLast, snap.iLast).maxOrNull() ?: listOfNotNull(snap.vFirst, snap.iFirst).maxOrNull() ?: nowMs
+        val entry = MapCoverageArchiveStore.archiveBoth(
+            visual = snap.visual,
+            ir = snap.ir,
+            settings = snap.settings,
             cluesDirectory = directory,
-            incidentId = inc,
-            droneDesignator = lastDroneDesignator,
-            sensorMode = selectedMode,
-            startTimeMs = firstSampleTimeMs,
-            endTimeMs = lastSampleTimeMs,
-            archivedAtMs = nowMs,
+            incidentId = snap.inc,
+            visualDrone = snap.vDrone,
+            irDrone = snap.iDrone,
+            visualStartMs = snap.vFirst,
+            visualEndMs = snap.vLast,
+            irStartMs = snap.iFirst,
+            irEndMs = snap.iLast,
+            archivedAtMs = stamp,
         )
-        hasUnarchivedChanges = false
-        MapCoverageArchiveState.record(directory, incidentId, selectedMode, grid)
-        lastArchivedAtMs = entry.archivedAtMs
-        lastArchiveEntry = entry
+        for (m in CoverageSensorMode.entries) {
+            MapCoverageArchiveState.record(directory, snap.inc, m, if (m == CoverageSensorMode.IR) snap.ir else snap.visual)
+        }
+        synchronized(this) {
+            for (m in CoverageSensorMode.entries) {
+                val state = st(m)
+                if (state.contentVersion == snap.versions[m]) state.hasUnarchivedChanges = false
+                state.lastArchivedAtMs = entry.archivedAtMs
+                state.lastArchiveEntry = entry
+            }
+        }
         return entry
     }
+
+    /** Modes a snapshot restores. */
+    fun archiveModes(directory: java.io.File, entry: MapCoverageArchiveEntry): List<CoverageSensorMode> =
+        MapCoverageArchiveStore.modesOf(directory, entry)
+
+    /** Archives current coverage as a GeoTIFF + restorable grid snapshot + metadata. */
+    fun archive(directory: java.io.File, nowMs: Long = System.currentTimeMillis()): MapCoverageArchiveEntry =
+        archiveModeSnapshot(directory, synchronized(this) { selectedMode }, nowMs)
 
     /** Ensures current coverage is archived to GeoTIFF and builds a publish/export request. */
     fun preparePublish(directory: java.io.File, nowMs: Long = System.currentTimeMillis()): MapCoveragePublishRequest =
@@ -351,43 +481,80 @@ class MapCoverageController(
         // Publishing does not need live telemetry: with no current cells, use the newest saved archive.
         // The GeoTIFF is always re-rendered from a grid snapshot so Export and Publish always carry the
         // bottom legend card, even when reusing an archive written by an older build.
-        val state = st(mode)
-        if (gridFor(mode).count == 0) {
-            val saved = listArchives(directory).firstOrNull { MapCoverageArchiveStore.sensorModeOf(directory, it) == mode && MapCoverageArchiveStore.geoTiffFile(directory, it).let { f -> f.isFile && f.length() > 0L } }
+        // Controller state is read under the monitor; archive/list disk I/O runs outside it.
+        val (empty, lastEntry) = synchronized(this) { (gridFor(mode).count == 0) to st(mode).lastArchiveEntry }
+        if (empty) {
+            val saved = listArchives(directory).firstOrNull { MapCoverageArchiveStore.covers(directory, it, mode) && MapCoverageArchiveStore.geoTiffFile(directory, it, mode).let { f -> f.isFile && f.length() > 0L } }
             requireNotNull(saved) { "No coverage cells to publish." }
-            return MapCoveragePublishRequest.build(saved, MapCoverageArchiveStore.refreshGeoTiff(directory, saved, settings))
+            return MapCoveragePublishRequest.build(saved, publishGeoTiff(directory, saved, mode))
         }
-        val last = state.lastArchiveEntry?.takeIf { MapCoverageArchiveStore.sensorModeOf(directory, it) == mode }
-        val entry = if (state.hasUnarchivedChanges || last == null) {
+        val last = lastEntry?.takeIf { MapCoverageArchiveStore.covers(directory, it, mode) }
+        val unarchived = synchronized(this) { st(mode).hasUnarchivedChanges }
+        val entry = if (unarchived || last == null) {
             archiveMode(directory, mode, nowMs)
         } else {
             val existing = last
-            val f = MapCoverageArchiveStore.geoTiffFile(directory, existing)
+            val f = MapCoverageArchiveStore.geoTiffFile(directory, existing, mode)
             if (f.isFile && f.length() > 0L) existing else archiveMode(directory, mode, nowMs)
         }
-        return MapCoveragePublishRequest.build(entry, MapCoverageArchiveStore.refreshGeoTiff(directory, entry, settings))
+        return MapCoveragePublishRequest.build(entry, publishGeoTiff(directory, entry, mode))
+    }
+
+    /**
+     * GeoTIFF to publish for [mode]. A combined snapshot's IR half is written beside its IR archive grid
+     * (`<id>-ir.publish.tif`) so the snapshot's own GeoTIFFs are left as archived.
+     */
+    private fun publishGeoTiff(directory: java.io.File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): java.io.File {
+        if (!(entry.isBoth && mode == CoverageSensorMode.IR)) return MapCoverageArchiveStore.refreshGeoTiff(directory, entry, settings)
+        val g = MapCoverageGrid()
+        val target = MapCoverageArchiveStore.geoTiffFile(directory, entry, mode)
+        if (!runCatching { MapCoverageArchiveStore.loadModeGrid(g, directory, entry, mode) }.getOrDefault(false) || !g.hasOrigin || g.count == 0) return target
+        val tmpDir = java.io.File(directory, "coverage-publish-tmp").also { it.mkdirs() }
+        val tmp = try {
+            MapCoverageArchiveStore.archive(
+                grid = g, settings = settings, cluesDirectory = tmpDir, incidentId = entry.incidentId,
+                droneDesignator = entry.irDroneDesignator ?: entry.droneDesignator,
+                startTimeMs = entry.irStartTimeMs, endTimeMs = entry.irEndTimeMs, archivedAtMs = entry.archivedAtMs,
+                sensorMode = CoverageSensorMode.IR,
+            )
+        } catch (e: Exception) { return target }
+        MapCoverageArchiveStore.geoTiffFile(tmpDir, tmp).copyTo(target, overwrite = true)
+        MapCoverageArchiveStore.archivesDirectory(tmpDir, entry.incidentId).parentFile?.deleteRecursively()
+        return target
     }
 
     /** Archives [mode]'s current grid without changing the displayed mode. */
-    private fun archiveMode(directory: java.io.File, mode: CoverageSensorMode, nowMs: Long): MapCoverageArchiveEntry {
-        if (mode == selectedMode) return archive(directory, nowMs)
-        val state = st(mode)
-        val inc = incidentId.ifBlank { "standalone" }
+    private fun archiveMode(directory: java.io.File, mode: CoverageSensorMode, nowMs: Long): MapCoverageArchiveEntry =
+        archiveModeSnapshot(directory, mode, nowMs)
+
+    /** Archives one mode from an independent grid copy; disk writes run outside the controller monitor. */
+    private fun archiveModeSnapshot(directory: java.io.File, mode: CoverageSensorMode, nowMs: Long): MapCoverageArchiveEntry {
+        class Snap(val grid: MapCoverageGrid, val inc: String, val settings: MapCoverageSettings, val drone: String,
+                   val first: Long?, val last: Long?, val version: Long)
+        val snap = synchronized(this) {
+            val state = st(mode)
+            Snap(gridFor(mode).snapshotCopy(), incidentId.ifBlank { "standalone" }, settings, state.lastDroneDesignator,
+                state.firstSampleTimeMs, state.lastSampleTimeMs, state.contentVersion)
+        }
+        val inc = snap.inc
         val entry = MapCoverageArchiveStore.archive(
-            grid = gridFor(mode),
-            settings = settings,
+            grid = snap.grid,
+            settings = snap.settings,
             cluesDirectory = directory,
             incidentId = inc,
-            droneDesignator = state.lastDroneDesignator,
+            droneDesignator = snap.drone,
             sensorMode = mode,
-            startTimeMs = state.firstSampleTimeMs,
-            endTimeMs = state.lastSampleTimeMs,
+            startTimeMs = snap.first,
+            endTimeMs = snap.last,
             archivedAtMs = nowMs,
         )
-        state.hasUnarchivedChanges = false
-        MapCoverageArchiveState.record(directory, incidentId, mode, gridFor(mode))
-        state.lastArchivedAtMs = entry.archivedAtMs
-        state.lastArchiveEntry = entry
+        MapCoverageArchiveState.record(directory, inc, mode, snap.grid)
+        synchronized(this) {
+            val state = st(mode)
+            if (state.contentVersion == snap.version) state.hasUnarchivedChanges = false
+            state.lastArchivedAtMs = entry.archivedAtMs
+            state.lastArchiveEntry = entry
+        }
         return entry
     }
 
@@ -400,7 +567,9 @@ class MapCoverageController(
         mapId: String? = entry.publishedMapId,
     ): MapCoverageArchiveEntry {
         val updated = MapCoverageArchiveStore.markPublished(directory, entry, nowMs, sheetId, mapId)
-        for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+        synchronized(this) {
+            for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+        }
         return updated
     }
 
@@ -409,7 +578,9 @@ class MapCoverageController(
         for (e in listArchives(directory)) {
             if (e.publishedAtMs != null || e.publishedSheetId != null) {
                 val updated = MapCoverageArchiveStore.clearPublished(directory, e)
-                for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+                synchronized(this) {
+                    for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+                }
             }
         }
     }
@@ -420,40 +591,181 @@ class MapCoverageController(
             if (MapCoverageArchiveStore.sensorModeOf(directory, e) != mode) continue
             if (e.publishedAtMs != null || e.publishedSheetId != null) {
                 val updated = MapCoverageArchiveStore.clearPublished(directory, e)
-                for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+                synchronized(this) {
+                    for (m in CoverageSensorMode.entries) if (st(m).lastArchiveEntry?.archiveId == updated.archiveId) st(m).lastArchiveEntry = updated
+                }
             }
         }
     }
 
     /** Lists archived coverage snapshots for the current incident, newest first. */
     fun listArchives(directory: java.io.File): List<MapCoverageArchiveEntry> {
-        val inc = incidentId.ifBlank { "standalone" }
+        val inc = synchronized(this) { incidentId }.ifBlank { "standalone" }
         return MapCoverageArchiveStore.list(directory, inc)
     }
 
-    /** Restores an archived coverage snapshot into the live grid. */
-    fun restoreArchive(entry: MapCoverageArchiveEntry, directory: java.io.File): Boolean {
+    /**
+     * Restores an archived coverage snapshot into the live grid. With [merge] and an active grid that already
+     * has cells, the archived cells are merged into it instead of replacing it.
+     */
+    fun restoreArchive(entry: MapCoverageArchiveEntry, directory: java.io.File, merge: Boolean = false): Boolean =
+        restoreArchive(entry, directory, merge, null)
+
+    /**
+     * Restores an archived snapshot. With [modeFilter], only that mode's coverage is restored (from a combined
+     * "Visual + IR" snapshot, or from a single-mode snapshot of that mode); the other mode is left untouched.
+     */
+    fun restoreArchive(entry: MapCoverageArchiveEntry, directory: java.io.File, merge: Boolean, modeFilter: CoverageSensorMode?): Boolean {
+        if (entry.isBoth && modeFilter != null) return restoreBothMode(entry, directory, merge, modeFilter)
+        if (entry.isBoth) return restoreBoth(entry, directory, merge)
+        if (modeFilter != null && MapCoverageArchiveStore.sensorModeOf(directory, entry) != modeFilter) return false
+        val targetMode = MapCoverageArchiveStore.sensorModeOf(directory, entry)
+        if (merge && gridFor(targetMode).count > 0) return mergeArchive(entry, directory, targetMode)
         val mode = MapCoverageArchiveStore.sensorModeOf(directory, entry)
-        val ok = MapCoverageArchiveStore.loadGrid(gridFor(mode), directory, entry, mode)
+        val loaded = MapCoverageGrid()
+        val ok = MapCoverageArchiveStore.loadGrid(loaded, directory, entry, mode)
         if (ok) {
-            selectedMode = mode
-            userChoseModeWithCells = gridFor(mode).count > 0
-            brushFor(mode).reset()
-            firstSampleTimeMs = entry.startTimeMs
-            lastSampleTimeMs = entry.endTimeMs
-            gridFor(mode).firstSampleTimeMs = entry.startTimeMs
-            gridFor(mode).lastSampleTimeMs = entry.endTimeMs
-            lastDroneDesignator = entry.droneDesignator
-            lastArchivedAtMs = entry.archivedAtMs
-            lastArchiveEntry = entry
-            hasUnarchivedChanges = false
-            MapCoverageArchiveState.record(directory, incidentId, mode, gridFor(mode))
+            val rec = synchronized(this) {
+                val g = gridFor(mode)
+                g.copyFrom(loaded)
+                selectedMode = mode
+                userChoseModeWithCells = g.count > 0
+                brushFor(mode).reset()
+                val state = st(mode)
+                state.firstSampleTimeMs = entry.startTimeMs
+                state.lastSampleTimeMs = entry.endTimeMs
+                g.firstSampleTimeMs = entry.startTimeMs
+                g.lastSampleTimeMs = entry.endTimeMs
+                state.lastDroneDesignator = entry.droneDesignator
+                state.lastArchivedAtMs = entry.archivedAtMs
+                state.lastArchiveEntry = entry
+                state.hasUnarchivedChanges = false
+                state.contentVersion++
+                Triple(incidentId, mode, g.snapshotCopy())
+            }
+            MapCoverageArchiveState.record(directory, rec.first, rec.second, rec.third)
             save(directory)
         }
         return ok
     }
 
+    /** Restores a combined "Visual + IR" snapshot into both modes (merging each mode that already has cells when [merge]). */
+    private fun restoreBoth(entry: MapCoverageArchiveEntry, directory: java.io.File, merge: Boolean): Boolean {
+        val loaded = LinkedHashMap<CoverageSensorMode, MapCoverageGrid>()
+        for (m in CoverageSensorMode.entries) {
+            val g = MapCoverageGrid()
+            if (!runCatching { MapCoverageArchiveStore.loadModeGrid(g, directory, entry, m) }.getOrDefault(false)) return false
+            loaded[m] = g
+        }
+        val ranges = CoverageSensorMode.entries.associateWith { MapCoverageArchiveStore.timeRangeOf(entry, it) }
+        val records = ArrayList<Triple<String, CoverageSensorMode, MapCoverageGrid>>()
+        synchronized(this) {
+        var mergedAny = false
+        for (m in CoverageSensorMode.entries) {
+            val archived = loaded.getValue(m)
+            val (start, end) = ranges.getValue(m)
+            val target = gridFor(m)
+            val state = st(m)
+            brushFor(m).reset()
+            if (merge && target.count > 0) {
+                if (target.firstSampleTimeMs == null) target.firstSampleTimeMs = state.firstSampleTimeMs
+                if (target.lastSampleTimeMs == null) target.lastSampleTimeMs = state.lastSampleTimeMs
+                if (archived.firstSampleTimeMs == null) archived.firstSampleTimeMs = start
+                if (archived.lastSampleTimeMs == null) archived.lastSampleTimeMs = end
+                target.mergeFrom(archived)
+                state.firstSampleTimeMs = target.firstSampleTimeMs
+                state.lastSampleTimeMs = target.lastSampleTimeMs
+                state.hasUnarchivedChanges = true
+                mergedAny = true
+            } else {
+                target.copyFrom(archived)
+                target.firstSampleTimeMs = start
+                target.lastSampleTimeMs = end
+                state.firstSampleTimeMs = start
+                state.lastSampleTimeMs = end
+                state.lastDroneDesignator = if (m == CoverageSensorMode.IR) (entry.irDroneDesignator ?: entry.droneDesignator) else entry.droneDesignator
+                state.lastArchivedAtMs = entry.archivedAtMs
+                state.lastArchiveEntry = entry
+                state.hasUnarchivedChanges = false
+                records.add(Triple(incidentId, m, target.snapshotCopy()))
+            }
+        }
+        userChoseModeWithCells = gridFor(selectedMode).count > 0
+        for (m in CoverageSensorMode.entries) st(m).contentVersion++
+        }
+        for ((inc, m, g) in records) MapCoverageArchiveState.record(directory, inc, m, g)
+        save(directory)
+        return true
+    }
+
+    /** Restores only [mode] from a combined "Visual + IR" snapshot; the other mode's grid and state are untouched. */
+    private fun restoreBothMode(entry: MapCoverageArchiveEntry, directory: java.io.File, merge: Boolean, mode: CoverageSensorMode): Boolean {
+        val archived = MapCoverageGrid()
+        if (!runCatching { MapCoverageArchiveStore.loadModeGrid(archived, directory, entry, mode) }.getOrDefault(false)) return false
+        val (start, end) = MapCoverageArchiveStore.timeRangeOf(entry, mode)
+        var record: Triple<String, CoverageSensorMode, MapCoverageGrid>? = null
+        synchronized(this) {
+        val target = gridFor(mode)
+        val state = st(mode)
+        brushFor(mode).reset()
+        if (merge && target.count > 0) {
+            if (target.firstSampleTimeMs == null) target.firstSampleTimeMs = state.firstSampleTimeMs
+            if (target.lastSampleTimeMs == null) target.lastSampleTimeMs = state.lastSampleTimeMs
+            if (archived.firstSampleTimeMs == null) archived.firstSampleTimeMs = start
+            if (archived.lastSampleTimeMs == null) archived.lastSampleTimeMs = end
+            target.mergeFrom(archived)
+            state.firstSampleTimeMs = target.firstSampleTimeMs
+            state.lastSampleTimeMs = target.lastSampleTimeMs
+            state.hasUnarchivedChanges = true
+        } else {
+            target.copyFrom(archived)
+            target.firstSampleTimeMs = start
+            target.lastSampleTimeMs = end
+            state.firstSampleTimeMs = start
+            state.lastSampleTimeMs = end
+            state.lastDroneDesignator = if (mode == CoverageSensorMode.IR) (entry.irDroneDesignator ?: entry.droneDesignator) else entry.droneDesignator
+            state.lastArchivedAtMs = entry.archivedAtMs
+            state.lastArchiveEntry = entry
+            state.hasUnarchivedChanges = false
+            record = Triple(incidentId, mode, target.snapshotCopy())
+        }
+        userChoseModeWithCells = gridFor(selectedMode).count > 0
+        state.contentVersion++
+        }
+        record?.let { MapCoverageArchiveState.record(directory, it.first, it.second, it.third) }
+        save(directory)
+        return true
+    }
+
+    private fun mergeArchive(entry: MapCoverageArchiveEntry, directory: java.io.File, mode: CoverageSensorMode): Boolean {
+        val archived = MapCoverageGrid()
+        val ok = MapCoverageArchiveStore.loadGrid(archived, directory, entry, mode)
+        if (!ok) return false
+        val applied = synchronized(this) {
+        val target = gridFor(mode)
+        val before = target.count
+        // Carry the active range into the grid so the union includes it.
+        if (target.firstSampleTimeMs == null) target.firstSampleTimeMs = st(mode).firstSampleTimeMs
+        if (target.lastSampleTimeMs == null) target.lastSampleTimeMs = st(mode).lastSampleTimeMs
+        if (archived.firstSampleTimeMs == null) archived.firstSampleTimeMs = entry.startTimeMs
+        if (archived.lastSampleTimeMs == null) archived.lastSampleTimeMs = entry.endTimeMs
+        target.mergeFrom(archived)
+        val state = st(mode)
+        state.firstSampleTimeMs = target.firstSampleTimeMs
+        state.lastSampleTimeMs = target.lastSampleTimeMs
+        selectedMode = mode
+        userChoseModeWithCells = target.count > 0
+        brushFor(mode).reset()
+        state.hasUnarchivedChanges = true
+        state.contentVersion++
+        target.count >= before || before == 0
+        }
+        save(directory)
+        return applied
+    }
+
     /** Shading for display: best visible or IR resolution of the cell against its threshold. */
+    @Synchronized
     fun shadingArgb(cell: MapCoverageCell): Int {
         val visible = maxOf(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
         val ir = cell.bestPixelsPerFoot[2]
@@ -461,22 +773,26 @@ class MapCoverageController(
         val irRatio = if (settings.requiredIRPixelsPerFoot > 0) ir / settings.requiredIRPixelsPerFoot else 0.0
         if (!(maxOf(irRatio, vRatio) > 0)) return 0
         // Cumulative POD across distinct passes, against the target of the sensor that saw the cell.
-        val passes = cell.scoringPasses()
+        val passes = cell.scoringPassDwells()
+        val md = settings.minDwellSeconds
         val pod = maxOf(
-            if (visible > 0) MapCoveragePod.cumulative(passes, settings.requiredPixelsPerFoot) else 0.0,
-            if (ir > 0) MapCoveragePod.cumulative(passes, settings.requiredIRPixelsPerFoot) else 0.0,
+            if (visible > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredPixelsPerFoot, md) else 0.0,
+            if (ir > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredIRPixelsPerFoot, md) else 0.0,
         )
         val ratio = MapCoveragePod.colorRatio(pod)
         if (!(ratio > 0)) {
+            // Seen only in passes shorter than 0.2 s of dwell: not scored, transparent.
+            if (MapCoveragePod.dwellUnscored(passes)) return 0
             // Only passes below the resolvability floor: still show the cell as weak (red).
             return MapCoverageColor.argb(0.01, 1.0, MIN_SHADING_ALPHA)
         }
+        val greenDepth = MapCoveragePod.greenDepth(pod, passes, md)
         // Bidirectional on: cells seen from one direction only are dimmed, as in the GeoTIFF.
         val maxAlpha = if (settings.bidirectional && !cell.bidirectionalCovered) MapCoverageGeoTiff.SINGLE_DIRECTION_ALPHA
             else MapCoverageColor.DEFAULT_ALPHA
         val minAlpha = minOf(MIN_SHADING_ALPHA, maxAlpha)
         val alpha = minAlpha + (maxAlpha - minAlpha) * minOf(1.0, ratio)
-        return MapCoverageColor.argb(ratio, 1.0, alpha)
+        return MapCoverageColor.argb(ratio, 1.0, alpha, greenDepth)
     }
 
     companion object {
@@ -502,6 +818,8 @@ class SharedPreferencesCoverageSettingsStore(private val prefs: SharedPreference
         requiredPixelsPerFoot = prefs.getFloat("coverage_required_ppf", 10f).toDouble(),
         requiredIRPixelsPerFoot = prefs.getFloat("coverage_required_ir_ppf", 5f).toDouble(),
         targetPreset = prefs.getString("coverage_target_preset", MapCoverageTargetPreset.PERSON.key) ?: MapCoverageTargetPreset.PERSON.key,
+        viewDepth = MapCoverageSettings.clampViewDepth(prefs.getFloat("coverage_view_depth", MapCoverageSettings.DEFAULT_VIEW_DEPTH.toFloat()).toDouble()),
+        minDwellSeconds = MapCoverageSettings.clampMinDwell(prefs.getFloat("coverage_min_dwell_s", MapCoverageSettings.DEFAULT_MIN_DWELL_S.toFloat()).toDouble()),
     )
 
     override fun hasExplicitEnabled(): Boolean = prefs.contains("coverage_enabled")
@@ -515,6 +833,8 @@ class SharedPreferencesCoverageSettingsStore(private val prefs: SharedPreference
             .putFloat("coverage_required_ppf", settings.requiredPixelsPerFoot.toFloat())
             .putFloat("coverage_required_ir_ppf", settings.requiredIRPixelsPerFoot.toFloat())
             .putString("coverage_target_preset", settings.targetPreset)
+            .putFloat("coverage_view_depth", MapCoverageSettings.clampViewDepth(settings.viewDepth).toFloat())
+            .putFloat("coverage_min_dwell_s", MapCoverageSettings.clampMinDwell(settings.minDwellSeconds).toFloat())
             .apply()
     }
 }
@@ -557,7 +877,7 @@ internal object MapCoverageArchiveState {
         val m = marker(directory, incidentId, mode)
         if (m.isFile) {
             val recorded = MapCoverageGrid()
-            val ok = runCatching { recorded.load(m.readText()); true }.getOrDefault(false)
+            val ok = runCatching { recorded.load(MapCoverageArchiveStore.readGridText(m)); true }.getOrDefault(false)
             if (ok) return sameContent(recorded, grid)
         }
         val archived = MapCoverageGrid()

@@ -29,26 +29,26 @@ final class MapCoverageSensorModeTests: XCTestCase {
     func testVisualAndIRFramesGoToSeparateGrids() throws {
         let dir = tempDir()
         let c = try controller(dir)
-        c.onSample(sample(t: 1_000_000, sensor: .wide))
-        c.onSample(sample(lat: 39.0004, t: 1_001_000, sensor: .zoom))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.0004, t: 1_001_000, sensor: .zoom))
         let visual = c.cellCount(for: .visual)
         XCTAssertGreaterThan(visual, 0)
         XCTAssertEqual(c.cellCount(for: .ir), 0)
-        c.onSample(sample(lat: 39.01, t: 1_002_000, sensor: .ir))
+        onSampleWithDwell(c, sample(lat: 39.01, t: 1_002_000, sensor: .ir))
         let ir = c.cellCount(for: .ir)
         XCTAssertGreaterThan(ir, 0)
         XCTAssertEqual(c.cellCount(for: .visual), visual, "IR frames never change Visual cells")
         for cell in c.grid(for: .visual).snapshotCells() { XCTAssertEqual(ppf(cell.2, 2), 0) }
         for cell in c.grid(for: .ir).snapshotCells() { XCTAssertEqual(ppf(cell.2, 0), 0); XCTAssertEqual(ppf(cell.2, 1), 0) }
-        c.onSample(sample(lat: 39.02, t: 1_003_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.02, t: 1_003_000, sensor: .wide))
         XCTAssertEqual(c.cellCount(for: .ir), ir, "Visual frames never change IR cells")
     }
 
     func testUnarchivedChangesAndResetArePerMode() throws {
         let dir = tempDir()
         let c = try controller(dir)
-        c.onSample(sample(t: 1_000_000, sensor: .wide))
-        c.onSample(sample(lat: 39.01, t: 1_001_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.01, t: 1_001_000, sensor: .ir))
         c.selectMode(.visual)
         _ = try c.archive(directory: dir, nowMs: 1_100_000)
         XCTAssertFalse(c.hasUnarchivedChanges(for: .visual))
@@ -64,21 +64,21 @@ final class MapCoverageSensorModeTests: XCTestCase {
         let dir = tempDir()
         let c = try controller(dir)
         XCTAssertEqual(c.selectedMode, .visual)
-        c.onSample(sample(t: 1_000_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .ir))
         XCTAssertEqual(c.selectedMode, .ir, "empty Visual + IR telemetry switches to IR")
-        c.onSample(sample(lat: 39.01, t: 1_001_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.01, t: 1_001_000, sensor: .wide))
         XCTAssertEqual(c.selectedMode, .visual, "camera transition IR -> Visual shows Visual")
         c.selectMode(.visual)
-        c.onSample(sample(lat: 39.02, t: 1_002_000, sensor: .ir))
+        onSampleWithDwell(c, sample(lat: 39.02, t: 1_002_000, sensor: .ir))
         XCTAssertEqual(c.selectedMode, .ir, "camera transition Visual -> IR follows the camera over the manual choice")
     }
 
     func testArchivesRecordModeAndRestoreSwitchesToIt() throws {
         let dir = tempDir()
         let c = try controller(dir)
-        c.onSample(sample(t: 1_000_000, sensor: .wide))
-        c.onSample(sample(lat: 39.01, t: 1_001_000, sensor: .ir))
-        c.onSample(sample(lat: 39.0104, t: 1_002_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.01, t: 1_001_000, sensor: .ir))
+        onSampleWithDwell(c, sample(lat: 39.0104, t: 1_002_000, sensor: .ir))
         c.selectMode(.visual)
         let v = try c.archive(directory: dir, nowMs: 1_100_000)
         c.selectMode(.ir)
@@ -104,7 +104,7 @@ final class MapCoverageSensorModeTests: XCTestCase {
     func testLegacyArchiveWithoutSensorModeIsInferredAndRestored() throws {
         let dir = tempDir()
         let c = try controller(dir)
-        c.onSample(sample(t: 1_000_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .ir))
         c.selectMode(.ir)
         let irEntry = try c.archive(directory: dir, nowMs: 1_100_000)
         func strip(_ e: MapCoverageArchiveEntry) throws {
@@ -118,7 +118,7 @@ final class MapCoverageSensorModeTests: XCTestCase {
         XCTAssertNil(legacyIR.sensorMode)
         XCTAssertEqual(MapCoverageArchiveStore.sensorMode(of: legacyIR, cluesDirectory: dir), .ir)
 
-        c.onSample(sample(lat: 39.01, t: 1_200_000, sensor: .wide))
+        onSampleWithDwell(c, sample(lat: 39.01, t: 1_200_000, sensor: .wide))
         c.selectMode(.visual)
         let vEntry = try c.archive(directory: dir, nowMs: 1_300_000)
         try strip(vEntry)
@@ -166,7 +166,7 @@ final class MapCoverageSensorModeTests: XCTestCase {
         XCTAssertEqual(MapCoveragePublisher.sheetTitle(deviceName: "<unknown>", mode: .ir), "RID2Caltopo IR Coverage")
         let dir = tempDir()
         let c = try controller(dir)
-        c.onSample(sample(t: 1_000_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .ir))
         let g = c.grid(for: .ir)
         let info = MapCoverageLegendInfo.build(deviceName: "iPad", droneDesignator: "M4TD", drones: ["M4TD"], pilots: ["KJT"],
                                                startTimeMs: 1_000_000, endTimeMs: 1_000_000, cellSizeMeters: g.cellSizeMeters,

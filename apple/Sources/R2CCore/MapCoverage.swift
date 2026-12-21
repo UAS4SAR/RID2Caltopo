@@ -36,13 +36,44 @@ public struct MapCoverageSettings: Sendable, Equatable, Codable {
     public var requiredIRPixelsPerFoot: Double
     /// Target Size preset key: person, backpack, cellphone or custom.
     public var targetPreset: String
+    /// View Depth: fraction of the camera view (image height, bottom edge upward) painted as coverage.
+    public var viewDepth: Double
+    /// Min Dwell (seconds): dwell at which a pass gets full credit; darker green up to 2x this.
+    public var minDwellSeconds: Double
 
     public static let defaultPitchGateDegrees = -20.0
+    public static let defaultViewDepth = 0.75
+    public static let minViewDepth = 0.25
+    public static let maxViewDepth = 1.0
+    public static let viewDepthStep = 0.05
+
+    /// Keeps View Depth finite and within [25%, 100%]; non-finite values fall back to the 75% default.
+    public static func clampViewDepth(_ v: Double) -> Double {
+        guard v.isFinite else { return defaultViewDepth }
+        return min(maxViewDepth, max(minViewDepth, v))
+    }
+
+    /// Image y (in [-1, 1], -1 = near/bottom edge, +1 = far/top edge, 0 = centreline) of the far edge of the
+    /// painted part of the view for View Depth `depth`. 50% -> 0 (the former centreline), 75% -> +0.5, 100% -> +1.
+    public static func viewDepthImageY(_ depth: Double) -> Double { -1 + 2 * clampViewDepth(depth) }
+
+    public static let defaultMinDwellSeconds = 1.5
+    public static let minMinDwellSeconds = 0.5
+    public static let maxMinDwellSeconds = 5.0
+    public static let minDwellStepSeconds = 0.5
+
+    /// Keeps Min Dwell finite and within [0.5 s, 5.0 s]; non-finite values fall back to the 1.5 s default.
+    public static func clampMinDwell(_ v: Double) -> Double {
+        guard v.isFinite else { return defaultMinDwellSeconds }
+        return min(maxMinDwellSeconds, max(minMinDwellSeconds, v))
+    }
 
     public init(enabled: Bool = false, pitchGateDegrees: Double = MapCoverageSettings.defaultPitchGateDegrees,
                 bidirectional: Bool = false, cellSizeMeters: Double = 5,
                 requiredPixelsPerFoot: Double = 10, requiredIRPixelsPerFoot: Double = 5,
-                targetPreset: String = MapCoverageTargetPreset.person.rawValue) {
+                targetPreset: String = MapCoverageTargetPreset.person.rawValue,
+                viewDepth: Double = MapCoverageSettings.defaultViewDepth,
+                minDwellSeconds: Double = MapCoverageSettings.defaultMinDwellSeconds) {
         self.enabled = enabled
         self.pitchGateDegrees = pitchGateDegrees
         self.bidirectional = bidirectional
@@ -50,10 +81,12 @@ public struct MapCoverageSettings: Sendable, Equatable, Codable {
         self.requiredPixelsPerFoot = requiredPixelsPerFoot
         self.requiredIRPixelsPerFoot = requiredIRPixelsPerFoot
         self.targetPreset = targetPreset
+        self.viewDepth = viewDepth
+        self.minDwellSeconds = minDwellSeconds
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, pitchGateDegrees, bidirectional, cellSizeMeters, requiredPixelsPerFoot, requiredIRPixelsPerFoot, targetPreset
+        case enabled, pitchGateDegrees, bidirectional, cellSizeMeters, requiredPixelsPerFoot, requiredIRPixelsPerFoot, targetPreset, viewDepth, minDwellSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +98,10 @@ public struct MapCoverageSettings: Sendable, Equatable, Codable {
         requiredPixelsPerFoot = try c.decodeIfPresent(Double.self, forKey: .requiredPixelsPerFoot) ?? 10
         requiredIRPixelsPerFoot = try c.decodeIfPresent(Double.self, forKey: .requiredIRPixelsPerFoot) ?? 5
         targetPreset = try c.decodeIfPresent(String.self, forKey: .targetPreset) ?? MapCoverageTargetPreset.person.rawValue
+        viewDepth = MapCoverageSettings.clampViewDepth(
+            try c.decodeIfPresent(Double.self, forKey: .viewDepth) ?? MapCoverageSettings.defaultViewDepth)
+        minDwellSeconds = MapCoverageSettings.clampMinDwell(
+            try c.decodeIfPresent(Double.self, forKey: .minDwellSeconds) ?? MapCoverageSettings.defaultMinDwellSeconds)
     }
 }
 
@@ -128,9 +165,17 @@ public struct MapCoverageCell: Sendable, Equatable, Codable {
     public var passStartHeading: Double?
     public var passActivePeak: Double?
     public var passActive: Bool?
+    /// Dwell (ms) of each committed pass, parallel to `passPeaks`. Nil when no dwell was recorded (legacy: full credit).
+    public var passDwellMs: [Double]?
+    /// Dwell (ms) of the active pass. `legacyDwellMs` (-1) marks a legacy pass without dwell data.
+    public var passActiveDwellMs: Double?
+    /// The active pass began on the first sample of a strip, whose frame interval is unknown; add it when known.
+    public var passDwellPendingInterval: Bool?
 
     public static let maxPasses = 8
     public static let newPassGapMs: Int64 = 2_000
+    /// Dwell value stored for passes recorded before dwell tracking (full 1x Min Dwell credit).
+    public static let legacyDwellMs = -1.0
     public static let newPassAzimuthDegrees = 45.0
 
     public init() {
@@ -152,29 +197,76 @@ public struct MapCoverageCell: Sendable, Equatable, Codable {
 
     /// Records one observation into the active pass, or starts a new distinct pass.
     public mutating func recordPass(pixelsPerFoot: Double, headingDegrees: Double, timeMs: Int64) {
+        recordPass(pixelsPerFoot: pixelsPerFoot, headingDegrees: headingDegrees, timeMs: timeMs, dwellMs: nil, unknownInterval: false)
+    }
+
+    /// Records one observation into the active pass, or starts a new distinct pass. `dwellMs` is the dwell this
+    /// observation adds (nil: dwell not tracked, the pass stays legacy/full credit). `unknownInterval` is true when
+    /// this observation is the first sample of a strip, so its frame interval is not known yet.
+    public mutating func recordPass(pixelsPerFoot: Double, headingDegrees: Double, timeMs: Int64,
+                                    dwellMs: Double?, unknownInterval: Bool) {
         guard pixelsPerFoot.isFinite, pixelsPerFoot > 0 else { return }
         var peaks = passPeaks ?? []
+        var dwells = passDwellMs
         let active = passActive ?? false
         let lastSeen = passLastSeenMs ?? 0
         let gap = active && (timeMs - lastSeen >= Self.newPassGapMs || timeMs < lastSeen)
         let turned = active && Self.angleDiff(headingDegrees, passStartHeading ?? 0) >= Self.newPassAzimuthDegrees
+        // A legacy cell (passes recorded without dwell) keeps legacy full credit on those passes.
+        if dwellMs != nil, dwells == nil, !peaks.isEmpty || active {
+            dwells = Array(repeating: Self.legacyDwellMs, count: peaks.count)
+            if active { passActiveDwellMs = Self.legacyDwellMs }
+        }
         if !active || gap || turned {
-            if active { peaks = Self.commit(peaks, passActivePeak ?? 0) }
+            if active {
+                let r = Self.commit(peaks, dwells, passActivePeak ?? 0, passActiveDwellMs ?? 0)
+                peaks = r.0; dwells = r.1
+            }
             passActive = true
             passStartHeading = headingDegrees
             passActivePeak = pixelsPerFoot
-        } else if pixelsPerFoot > (passActivePeak ?? 0) {
-            passActivePeak = pixelsPerFoot
+            if let d = dwellMs {
+                if dwells == nil { dwells = [] }
+                passActiveDwellMs = d.isFinite ? max(0, d) : 0
+                passDwellPendingInterval = unknownInterval
+            }
+        } else {
+            if pixelsPerFoot > (passActivePeak ?? 0) { passActivePeak = pixelsPerFoot }
+            if let d = dwellMs, (passActiveDwellMs ?? 0) >= 0, d.isFinite, d > 0 {
+                passActiveDwellMs = (passActiveDwellMs ?? 0) + d
+                if passDwellPendingInterval ?? false { passActiveDwellMs = (passActiveDwellMs ?? 0) + d; passDwellPendingInterval = false }
+            }
         }
         passLastSeenMs = timeMs
         passPeaks = peaks
+        passDwellMs = dwells
     }
 
-    private static func commit(_ peaks: [Double], _ peak: Double) -> [Double] {
-        var p = peaks
-        p.append(peak)
-        p.sort(by: >)
-        return p.count > maxPasses ? Array(p.prefix(maxPasses)) : p
+    private static func commit(_ peaks: [Double], _ dwells: [Double]?, _ peak: Double, _ dwell: Double) -> ([Double], [Double]?) {
+        var pairs: [(Double, Double)] = []
+        for (i, p) in peaks.enumerated() { pairs.append((p, dwells.flatMap { i < $0.count ? $0[i] : nil } ?? legacyDwellMs)) }
+        pairs.append((peak, dwell))
+        pairs.sort { $0.0 > $1.0 }
+        if pairs.count > maxPasses { pairs = Array(pairs.prefix(maxPasses)) }
+        return (pairs.map { $0.0 }, dwells == nil ? nil : pairs.map { $0.1 })
+    }
+
+    /// Distinct passes with dwell for scoring: (peak px/ft, dwell ms or nil for legacy full credit),
+    /// the `maxPasses` highest peaks.
+    public func scoringPassDwells() -> [(peak: Double, dwellMs: Double?)] {
+        let peaks = passes()
+        var all: [(peak: Double, dwellMs: Double?)] = []
+        for (i, p) in peaks.enumerated() {
+            var d: Double? = nil
+            if let ds = passDwellMs, i < ds.count, ds[i] >= 0 { d = ds[i] }
+            all.append((p, d))
+        }
+        if passActive ?? false {
+            let ad = passActiveDwellMs ?? 0
+            all.append((passActivePeak ?? 0, (passDwellMs == nil || ad < 0) ? nil : ad))
+        }
+        all.sort { $0.peak > $1.peak }
+        return all.count > Self.maxPasses ? Array(all.prefix(Self.maxPasses)) : all
     }
 
     /// Pass peaks including the active (not yet committed) pass, capped at the `maxPasses` highest.
@@ -233,6 +325,13 @@ public final class MapCoverageGrid: @unchecked Sendable {
     /// Records one observation of a cell. Best pixels-per-foot per sensor is kept.
     public func observe(ix: Int, iy: Int, sensor: MapCoverageSensor, pixelsPerFoot: Double, headingDegrees: Double,
                         sensorPackage: String, pilot: String, drone: String, timeMs: Int64 = 0) {
+        observe(ix: ix, iy: iy, sensor: sensor, pixelsPerFoot: pixelsPerFoot, headingDegrees: headingDegrees,
+                sensorPackage: sensorPackage, pilot: pilot, drone: drone, timeMs: timeMs, dwellMs: nil, unknownInterval: false)
+    }
+
+    /// As `observe`, additionally adding `dwellMs` of dwell to the cell's active pass (nil: dwell not tracked).
+    public func observe(ix: Int, iy: Int, sensor: MapCoverageSensor, pixelsPerFoot: Double, headingDegrees: Double,
+                        sensorPackage: String, pilot: String, drone: String, timeMs: Int64, dwellMs: Double?, unknownInterval: Bool) {
         lock.lock(); defer { lock.unlock() }
         let k = Self.key(ix, iy)
         var c = cells[k] ?? MapCoverageCell()
@@ -243,7 +342,7 @@ public final class MapCoverageGrid: @unchecked Sendable {
         c.sectorMask |= UInt16(1) << UInt16(MapCoverageCell.sector(forHeading: headingDegrees))
         if !pilot.isEmpty, !c.pilots.contains(pilot) { c.pilots.append(pilot) }
         if !drone.isEmpty, !c.drones.contains(drone) { c.drones.append(drone) }
-        c.recordPass(pixelsPerFoot: pixelsPerFoot, headingDegrees: headingDegrees, timeMs: timeMs)
+        c.recordPass(pixelsPerFoot: pixelsPerFoot, headingDegrees: headingDegrees, timeMs: timeMs, dwellMs: dwellMs, unknownInterval: unknownInterval)
         cells[k] = c
     }
 
@@ -321,12 +420,93 @@ public final class MapCoverageGrid: @unchecked Sendable {
             var cell = c.c
             // Legacy files have no pass arrays: one pass at the best px/ft.
             if cell.passPeaks == nil { cell.passPeaks = cell.passes() }
-            else { cell.passPeaks = Array(cell.passPeaks!.filter { $0.isFinite && $0 > 0 }.sorted(by: >).prefix(MapCoverageCell.maxPasses)) }
+            else {
+                let peaks = cell.passPeaks!
+                if let ds = cell.passDwellMs {
+                    // Keep each dwell with its pass while sorting by peak.
+                    var pairs = peaks.enumerated().filter { $0.element.isFinite && $0.element > 0 }
+                        .map { (peak: $0.element, dwell: $0.offset < ds.count ? ds[$0.offset] : MapCoverageCell.legacyDwellMs) }
+                    pairs.sort { $0.peak > $1.peak }
+                    pairs = Array(pairs.prefix(MapCoverageCell.maxPasses))
+                    cell.passPeaks = pairs.map { $0.peak }
+                    cell.passDwellMs = pairs.map { $0.dwell }
+                } else {
+                    cell.passPeaks = Array(peaks.filter { $0.isFinite && $0 > 0 }.sorted(by: >).prefix(MapCoverageCell.maxPasses))
+                }
+            }
             cells[Self.key(c.x, c.y)] = cell
         }
     }
 
+    /// Merges `other` into this grid. Cells present in both take the per-sensor best px/ft maximum, the union of
+    /// heading sectors, pilots and drones, and the highest distinct-pass peaks (at most 8). Origins that differ are
+    /// handled by projecting each source cell centre into this grid. The time range is the union of both.
+    public func merge(from other: MapCoverageGrid) {
+        let source = other.snapshotCells()
+        let oLat = other.originLatitude, oLon = other.originLongitude, oSize = other.cellSizeMeters
+        let oHas = other.hasOrigin
+        let oFirst = other.firstSampleTimeMs, oLast = other.lastSampleTimeMs
+        lock.lock(); defer { lock.unlock() }
+        let sameFrame = hasOrigin && oHas && abs(originLatitude - oLat) < 1e-9 && abs(originLongitude - oLon) < 1e-9
+            && abs(cellSizeMeters - oSize) < 1e-9
+        if !hasOrigin && oHas { originLatitude = oLat; originLongitude = oLon; hasOrigin = true }
+        let rad = Double.pi / 180
+        for (ix, iy, src) in source {
+            var tx = ix, ty = iy
+            if !sameFrame && oHas && hasOrigin {
+                let x = (Double(ix) + 0.5) * oSize
+                let y = (Double(iy) + 0.5) * oSize
+                let lat = oLat + y / (Self.earthRadius * rad)
+                let lon = oLon + x / (Self.earthRadius * rad * cos(oLat * rad))
+                let (lx, ly) = localXY(latitude: lat, longitude: lon)
+                tx = Int(floor(lx / cellSizeMeters))
+                ty = Int(floor(ly / cellSizeMeters))
+            }
+            let k = Self.key(tx, ty)
+            if let dst = cells[k] { cells[k] = Self.mergeCells(dst, src) } else { cells[k] = src }
+        }
+        if let b = oFirst { firstSampleTimeMs = firstSampleTimeMs.map { min($0, b) } ?? b }
+        if let b = oLast { lastSampleTimeMs = lastSampleTimeMs.map { max($0, b) } ?? b }
+    }
+
+
+    private static func mergeCells(_ a: MapCoverageCell, _ b: MapCoverageCell) -> MapCoverageCell {
+        var out = a
+        let n = max(out.bestPixelsPerFoot.count, b.bestPixelsPerFoot.count)
+        if out.bestPixelsPerFoot.count < n { out.bestPixelsPerFoot += Array(repeating: 0, count: n - out.bestPixelsPerFoot.count) }
+        for i in 0..<b.bestPixelsPerFoot.count { out.bestPixelsPerFoot[i] = max(out.bestPixelsPerFoot[i], b.bestPixelsPerFoot[i]) }
+        out.sectorMask |= b.sectorMask
+        for p in b.pilots where !out.pilots.contains(p) { out.pilots.append(p) }
+        for d in b.drones where !out.drones.contains(d) { out.drones.append(d) }
+        if out.sensorPackage.isEmpty { out.sensorPackage = b.sensorPackage }
+        var pairs = (a.scoringPassDwells() + b.scoringPassDwells()).filter { $0.peak.isFinite && $0.peak > 0 }
+        pairs.sort { x, y in
+            if x.peak != y.peak { return x.peak > y.peak }
+            return (x.dwellMs ?? .infinity) > (y.dwellMs ?? .infinity)
+        }
+        pairs = Array(pairs.prefix(MapCoverageCell.maxPasses))
+        out.passPeaks = pairs.map { $0.peak }
+        out.passDwellMs = pairs.contains { $0.dwellMs != nil } ? pairs.map { $0.dwellMs ?? MapCoverageCell.legacyDwellMs } : nil
+        out.passActive = false
+        out.passActivePeak = 0
+        out.passActiveDwellMs = 0
+        out.passDwellPendingInterval = false
+        out.passLastSeenMs = max(a.passLastSeenMs ?? 0, b.passLastSeenMs ?? 0)
+        return out
+    }
+
     /// Replaces this grid's contents with a copy of `other` (cells, origin and cell size).
+    /// Independent copy of the grid (cells are value types), taken under the grid lock.
+    public func snapshotCopy() -> MapCoverageGrid {
+        lock.lock(); defer { lock.unlock() }
+        let g = MapCoverageGrid(cellSizeMeters: cellSizeMeters)
+        g.originLatitude = originLatitude; g.originLongitude = originLongitude; g.hasOrigin = hasOrigin
+        g.cells = cells
+        g.firstSampleTimeMs = firstSampleTimeMs
+        g.lastSampleTimeMs = lastSampleTimeMs
+        return g
+    }
+
     public func copyFrom(_ other: MapCoverageGrid) {
         if let data = try? other.encoded() { try? load(data) }
     }
@@ -407,6 +587,7 @@ public enum MapCoverageStore {
     @discardableResult
     public static func loadModes(visual: MapCoverageGrid, ir: MapCoverageGrid, from directory: URL, incidentID: String) throws -> Bool {
         visual.reset(); ir.reset()
+        for m in CoverageSensorMode.allCases { MapCoverageStorageLifecycle.unarchiveLiveFile(directory: directory, incidentID: incidentID, mode: m) }
         let visualURL = directory.appendingPathComponent(fileName(incidentID: incidentID, mode: .visual))
         let hadVisual = FileManager.default.fileExists(atPath: visualURL.path)
         if hadVisual { try visual.load(Data(contentsOf: visualURL)) }
@@ -437,21 +618,42 @@ public enum MapCoverageStore {
 
 /// Resolution colour: green when the threshold is met, shading toward red below it. Alpha keeps the map readable.
 public enum MapCoverageColor {
+    /// Dark forest green at full darkening (green depth 1).
+    public static let darkGreen = (r: 0.0, g: 0.36, b: 0.06)
+    /// Alpha added at full darkening so darker green reads clearly.
+    public static let darkGreenAlphaBoost = 0.25
+
     public static func rgba(pixelsPerFoot: Double, required: Double, alpha: Double = 0.45)
+        -> (r: Double, g: Double, b: Double, a: Double) {
+        rgba(pixelsPerFoot: pixelsPerFoot, required: required, alpha: alpha, greenDepth: 0)
+    }
+
+    /// As `rgba(pixelsPerFoot:required:alpha:)`; `greenDepth` 0..1 darkens a green cell (ratio >= 1) toward dark forest green.
+    public static func rgba(pixelsPerFoot: Double, required: Double, alpha: Double, greenDepth: Double)
         -> (r: Double, g: Double, b: Double, a: Double) {
         guard pixelsPerFoot > 0, required > 0 else { return (0, 0, 0, 0) }
         let t = min(1, pixelsPerFoot / required)          // 0 red .. 1 green
         // red -> orange -> yellow -> green
-        let r = t < 0.5 ? 1.0 : 1.0 - (t - 0.5) * 2 * 0.8
-        let g = t < 0.5 ? t * 2 * 0.85 : 0.85
-        return (r, g, 0.1, alpha)
+        var r = t < 0.5 ? 1.0 : 1.0 - (t - 0.5) * 2 * 0.8
+        var g = t < 0.5 ? t * 2 * 0.85 : 0.85
+        var b = 0.1
+        var a = alpha
+        if t >= 1, greenDepth > 0 {
+            let d = min(1, greenDepth)
+            r += (darkGreen.r - r) * d
+            g += (darkGreen.g - g) * d
+            b += (darkGreen.b - b) * d
+            a = min(1.0, alpha + darkGreenAlphaBoost * d)
+        }
+        return (r, g, b, a)
     }
 }
 
-/// Brush: the lower half of the camera footprint on the ground, from the view centreline (left edge to
-/// right edge) down to the bottom edge, using the same camera basis and flat-ground ray intersection as
-/// the camera footprint polygon (image y = -1 is the near/bottom edge). The area swept between the
-/// previous lower half and the current one is painted too, so fast flight leaves no gaps.
+/// Brush: the lower part of the camera footprint on the ground, from the View Depth line (left edge to
+/// right edge, MapCoverageSettings.viewDepth, default 75%) down to the bottom edge, using the same camera
+/// basis and flat-ground ray intersection as the camera footprint polygon (image y = -1 is the near/bottom
+/// edge). The area swept between the previous painted part and the current one is painted too, so fast
+/// flight leaves no gaps.
 public final class MapCoverageBrush: @unchecked Sendable {
     struct Quad {
         var centreLeft: (Double, Double)
@@ -507,6 +709,21 @@ public final class MapCoverageBrush: @unchecked Sendable {
         return (dx, dy, dz)
     }
 
+    /// Ground point of the View Depth line at image x `sx`, east/north metres from the aircraft. The
+    /// centreline keeps the former behaviour exactly: no ground hit within maxRange skips the sample. A
+    /// View Depth line above the centreline that misses the ground (or lies beyond maxRange) is lowered
+    /// until its ray hits, and finally falls back to the bottom-edge rule, so the sample still paints.
+    private func farEdgePoint(_ s: MapCoverageSample, sx: Double, depthY: Double) -> (Double, Double)? {
+        if let hit = Self.groundHit(s, sx: sx, sy: depthY, maxRange: maxRangeMeters) { return (hit.east, hit.north) }
+        if depthY <= 0 { return nil }
+        var y = depthY - 0.05
+        while y > -1 {
+            if let h = Self.groundHit(s, sx: sx, sy: y, maxRange: maxRangeMeters) { return (h.east, h.north) }
+            y -= 0.05
+        }
+        return bottomPoint(s, sx: sx)
+    }
+
     /// Ground point of a bottom-edge ray, east/north metres from the aircraft. Past nadir the bottom ray
     /// lands behind the aircraft and is used as is. A ray that misses the ground within maxRange ends at
     /// maxRange along its ground direction, like the footprint polygon.
@@ -533,15 +750,16 @@ public final class MapCoverageBrush: @unchecked Sendable {
             if gate != .disabled { lock.lock(); previous[key] = nil; lock.unlock() }
             return gate
         }
-        guard let l = Self.groundHit(s, sx: -1, sy: 0, maxRange: maxRangeMeters),
-              let r = Self.groundHit(s, sx: 1, sy: 0, maxRange: maxRangeMeters) else {
+        let depthY = MapCoverageSettings.viewDepthImageY(settings.viewDepth)
+        guard let l = farEdgePoint(s, sx: -1, depthY: depthY),
+              let r = farEdgePoint(s, sx: 1, depthY: depthY) else {
             lock.lock(); previous[key] = nil; lock.unlock()
             return .invalidSample
         }
         grid.setOriginIfNeeded(latitude: s.latitude, longitude: s.longitude)
         let (ax, ay) = grid.localXY(latitude: s.latitude, longitude: s.longitude)
         let bl = bottomPoint(s, sx: -1), br = bottomPoint(s, sx: 1)
-        let quad = Quad(centreLeft: (ax + l.east, ay + l.north), centreRight: (ax + r.east, ay + r.north),
+        let quad = Quad(centreLeft: (ax + l.0, ay + l.1), centreRight: (ax + r.0, ay + r.1),
                         bottomRight: (ax + br.0, ay + br.1), bottomLeft: (ax + bl.0, ay + bl.1), timeMs: s.timeMs)
         lock.lock()
         let prev = previous[key]
@@ -555,30 +773,49 @@ public final class MapCoverageBrush: @unchecked Sendable {
             lastCentrePixelsPerFoot = 0
         }
         let size = grid.cellSizeMeters
-        // The current lower half is always painted.
+        // The current painted part (bottom edge up to the View Depth line) is always painted.
         let current = quad.corners
         var polygons: [[(Double, Double)]] = [current]
         var broke = false
+        var joined = false
         if let p = prev, s.timeMs - p.timeMs <= maxGapMs, s.timeMs >= p.timeMs,
            hypot(quad.centreLeft.0 - p.centreLeft.0, quad.centreLeft.1 - p.centreLeft.1) <= maxJumpMeters {
-            // Swept area: convex hull of the previous and current lower halves.
+            // Swept area: convex hull of the previous and current painted parts.
             polygons.append(Self.convexHull(p.corners + current))
+            joined = true
         } else if prev != nil {
             broke = true
         }
         lastStripBroken = broke
-        for poly in polygons {
-            paint(polygon: poly, cellSize: size, grid: grid, sample: s, aircraft: (ax, ay))
+        // Frame interval credited as dwell. The first sample of a strip has no known interval (credited later,
+        // see recordPass); an interval over maxDwellStepMs is a stream pause and adds no dwell.
+        let rawDt = (prev != nil && s.timeMs >= prev!.timeMs) ? Double(s.timeMs - prev!.timeMs) : 0
+        let dt = rawDt > maxDwellStepMs ? 0 : rawDt
+        let unknownInterval = prev == nil
+        // Current frame: each cell gets this frame's interval.
+        let paintedNow = paint(polygon: current, cellSize: size, grid: grid, sample: s, aircraft: (ax, ay),
+                               dwellMs: dt, unknownInterval: unknownInterval, skip: nil)
+        if joined, polygons.count > 1, let p = prev {
+            // Swept gap only: cells the footprint crossed between frames get the time it took to cross one cell.
+            let moved = hypot(quad.centreLeft.0 - p.centreLeft.0, quad.centreLeft.1 - p.centreLeft.1)
+            let transit = moved > 1e-6 ? dt * size / moved : dt
+            _ = paint(polygon: polygons[1], cellSize: size, grid: grid, sample: s, aircraft: (ax, ay),
+                      dwellMs: min(dt, transit), unknownInterval: false, skip: paintedNow)
         }
         return .paint
     }
 
+    /// Frame intervals longer than this are stream pauses and add no dwell.
+    public var maxDwellStepMs = 1_000.0
+
     private func paint(polygon: [(Double, Double)], cellSize: Double, grid: MapCoverageGrid, sample s: MapCoverageSample,
-                       aircraft: (Double, Double)) {
+                       aircraft: (Double, Double), dwellMs: Double, unknownInterval: Bool,
+                       skip: Set<Int64>?) -> Set<Int64> {
+        var painted = Set<Int64>()
         let xs = polygon.map(\.0), ys = polygon.map(\.1)
         let minX = Int(floor(xs.min()! / cellSize)), maxX = Int(floor(xs.max()! / cellSize))
         let minY = Int(floor(ys.min()! / cellSize)), maxY = Int(floor(ys.max()! / cellSize))
-        guard (maxX - minX) < 4000, (maxY - minY) < 4000 else { return }
+        guard (maxX - minX) < 4000, (maxY - minY) < 4000 else { return painted }
         let degenerate = polygon.count < 3 || Self.polygonArea(polygon) < cellSize * cellSize * 0.01
         for ix in minX...maxX {
             for iy in minY...maxY {
@@ -591,15 +828,20 @@ public final class MapCoverageBrush: @unchecked Sendable {
                 }
                 let inside = nearEdge || (!degenerate && Self.pointInPolygon(cx, cy, polygon))
                 guard inside else { continue }
+                let ck = (Int64(ix) << 32) ^ (Int64(iy) & 0xffffffff)
+                if let skip, skip.contains(ck) { continue }
+                painted.insert(ck)
                 // Resolution from the slant range to this cell: nearer cells (toward the bottom edge) score higher.
                 let ground = hypot(cx - aircraft.0, cy - aircraft.1)
                 let slant = hypot(ground, s.aglMeters ?? 0)
                 let ppf = Self.pixelsPerFoot(slantMeters: slant, horizontalFovDegrees: s.horizontalFovDegrees,
                                              imageWidthPixels: s.imageWidthPixels)
                 grid.observe(ix: ix, iy: iy, sensor: s.sensor, pixelsPerFoot: ppf, headingDegrees: s.headingDegrees,
-                             sensorPackage: s.sensorPackage, pilot: s.pilot, drone: s.drone, timeMs: s.timeMs)
+                             sensorPackage: s.sensorPackage, pilot: s.pilot, drone: s.drone, timeMs: s.timeMs,
+                             dwellMs: dwellMs, unknownInterval: unknownInterval)
             }
         }
+        return painted
     }
 
     /// Pixels per foot: image width / ground width at the slant range, converted to feet.
@@ -677,6 +919,73 @@ public enum MapCoveragePod {
         var miss = 1.0
         for p in passes { miss *= 1.0 - passPod(p, target: target) }
         return 1.0 - miss
+    }
+
+    // MARK: Dwell-time scoring
+    /// Passes with less dwell than this score nothing (brief whip-pans / blur).
+    public static let minScoredDwellSeconds = 0.2
+    /// passPod at exactly the target resolution (0.90), the reference for "full resolution".
+    public static let fullResPod = 0.90
+
+    /// Dwell (s) below which a scored pass is capped in the Orange band: minDwell / 3, at least 0.2 s.
+    public static func orangeCutoffSeconds(_ minDwellSeconds: Double) -> Double {
+        max(minScoredDwellSeconds, MapCoverageSettings.clampMinDwell(minDwellSeconds) / 3.0)
+    }
+
+    /// POD of one pass combining resolution and dwell. `dwellMs` nil = legacy pass (full 1x dwell credit).
+    /// dwell < 0.2 s: 0. Below the orange cutoff: capped in the Orange band. Below Min Dwell: scaled through
+    /// the Yellow band. At or above Min Dwell: the plain resolution POD.
+    public static func dwellPassPod(_ pxPerFoot: Double, target: Double, dwellMs: Double?, minDwellSeconds: Double) -> Double {
+        let res = passPod(pxPerFoot, target: target)
+        guard let dms = dwellMs else { return res }
+        let d = dms / 1000.0
+        if !(d >= minScoredDwellSeconds) { return 0 }
+        let md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        if d >= md { return res }
+        if !(res > 0) { return 0 }
+        let resFrac = min(1.0, res / fullResPod)
+        let cut = orangeCutoffSeconds(md)
+        if d < cut { return min(res, orangeBelow - 1e-6) * resFrac }
+        let t = md > cut ? (d - cut) / (md - cut) : 1.0
+        let yellow = orangeBelow + t * (greenFrom - orangeBelow)
+        return min(res, yellow * resFrac)
+    }
+
+    /// Cumulative POD across passes, each pass combining its resolution and dwell.
+    public static func cumulativeDwell(_ passes: [(peak: Double, dwellMs: Double?)], target: Double, minDwellSeconds: Double) -> Double {
+        var miss = 1.0
+        for p in passes { miss *= 1.0 - dwellPassPod(p.peak, target: target, dwellMs: p.dwellMs, minDwellSeconds: minDwellSeconds) }
+        return 1.0 - miss
+    }
+
+    /// True when the cell was observed with dwell tracking but no pass reached 0.2 s of dwell (and no legacy
+    /// pass): the cell is not scored and stays transparent.
+    public static func dwellUnscored(_ passes: [(peak: Double, dwellMs: Double?)]) -> Bool {
+        !passes.isEmpty && passes.allSatisfy { p in
+            guard let d = p.dwellMs else { return false }
+            return d / 1000.0 < minScoredDwellSeconds
+        }
+    }
+
+    /// Total dwell (s) across qualifying passes (dwell >= 0.2 s; legacy passes count as 1x Min Dwell), used for
+    /// green darkening.
+    public static func qualifyingDwellSeconds(_ passes: [(peak: Double, dwellMs: Double?)], minDwellSeconds: Double) -> Double {
+        let md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        var sum = 0.0
+        for p in passes {
+            guard let d = p.dwellMs else { sum += md; continue }
+            if d / 1000.0 >= minScoredDwellSeconds { sum += d / 1000.0 }
+        }
+        return sum
+    }
+
+    /// Green darkening 0..1: 0 at 1x Min Dwell total qualifying dwell, 1 at 2x and beyond.
+    public static func greenDepth(pod: Double, passes: [(peak: Double, dwellMs: Double?)], minDwellSeconds: Double) -> Double {
+        guard pod >= greenFrom else { return 0 }
+        // Legacy cells (no dwell recorded on any pass) render exactly as before: standard green.
+        if !passes.contains(where: { $0.dwellMs != nil }) { return 0 }
+        let md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+        return max(0, min(1, (qualifyingDwellSeconds(passes, minDwellSeconds: md) - md) / md))
     }
 
     /// Maps POD onto the existing single-pass colour ratio scale (0.5 / 0.75 / 1.0 band edges).

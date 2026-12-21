@@ -28,12 +28,12 @@ class MapCoverageSensorModeTest {
     @Test fun visualAndIrFramesGoToSeparateGrids() {
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
-        c.onSample(sample(lat = 39.0004, t = 1_001_000L, sensor = MapCoverageSensor.ZOOM))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.0004, t = 1_001_000L, sensor = MapCoverageSensor.ZOOM))
         val visualAfterVisible = c.cellCount(CoverageSensorMode.VISUAL)
         assertTrue(visualAfterVisible > 0)
         assertEquals(0, c.cellCount(CoverageSensorMode.IR))
-        c.onSample(sample(lat = 39.01, t = 1_002_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 1_002_000L, sensor = MapCoverageSensor.IR))
         val ir = c.cellCount(CoverageSensorMode.IR)
         assertTrue(ir > 0)
         assertEquals("IR frames never change Visual cells", visualAfterVisible, c.cellCount(CoverageSensorMode.VISUAL))
@@ -41,15 +41,15 @@ class MapCoverageSensorModeTest {
         for ((_, _, cell) in c.gridFor(CoverageSensorMode.IR).snapshotCells()) {
             assertEquals(0.0, cell.bestPixelsPerFoot[0], 0.0); assertEquals(0.0, cell.bestPixelsPerFoot[1], 0.0)
         }
-        c.onSample(sample(lat = 39.02, t = 1_003_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.02, t = 1_003_000L, sensor = MapCoverageSensor.WIDE))
         assertEquals("Visual frames never change IR cells", ir, c.cellCount(CoverageSensorMode.IR))
     }
 
     @Test fun unarchivedChangesAndResetArePerMode() {
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
-        c.onSample(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.IR))
         c.selectMode(CoverageSensorMode.VISUAL)
         c.archive(dir, nowMs = 1_100_000L)
         assertFalse(c.hasUnarchivedChanges(CoverageSensorMode.VISUAL))
@@ -65,22 +65,22 @@ class MapCoverageSensorModeTest {
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
         assertEquals(CoverageSensorMode.VISUAL, c.selectedMode)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
         assertEquals("empty Visual + IR telemetry switches to IR", CoverageSensorMode.IR, c.selectedMode)
-        c.onSample(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.WIDE))
         assertEquals("camera transition IR -> Visual shows Visual", CoverageSensorMode.VISUAL, c.selectedMode)
         c.selectMode(CoverageSensorMode.VISUAL)
         assertEquals(CoverageSensorMode.VISUAL, c.selectedMode)
-        c.onSample(sample(lat = 39.02, t = 1_002_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(lat = 39.02, t = 1_002_000L, sensor = MapCoverageSensor.IR))
         assertEquals("camera transition Visual -> IR follows the camera over the manual choice", CoverageSensorMode.IR, c.selectedMode)
     }
 
     @Test fun archivesRecordModeAndRestoreSwitchesToIt() {
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
-        c.onSample(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.IR))
-        c.onSample(sample(lat = 39.0104, t = 1_002_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 1_001_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(lat = 39.0104, t = 1_002_000L, sensor = MapCoverageSensor.IR))
         c.selectMode(CoverageSensorMode.VISUAL)
         val v = c.archive(dir, nowMs = 1_100_000L)
         c.selectMode(CoverageSensorMode.IR)
@@ -108,7 +108,7 @@ class MapCoverageSensorModeTest {
     @Test fun legacyArchiveWithoutSensorModeIsInferredAndRestored() {
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
         c.selectMode(CoverageSensorMode.IR)
         val irEntry = c.archive(dir, nowMs = 1_100_000L)
         // Simulate an older build: strip sensorMode from the metadata.
@@ -119,7 +119,7 @@ class MapCoverageSensorModeTest {
         assertNull(legacy.sensorMode)
         assertEquals(CoverageSensorMode.IR, MapCoverageArchiveStore.sensorModeOf(dir, legacy))
 
-        c.onSample(sample(lat = 39.01, t = 1_200_000L, sensor = MapCoverageSensor.WIDE))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 1_200_000L, sensor = MapCoverageSensor.WIDE))
         c.selectMode(CoverageSensorMode.VISUAL)
         val vEntry = c.archive(dir, nowMs = 1_300_000L)
         val vMeta = MapCoverageArchiveStore.metaFile(dir, vEntry)
@@ -168,7 +168,7 @@ class MapCoverageSensorModeTest {
         assertEquals("RID2Caltopo IR Coverage", MapCoveragePublisher.sheetTitle("<unknown>", CoverageSensorMode.IR))
         val dir = tmp.newFolder("clues")
         val c = controller(dir)
-        c.onSample(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
+        c.onSampleWithDwell(sample(t = 1_000_000L, sensor = MapCoverageSensor.IR))
         val g = c.gridFor(CoverageSensorMode.IR)
         val info = MapCoverageLegendInfo.build("a5pro", "M4TD", listOf("M4TD"), listOf("KJT"), 1_000_000L, 1_000_000L,
             g.cellSizeMeters, g, c.settings, sensorMode = CoverageSensorMode.IR)

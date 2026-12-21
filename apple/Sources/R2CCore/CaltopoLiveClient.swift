@@ -230,7 +230,7 @@ public actor CaltopoLiveClient {
         configuration: CaltopoLiveConfiguration,
         session: URLSession? = nil,
         fullMapReads: CaltopoFullMapReads = .shared,
-        snapshotReads: CaltopoSnapshotReads? = nil
+        snapshotReads: CaltopoSnapshotReads = .shared
     ) throws {
         guard !configuration.domainAndPort.isEmpty,
               !configuration.mapID.isEmpty,
@@ -260,7 +260,7 @@ public actor CaltopoLiveClient {
         }
         self.session = resolvedSession
         self.fullMapReads = fullMapReads
-        self.snapshotReads = snapshotReads ?? (resolvedSession === URLSession.shared ? .shared : CaltopoSnapshotReads())
+        self.snapshotReads = snapshotReads
         self.startLane = CaltopoNetworkLane(session: resolvedSession)
         self.archiveLane = CaltopoNetworkLane(session: resolvedSession)
         self.clueLane = CaltopoNetworkLane(session: resolvedSession)
@@ -1175,7 +1175,58 @@ public actor CaltopoLiveClient {
         CaltopoCoveragePublishTransport(client: self)
     }
 
+    /// Per-request timeout for coverage publishing, matching Android's HTTP_CALL_TIMEOUT_SECONDS = 15.
+    public static let coverageRequestTimeoutSeconds: TimeInterval = 15
+    /// Attempts per coverage request on transient failures (timeouts, connection loss, HTTP 0, 5xx), matching Android's 4.
+    public static let coverageMaxAttempts = 4
+    /// Pause before each coverage retry.
+    public static let coverageRetryBackoffMs: Int64 = 750
+
+    /// Test hooks: attempt count and retry pause (defaults above).
+    var coverageAttemptsOverride: Int?
+    /// Test hook: replaces the pause between coverage retries.
+    func setCoverageRetrySleep(_ sleep: @escaping @Sendable (Int64) async -> Void) { coverageRetrySleep = sleep }
+
+    var coverageRetrySleep: @Sendable (Int64) async -> Void = { ms in try? await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000) }
+
+    /// Transient failures worth retrying: no HTTP response (timeout, connection lost) or a 5xx server error. Never 4xx.
+    static func isTransientCoverageFailure(_ r: MapCoveragePublisher.Response) -> Bool {
+        !r.ok && (r.httpCode == 0 || (500...599).contains(r.httpCode))
+    }
+
+    private static func coverageStep(method: String, path: String) -> String {
+        if path.hasPrefix(MapCoveragePublisher.renderGeoPath) { return "upload" }
+        if path.hasPrefix(MapCoveragePublisher.geoProgressPrefix) { return "process" }
+        if method == "DELETE" { return "delete" }
+        return "attach"
+    }
+
+    private static func coverageLog(_ message: String) {
+        OperationalBridgePacketLog.write?("INFO", "MapCoveragePublish", message)
+    }
+
     fileprivate func coverageRequest(method: String, path: String, payload: String?, now: Date) async -> MapCoveragePublisher.Response {
+        let maxAttempts = max(1, coverageAttemptsOverride ?? Self.coverageMaxAttempts)
+        let step = Self.coverageStep(method: method, path: path)
+        let started = Date()
+        var attempt = 0
+        var response: MapCoveragePublisher.Response
+        while true {
+            attempt += 1
+            let attemptStart = Date()
+            response = await coverageRequestOnce(method: method, path: path, payload: payload, now: Date())
+            let attemptMs = Int(Date().timeIntervalSince(attemptStart) * 1000)
+            Self.coverageLog("\(step) \(method) http=\(response.httpCode) attempt=\(attempt)/\(maxAttempts) elapsedMs=\(attemptMs)")
+            guard attempt < maxAttempts, Self.isTransientCoverageFailure(response) else { break }
+            await coverageRetrySleep(Self.coverageRetryBackoffMs)
+        }
+        if attempt > 1 || !response.ok {
+            Self.coverageLog("\(step) \(method) done http=\(response.httpCode) attempts=\(attempt) totalMs=\(Int(Date().timeIntervalSince(started) * 1000))")
+        }
+        return response
+    }
+
+    private func coverageRequestOnce(method: String, path: String, payload: String?, now: Date) async -> MapCoveragePublisher.Response {
         do {
             var request: URLRequest
             if method == "POST" {
@@ -1187,11 +1238,14 @@ public actor CaltopoLiveClient {
                 request.httpMethod = "GET"
                 request.setValue("RID2Caltopo/Apple", forHTTPHeaderField: "User-Agent")
             }
-            let (data, status) = try await performReturningStatus(request, timeout: 120)
+            let (data, status) = try await performReturningStatus(request, timeout: Self.coverageRequestTimeoutSeconds)
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             return MapCoveragePublisher.Response(ok: true, httpCode: status, result: envelope?["result"] as? [String: Any], error: nil)
         } catch let CaltopoLiveClientError.httpStatus(code, detail) {
             return MapCoveragePublisher.Response(ok: false, httpCode: code, result: nil, error: detail)
+        } catch let urlError as URLError {
+            // Connection-level failures carry no HTTP status: report HTTP 0 so they are retried as transient.
+            return MapCoveragePublisher.Response(ok: false, httpCode: 0, result: nil, error: urlError.localizedDescription)
         } catch {
             return MapCoveragePublisher.Response(ok: false, httpCode: 0, result: nil, error: error.localizedDescription)
         }

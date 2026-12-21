@@ -139,10 +139,10 @@ class MapCoverageTest {
         c.setBidirectional(true)
         assertTrue(store.s.bidirectional)
         c.openIncident("A", dir)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(pitch = -40.0)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(pitch = -40.0)))
         assertTrue(c.grid.count > 0)
         c.setSeiAvailable(false)
-        assertEquals(MapCoverageGateResult.NO_SEI, c.onSample(sample(t = 100)))
+        assertEquals(MapCoverageGateResult.NO_SEI, c.onSampleWithDwell(sample(t = 100)))
         c.save(dir)
         // Restart: a new controller loads the incident's coverage.
         val c2 = MapCoverageController(store)
@@ -162,7 +162,7 @@ class MapCoverageLowerHalfTest {
         horizontalFovDegrees = 70.0, verticalFovDegrees = 40.0, sensorPackage = "M4T", hasSEI = true,
         pilot = "P1", drone = "D1", timeMs = t)
 
-    private val on = MapCoverageSettings(enabled = true)
+    private val on = MapCoverageSettings(enabled = true, viewDepth = 0.5) // former fixed centreline
     /** Cell at (east, north) metres from (39, -121). */
     private fun cellAt(grid: MapCoverageGrid, east: Double, north: Double) =
         grid.cellIndex(39.0 + north / 111195.0, -121.0 + east / (111195.0 * kotlin.math.cos(Math.toRadians(39.0))))
@@ -230,10 +230,10 @@ class MapCoverageStatusTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.setEnabled(true)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(pitch = -25.0)))
-        assertEquals(MapCoverageGateResult.PITCH_ABOVE_GATE, c.onSample(sample(pitch = -15.0, t = 100)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(pitch = -25.0)))
+        assertEquals(MapCoverageGateResult.PITCH_ABOVE_GATE, c.onSampleWithDwell(sample(pitch = -15.0, t = 100)))
         c.setPitchGateDegrees(-10.0)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(pitch = -15.0, t = 200)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(pitch = -15.0, t = 200)))
     }
 
     @Test fun liveStatusReasons() {
@@ -242,11 +242,11 @@ class MapCoverageStatusTest {
         c.setSeiAvailable(true)
         c.setEnabled(true)
         assertEquals("Waiting for drone telemetry", c.liveStatus())
-        c.onSample(sample(pitch = -8.0))
+        c.onSampleWithDwell(sample(pitch = -8.0))
         assertEquals("Gimbal too shallow (-8°, need ≤ -20°)", c.liveStatus())
-        c.onSample(sample(agl = null, t = 10))
+        c.onSampleWithDwell(sample(agl = null, t = 10))
         assertEquals("No terrain AGL", c.liveStatus())
-        c.onSample(sample(t = 20))
+        c.onSampleWithDwell(sample(t = 20))
         assertTrue(c.liveStatus()!!.startsWith("Active / Painting"))
         assertEquals("Waiting for drone telemetry", c.liveStatus(System.currentTimeMillis() + 10_000))
         c.setSeiAvailable(false)
@@ -284,7 +284,7 @@ class MapCoverageDefaultOnTest {
         c.setSeiAvailable(true)
         assertTrue(c.settings.enabled)
         assertTrue(c.active)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample()))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample()))
         assertTrue(c.grid.count > 0)
     }
 
@@ -307,7 +307,7 @@ class MapCoverageDefaultOnTest {
         val c = MapCoverageController(Store())
         assertFalse(c.active)
         assertNull(c.liveStatus())
-        c.onSample(sample(sei = false))
+        c.onSampleWithDwell(sample(sei = false))
         assertEquals(0, c.grid.count)
         assertNull(c.liveStatus())
         // Default on, but SEI disappears: inactive and no status.
@@ -334,7 +334,7 @@ class MapCoverageTelemetryLossTest {
         val c = MapCoverageController(Store())
         c.setSeiAvailable(true)
         assertTrue(c.active)
-        c.onSample(sample())
+        c.onSampleWithDwell(sample())
         assertTrue(c.grid.count > 0)
         c.setSeiAvailable(false)
         assertFalse(c.active)            // not recording
@@ -361,7 +361,7 @@ class MapCoverageTelemetryLossTest {
         val a = MapCoverageController(Store())
         a.setSeiAvailable(true)
         a.openIncident("I", dir)
-        a.onSample(sample())
+        a.onSampleWithDwell(sample())
         a.save(dir)
         val b = MapCoverageController(Store().apply { s = MapCoverageSettings(enabled = true) })
         b.openIncident("I", dir)

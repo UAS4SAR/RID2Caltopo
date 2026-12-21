@@ -62,13 +62,17 @@ object MapCoverageGeoTiff {
         val vRatio = if (settings.requiredPixelsPerFoot > 0) visible / settings.requiredPixelsPerFoot else 0.0
         val irRatio = if (settings.requiredIRPixelsPerFoot > 0) ir / settings.requiredIRPixelsPerFoot else 0.0
         if (!(maxOf(irRatio, vRatio) > 0.0)) return null
-        val passes = cell.scoringPasses()
+        val passes = cell.scoringPassDwells()
+        val md = settings.minDwellSeconds
         val pod = maxOf(
-            if (visible > 0) MapCoveragePod.cumulative(passes, settings.requiredPixelsPerFoot) else 0.0,
-            if (ir > 0) MapCoveragePod.cumulative(passes, settings.requiredIRPixelsPerFoot) else 0.0,
+            if (visible > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredPixelsPerFoot, md) else 0.0,
+            if (ir > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredIRPixelsPerFoot, md) else 0.0,
         )
         val scored = MapCoveragePod.colorRatio(pod)
+        // Seen only in passes shorter than 0.2 s of dwell: not scored, transparent.
+        if (!(scored > 0) && MapCoveragePod.dwellUnscored(passes)) return null
         val ratio = if (scored > 0) scored else 0.01
+        val greenDepth = MapCoveragePod.greenDepth(pod, passes, md)
         val maxAlpha = if (settings.bidirectional && !cell.bidirectionalCovered) {
             SINGLE_DIRECTION_ALPHA
         } else {
@@ -76,7 +80,7 @@ object MapCoverageGeoTiff {
         }
         val minAlpha = min(MapCoverageController.MIN_SHADING_ALPHA, maxAlpha)
         val alpha = minAlpha + (maxAlpha - minAlpha) * min(1.0, ratio)
-        val c = MapCoverageColor.rgba(ratio, 1.0, alpha)
+        val c = MapCoverageColor.rgba(ratio, 1.0, alpha, greenDepth)
         fun ch(v: Double) = (v * 255.0).toInt().coerceIn(0, 255)
         return intArrayOf(ch(c.r), ch(c.g), ch(c.b), ch(c.a))
     }
@@ -383,7 +387,11 @@ object MapCoverageTiffTags {
             append(". Min gimbal pitch: ").append(num(settings.pitchGateDegrees)).append(" deg")
             append(". ").append(mapCoverageSensorTargetText(settings, sensorMode, imperial))
             append(". Bidirectional: ").append(if (settings.bidirectional) "on" else "off")
-            append(". Scoring: Cumulative POD across distinct passes. Color scale: red <50%, orange 50-75%, yellow 75-100%, green >=100%")
+            append(". Scoring: Cumulative POD across distinct passes, scaled by dwell time (passes under 0.2 s not scored; full credit at Min Dwell ")
+                .append(num(MapCoverageSettings.clampMinDwell(settings.minDwellSeconds))).append(" s)")
+            append(". Color scale: red <50%, orange 50-75%, yellow 75-100%, green >=100%, darkening green from ")
+                .append(num(MapCoverageSettings.clampMinDwell(settings.minDwellSeconds))).append(" s to ")
+                .append(num(2 * MapCoverageSettings.clampMinDwell(settings.minDwellSeconds))).append(" s total dwell")
             if (settings.bidirectional) append("; lighter hatched = one direction only")
             append(".")
         }
@@ -435,7 +443,23 @@ data class MapCoverageArchiveEntry(
     /** "visual" or "ir"; null in archives saved before separate Visual/IR coverage (inferred from the grid). */
     @SerializedName("sensorMode")
     val sensorMode: String? = null,
-)
+    /** Combined "Visual + IR" snapshot: IR grid snapshot (`<id>-ir.grid.json.gz`); null for single-mode archives. */
+    @SerializedName("irGridFileName")
+    val irGridFileName: String? = null,
+    @SerializedName("irGeoTiffFileName")
+    val irGeoTiffFileName: String? = null,
+    @SerializedName("irStartTimeMs")
+    val irStartTimeMs: Long? = null,
+    @SerializedName("irEndTimeMs")
+    val irEndTimeMs: Long? = null,
+    @SerializedName("irDroneDesignator")
+    val irDroneDesignator: String? = null,
+    @SerializedName("irCellCount")
+    val irCellCount: Int? = null,
+) {
+    /** True for a combined snapshot holding both Visual and IR grids. */
+    val isBoth: Boolean get() = sensorMode == MapCoverageArchiveStore.BOTH_KEY && !irGridFileName.isNullOrBlank()
+}
 
 /** Per-incident archive store under `<cluesDir>/coverage-archives/<safe-incident>/`. */
 object MapCoverageArchiveStore {
@@ -452,8 +476,102 @@ object MapCoverageArchiveStore {
     fun geoTiffFile(cluesDirectory: File, entry: MapCoverageArchiveEntry): File =
         File(archivesDirectory(cluesDirectory, entry.incidentId), entry.geoTiffFileName)
 
-    fun gridFile(cluesDirectory: File, entry: MapCoverageArchiveEntry): File =
-        File(archivesDirectory(cluesDirectory, entry.incidentId), entry.gridFileName)
+    /** GeoTIFF of [mode] within [entry]: the IR GeoTIFF of a combined snapshot when [mode] is IR. */
+    fun geoTiffFile(cluesDirectory: File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): File =
+        if (entry.isBoth && mode == CoverageSensorMode.IR && !entry.irGeoTiffFileName.isNullOrBlank())
+            File(archivesDirectory(cluesDirectory, entry.incidentId), entry.irGeoTiffFileName)
+        else geoTiffFile(cluesDirectory, entry)
+
+    const val BOTH_KEY = "both"
+
+    /** Modes a snapshot covers: both for a combined snapshot, otherwise its single mode. */
+    fun modesOf(cluesDirectory: File, entry: MapCoverageArchiveEntry): List<CoverageSensorMode> =
+        if (entry.isBoth) listOf(CoverageSensorMode.VISUAL, CoverageSensorMode.IR) else listOf(sensorModeOf(cluesDirectory, entry))
+
+    fun covers(cluesDirectory: File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): Boolean =
+        entry.isBoth || sensorModeOf(cluesDirectory, entry) == mode
+
+    /** A unique archive id: [base], or [base]_2, _3 ... when any file of that stem already exists. */
+    fun uniqueId(dir: File, base: String): String {
+        fun taken(id: String) = (dir.listFiles() ?: emptyArray()).any { it.name.startsWith("$id.") || it.name.startsWith("$id-") }
+        if (!taken(base)) return base
+        var n = 2
+        while (taken("${base}_$n")) n++
+        return "${base}_$n"
+    }
+
+    private fun existingOrAlt(dir: File, name: String): File {
+        val named = File(dir, name)
+        if (named.isFile) return named
+        val alt = File(dir, if (name.endsWith(".gz")) name.removeSuffix(".gz") else "$name.gz")
+        return if (alt.isFile) alt else named
+    }
+
+    /** Grid snapshot of a combined entry's IR half (plain or gzip). */
+    fun irGridFile(cluesDirectory: File, entry: MapCoverageArchiveEntry): File? =
+        entry.irGridFileName?.let { existingOrAlt(archivesDirectory(cluesDirectory, entry.incidentId), it) }
+
+    private data class StateKey(
+        val mode: String, val start: Long, val end: Long, val cells: Int,
+        val irStart: Long?, val irEnd: Long?, val irCells: Int?,
+    )
+
+    private fun stateKey(cluesDirectory: File, e: MapCoverageArchiveEntry): StateKey =
+        if (e.isBoth) StateKey(BOTH_KEY, e.startTimeMs, e.endTimeMs, e.cellCount, e.irStartTimeMs, e.irEndTimeMs, e.irCellCount)
+        else StateKey(sensorModeOf(cluesDirectory, e).key, e.startTimeMs, e.endTimeMs, e.cellCount, null, null, null)
+
+    private fun deleteEntryFiles(cluesDirectory: File, e: MapCoverageArchiveEntry) {
+        val dir = archivesDirectory(cluesDirectory, e.incidentId)
+        metaFile(cluesDirectory, e).delete()
+        for (name in listOfNotNull(e.gridFileName, e.geoTiffFileName, e.irGridFileName, e.irGeoTiffFileName)) {
+            if (name.isBlank()) continue
+            File(dir, name).delete()
+            File(dir, if (name.endsWith(".gz")) name.removeSuffix(".gz") else "$name.gz").delete()
+        }
+    }
+
+    /**
+     * Archive-time deduplication: removes existing archives of this incident with the same coverage state
+     * (mode scope, time range(s) and cell count(s)), so a given coverage state has only one archive on disk.
+     * Returns the removed entry when one was published, so its published marks carry over to the replacement.
+     */
+    private fun removeSameState(
+        cluesDirectory: File, incidentId: String, mode: String, start: Long, end: Long, cells: Int,
+        irStart: Long? = null, irEnd: Long? = null, irCells: Int? = null,
+    ): MapCoverageArchiveEntry? {
+        val key = StateKey(mode, start, end, cells, irStart, irEnd, irCells)
+        var published: MapCoverageArchiveEntry? = null
+        for (e in list(cluesDirectory, incidentId)) {
+            if (stateKey(cluesDirectory, e) != key) continue
+            if (published == null && (e.publishedAtMs != null || e.publishedSheetId != null)) published = e
+            deleteEntryFiles(cluesDirectory, e)
+        }
+        return published
+    }
+
+    /** Existing grid snapshot file: the recorded name, else the same name with `.gz` added or removed. */
+    fun gridFile(cluesDirectory: File, entry: MapCoverageArchiveEntry): File {
+        val dir = archivesDirectory(cluesDirectory, entry.incidentId)
+        val named = File(dir, entry.gridFileName)
+        if (named.isFile) return named
+        val alt = File(dir, if (entry.gridFileName.endsWith(".gz")) entry.gridFileName.removeSuffix(".gz") else entry.gridFileName + ".gz")
+        return if (alt.isFile) alt else named
+    }
+
+    /** Reads a grid file that may be plain JSON or gzip. */
+    fun readGridText(f: File): String {
+        val bytes = f.readBytes()
+        if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+            return java.util.zip.GZIPInputStream(bytes.inputStream()).use { it.readBytes() }.toString(Charsets.UTF_8)
+        }
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    fun gzipBytes(text: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        return out.toByteArray()
+    }
 
     fun metaFile(cluesDirectory: File, entry: MapCoverageArchiveEntry): File =
         File(archivesDirectory(cluesDirectory, entry.incidentId), "${entry.archiveId}.meta.json")
@@ -488,10 +606,11 @@ object MapCoverageArchiveStore {
         val dir = archivesDirectory(cluesDirectory, incidentId)
         dir.mkdirs()
 
-        val id = "${safeName(primaryDrone, "drone")}_${utcStamp(effectiveStart)}_${utcStamp(effectiveEnd)}_$archivedAtMs" +
-            (if (sensorMode == CoverageSensorMode.IR) "_ir" else "")
+        val superseded = removeSameState(cluesDirectory, incidentId, sensorMode.key, effectiveStart, effectiveEnd, grid.count)
+        val id = uniqueId(dir, "${safeName(primaryDrone, "drone")}_${utcStamp(effectiveStart)}_${utcStamp(effectiveEnd)}_$archivedAtMs" +
+            (if (sensorMode == CoverageSensorMode.IR) "_ir" else ""))
         val tifName = "$id.tif"
-        val gridName = "$id.grid.json"
+        val gridName = "$id.grid.json.gz"
 
         val encoded = MapCoverageGeoTiff.encode(
             grid = grid,
@@ -525,9 +644,12 @@ object MapCoverageArchiveStore {
         MapCoverageGeoTiff.writeToFile(encoded, tifFile)
 
         val gFile = File(dir, gridName)
-        writeAtomically(gFile, grid.encoded())
+        gFile.parentFile?.mkdirs()
+        val gTmp = File(dir, gridName + ".tmp")
+        gTmp.writeBytes(gzipBytes(grid.encoded()))
+        if (!gTmp.renameTo(gFile)) { gFile.writeBytes(gzipBytes(grid.encoded())); gTmp.delete() }
 
-        val entry = MapCoverageArchiveEntry(
+        var entry = MapCoverageArchiveEntry(
             archiveId = id,
             incidentId = incidentId,
             droneDesignator = primaryDrone,
@@ -543,9 +665,130 @@ object MapCoverageArchiveStore {
             publishedAtMs = null,
             sensorMode = sensorMode.key,
         )
+        superseded?.let { entry = entry.copy(publishedAtMs = it.publishedAtMs, publishedSheetId = it.publishedSheetId, publishedMapId = it.publishedMapId) }
         writeAtomically(File(dir, "$id.meta.json"), gson.toJson(entry))
         return entry
     }
+
+    private fun writeGrid(dir: File, name: String, grid: MapCoverageGrid) {
+        val gFile = File(dir, name)
+        val gTmp = File(dir, "$name.tmp")
+        gTmp.writeBytes(gzipBytes(grid.encoded()))
+        if (!gTmp.renameTo(gFile)) { gFile.writeBytes(gzipBytes(grid.encoded())); gTmp.delete() }
+    }
+
+    private fun writeGeoTiff(
+        dir: File, name: String, grid: MapCoverageGrid, settings: MapCoverageSettings, drone: String,
+        drones: List<String>, pilots: List<String>, start: Long, end: Long, mode: CoverageSensorMode,
+    ): Long {
+        val encoded = MapCoverageGeoTiff.encode(
+            grid = grid,
+            settings = settings,
+            description = "R2C map coverage $drone",
+            metadata = MapCoverageTiffTags.build(
+                droneDesignator = drone, drones = drones, pilots = pilots, startTimeMs = start, endTimeMs = end,
+                cellSizeMeters = grid.cellSizeMeters, cellCount = grid.count, settings = settings, sensorMode = mode,
+            ),
+            legend = MapCoverageLegendInfo.build(
+                deviceName = runCatching { org.ncssar.rid2caltopo.app.R2CActivity.MyDeviceName }.getOrNull(),
+                droneDesignator = drone, drones = drones, pilots = pilots, startTimeMs = start, endTimeMs = end,
+                cellSizeMeters = grid.cellSizeMeters, grid = grid, settings = settings, sensorMode = mode,
+            ),
+        )
+        MapCoverageGeoTiff.writeToFile(encoded, File(dir, name))
+        return encoded.bytes.size.toLong()
+    }
+
+    private fun names(grid: MapCoverageGrid, pick: (MapCoverageCell) -> List<String>): List<String> =
+        grid.snapshotCells().flatMap { pick(it.third) }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+
+    /**
+     * Combined "Visual + IR" snapshot: one metadata entry holding the Visual grid ([MapCoverageArchiveEntry.gridFileName])
+     * and the IR grid ([MapCoverageArchiveEntry.irGridFileName]), with a GeoTIFF for each. The entry's start/end are the
+     * Visual range; the IR range is kept in irStartTimeMs/irEndTimeMs. [archivedAtMs] is the snapshot timestamp.
+     */
+    fun archiveBoth(
+        visual: MapCoverageGrid,
+        ir: MapCoverageGrid,
+        settings: MapCoverageSettings,
+        cluesDirectory: File,
+        incidentId: String,
+        visualDrone: String,
+        irDrone: String,
+        visualStartMs: Long?,
+        visualEndMs: Long?,
+        irStartMs: Long?,
+        irEndMs: Long?,
+        archivedAtMs: Long,
+    ): MapCoverageArchiveEntry {
+        require(visual.hasOrigin && visual.count > 0 && ir.hasOrigin && ir.count > 0) { "No coverage recorded to archive." }
+        val vDrones = names(visual) { it.drones }
+        val iDrones = names(ir) { it.drones }
+        val drones = (vDrones + iDrones).distinct().sorted()
+        val pilots = (names(visual) { it.pilots } + names(ir) { it.pilots }).distinct().sorted()
+        val vDrone = visualDrone.trim().ifEmpty { vDrones.firstOrNull() ?: iDrones.firstOrNull() ?: "unknown" }
+        val iDrone = irDrone.trim().ifEmpty { iDrones.firstOrNull() ?: vDrone }
+        val vStart = visualStartMs ?: archivedAtMs
+        val vEnd = max(vStart, visualEndMs ?: archivedAtMs)
+        val iStart = irStartMs ?: archivedAtMs
+        val iEnd = max(iStart, irEndMs ?: archivedAtMs)
+        val start = min(vStart, iStart)
+        val end = max(vEnd, iEnd)
+
+        val dir = archivesDirectory(cluesDirectory, incidentId)
+        dir.mkdirs()
+        val superseded = removeSameState(cluesDirectory, incidentId, BOTH_KEY, vStart, vEnd, visual.count, iStart, iEnd, ir.count)
+        val id = uniqueId(dir, "${safeName(vDrone, "drone")}_${utcStamp(start)}_${utcStamp(end)}_$archivedAtMs" + "_both")
+        val tifName = "$id.tif"
+        val gridName = "$id.grid.json.gz"
+        val irTifName = "$id-ir.tif"
+        val irGridName = "$id-ir.grid.json.gz"
+        val tifBytes = writeGeoTiff(dir, tifName, visual, settings, vDrone, vDrones, pilots, vStart, vEnd, CoverageSensorMode.VISUAL)
+        writeGeoTiff(dir, irTifName, ir, settings, iDrone, iDrones, pilots, iStart, iEnd, CoverageSensorMode.IR)
+        writeGrid(dir, gridName, visual)
+        writeGrid(dir, irGridName, ir)
+        var entry = MapCoverageArchiveEntry(
+            archiveId = id,
+            incidentId = incidentId,
+            droneDesignator = vDrone,
+            drones = if (drones.isEmpty()) listOf(vDrone) else drones,
+            pilots = pilots,
+            startTimeMs = vStart,
+            endTimeMs = vEnd,
+            archivedAtMs = archivedAtMs,
+            cellCount = visual.count,
+            geoTiffFileName = tifName,
+            gridFileName = gridName,
+            geoTiffBytes = tifBytes,
+            publishedAtMs = null,
+            sensorMode = BOTH_KEY,
+            irGridFileName = irGridName,
+            irGeoTiffFileName = irTifName,
+            irStartTimeMs = iStart,
+            irEndTimeMs = iEnd,
+            irDroneDesignator = iDrone,
+            irCellCount = ir.count,
+        )
+        superseded?.let { entry = entry.copy(publishedAtMs = it.publishedAtMs, publishedSheetId = it.publishedSheetId, publishedMapId = it.publishedMapId) }
+        writeAtomically(File(dir, "$id.meta.json"), gson.toJson(entry))
+        return entry
+    }
+
+    /** Loads the grid snapshot of [mode] from [entry] (the IR half of a combined snapshot when mode is IR). */
+    fun loadModeGrid(grid: MapCoverageGrid, cluesDirectory: File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): Boolean {
+        if (entry.isBoth && mode == CoverageSensorMode.IR) {
+            val f = irGridFile(cluesDirectory, entry) ?: return false
+            if (!f.isFile) return false
+            grid.load(readGridText(f))
+            return true
+        }
+        return loadGrid(grid, cluesDirectory, entry, mode)
+    }
+
+    /** Start/end time range of [mode] within [entry]. */
+    fun timeRangeOf(entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): Pair<Long, Long> =
+        if (entry.isBoth && mode == CoverageSensorMode.IR) Pair(entry.irStartTimeMs ?: entry.startTimeMs, entry.irEndTimeMs ?: entry.endTimeMs)
+        else Pair(entry.startTimeMs, entry.endTimeMs)
 
     /** Lists archived coverage entries for an incident, newest first. */
     fun list(cluesDirectory: File, incidentId: String): List<MapCoverageArchiveEntry> {
@@ -615,7 +858,7 @@ object MapCoverageArchiveStore {
     fun loadGrid(grid: MapCoverageGrid, cluesDirectory: File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode?): Boolean {
         val f = gridFile(cluesDirectory, entry)
         if (!f.isFile) return false
-        grid.load(f.readText())
+        grid.load(readGridText(f))
         if (mode != null && entry.sensorMode.isNullOrBlank()) {
             val v = MapCoverageGrid(); val ir = MapCoverageGrid()
             grid.splitLegacy(v, ir)
@@ -628,7 +871,7 @@ object MapCoverageArchiveStore {
     fun sensorModeOf(cluesDirectory: File, entry: MapCoverageArchiveEntry): CoverageSensorMode {
         CoverageSensorMode.fromKey(entry.sensorMode)?.let { return it }
         val g = MapCoverageGrid()
-        val ok = try { val f = gridFile(cluesDirectory, entry); if (f.isFile) { g.load(f.readText()); true } else false } catch (e: Exception) { false }
+        val ok = try { val f = gridFile(cluesDirectory, entry); if (f.isFile) { g.load(readGridText(f)); true } else false } catch (e: Exception) { false }
         return if (ok) g.inferredSensorMode() else CoverageSensorMode.VISUAL
     }
 
@@ -667,6 +910,22 @@ object MapCoverageArchiveStore {
     }
 }
 
+/** Archive Coverage confirmation text, naming the snapshot scope and both cell counts for combined snapshots. */
+object MapCoverageArchiveSummary {
+    private fun n(v: Int): String = String.format(Locale.US, "%,d", v)
+    private fun kb(bytes: Long): Long = (bytes + 1023L) / 1024L
+
+    fun archived(cluesDirectory: File, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode): String {
+        if (entry.isBoth) {
+            val irBytes = MapCoverageArchiveStore.geoTiffFile(cluesDirectory, entry, CoverageSensorMode.IR).let { if (it.isFile) it.length() else 0L }
+            val drone = entry.irDroneDesignator?.takeIf { it.isNotBlank() && it != entry.droneDesignator }
+                ?.let { "${entry.droneDesignator} + $it" } ?: entry.droneDesignator
+            return "Archived $drone (${n(entry.cellCount)} Visual + ${n(entry.irCellCount ?: 0)} IR cells, ${kb(entry.geoTiffBytes + irBytes)} KB GeoTIFFs)"
+        }
+        return "Archived ${entry.droneDesignator} (${n(entry.cellCount)} ${mode.displayName} cells, ${kb(entry.geoTiffBytes)} KB GeoTIFF)"
+    }
+}
+
 /** Display label for the Restore picker: droneDesignator + local date/time range + cell count. No coordinates. */
 object MapCoverageArchiveLabel {
     fun format(entry: MapCoverageArchiveEntry, zone: TimeZone = TimeZone.getDefault(), nowMs: Long = System.currentTimeMillis()): String =
@@ -674,17 +933,24 @@ object MapCoverageArchiveLabel {
 
     fun format(entry: MapCoverageArchiveEntry, mode: CoverageSensorMode, zone: TimeZone = TimeZone.getDefault(), nowMs: Long = System.currentTimeMillis()): String {
         val now = java.util.Calendar.getInstance(zone).apply { timeInMillis = nowMs }
-        val start = java.util.Calendar.getInstance(zone).apply { timeInMillis = entry.startTimeMs }
-        val end = java.util.Calendar.getInstance(zone).apply { timeInMillis = entry.endTimeMs }
+        val startMs = if (entry.isBoth) min(entry.startTimeMs, entry.irStartTimeMs ?: entry.startTimeMs) else entry.startTimeMs
+        val endMs = if (entry.isBoth) max(entry.endTimeMs, entry.irEndTimeMs ?: entry.endTimeMs) else entry.endTimeMs
+        val start = java.util.Calendar.getInstance(zone).apply { timeInMillis = startMs }
+        val end = java.util.Calendar.getInstance(zone).apply { timeInMillis = endMs }
         fun sameDay(a: java.util.Calendar, b: java.util.Calendar) =
             a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
                 a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
         fun fmt(pattern: String, ms: Long) = SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone }.format(Date(ms))
-        val day = if (sameDay(start, now)) "" else fmt(if (start.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)) "MMM d, " else "MMM d, yyyy, ", entry.startTimeMs)
+        val day = if (sameDay(start, now)) "" else fmt(if (start.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)) "MMM d, " else "MMM d, yyyy, ", startMs)
         val range = if (sameDay(start, end)) {
-            day + fmt("h:mm", entry.startTimeMs) + "\u2013" + fmt("h:mm a", entry.endTimeMs)
+            day + fmt("h:mm", startMs) + "\u2013" + fmt("h:mm a", endMs)
         } else {
-            day + fmt("h:mm a", entry.startTimeMs) + " \u2013 " + fmt("MMM d, h:mm a", entry.endTimeMs)
+            day + fmt("h:mm a", startMs) + " \u2013 " + fmt("MMM d, h:mm a", endMs)
+        }
+        if (entry.isBoth) {
+            val drones = listOf(entry.droneDesignator, entry.irDroneDesignator ?: entry.droneDesignator).distinct().joinToString(" + ")
+            val cells = entry.cellCount + (entry.irCellCount ?: 0)
+            return "$drones \u00b7 $range ($cells cells) \u00b7 Visual + IR"
         }
         return "${entry.droneDesignator} \u00b7 $range (${entry.cellCount} cells) \u00b7 ${mode.displayName}"
     }

@@ -1,11 +1,11 @@
 {
-  "fwBuild": "0x011a",
+  "fwBuild": "0x011c",
   "protocol": 1,
-  "tag": "fw-v0.1.6",
-  "commit": "32ed4878e45c93731bfea8a3e192c7f61b124125",
-  "sha7": "32ed487",
+  "tag": "fw-v0.1.7",
+  "commit": "7f914cac9a122352660b6d18f71fe63101358b07",
+  "sha7": "7f914ca",
   "file": "btrx-rak4631-dfu.zip",
-  "sha256": "8cbd72d6831f2d2f2eea52cc38d1d8f6d77a08870eb6a6b7a51e4017ac3a1e48",
-  "size": 368575,
-  "fetchedAt": "2026-12-14T18:56:37Z"
+  "sha256": "6db7f41ea86e7c2f5ddf132dfd6e9aedfadaeff11d86283e8a75f81bc50b601d",
+  "size": 368815,
+  "fetchedAt": "2026-12-21T01:57:57Z"
 }

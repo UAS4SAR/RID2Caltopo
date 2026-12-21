@@ -20,8 +20,8 @@ class MapCoverageLegendTest {
         val g = MapCoverageGrid()
         val brush = MapCoverageBrush()
         val s = MapCoverageSettings(enabled = true)
-        brush.process(sample(39.0, 1_700_000_000_000L), g, s)
-        brush.process(sample(39.0005, 1_700_000_060_000L), g, s)
+        brush.processWithDwell(sample(39.0, 1_700_000_000_000L), g, s)
+        brush.processWithDwell(sample(39.0005, 1_700_000_060_000L), g, s)
         return g
     }
 
@@ -150,5 +150,21 @@ class MapCoverageLegendTest {
         assertEquals(drawn(ascii), drawn(curly))
         assertTrue(drawn("'") != drawn("?"))
         assertTrue(drawn("\"").isNotEmpty() && drawn("\"") != drawn("?"))
+    }
+
+    @Test fun legendShowsMinDwellAndDarkerGreenRange() {
+        val lines = MapCoverageLegend.lines(legend())
+        assertTrue(lines.toString(), lines.contains("Min Dwell: 1.5 s"))
+        assertTrue(lines.toString(), lines.contains("Darker green up to 3 s"))
+        val custom = MapCoverageLegendInfo.build(
+            deviceName = "a5pro", droneDesignator = "M4TD", drones = listOf("M4TD"), pilots = listOf("KJT"),
+            startTimeMs = 1_700_000_000_000L, endTimeMs = 1_700_000_060_000L, cellSizeMeters = 5.0,
+            grid = grid(), settings = MapCoverageSettings(enabled = true, minDwellSeconds = 2.5))
+        val customLines = MapCoverageLegend.lines(custom)
+        assertTrue(customLines.toString(), customLines.contains("Min Dwell: 2.5 s"))
+        assertTrue(customLines.toString(), customLines.contains("Darker green up to 5 s"))
+        assertEquals("Min Dwell: 2 s", MapCoverageLegend.minDwellText(2.0))
+        val labels = MapCoverageLegend.swatches(custom).map { it.second }
+        assertEquals(listOf("<50%", "50-75%", "75-100%", ">=100%", "darker >=5 s dwell"), labels)
     }
 }

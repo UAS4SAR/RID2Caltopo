@@ -31,11 +31,11 @@ class MapCoverageRestoreResetTest {
         c.setSeiAvailable(true)
         c.openIncident("INC-R", dir)
         assertFalse(c.hasUnarchivedChanges)
-        assertEquals(MapCoverageGateResult.PAINT, c.onSample(sample(t = 1_000_000L)))
+        assertEquals(MapCoverageGateResult.PAINT, c.onSampleWithDwell(sample(t = 1_000_000L)))
         assertTrue("painted cells not yet saved", c.hasUnarchivedChanges)
         c.archive(dir, nowMs = 1_100_000L)
         assertFalse("saved coverage needs no warning", c.hasUnarchivedChanges)
-        c.onSample(sample(lat = 39.0005, t = 1_200_000L))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = 1_200_000L))
         assertTrue("new painting after save needs warning again", c.hasUnarchivedChanges)
         c.reset(dir)
         assertFalse(c.hasUnarchivedChanges)
@@ -65,8 +65,8 @@ class MapCoverageRestoreResetTest {
         c.setSeiAvailable(true)
         c.openIncident("INC-R", dir)
         val t0 = 1_700_000_000_000L
-        c.onSample(sample(t = t0))
-        c.onSample(sample(lat = 39.0005, t = t0 + 60_000L))
+        c.onSampleWithDwell(sample(t = t0))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = t0 + 60_000L))
         val saved = c.archive(dir, nowMs = t0 + 70_000L)
         val count = c.grid.count
         c.reset(dir)
@@ -84,7 +84,7 @@ class MapCoverageRestoreResetTest {
         assertEquals(count, c2.grid.count)
         assertFalse(c2.hasUnarchivedChanges)
         assertTrue("restored cells are visible while the toggle is on", c2.settings.enabled && c2.displayVisible)
-        assertEquals(t0, c2.firstSampleTimeMs)
+        assertEquals(t0 - 2_000L, c2.firstSampleTimeMs) // dwell pre-roll starts 2 s earlier
         assertEquals(t0 + 60_000L, c2.lastSampleTimeMs)
 
         // Restored coverage survives a restart.

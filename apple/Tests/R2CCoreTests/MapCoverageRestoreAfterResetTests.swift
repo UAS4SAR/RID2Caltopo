@@ -25,8 +25,8 @@ final class MapCoverageRestoreAfterResetTests: XCTestCase {
         try c.openIncident(id, directory: dir)
 
         // Record IR coverage, select IR, Save.
-        c.onSample(sample(t: 1_000_000, sensor: .ir))
-        c.onSample(sample(lat: 39.0004, t: 1_001_000, sensor: .ir))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .ir))
+        onSampleWithDwell(c, sample(lat: 39.0004, t: 1_001_000, sensor: .ir))
         c.selectMode(.ir)
         let savedCells = c.cellCount(for: .ir)
         XCTAssertGreaterThan(savedCells, 0)

@@ -156,6 +156,7 @@ internal fun StorageManagementDialog(
                 } else "Archive Location"
                 Text(archiveLabel, modifier = Modifier.testTag("manage-storage-archive").semantics { contentDescription = "Archive Location" })
             }
+            CoverageStorageSection()
             StorageActionButton(onClick = { other = true }) { Text("Other") }
             ArchiveStorageStatusLine()
             MissingPreviousStorageStatusLine()
@@ -343,4 +344,54 @@ internal fun StorageActionButton(onClick: () -> Unit, enabled: Boolean = true, c
         disabledContainerColor = if (dark) androidx.compose.ui.graphics.Color(0xFF303030) else androidx.compose.ui.graphics.Color(0xFFE0E0E0),
         disabledContentColor = if (dark) androidx.compose.ui.graphics.Color(0xFF888888) else androidx.compose.ui.graphics.Color(0xFF777777)
     ), content = content)
+}
+
+/** Manage Storage → Map Coverage: total coverage storage and the archive/delete lifecycle ages. */
+@Composable
+internal fun CoverageStorageSection() {
+    val context = LocalContext.current
+    var bytes by remember { mutableStateOf<Long?>(null) }
+    // Settings are read off the main thread together with the storage scan (no main-thread disk I/O).
+    var archiveDays by remember { mutableStateOf("") }
+    var deleteDays by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    fun prefs() = context.applicationContext.getSharedPreferences("map_coverage", android.content.Context.MODE_PRIVATE)
+    LaunchedEffect(Unit) {
+        val (b, a, d) = withContext(Dispatchers.IO) {
+            Triple(
+                org.ncssar.rid2caltopo.coverage.MapCoverageStorageLifecycle.totalCoverageBytes(
+                    org.ncssar.rid2caltopo.coverage.MapCoverageStore.cluesDirectory(context.applicationContext.filesDir)),
+                org.ncssar.rid2caltopo.coverage.MapCoverageStorageSettings.archiveAfterDays(prefs()),
+                org.ncssar.rid2caltopo.coverage.MapCoverageStorageSettings.deleteAfterDays(prefs()),
+            )
+        }
+        bytes = b
+        if (archiveDays.isEmpty()) archiveDays = a.toString()
+        if (deleteDays.isEmpty()) deleteDays = d.toString()
+    }
+    HorizontalDivider()
+    Text("Map Coverage — used ${bytes?.let { org.ncssar.rid2caltopo.coverage.MapCoverageStorageLifecycle.formatBytes(it) } ?: "scanning…"}",
+        style = MaterialTheme.typography.titleSmall)
+    OutlinedTextField(archiveDays, { archiveDays = it.filter(Char::isDigit).take(4); message = "" },
+        label = { Text("Archive after (days)") }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+    OutlinedTextField(deleteDays, { deleteDays = it.filter(Char::isDigit).take(4); message = "" },
+        label = { Text("Delete archived after (days)") }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+    Text("At startup, coverage of incidents not used for the first age is compressed; compressed coverage unused for the second age after that is deleted. The current incident is never changed.",
+        style = MaterialTheme.typography.bodySmall)
+    StorageActionButton(onClick = {
+        val a = archiveDays.toIntOrNull()
+        val d = deleteDays.toIntOrNull()
+        if (a == null || d == null || a < 1 || d < 1) {
+            message = "Enter 1 or more days."
+        } else {
+            val p = prefs()
+            org.ncssar.rid2caltopo.coverage.MapCoverageStorageSettings.save(p, a, d)
+            archiveDays = org.ncssar.rid2caltopo.coverage.MapCoverageStorageSettings.archiveAfterDays(p).toString()
+            deleteDays = org.ncssar.rid2caltopo.coverage.MapCoverageStorageSettings.deleteAfterDays(p).toString()
+            message = "Saved."
+        }
+    }) { Text("Save Coverage Storage Settings") }
+    if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
 }

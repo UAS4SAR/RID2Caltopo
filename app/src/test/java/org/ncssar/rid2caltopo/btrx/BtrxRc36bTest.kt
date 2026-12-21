@@ -197,7 +197,8 @@ class BtrxRc36bTest {
     }
 
     @Test fun linkOrderingsAdoptAtTheFirstConfirmedHealth() {
-        link("live empty") { fx ->
+        // An empty live table means nothing is paired: the confirmed HEALTH on Channel 0 does not adopt.
+        link("live empty", adopted = false) { fx ->
             fx.model.onConnectBacklogDrained()
             fx.podKeys()
             assertNull(fx.model.snapshot().pairedPod)
@@ -209,7 +210,7 @@ class BtrxRc36bTest {
             assertNull(fx.model.snapshot().pairedPod)
             fx.confirmedHealth()
         }
-        link("backlog empty") { fx ->
+        link("backlog empty", adopted = false) { fx ->
             fx.podKeys(backlog = true)
             fx.model.onConnectBacklogDrained()
             fx.confirmedHealth()
@@ -219,6 +220,9 @@ class BtrxRc36bTest {
             fx.model.onConnectBacklogDrained()
             assertNull(fx.model.snapshot().pairedPod)
             fx.confirmedHealth()
+            // Only the live reply to the re-request adopts.
+            assertNull(fx.model.snapshot().pairedPod)
+            fx.podKeys(P.PodKey(fx.pod, 4, 1, 0, 0))
         }
         val live = ModelFixture()
         live.model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
@@ -226,14 +230,19 @@ class BtrxRc36bTest {
         live.model.onConnectBacklogDrained()
         assertTrue(live.logs.none { it == "pairing: POD_KEYS re-request after connect backlog" })
         live.confirmedHealth()
-        assertEquals(live.pod, live.model.snapshot().pairedPod!!.node)
+        assertNull(live.model.snapshot().pairedPod)
     }
 
-    private fun link(label: String, body: (ModelFixture) -> Unit) {
+    private fun link(label: String, adopted: Boolean = true, body: (ModelFixture) -> Unit) {
         val fx = ModelFixture()
         fx.model.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
         body(fx)
         val paired = fx.model.snapshot().pairedPod
+        if (!adopted) {
+            assertNull(label, paired)
+            assertNull(label, fx.model.snapshot().dronePodHealth)
+            return
+        }
         assertNotNull(label, paired)
         assertEquals(label, fx.pod, paired!!.node)
         assertEquals(label, fx.podId, paired.podId)

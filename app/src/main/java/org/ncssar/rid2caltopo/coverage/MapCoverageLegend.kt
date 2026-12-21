@@ -23,6 +23,8 @@ data class MapCoverageLegendInfo(
     val cellCount: Int,
     val bidirectional: Boolean,
     val sensorMode: CoverageSensorMode = CoverageSensorMode.VISUAL,
+    /** Min Dwell (seconds) used for dwell scoring when this sheet was rendered. */
+    val minDwellSeconds: Double = MapCoverageSettings.DEFAULT_MIN_DWELL_S,
 ) {
     companion object {
         fun build(
@@ -56,6 +58,7 @@ data class MapCoverageLegendInfo(
                 cellCount = grid.count,
                 bidirectional = settings.bidirectional,
                 sensorMode = sensorMode,
+                minDwellSeconds = MapCoverageSettings.clampMinDwell(settings.minDwellSeconds),
             )
         }
     }
@@ -101,7 +104,30 @@ object MapCoverageLegend {
             (if (info.pilots.isNotEmpty()) "Pilot: " + info.pilots.joinToString(", ") else "") to
                 "Bidirectional: ${if (info.bidirectional) "On" else "Off"}",
             "$cellText cells - ${info.cellCount} cells ($areaText)" to "Scoring: Cumulative POD",
+            minDwellText(info.minDwellSeconds) to darkerGreenText(info.minDwellSeconds),
         )
+    }
+
+    /** Seconds without trailing ".0" noise: 1.5 -> "1.5", 2.0 -> "2". */
+    fun minDwellText(seconds: Double): String {
+        val md = MapCoverageSettings.clampMinDwell(seconds)
+        return "Min Dwell: ${num(md)} s"
+    }
+
+    fun darkerGreenText(seconds: Double): String {
+        val md = MapCoverageSettings.clampMinDwell(seconds)
+        return "Darker green up to ${num(2 * md)} s"
+    }
+
+    /** Colour-bar entries: the score bands plus the dark green reached at 2x Min Dwell total dwell. */
+    internal fun swatches(info: MapCoverageLegendInfo): List<Pair<IntArray, String>> =
+        SWATCHES.map { (ratio, label) -> swatchRgb(ratio) to label } +
+            listOf(darkGreenRgb() to "darker >=${num(2 * MapCoverageSettings.clampMinDwell(info.minDwellSeconds))} s dwell")
+
+    private fun darkGreenRgb(): IntArray {
+        val c = MapCoverageColor.rgba(1.0, 1.0, 1.0, 1.0)
+        fun ch(v: Double) = (v * 255.0).toInt().coerceIn(0, 255)
+        return intArrayOf(ch(c.r), ch(c.g), ch(c.b))
     }
 
     /** Flat list of all legend text, for tests. */
@@ -136,7 +162,7 @@ object MapCoverageLegend {
         }
         fun swatchRowWidth(sc: Int): Int {
             var w = 0
-            for ((_, label) in SWATCHES) w += 10 * sc + 4 * sc + Font.width(label, sc) + 8 * sc
+            for ((_, label) in swatches(info)) w += 10 * sc + 4 * sc + Font.width(label, sc) + 8 * sc
             if (info.bidirectional) w += Font.width("Single-pass: lighter", sc)
             return w
         }
@@ -201,8 +227,7 @@ object MapCoverageLegend {
         y += 3 * ls
         val swatch = 8 * ls
         var x = pad
-        for ((ratio, label) in SWATCHES) {
-            val c = swatchRgb(ratio)
+        for ((c, label) in swatches(info)) {
             rect(x - 1, y - 1, swatch + 2, swatch + 2, dark)
             rect(x, y, swatch, swatch, c)
             x += swatch + 4 * ls

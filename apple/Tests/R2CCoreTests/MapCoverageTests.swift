@@ -148,10 +148,10 @@ extension MapCoverageTests {
         c.setBidirectional(true)
         XCTAssertTrue(store.s.bidirectional)
         try c.openIncident("A", directory: dir)
-        XCTAssertEqual(c.onSample(sample(pitch: -40)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(pitch: -40)), .paint)
         XCTAssertGreaterThan(c.grid.count, 0)
         c.setSEIAvailable(false)
-        XCTAssertEqual(c.onSample(sample(t: 100)), .noSEI)
+        XCTAssertEqual(onSampleWithDwell(c, sample(t: 100)), .noSEI)
         try c.save(directory: dir)
         let c2 = MapCoverageController(prefs: store)
         try c2.openIncident("A", directory: dir)
@@ -173,15 +173,15 @@ extension MapCoverageTests {
         c.setSEIAvailable(true)
         c.setEnabled(true)
         XCTAssertEqual(c.liveStatus(), "Waiting for drone telemetry")
-        XCTAssertEqual(c.onSample(sample(pitch: -25)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(pitch: -25)), .paint)
         XCTAssertTrue(c.liveStatus()!.hasPrefix("Active / Painting"))
-        XCTAssertEqual(c.onSample(sample(pitch: -8, t: 10)), .pitchAboveGate)
+        XCTAssertEqual(onSampleWithDwell(c, sample(pitch: -8, t: 10)), .pitchAboveGate)
         XCTAssertEqual(c.liveStatus(), "Gimbal too shallow (-8°, need ≤ -20°)")
-        XCTAssertEqual(c.onSample(sample(agl: nil, t: 20)), .invalidHeight)
+        XCTAssertEqual(onSampleWithDwell(c, sample(agl: nil, t: 20)), .invalidHeight)
         XCTAssertEqual(c.liveStatus(), "No terrain AGL")
         XCTAssertEqual(c.liveStatus(nowMs: Int64(Date().timeIntervalSince1970 * 1000) + 10_000), "Waiting for drone telemetry")
         c.setPitchGateDegrees(-5)
-        XCTAssertEqual(c.onSample(sample(pitch: -8, t: 30)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(pitch: -8, t: 30)), .paint)
         c.setSEIAvailable(false)
         XCTAssertEqual(c.liveStatus(), "Waiting for telemetry") // SEI seen earlier
     }
@@ -203,7 +203,7 @@ extension MapCoverageTests {
         c.setSEIAvailable(true)
         XCTAssertTrue(c.settings.enabled)
         XCTAssertTrue(c.active)
-        XCTAssertEqual(c.onSample(sample()), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample()), .paint)
         XCTAssertGreaterThan(c.grid.count, 0)
     }
 
@@ -224,7 +224,7 @@ extension MapCoverageTests {
         let c = MapCoverageController(prefs: MemoryCoverageSettingsStore())
         XCTAssertFalse(c.active)
         XCTAssertNil(c.liveStatus())
-        c.onSample(sample(sei: false))
+        onSampleWithDwell(c, sample(sei: false))
         XCTAssertEqual(c.grid.count, 0)
         XCTAssertNil(c.liveStatus())
         c.setSEIAvailable(true)
@@ -241,7 +241,7 @@ extension MapCoverageTests {
         let c = MapCoverageController(prefs: store)
         c.setSEIAvailable(true)
         XCTAssertTrue(c.active)
-        c.onSample(sample())
+        onSampleWithDwell(c, sample())
         XCTAssertGreaterThan(c.grid.count, 0)
         c.setSEIAvailable(false)
         XCTAssertFalse(c.active)
@@ -267,7 +267,7 @@ extension MapCoverageTests {
         let a = MapCoverageController(prefs: MemoryCoverageSettingsStore())
         a.setSEIAvailable(true)
         try a.openIncident("I", directory: dir)
-        a.onSample(sample())
+        onSampleWithDwell(a, sample())
         try a.save(directory: dir)
         let loadedStore = MemoryCoverageSettingsStore()
         loadedStore.s.enabled = true
@@ -286,7 +286,7 @@ final class MapCoverageLowerHalfTests: XCTestCase {
                           horizontalFovDegrees: 70, verticalFovDegrees: 40, imageWidthPixels: 1920, sensor: .wide,
                           sensorPackage: "M4T", hasSEI: true, pilot: "P1", drone: "D1", timeMs: t)
     }
-    private let on = MapCoverageSettings(enabled: true)
+    private let on = MapCoverageSettings(enabled: true, viewDepth: 0.5) // former fixed centreline
 
     /// Cell at (east, north) metres from (39, -121).
     private func cell(_ grid: MapCoverageGrid, east: Double, north: Double) -> MapCoverageCell? {
@@ -434,7 +434,7 @@ final class MapCoverageArchiveTests: XCTestCase {
         let grid = MapCoverageGrid()
         let brush = MapCoverageBrush()
         let settings = MapCoverageSettings(enabled: true)
-        XCTAssertEqual(brush.process(sample(), grid: grid, settings: settings), .paint)
+        XCTAssertEqual(processWithDwell(brush, sample(), grid: grid, settings: settings), .paint)
 
         let encoded = try MapCoverageGeoTiff.encode(grid: grid, settings: settings)
         XCTAssertGreaterThanOrEqual(encoded.width, 1)
@@ -503,10 +503,10 @@ final class MapCoverageArchiveTests: XCTestCase {
 
         let t0: Int64 = 1_700_000_000_000
         let t1 = t0 + 60_000
-        XCTAssertEqual(c.onSample(sample(t: t0)), .paint)
-        XCTAssertEqual(c.onSample(sample(lat: 39.0005, t: t1)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(t: t0)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(lat: 39.0005, t: t1)), .paint)
         XCTAssertTrue(c.hasUnarchivedChanges)
-        XCTAssertEqual(c.firstSampleTimeMs, t0)
+        XCTAssertEqual(c.firstSampleTimeMs, t0 - 2_000) // dwell pre-roll starts 2 s earlier
         XCTAssertEqual(c.lastSampleTimeMs, t1)
         XCTAssertEqual(c.lastDroneDesignator, "1sar7DjMtrc4td")
 
@@ -514,7 +514,7 @@ final class MapCoverageArchiveTests: XCTestCase {
         XCTAssertFalse(c.hasUnarchivedChanges)
         XCTAssertEqual(c.lastArchivedAtMs, t1 + 5_000)
         XCTAssertEqual(entry.droneDesignator, "1sar7DjMtrc4td")
-        XCTAssertEqual(entry.startTimeMs, t0)
+        XCTAssertEqual(entry.startTimeMs, t0 - 2_000) // dwell pre-roll starts 2 s earlier
         XCTAssertEqual(entry.endTimeMs, t1)
         XCTAssertEqual(entry.cellCount, c.grid.count)
         XCTAssertTrue(FileManager.default.fileExists(atPath: MapCoverageArchiveStore.geoTiffURL(cluesDirectory: dir, entry: entry).path))
@@ -543,7 +543,7 @@ final class MapCoverageArchiveTests: XCTestCase {
         XCTAssertEqual(c.grid.count, originalCount)
         XCTAssertFalse(c.hasUnarchivedChanges)
         XCTAssertEqual(c.lastDroneDesignator, "1sar7DjMtrc4td")
-        XCTAssertEqual(c.firstSampleTimeMs, t0)
+        XCTAssertEqual(c.firstSampleTimeMs, t0 - 2_000) // dwell pre-roll starts 2 s earlier
         XCTAssertEqual(c.lastSampleTimeMs, t1)
     }
 }
@@ -580,11 +580,11 @@ final class MapCoverageRestoreResetTests: XCTestCase {
         c.setSEIAvailable(true)
         try c.openIncident("INC-R", directory: dir)
         XCTAssertFalse(c.hasUnarchivedChanges)
-        XCTAssertEqual(c.onSample(sample(t: 1_000_000)), .paint)
+        XCTAssertEqual(onSampleWithDwell(c, sample(t: 1_000_000)), .paint)
         XCTAssertTrue(c.hasUnarchivedChanges)
         try c.archive(directory: dir, nowMs: 1_100_000)
         XCTAssertFalse(c.hasUnarchivedChanges)
-        c.onSample(sample(lat: 39.0005, t: 1_200_000))
+        onSampleWithDwell(c, sample(lat: 39.0005, t: 1_200_000))
         XCTAssertTrue(c.hasUnarchivedChanges)
         try c.reset(directory: dir)
         XCTAssertFalse(c.hasUnarchivedChanges)
@@ -616,8 +616,8 @@ final class MapCoverageRestoreResetTests: XCTestCase {
         c.setSEIAvailable(true)
         try c.openIncident("INC-R", directory: dir)
         let t0: Int64 = 1_700_000_000_000
-        c.onSample(sample(t: t0))
-        c.onSample(sample(lat: 39.0005, t: t0 + 60_000))
+        onSampleWithDwell(c, sample(t: t0))
+        onSampleWithDwell(c, sample(lat: 39.0005, t: t0 + 60_000))
         let saved = try c.archive(directory: dir, nowMs: t0 + 70_000)
         let count = c.grid.count
         try c.reset(directory: dir)
@@ -634,7 +634,7 @@ final class MapCoverageRestoreResetTests: XCTestCase {
         XCTAssertEqual(c2.grid.count, count)
         XCTAssertFalse(c2.hasUnarchivedChanges)
         XCTAssertTrue(c2.settings.enabled && c2.displayVisible)
-        XCTAssertEqual(c2.firstSampleTimeMs, t0)
+        XCTAssertEqual(c2.firstSampleTimeMs, t0 - 2_000) // dwell pre-roll starts 2 s earlier
         XCTAssertEqual(c2.lastSampleTimeMs, t0 + 60_000)
 
         let c3 = MapCoverageController(prefs: MemStore())
@@ -657,8 +657,8 @@ final class MapCoverageRestoreResetTests: XCTestCase {
         let c = MapCoverageController(prefs: MemStore())
         c.setSEIAvailable(true)
         try c.openIncident("INC-L", directory: dir)
-        c.onSample(sample(t: t0))
-        c.onSample(sample(lat: 39.0005, t: t0 + 60_000))
+        onSampleWithDwell(c, sample(t: t0))
+        onSampleWithDwell(c, sample(lat: 39.0005, t: t0 + 60_000))
         let saved = try c.archive(directory: dir, nowMs: t0 + 70_000)
         let tif = MapCoverageArchiveStore.geoTiffURL(cluesDirectory: dir, entry: saved)
         let legendHeight = try tiffHeight(tif)
@@ -735,8 +735,8 @@ final class MapCoverageTiffMetadataTests: XCTestCase {
         c.setSEIAvailable(true)
         try c.openIncident("INC-T", directory: dir)
         let t0: Int64 = 1_700_000_000_000
-        XCTAssertEqual(c.onSample(sample(lat: 39, t: t0, pilot: "KJT")), .paint)
-        _ = c.onSample(sample(lat: 39.0005, t: t0 + 60_000, pilot: "ABC"))
+        XCTAssertEqual(onSampleWithDwell(c, sample(lat: 39, t: t0, pilot: "KJT")), .paint)
+        _ = onSampleWithDwell(c, sample(lat: 39.0005, t: t0 + 60_000, pilot: "ABC"))
         let entry = try c.archive(directory: dir, nowMs: t0 + 65_000)
         let bytes = try Data(contentsOf: MapCoverageArchiveStore.geoTiffURL(cluesDirectory: dir, entry: entry))
 
@@ -1163,7 +1163,7 @@ final class MapCoverageLegendTests: XCTestCase {
         let smp = MapCoverageSample(latitude: 39, longitude: -121, aglMeters: 60, headingDegrees: 0, pitchDegrees: -45,
                                     horizontalFovDegrees: 70, verticalFovDegrees: 40, imageWidthPixels: 1920, sensor: .wide,
                                     hasSEI: true, pilot: "KJT", drone: "M4TD", timeMs: 1_700_000_000_000)
-        _ = brush.process(smp, grid: g, settings: s)
+        _ = processWithDwell(brush, smp, grid: g, settings: s)
         return g
     }
 
@@ -1259,5 +1259,25 @@ final class MapCoverageLegendTests: XCTestCase {
         XCTAssertFalse(drawn("\"").isEmpty)
         XCTAssertNotEqual(drawn("\""), drawn("?"))
     }
+
+
+    func testLegendShowsMinDwellAndDarkerGreenRange() {
+        func info(_ md: Double) -> MapCoverageLegendInfo {
+            MapCoverageLegendInfo.build(deviceName: "a5pro", droneDesignator: "M4TD", drones: ["M4TD"], pilots: ["KJT"],
+                                        startTimeMs: 1_700_000_000_000, endTimeMs: 1_700_000_060_000, cellSizeMeters: 5,
+                                        grid: MapCoverageGrid(), settings: MapCoverageSettings(enabled: true, minDwellSeconds: md))
+        }
+        let lines = MapCoverageLegend.lines(info(1.5))
+        XCTAssertTrue(lines.contains("Min Dwell: 1.5 s"), "\(lines)")
+        XCTAssertTrue(lines.contains("Darker green up to 3 s"), "\(lines)")
+        let custom = MapCoverageLegend.lines(info(2.5))
+        XCTAssertTrue(custom.contains("Min Dwell: 2.5 s"), "\(custom)")
+        XCTAssertTrue(custom.contains("Darker green up to 5 s"), "\(custom)")
+        XCTAssertEqual(MapCoverageLegend.minDwellText(2.0), "Min Dwell: 2 s")
+        XCTAssertEqual(MapCoverageLegend.swatchEntries(info(2.5)).map { $0.1 }, ["<50%", "50-75%", "75-100%", ">=100%", "darker >=5 s dwell"])
+    }
+
+
+
 
 }

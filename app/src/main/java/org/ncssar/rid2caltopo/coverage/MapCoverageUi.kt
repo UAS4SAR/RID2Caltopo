@@ -27,6 +27,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -88,6 +90,10 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
     val settings by MapCoverageRuntime.settings.collectAsState()
     val sei by MapCoverageRuntime.seiAvailable.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
+    // Reset Coverage (both Visual and IR) vs Reset {mode} coverage (selected mode only).
+    var resetAllModes by remember { mutableStateOf(false) }
+    // Restore Coverage (all archives, all modes) vs Restore {mode} coverage (archives with the selected mode, that mode only).
+    var restoreModeOnly by remember { mutableStateOf(false) }
     var showRestore by remember { mutableStateOf(false) }
     var restoreEntries by remember { mutableStateOf<List<MapCoverageArchiveEntry>>(emptyList()) }
     var pendingRestore by remember { mutableStateOf<MapCoverageArchiveEntry?>(null) }
@@ -97,6 +103,8 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
     val archiveSummary by MapCoverageRuntime.archiveSummary.collectAsState()
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Progress text for non-publish actions (publish progress comes from MapCoverageRuntime.publishStatus).
+    var busyLabel by remember { mutableStateOf<String?>(null) }
     var archiveCount by remember { mutableStateOf(0) }
     val uiScope = rememberCoroutineScope()
     LaunchedEffect(revision, archiveSummary, archivesVersion) {
@@ -104,31 +112,38 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
         archiveCount = list.size
         restoreEntries = list
     }
-    fun doRestore(entry: MapCoverageArchiveEntry) {
+    fun doRestore(entry: MapCoverageArchiveEntry, merge: Boolean = false, modeFilter: CoverageSensorMode? = null) {
         busy = true
+        busyLabel = "Restoring coverage…"
         uiScope.launch {
-            val res = MapCoverageRuntime.restoreNow(entry)
+            val res = MapCoverageRuntime.restoreNow(entry, merge, modeFilter)
             busy = false
             actionMessage = res.fold(
-                onSuccess = { e -> "Restored ${MapCoverageRuntime.archiveLabel(e)}." },
+                onSuccess = { e -> (if (merge) "Merged " else "Restored ") + "${MapCoverageRuntime.archiveLabel(e)}." },
                 onFailure = { err -> "Restore failed: ${err.message ?: "unknown error"}" },
             )
         }
     }
     val cellCount = remember(revision) { MapCoverageRuntime.controller.grid.count }
+    val anyModeCells = remember(revision) { CoverageSensorMode.entries.sumOf { MapCoverageRuntime.controller.cellCount(it) } }
     val selectedMode = remember(revision) { MapCoverageRuntime.controller.selectedMode }
     val visualCount = remember(revision) { MapCoverageRuntime.controller.cellCount(CoverageSensorMode.VISUAL) }
     val irCount = remember(revision) { MapCoverageRuntime.controller.cellCount(CoverageSensorMode.IR) }
     val modeArchiveCount = remember(revision, archiveSummary, archivesVersion, selectedMode) {
-        restoreEntries.count { MapCoverageRuntime.archiveMode(it) == selectedMode }
+        restoreEntries.count { selectedMode in MapCoverageRuntime.archiveModes(it) }
     }
     val unarchived = remember(revision, archiveSummary) { MapCoverageRuntime.controller.hasUnarchivedChanges }
+    val anyUnarchived = remember(revision, archiveSummary) {
+        CoverageSensorMode.entries.any { m ->
+            MapCoverageRuntime.controller.cellCount(m) > 0 && MapCoverageRuntime.controller.hasUnarchivedChanges(m)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Coverage") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     CoverageSensorMode.entries.forEachIndexed { i, m ->
                         SegmentedButton(
@@ -148,7 +163,9 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.height(8.dp))
+                Text("Settings (apply to Visual & IR)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = pitchText,
                     onValueChange = { v ->
@@ -159,6 +176,35 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     singleLine = true,
                 )
                 Text("Paints only when the gimbal is at or below this pitch.", style = MaterialTheme.typography.bodySmall)
+                val viewDepth = MapCoverageSettings.clampViewDepth(settings.viewDepth)
+                val viewDepthPct = Math.round(viewDepth * 100).toInt()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("View Depth", modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { MapCoverageRuntime.setViewDepth(viewDepth - MapCoverageSettings.VIEW_DEPTH_STEP) },
+                        enabled = viewDepth > MapCoverageSettings.MIN_VIEW_DEPTH + 1e-6,
+                    ) { Text("−") }
+                    Text("$viewDepthPct%", modifier = Modifier.width(48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    TextButton(
+                        onClick = { MapCoverageRuntime.setViewDepth(viewDepth + MapCoverageSettings.VIEW_DEPTH_STEP) },
+                        enabled = viewDepth < MapCoverageSettings.MAX_VIEW_DEPTH - 1e-6,
+                    ) { Text("+") }
+                }
+                Text("Lower $viewDepthPct% of camera view is marked as scanned (default 75%).", style = MaterialTheme.typography.bodySmall)
+                val minDwell = MapCoverageSettings.clampMinDwell(settings.minDwellSeconds)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Min Dwell", modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { MapCoverageRuntime.setMinDwellSeconds(Math.round((minDwell - MapCoverageSettings.MIN_DWELL_STEP_S) * 2) / 2.0) },
+                        enabled = minDwell > MapCoverageSettings.MIN_MIN_DWELL_S + 1e-6,
+                    ) { Text("−") }
+                    Text(String.format(java.util.Locale.US, "%.1f s", minDwell), modifier = Modifier.width(48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    TextButton(
+                        onClick = { MapCoverageRuntime.setMinDwellSeconds(Math.round((minDwell + MapCoverageSettings.MIN_DWELL_STEP_S) * 2) / 2.0) },
+                        enabled = minDwell < MapCoverageSettings.MAX_MIN_DWELL_S - 1e-6,
+                    ) { Text("+") }
+                }
+                Text(minDwellHelperText(minDwell), style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Bidirectional requirement", modifier = Modifier.weight(1f))
                     Switch(checked = settings.bidirectional, onCheckedChange = { MapCoverageRuntime.setBidirectional(it) })
@@ -195,18 +241,22 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     )
                 }
                 Text(
+                    "Custom target size applies to the selected " + selectedMode.displayName + " sensor.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
                     "Visual: ${MapCoverageTargetUnits.displayText(settings.requiredPixelsPerFoot, imperialTargets)} • " +
                         "IR: ${MapCoverageTargetUnits.displayText(settings.requiredIRPixelsPerFoot, imperialTargets)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    when {
-                        cellCount == 0 && modeArchiveCount == 0 -> "No coverage recorded yet."
-                        cellCount == 0 -> "No active ${selectedMode.displayName} coverage ($modeArchiveCount archived)."
-                        unarchived -> "Active: $cellCount cells (unarchived)" + if (modeArchiveCount > 0) " • $modeArchiveCount archived" else ""
-                        else -> "Active: $cellCount cells (archived)" + if (modeArchiveCount > 0) " • $modeArchiveCount archived" else ""
-                    },
+                    coverageArchiveStatus(
+                        visualCells = visualCount,
+                        irCells = irCount,
+                        unarchived = anyUnarchived,
+                        snapshots = restoreEntries.size,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -217,22 +267,24 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     OutlinedButton(
                         onClick = {
                             busy = true
+                            busyLabel = "Archiving coverage…"
                             actionMessage = null
                             uiScope.launch {
                                 val res = MapCoverageRuntime.archiveNow()
                                 busy = false
                                 actionMessage = res.fold(
-                                    onSuccess = { e -> "Saved ${e.droneDesignator} (${e.cellCount} cells, ${(e.geoTiffBytes + 1023L) / 1024L} KB GeoTIFF)." },
-                                    onFailure = { err -> "Save failed: ${err.message ?: "unknown error"}" },
+                                    onSuccess = { null },
+                                    onFailure = { err -> "Archive failed: ${err.message ?: "unknown error"}" },
                                 )
                             }
                         },
-                        enabled = !busy && cellCount > 0,
+                        enabled = !busy && anyModeCells > 0,
                         modifier = Modifier.weight(1f),
-                    ) { Text("Save") }
+                    ) { Text("Archive Coverage", maxLines = 2) }
                     OutlinedButton(
                         onClick = {
                             busy = true
+                            busyLabel = "Preparing GeoTIFF…"
                             actionMessage = null
                             uiScope.launch {
                                 val res = MapCoverageRuntime.preparePublishNow()
@@ -262,17 +314,29 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                         },
                         enabled = !busy && cellCount > 0,
                         modifier = Modifier.weight(1f),
-                    ) { Text("Export GeoTIFF") }
+                    ) { Text("Export " + selectedMode.displayName + " GeoTIFF", maxLines = 2) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(
-                        onClick = { pendingRestore = null; showRestore = true },
+                        onClick = { restoreModeOnly = true; pendingRestore = null; showRestore = true },
                         enabled = !busy,
                         modifier = Modifier.weight(1f),
-                    ) { Text("Restore") }
+                    ) { Text("Restore " + selectedMode.displayName + " coverage\u2026", maxLines = 2) }
+                    OutlinedButton(
+                        onClick = { resetAllModes = false; confirmReset = true },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Reset " + selectedMode.displayName + " coverage\u2026", maxLines = 2) }
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = {
                         busy = true
+                        busyLabel = null
                         actionMessage = null
                         MapCoverageRuntime.clearPublishStatus()
                         uiScope.launch {
@@ -292,6 +356,7 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     OutlinedButton(
                         onClick = {
                             busy = true
+                            busyLabel = null
                             actionMessage = null
                             MapCoverageRuntime.clearPublishStatus()
                             uiScope.launch {
@@ -309,6 +374,7 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                 OutlinedButton(
                     onClick = {
                         busy = true
+                        busyLabel = "Removing from CalTopo…"
                         actionMessage = null
                         MapCoverageRuntime.clearPublishStatus()
                         uiScope.launch {
@@ -321,6 +387,36 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Remove ${selectedMode.displayName} from CalTopo") }
+                // Live progress right under the Publish buttons (like the iOS spinner + status), so it is visible
+                // without scrolling to the status line at the bottom of the dialog.
+                val livePublishStatus by MapCoverageRuntime.publishStatus.collectAsState()
+                if (busy) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            (if (busyLabel == null) livePublishStatus else null) ?: busyLabel ?: "Working…",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { restoreModeOnly = false; pendingRestore = null; showRestore = true },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Restore Coverage\u2026", maxLines = 2) }
+                    OutlinedButton(
+                        onClick = { resetAllModes = true; confirmReset = true },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Reset Coverage\u2026", maxLines = 2) }
+                }
                 (actionMessage ?: publishStatus ?: archiveSummary)?.let { msg ->
                     Spacer(Modifier.height(4.dp))
                     Text(msg, style = MaterialTheme.typography.bodySmall)
@@ -328,35 +424,38 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { TextButton(onClick = { confirmReset = true }) { Text("Reset…") } },
     )
     if (confirmReset) {
-        val resetUnarchived = MapCoverageRuntime.controller.hasUnarchivedChanges && MapCoverageRuntime.controller.grid.count > 0
+        val resetUnarchived = if (resetAllModes) anyUnarchived
+            else MapCoverageRuntime.controller.hasUnarchivedChanges && MapCoverageRuntime.controller.grid.count > 0
+        val doReset: () -> Unit = { if (resetAllModes) MapCoverageRuntime.resetAllAsync() else MapCoverageRuntime.resetAsync() }
         if (resetUnarchived) {
             AlertDialog(
                 onDismissRequest = { confirmReset = false },
-                title = { Text("Coverage not saved") },
+                title = { Text(if (resetAllModes) "Reset Coverage\u2026" else "Reset " + selectedMode.displayName + " coverage\u2026") },
                 text = {
                     Column {
-                        Text("The current ${selectedMode.displayName} coverage for this incident has not been saved yet. Reset deletes it from the map.")
+                        if (resetAllModes) Text("Current coverage for this incident has not been archived yet. Resetting will delete Visual and IR coverage from the map.")
+                        else Text("The current ${selectedMode.displayName} coverage for this incident has not been archived yet. Resetting will delete it from the map.")
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = {
                             busy = true
+                            busyLabel = "Archiving coverage…"
                             uiScope.launch {
                                 val res = MapCoverageRuntime.archiveNow()
                                 busy = false
                                 res.fold(
                                     onSuccess = { e ->
-                                        MapCoverageRuntime.resetAsync()
+                                        doReset()
                                         archivesVersion++
-                                        actionMessage = "Saved ${e.droneDesignator} and reset coverage."
+                                        actionMessage = "Archived ${e.droneDesignator} and reset coverage."
                                     },
-                                    onFailure = { err -> actionMessage = "Save failed: ${err.message ?: "unknown error"}. Coverage was not reset." },
+                                    onFailure = { err -> actionMessage = "Archive failed: ${err.message ?: "unknown error"}. Coverage was not reset." },
                                 )
                             }
                             confirmReset = false
-                        }) { Text("Save & Reset") }
-                        TextButton(onClick = { MapCoverageRuntime.resetAsync(); confirmReset = false; actionMessage = "Coverage reset without saving." }) {
+                        }) { Text("Archive & Reset") }
+                        TextButton(onClick = { doReset(); confirmReset = false; actionMessage = "Coverage reset without saving." }) {
                             Text("Discard & Reset")
                         }
                     }
@@ -366,10 +465,11 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
         } else {
             AlertDialog(
                 onDismissRequest = { confirmReset = false },
-                title = { Text("Reset ${selectedMode.displayName} coverage?") },
-                text = { Text("All recorded ${selectedMode.displayName} coverage for this incident is deleted. Saved coverage can still be restored.") },
+                title = { Text(if (resetAllModes) "Reset Coverage\u2026" else "Reset ${selectedMode.displayName} coverage?") },
+                text = { Text(if (resetAllModes) "This will delete all recorded Visual and IR coverage for this incident. Archived coverage can still be restored."
+                    else "This will delete all recorded ${selectedMode.displayName} coverage for this incident. Archived coverage can still be restored.") },
                 confirmButton = {
-                    TextButton(onClick = { MapCoverageRuntime.resetAsync(); confirmReset = false }) { Text("Reset") }
+                    TextButton(onClick = { doReset(); confirmReset = false }) { Text("Reset") }
                 },
                 dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
             )
@@ -380,19 +480,18 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
         if (pending == null) {
             AlertDialog(
                 onDismissRequest = { showRestore = false },
-                title = { Text("Restore coverage") },
+                title = { Text(if (restoreModeOnly) "Restore " + selectedMode.displayName + " coverage" else "Restore coverage") },
                 text = {
+                    val restoreFilter = if (restoreModeOnly) selectedMode else null
+                    val shownEntries = restoreEntries.filter { restoreFilter == null || restoreFilter in MapCoverageRuntime.archiveModes(it) }
                     Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                        if (restoreEntries.isEmpty()) {
-                            Text("No saved coverage for this incident.")
+                        if (shownEntries.isEmpty()) {
+                            Text(if (restoreModeOnly) "No archived " + selectedMode.displayName + " coverage for this incident." else "No archived coverage for this incident.")
                         } else {
-                            restoreEntries.forEach { entry ->
+                            shownEntries.forEach { entry ->
                                 TextButton(
                                     onClick = {
-                                        val m = MapCoverageRuntime.archiveMode(entry)
-                                        val unsaved = MapCoverageRuntime.controller.hasUnarchivedChanges(m) &&
-                                            MapCoverageRuntime.controller.cellCount(m) > 0
-                                        if (unsaved) pendingRestore = entry else { doRestore(entry); showRestore = false }
+                                        if (MapCoverageRuntime.restoreTargetHasCells(entry, restoreFilter)) pendingRestore = entry else { doRestore(entry, modeFilter = restoreFilter); showRestore = false }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text(MapCoverageRuntime.archiveLabel(entry), modifier = Modifier.fillMaxWidth()) }
@@ -406,24 +505,26 @@ fun MapCoverageSettingsDialog(onDismiss: () -> Unit) {
         } else {
             AlertDialog(
                 onDismissRequest = { pendingRestore = null },
-                title = { Text("Replace unsaved coverage?") },
+                title = { Text("Merge or replace coverage?") },
                 text = {
                     Column {
-                        Text("The current coverage has not been saved yet. Restoring ${MapCoverageRuntime.archiveLabel(pending)} replaces it.")
+                        Text("The current coverage already has cells. Merge combines ${MapCoverageRuntime.archiveLabel(pending)} with it; Replace substitutes it.")
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = {
                             busy = true
+                            busyLabel = "Archiving coverage…"
                             uiScope.launch {
                                 val res = MapCoverageRuntime.archiveNow()
                                 busy = false
                                 res.fold(
-                                    onSuccess = { doRestore(pending); archivesVersion++ },
-                                    onFailure = { err -> actionMessage = "Save failed: ${err.message ?: "unknown error"}. Coverage was not replaced." },
+                                    onSuccess = { doRestore(pending, modeFilter = if (restoreModeOnly) selectedMode else null); archivesVersion++ },
+                                    onFailure = { err -> actionMessage = "Archive failed: ${err.message ?: "unknown error"}. Coverage was not replaced." },
                                 )
                             }
                             pendingRestore = null; showRestore = false
-                        }) { Text("Save & Restore") }
-                        TextButton(onClick = { doRestore(pending); pendingRestore = null; showRestore = false }) { Text("Replace") }
+                        }) { Text("Archive & Replace") }
+                        TextButton(onClick = { doRestore(pending, merge = true, modeFilter = if (restoreModeOnly) selectedMode else null); pendingRestore = null; showRestore = false }) { Text("Merge") }
+                        TextButton(onClick = { doRestore(pending, modeFilter = if (restoreModeOnly) selectedMode else null); pendingRestore = null; showRestore = false }) { Text("Replace") }
                     }
                 },
                 confirmButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } },
@@ -603,4 +704,28 @@ object MapCoverageOverlayInstaller {
         }
         mapView.postInvalidate()
     }
+}
+
+/** Archive & Publish status: active cells of both modes, unarchived state, and snapshot count. */
+internal fun coverageArchiveStatus(visualCells: Int, irCells: Int, unarchived: Boolean, snapshots: Int): String {
+    fun n(v: Int) = String.format(java.util.Locale.US, "%,d", v)
+    val active = when {
+        visualCells > 0 && irCells > 0 -> "${n(visualCells)} Visual + ${n(irCells)} IR cells"
+        visualCells > 0 -> "${n(visualCells)} Visual cells"
+        irCells > 0 -> "${n(irCells)} IR cells"
+        else -> "No active cells"
+    }
+    val state = when {
+        visualCells == 0 && irCells == 0 -> ""
+        unarchived -> " (unarchived changes)"
+        else -> " (up to date)"
+    }
+    val snaps = if (snapshots > 0) " • $snapshots " + if (snapshots == 1) "snapshot" else "snapshots" else ""
+    return active + state + snaps
+}
+
+/** Helper text under the Min Dwell knob. */
+internal fun minDwellHelperText(minDwellSeconds: Double): String {
+    val md = MapCoverageSettings.clampMinDwell(minDwellSeconds)
+    return String.format(java.util.Locale.US, "Full credit at %.1f s; darker green up to %.1f s (<0.2 s not scored).", md, 2 * md)
 }

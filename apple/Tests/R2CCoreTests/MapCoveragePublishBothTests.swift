@@ -31,8 +31,8 @@ final class MapCoveragePublishBothTests: XCTestCase {
 
     func testPreparingOneModeDoesNotChangeDisplayedModeAndUsesThatModesGrid() throws {
         let (c, dir) = try controller("INC-B")
-        _ = c.onSample(sample(lat: 39.0, t: 1_000_000, sensor: .wide))
-        _ = c.onSample(sample(lat: 39.01, t: 1_001_000, sensor: .ir))
+        _ = onSampleWithDwell(c, sample(lat: 39.0, t: 1_000_000, sensor: .wide))
+        _ = onSampleWithDwell(c, sample(lat: 39.01, t: 1_001_000, sensor: .ir))
         XCTAssertGreaterThan(c.cellCount(for: .visual), 0)
         XCTAssertGreaterThan(c.cellCount(for: .ir), 0)
         c.selectMode(.visual)
@@ -50,7 +50,7 @@ final class MapCoveragePublishBothTests: XCTestCase {
 
     func testButtonLabelsAndBothAvailability() throws {
         let (c, _) = try controller("INC-C")
-        _ = c.onSample(sample(lat: 39.0, t: 1_000_000, sensor: .wide))
+        _ = onSampleWithDwell(c, sample(lat: 39.0, t: 1_000_000, sensor: .wide))
         XCTAssertFalse(CoverageSensorMode.allCases.allSatisfy { c.cellCount(for: $0) > 0 })
         XCTAssertEqual("Publish \(c.selectedMode.displayName) to CalTopo", "Publish Visual to CalTopo")
         c.selectMode(.ir)

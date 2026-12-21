@@ -540,6 +540,14 @@ final class BtrxPinpointTests: XCTestCase {
             podSeq += 1
             desk.onFrame(try! BtrxProtocol.decodeFrame(BtrxProtocol.encodeFrame(BtrxProtocol.HEALTH, seq: podSeq, podId: paired.podId, payload: p)),
                          meta: BtrxRadioMeta(fromNode: pod, toNode: 0xFFFF_FFFF, rxRssi: -45, rxSnr: 9.5, arrivalMs: clock.now, backlog: false))
+            // The Desk Pod lists the pod as paired (state 1); only then is the saved hint adopted.
+            var k = [UInt8](repeating: 0, count: 12 + 11)
+            k[0] = 1; k[2] = 6; k[11] = 1
+            BtrxProtocol.putU32(&k, 12, pod)
+            k[16] = 1
+            k[22] = 1
+            desk.onFrame(try! BtrxProtocol.decodeFrame(BtrxProtocol.encodeFrame(BtrxProtocol.POD_KEYS, seq: 99, payload: k)),
+                         meta: BtrxRadioMeta(fromNode: 0x66C8_42CA, toNode: 0x66C8_42CA, rxRssi: -45, rxSnr: 9.5, arrivalMs: clock.now, backlog: false))
             sender.isReady = true
             sender.sent.removeAll()
         }

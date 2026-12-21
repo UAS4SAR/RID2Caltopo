@@ -189,7 +189,7 @@ class MapCoverageCameraTransitionTest {
         assertEquals(MapCoverageSensor.IR, ir)
         var lat = 39.0
         var t = 1_000_000L
-        fun feed(s: MapCoverageSensor) { lat += 0.0005; t += 1_000; c.onSample(sample(lat, t, s)) }
+        fun feed(s: MapCoverageSensor) { lat += 0.0005; t += 1_000; c.onSampleWithDwell(sample(lat, t, s)) }
 
         feed(visual); feed(visual)
         assertTrue(c.cellCount(CoverageSensorMode.VISUAL) > 0)

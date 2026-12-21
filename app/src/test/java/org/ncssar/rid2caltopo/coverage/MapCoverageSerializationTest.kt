@@ -25,8 +25,8 @@ class MapCoverageSerializationTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.openIncident("INC-S", tmp.newFolder())
-        c.onSample(sample(t = 1_000_000L))
-        c.onSample(sample(lat = 39.0005, t = 1_060_000L))
+        c.onSampleWithDwell(sample(t = 1_000_000L))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = 1_060_000L))
         return c
     }
 
@@ -51,7 +51,7 @@ class MapCoverageSerializationTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.openIncident("INC-M", dir)
-        c.onSample(sample(t = 1_000_000L))
+        c.onSampleWithDwell(sample(t = 1_000_000L))
         val entry = c.archive(dir, nowMs = 1_100_000L)
         val meta = MapCoverageArchiveStore.archivesDirectory(dir, "INC-M").listFiles { f -> f.name.endsWith(".meta.json") }!!.single()
         val o = JsonParser.parseString(meta.readText()).asJsonObject
@@ -104,8 +104,8 @@ class MapCoverageSerializationTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.openIncident("INC-U", dir)
-        c.onSample(sample(t = 1_000_000L))
-        c.onSample(sample(lat = 39.0005, t = 1_060_000L))
+        c.onSampleWithDwell(sample(t = 1_000_000L))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = 1_060_000L))
         val savedCount = c.grid.count
         c.archive(dir, nowMs = 1_100_000L)
         c.save(dir)
@@ -116,8 +116,8 @@ class MapCoverageSerializationTest {
         assertFalse(same.hasUnarchivedChanges)
         // Replace content with a different area but the same number of cells.
         c.reset(dir)
-        c.onSample(sample(lat = 39.01, t = 2_000_000L))
-        c.onSample(sample(lat = 39.0105, t = 2_060_000L))
+        c.onSampleWithDwell(sample(lat = 39.01, t = 2_000_000L))
+        c.onSampleWithDwell(sample(lat = 39.0105, t = 2_060_000L))
         assertEquals(savedCount, c.grid.count)
         c.save(dir)
         val changed = MapCoverageController(MemStore())
@@ -147,24 +147,24 @@ class MapCoverageTimeRangePersistenceTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.openIncident("INC-T", dir)
-        c.onSample(sample(t = 1_000_000L))
-        c.onSample(sample(lat = 39.0005, t = 1_060_000L))
-        assertEquals(1_000_000L, c.firstSampleTimeMs)
+        c.onSampleWithDwell(sample(t = 1_000_000L))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = 1_060_000L))
+        assertEquals(998_000L, c.firstSampleTimeMs)
         assertEquals(1_060_000L, c.lastSampleTimeMs)
         c.save(dir)
         val file = java.io.File(dir, MapCoverageStore.fileName("INC-T"))
         val o = JsonParser.parseString(file.readText()).asJsonObject
-        assertEquals(1_000_000L, o.get("firstSampleTimeMs").asLong)
+        assertEquals(998_000L, o.get("firstSampleTimeMs").asLong)
         assertEquals(1_060_000L, o.get("lastSampleTimeMs").asLong)
 
         // Not archived: reload must still know the range.
         val c2 = MapCoverageController(MemStore())
         c2.openIncident("INC-T", dir)
-        assertEquals(1_000_000L, c2.firstSampleTimeMs)
+        assertEquals(998_000L, c2.firstSampleTimeMs)
         assertEquals(1_060_000L, c2.lastSampleTimeMs)
         val archivedAt = 5_000_000L
         val entry = c2.archive(dir, archivedAt)
-        assertEquals(1_000_000L, entry.startTimeMs)
+        assertEquals(998_000L, entry.startTimeMs)
         assertEquals(1_060_000L, entry.endTimeMs)
         assertTrue(entry.startTimeMs < entry.endTimeMs)
         assertNotEquals(archivedAt, entry.startTimeMs)
@@ -173,12 +173,12 @@ class MapCoverageTimeRangePersistenceTest {
         val c3 = MapCoverageController(MemStore())
         c3.openIncident("INC-T", dir)
         assertFalse(c3.hasUnarchivedChanges)
-        assertEquals(1_000_000L, c3.firstSampleTimeMs)
+        assertEquals(998_000L, c3.firstSampleTimeMs)
         assertEquals(1_060_000L, c3.lastSampleTimeMs)
         val req = c3.preparePublish(dir, 6_000_000L)
         assertEquals(entry.archiveId, req.archiveId)
         val again = c3.listArchives(dir).first { it.archiveId == entry.archiveId }
-        assertEquals(1_000_000L, again.startTimeMs)
+        assertEquals(998_000L, again.startTimeMs)
         assertEquals(1_060_000L, again.endTimeMs)
     }
 
@@ -187,8 +187,8 @@ class MapCoverageTimeRangePersistenceTest {
         val c = MapCoverageController(MemStore())
         c.setSeiAvailable(true)
         c.openIncident("INC-O", dir)
-        c.onSample(sample(t = 1_000_000L))
-        c.onSample(sample(lat = 39.0005, t = 1_060_000L))
+        c.onSampleWithDwell(sample(t = 1_000_000L))
+        c.onSampleWithDwell(sample(lat = 39.0005, t = 1_060_000L))
         val entry = c.archive(dir, 2_000_000L)
         c.save(dir)
         // Simulate files written by an older build: strip the range from the grid file and the marker.
@@ -202,6 +202,6 @@ class MapCoverageTimeRangePersistenceTest {
         assertFalse(c2.hasUnarchivedChanges)
         assertEquals(entry.startTimeMs, c2.firstSampleTimeMs)
         assertEquals(entry.endTimeMs, c2.lastSampleTimeMs)
-        assertEquals(1_000_000L, c2.firstSampleTimeMs)
+        assertEquals(998_000L, c2.firstSampleTimeMs)
     }
 }

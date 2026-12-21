@@ -503,6 +503,14 @@ final class BtrxRc37Tests: XCTestCase {
             health[5] = 0x01
             health[6] = UInt8(P.roleStarboard)
             model.onFrame(try! P.decodeFrame(P.encodeFrame(P.HEALTH, seq: 1, podId: podId, payload: health)), meta: meta())
+            // The Desk Pod lists the pod as paired (state 1); only then is the saved hint adopted.
+            var k = [UInt8](repeating: 0, count: 12 + 11)
+            k[0] = 1; k[2] = 6; k[11] = 1
+            P.putU32(&k, 12, node)
+            k[16] = 1
+            k[22] = 1
+            model.onFrame(try! P.decodeFrame(P.encodeFrame(P.POD_KEYS, seq: 2, payload: k)),
+                          meta: BtrxRadioMeta(fromNode: 0x66C8_42CA, toNode: 0x66C8_42CA, rxRssi: -45, rxSnr: 9.5, arrivalMs: now, backlog: false))
             sent.removeAll()
         }
 

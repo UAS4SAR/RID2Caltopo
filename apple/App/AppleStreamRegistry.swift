@@ -1470,6 +1470,7 @@ final class RID2CaltopoAppDelegate: NSObject, UIApplicationDelegate {
         Task.detached(priority: .background) {
             await launchLog?.value
             AppleLog.info("Lifecycle", "First activation: running startup storage cleanup")
+            await MainActor.run { MapCoverageRuntime.shared.runStorageLifecycle() }
             // Safety net: raw AOL lidar work only lives while Download Map stays open; remove any left by a killed app.
             do { try TemporaryWorkspace.cleanAbandoned() }
             catch { AppleLog.warning("Storage", "Abandoned temporary files could not be fully cleared") }

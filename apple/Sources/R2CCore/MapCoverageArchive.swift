@@ -59,17 +59,21 @@ public enum MapCoverageGeoTiff {
         let vRatio = settings.requiredPixelsPerFoot > 0 ? visible / settings.requiredPixelsPerFoot : 0
         let irRatio = settings.requiredIRPixelsPerFoot > 0 ? ir / settings.requiredIRPixelsPerFoot : 0
         guard max(vRatio, irRatio) > 0 else { return nil }
-        let passes = cell.scoringPasses()
-        let pod = max(visible > 0 ? MapCoveragePod.cumulative(passes, target: settings.requiredPixelsPerFoot) : 0,
-                      ir > 0 ? MapCoveragePod.cumulative(passes, target: settings.requiredIRPixelsPerFoot) : 0)
+        let passes = cell.scoringPassDwells()
+        let md = settings.minDwellSeconds
+        let pod = max(visible > 0 ? MapCoveragePod.cumulativeDwell(passes, target: settings.requiredPixelsPerFoot, minDwellSeconds: md) : 0,
+                      ir > 0 ? MapCoveragePod.cumulativeDwell(passes, target: settings.requiredIRPixelsPerFoot, minDwellSeconds: md) : 0)
         let scored = MapCoveragePod.colorRatio(pod)
+        // Seen only in passes shorter than 0.2 s of dwell: not scored, transparent.
+        if !(scored > 0), MapCoveragePod.dwellUnscored(passes) { return nil }
         let ratio = scored > 0 ? scored : 0.01
+        let greenDepth = MapCoveragePod.greenDepth(pod: pod, passes: passes, minDwellSeconds: md)
         let maxAlpha = (settings.bidirectional && !cell.bidirectionalCovered)
             ? singleDirectionAlpha
             : 0.45
         let minAlpha = min(MapCoverageController.minShadingAlpha, maxAlpha)
         let alpha = minAlpha + (maxAlpha - minAlpha) * min(1.0, ratio)
-        let c = MapCoverageColor.rgba(pixelsPerFoot: ratio, required: 1, alpha: alpha)
+        let c = MapCoverageColor.rgba(pixelsPerFoot: ratio, required: 1, alpha: alpha, greenDepth: greenDepth)
         func ch(_ v: Double) -> UInt8 { UInt8(max(0, min(255, Int(v * 255.0)))) }
         return (ch(c.r), ch(c.g), ch(c.b), ch(c.a))
     }
@@ -433,7 +437,9 @@ public enum MapCoverageTiffTags {
         desc += ". Min gimbal pitch: \(num(settings.pitchGateDegrees)) deg"
         desc += ". " + mapCoverageSensorTargetText(settings, mode: sensorMode, imperial: imperial)
         desc += ". Bidirectional: " + (settings.bidirectional ? "on" : "off")
-        desc += ". Scoring: Cumulative POD across distinct passes. Color scale: red <50%, orange 50-75%, yellow 75-100%, green >=100%"
+        let mdText = num(MapCoverageSettings.clampMinDwell(settings.minDwellSeconds))
+        desc += ". Scoring: Cumulative POD across distinct passes, scaled by dwell time (passes under 0.2 s not scored; full credit at Min Dwell \(mdText) s)"
+        desc += ". Color scale: red <50%, orange 50-75%, yellow 75-100%, green >=100%, darkening green from \(mdText) s to \(num(2 * MapCoverageSettings.clampMinDwell(settings.minDwellSeconds))) s total dwell"
         if settings.bidirectional { desc += "; lighter hatched = one direction only" }
         desc += "."
         return MapCoverageTiffMetadata(
@@ -466,7 +472,18 @@ public struct MapCoverageArchiveEntry: Codable, Equatable, Sendable, Identifiabl
     public var publishedSheetID: String?
     public var publishedMapID: String?
     /// "visual" or "ir"; nil in archives saved before separate Visual/IR coverage (inferred from the grid).
+    /// "both" for a combined Visual + IR snapshot.
     public var sensorMode: String?
+    /// Combined "Visual + IR" snapshot: IR grid snapshot (`<id>-ir.grid.json.gz`); nil for single-mode archives.
+    public var irGridFileName: String? = nil
+    public var irGeoTiffFileName: String? = nil
+    public var irStartTimeMs: Int64? = nil
+    public var irEndTimeMs: Int64? = nil
+    public var irDroneDesignator: String? = nil
+    public var irCellCount: Int? = nil
+
+    /// True for a combined snapshot holding both Visual and IR grids.
+    public var isBoth: Bool { sensorMode == MapCoverageArchiveStore.bothKey && !(irGridFileName ?? "").isEmpty }
 }
 
 /// Per-incident archive store under `<cluesDir>/coverage-archives/<safe-incident>/`.
@@ -488,9 +505,104 @@ public enum MapCoverageArchiveStore {
             .appendingPathComponent(entry.geoTiffFileName)
     }
 
+    public static let bothKey = "both"
+
+    /// Modes a snapshot covers: both for a combined snapshot, otherwise its single mode.
+    public static func modes(of entry: MapCoverageArchiveEntry, cluesDirectory: URL) -> [CoverageSensorMode] {
+        entry.isBoth ? [.visual, .ir] : [sensorMode(of: entry, cluesDirectory: cluesDirectory)]
+    }
+
+    public static func covers(_ entry: MapCoverageArchiveEntry, mode: CoverageSensorMode, cluesDirectory: URL) -> Bool {
+        entry.isBoth || sensorMode(of: entry, cluesDirectory: cluesDirectory) == mode
+    }
+
+    private struct StateKey: Equatable {
+        let mode: String
+        let start: Int64
+        let end: Int64
+        let cells: Int
+        let irStart: Int64?
+        let irEnd: Int64?
+        let irCells: Int?
+    }
+
+    private static func stateKey(_ e: MapCoverageArchiveEntry, cluesDirectory: URL) -> StateKey {
+        if e.isBoth {
+            return StateKey(mode: bothKey, start: e.startTimeMs, end: e.endTimeMs, cells: e.cellCount,
+                            irStart: e.irStartTimeMs, irEnd: e.irEndTimeMs, irCells: e.irCellCount)
+        }
+        return StateKey(mode: sensorMode(of: e, cluesDirectory: cluesDirectory).key, start: e.startTimeMs, end: e.endTimeMs,
+                        cells: e.cellCount, irStart: nil, irEnd: nil, irCells: nil)
+    }
+
+    private static func deleteEntryFiles(cluesDirectory: URL, entry e: MapCoverageArchiveEntry) {
+        let fm = FileManager.default
+        let dir = archivesDirectory(cluesDirectory: cluesDirectory, incidentID: e.incidentId)
+        try? fm.removeItem(at: metaURL(cluesDirectory: cluesDirectory, entry: e))
+        for name in [e.gridFileName, e.geoTiffFileName, e.irGridFileName, e.irGeoTiffFileName].compactMap({ $0 }) where !name.isEmpty {
+            try? fm.removeItem(at: dir.appendingPathComponent(name))
+            let alt = name.hasSuffix(".gz") ? String(name.dropLast(3)) : name + ".gz"
+            try? fm.removeItem(at: dir.appendingPathComponent(alt))
+        }
+    }
+
+    /// Archive-time deduplication: removes existing archives of this incident with the same coverage state
+    /// (mode scope, time range(s) and cell count(s)), so a given coverage state has only one archive on disk.
+    /// Returns the removed entry when one was published, so its published marks carry over to the replacement.
+    private static func removeSameState(
+        cluesDirectory: URL, incidentID: String, mode: String, start: Int64, end: Int64, cells: Int,
+        irStart: Int64? = nil, irEnd: Int64? = nil, irCells: Int? = nil
+    ) -> MapCoverageArchiveEntry? {
+        let key = StateKey(mode: mode, start: start, end: end, cells: cells, irStart: irStart, irEnd: irEnd, irCells: irCells)
+        var published: MapCoverageArchiveEntry?
+        for e in list(cluesDirectory: cluesDirectory, incidentID: incidentID) where stateKey(e, cluesDirectory: cluesDirectory) == key {
+            if published == nil, e.publishedAtMs != nil || e.publishedSheetID != nil { published = e }
+            deleteEntryFiles(cluesDirectory: cluesDirectory, entry: e)
+        }
+        return published
+    }
+
+    /// A unique archive id: `base`, or `base_2`, `base_3` ... when any file of that stem already exists.
+    static func uniqueID(dir: URL, base: String) -> String {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        func taken(_ id: String) -> Bool { names.contains { $0.hasPrefix("\(id).") || $0.hasPrefix("\(id)-") } }
+        if !taken(base) { return base }
+        var n = 2
+        while taken("\(base)_\(n)") { n += 1 }
+        return "\(base)_\(n)"
+    }
+
+    private static func existingOrAlt(dir: URL, name: String) -> URL {
+        let named = dir.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: named.path) { return named }
+        let alt = name.hasSuffix(".gz") ? dir.appendingPathComponent(String(name.dropLast(3))) : dir.appendingPathComponent(name + ".gz")
+        return FileManager.default.fileExists(atPath: alt.path) ? alt : named
+    }
+
+    /// Grid snapshot of a combined entry's IR half (plain or gzip).
+    public static func irGridURL(cluesDirectory: URL, entry: MapCoverageArchiveEntry) -> URL? {
+        guard let name = entry.irGridFileName else { return nil }
+        return existingOrAlt(dir: archivesDirectory(cluesDirectory: cluesDirectory, incidentID: entry.incidentId), name: name)
+    }
+
+    /// GeoTIFF of `mode` within `entry`: the IR GeoTIFF of a combined snapshot when `mode` is IR.
+    public static func geoTiffURL(cluesDirectory: URL, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode) -> URL {
+        if entry.isBoth, mode == .ir, let name = entry.irGeoTiffFileName, !name.isEmpty {
+            return archivesDirectory(cluesDirectory: cluesDirectory, incidentID: entry.incidentId).appendingPathComponent(name)
+        }
+        return geoTiffURL(cluesDirectory: cluesDirectory, entry: entry)
+    }
+
+    /// Existing grid snapshot file: the recorded name, else the same name with `.gz` added or removed
+    /// (older archives are plain `.grid.json`; the storage lifecycle may gzip them later).
     public static func gridURL(cluesDirectory: URL, entry: MapCoverageArchiveEntry) -> URL {
-        archivesDirectory(cluesDirectory: cluesDirectory, incidentID: entry.incidentId)
-            .appendingPathComponent(entry.gridFileName)
+        let dir = archivesDirectory(cluesDirectory: cluesDirectory, incidentID: entry.incidentId)
+        let named = dir.appendingPathComponent(entry.gridFileName)
+        if FileManager.default.fileExists(atPath: named.path) { return named }
+        let alt = entry.gridFileName.hasSuffix(".gz")
+            ? dir.appendingPathComponent(String(entry.gridFileName.dropLast(3)))
+            : dir.appendingPathComponent(entry.gridFileName + ".gz")
+        return FileManager.default.fileExists(atPath: alt.path) ? alt : named
     }
 
     public static func metaURL(cluesDirectory: URL, entry: MapCoverageArchiveEntry) -> URL {
@@ -532,9 +644,11 @@ public enum MapCoverageArchiveStore {
         let dir = archivesDirectory(cluesDirectory: cluesDirectory, incidentID: incidentID)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let id = "\(safeName(primaryDrone, fallback: "drone"))_\(utcStamp(effectiveStart))_\(utcStamp(effectiveEnd))_\(archivedAtMs)" + (sensorMode == .ir ? "_ir" : "")
+        let superseded = removeSameState(cluesDirectory: cluesDirectory, incidentID: incidentID, mode: sensorMode.key,
+                                         start: effectiveStart, end: effectiveEnd, cells: grid.count)
+        let id = uniqueID(dir: dir, base: "\(safeName(primaryDrone, fallback: "drone"))_\(utcStamp(effectiveStart))_\(utcStamp(effectiveEnd))_\(archivedAtMs)" + (sensorMode == .ir ? "_ir" : ""))
         let tifName = "\(id).tif"
-        let gridName = "\(id).grid.json"
+        let gridName = "\(id).grid.json.gz"
 
         let encoded = try MapCoverageGeoTiff.encode(
             grid: grid,
@@ -565,9 +679,9 @@ public enum MapCoverageArchiveStore {
             )
         )
         try MapCoverageGeoTiff.write(encoded, to: dir.appendingPathComponent(tifName))
-        try grid.encoded().write(to: dir.appendingPathComponent(gridName), options: .atomic)
+        try MapCoverageGzip.compress(grid.encoded()).write(to: dir.appendingPathComponent(gridName), options: .atomic)
 
-        let entry = MapCoverageArchiveEntry(
+        var entry = MapCoverageArchiveEntry(
             archiveId: id,
             incidentId: incidentID,
             droneDesignator: primaryDrone,
@@ -583,8 +697,133 @@ public enum MapCoverageArchiveStore {
             publishedAtMs: nil,
             sensorMode: sensorMode.key
         )
+        if let superseded {
+            entry.publishedAtMs = superseded.publishedAtMs
+            entry.publishedSheetID = superseded.publishedSheetID
+            entry.publishedMapID = superseded.publishedMapID
+        }
         try JSONEncoder().encode(entry).write(to: dir.appendingPathComponent("\(id).meta.json"), options: .atomic)
         return entry
+    }
+
+    private static func writeGeoTiff(
+        dir: URL, name: String, grid: MapCoverageGrid, settings: MapCoverageSettings, drone: String,
+        drones: [String], pilots: [String], start: Int64, end: Int64, mode: CoverageSensorMode
+    ) throws -> Int64 {
+        let encoded = try MapCoverageGeoTiff.encode(
+            grid: grid,
+            settings: settings,
+            description: "R2C map coverage \(drone)",
+            metadata: MapCoverageTiffTags.build(
+                droneDesignator: drone, drones: drones, pilots: pilots, startTimeMs: start, endTimeMs: end,
+                cellSizeMeters: grid.cellSizeMeters, cellCount: grid.count, settings: settings, sensorMode: mode
+            ),
+            legend: MapCoverageLegendInfo.build(
+                deviceName: MapCoverageLegendInfo.storedDeviceName(),
+                droneDesignator: drone, drones: drones, pilots: pilots, startTimeMs: start, endTimeMs: end,
+                cellSizeMeters: grid.cellSizeMeters, grid: grid, settings: settings, sensorMode: mode
+            )
+        )
+        try MapCoverageGeoTiff.write(encoded, to: dir.appendingPathComponent(name))
+        return Int64(encoded.data.count)
+    }
+
+    /// Combined "Visual + IR" snapshot: one metadata entry holding the Visual grid (`gridFileName`) and the IR grid
+    /// (`irGridFileName`), with a GeoTIFF for each. The entry's start/end are the Visual range; the IR range is kept
+    /// in irStartTimeMs/irEndTimeMs. `archivedAtMs` is the snapshot timestamp.
+    @discardableResult
+    public static func archiveBoth(
+        visual: MapCoverageGrid,
+        ir: MapCoverageGrid,
+        settings: MapCoverageSettings,
+        cluesDirectory: URL,
+        incidentID: String,
+        visualDrone: String,
+        irDrone: String,
+        visualStartMs: Int64?,
+        visualEndMs: Int64?,
+        irStartMs: Int64?,
+        irEndMs: Int64?,
+        archivedAtMs: Int64
+    ) throws -> MapCoverageArchiveEntry {
+        guard visual.hasOrigin, visual.count > 0, ir.hasOrigin, ir.count > 0 else { throw MapCoverageArchiveError.emptyCoverage }
+        func names(_ g: MapCoverageGrid, _ pick: (MapCoverageCell) -> [String]) -> [String] {
+            Array(Set(g.snapshotCells().flatMap { pick($0.2) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        }
+        let vDrones = names(visual) { $0.drones }
+        let iDrones = names(ir) { $0.drones }
+        let drones = Array(Set(vDrones + iDrones)).sorted()
+        let pilots = Array(Set(names(visual) { $0.pilots } + names(ir) { $0.pilots })).sorted()
+        let vt = visualDrone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vDrone = vt.isEmpty ? (vDrones.first ?? iDrones.first ?? "unknown") : vt
+        let it = irDrone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let iDrone = it.isEmpty ? (iDrones.first ?? vDrone) : it
+        let vStart = visualStartMs ?? archivedAtMs
+        let vEnd = max(vStart, visualEndMs ?? archivedAtMs)
+        let iStart = irStartMs ?? archivedAtMs
+        let iEnd = max(iStart, irEndMs ?? archivedAtMs)
+        let start = min(vStart, iStart)
+        let end = max(vEnd, iEnd)
+
+        let dir = archivesDirectory(cluesDirectory: cluesDirectory, incidentID: incidentID)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let superseded = removeSameState(cluesDirectory: cluesDirectory, incidentID: incidentID, mode: bothKey,
+                                         start: vStart, end: vEnd, cells: visual.count, irStart: iStart, irEnd: iEnd, irCells: ir.count)
+        let id = uniqueID(dir: dir, base: "\(safeName(vDrone, fallback: "drone"))_\(utcStamp(start))_\(utcStamp(end))_\(archivedAtMs)_both")
+        let tifName = "\(id).tif"
+        let gridName = "\(id).grid.json.gz"
+        let irTifName = "\(id)-ir.tif"
+        let irGridName = "\(id)-ir.grid.json.gz"
+        let tifBytes = try writeGeoTiff(dir: dir, name: tifName, grid: visual, settings: settings, drone: vDrone, drones: vDrones, pilots: pilots, start: vStart, end: vEnd, mode: .visual)
+        _ = try writeGeoTiff(dir: dir, name: irTifName, grid: ir, settings: settings, drone: iDrone, drones: iDrones, pilots: pilots, start: iStart, end: iEnd, mode: .ir)
+        try MapCoverageGzip.compress(visual.encoded()).write(to: dir.appendingPathComponent(gridName), options: .atomic)
+        try MapCoverageGzip.compress(ir.encoded()).write(to: dir.appendingPathComponent(irGridName), options: .atomic)
+        var entry = MapCoverageArchiveEntry(
+            archiveId: id,
+            incidentId: incidentID,
+            droneDesignator: vDrone,
+            drones: drones.isEmpty ? [vDrone] : drones,
+            pilots: pilots,
+            startTimeMs: vStart,
+            endTimeMs: vEnd,
+            archivedAtMs: archivedAtMs,
+            cellCount: visual.count,
+            geoTiffFileName: tifName,
+            gridFileName: gridName,
+            geoTiffBytes: tifBytes,
+            publishedAtMs: nil,
+            sensorMode: bothKey,
+            irGridFileName: irGridName,
+            irGeoTiffFileName: irTifName,
+            irStartTimeMs: iStart,
+            irEndTimeMs: iEnd,
+            irDroneDesignator: iDrone,
+            irCellCount: ir.count
+        )
+        if let superseded {
+            entry.publishedAtMs = superseded.publishedAtMs
+            entry.publishedSheetID = superseded.publishedSheetID
+            entry.publishedMapID = superseded.publishedMapID
+        }
+        try JSONEncoder().encode(entry).write(to: dir.appendingPathComponent("\(id).meta.json"), options: .atomic)
+        return entry
+    }
+
+    /// Loads the grid snapshot of `mode` from `entry` (the IR half of a combined snapshot when mode is IR).
+    @discardableResult
+    public static func loadModeGrid(_ grid: MapCoverageGrid, cluesDirectory: URL, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode) throws -> Bool {
+        if entry.isBoth, mode == .ir {
+            guard let url = irGridURL(cluesDirectory: cluesDirectory, entry: entry), FileManager.default.fileExists(atPath: url.path) else { return false }
+            try grid.load(MapCoverageGzip.readJSON(url))
+            return true
+        }
+        return try loadGrid(grid, cluesDirectory: cluesDirectory, entry: entry, mode: mode)
+    }
+
+    /// Start/end time range of `mode` within `entry`.
+    public static func timeRange(of entry: MapCoverageArchiveEntry, mode: CoverageSensorMode) -> (Int64, Int64) {
+        if entry.isBoth, mode == .ir { return (entry.irStartTimeMs ?? entry.startTimeMs, entry.irEndTimeMs ?? entry.endTimeMs) }
+        return (entry.startTimeMs, entry.endTimeMs)
     }
 
     /// Lists archived coverage snapshots for an incident, newest first.
@@ -657,7 +896,7 @@ public enum MapCoverageArchiveStore {
     public static func loadGrid(_ grid: MapCoverageGrid, cluesDirectory: URL, entry: MapCoverageArchiveEntry, mode: CoverageSensorMode?) throws -> Bool {
         let url = gridURL(cluesDirectory: cluesDirectory, entry: entry)
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        try grid.load(Data(contentsOf: url))
+        try grid.load(MapCoverageGzip.readJSON(url))
         if let mode, (entry.sensorMode ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             let v = MapCoverageGrid(), ir = MapCoverageGrid()
             grid.splitLegacy(visual: v, ir: ir)
@@ -671,7 +910,7 @@ public enum MapCoverageArchiveStore {
         if let m = CoverageSensorMode.fromKey(entry.sensorMode) { return m }
         let g = MapCoverageGrid()
         let url = gridURL(cluesDirectory: cluesDirectory, entry: entry)
-        guard let data = try? Data(contentsOf: url), (try? g.load(data)) != nil else { return .visual }
+        guard let data = try? MapCoverageGzip.readJSON(url), (try? g.load(data)) != nil else { return .visual }
         return g.inferredSensorMode()
     }
 
@@ -705,8 +944,10 @@ public enum MapCoverageArchiveLabel {
                               locale: Locale = Locale(identifier: "en_US_POSIX")) -> String {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
-        let start = Date(timeIntervalSince1970: Double(entry.startTimeMs) / 1000)
-        let end = Date(timeIntervalSince1970: Double(entry.endTimeMs) / 1000)
+        let startMs = entry.isBoth ? min(entry.startTimeMs, entry.irStartTimeMs ?? entry.startTimeMs) : entry.startTimeMs
+        let endMs = entry.isBoth ? max(entry.endTimeMs, entry.irEndTimeMs ?? entry.endTimeMs) : entry.endTimeMs
+        let start = Date(timeIntervalSince1970: Double(startMs) / 1000)
+        let end = Date(timeIntervalSince1970: Double(endMs) / 1000)
         func fmt(_ pattern: String, _ d: Date) -> String {
             let f = DateFormatter()
             f.locale = locale
@@ -725,6 +966,11 @@ public enum MapCoverageArchiveLabel {
             range = day + fmt("h:mm", start) + "\u{2013}" + fmt("h:mm a", end)
         } else {
             range = day + fmt("h:mm a", start) + " \u{2013} " + fmt("MMM d, h:mm a", end)
+        }
+        if entry.isBoth {
+            let ir = entry.irDroneDesignator ?? entry.droneDesignator
+            let drones = ir == entry.droneDesignator ? entry.droneDesignator : "\(entry.droneDesignator) + \(ir)"
+            return "\(drones) \u{00b7} \(range) (\(entry.cellCount + (entry.irCellCount ?? 0)) cells) \u{00b7} Visual + IR"
         }
         return "\(entry.droneDesignator) \u{00b7} \(range) (\(entry.cellCount) cells) \u{00b7} \(mode.displayName)"
     }
@@ -766,3 +1012,22 @@ public struct MapCoveragePublishRequest: Sendable, Equatable {
         )
     }
 }
+
+/// Archive & Publish status: active cells of both modes, unarchived state, and snapshot count.
+public func coverageArchiveStatus(visualCells: Int, irCells: Int, unarchived: Bool, snapshots: Int) -> String {
+    func n(_ v: Int) -> String { v.formatted(.number.locale(Locale(identifier: "en_US")).grouping(.automatic)) }
+    let active: String
+    if visualCells > 0 && irCells > 0 {
+        active = "\(n(visualCells)) Visual + \(n(irCells)) IR cells"
+    } else if visualCells > 0 {
+        active = "\(n(visualCells)) Visual cells"
+    } else if irCells > 0 {
+        active = "\(n(irCells)) IR cells"
+    } else {
+        active = "No active cells"
+    }
+    let state = (visualCells == 0 && irCells == 0) ? "" : (unarchived ? " (unarchived changes)" : " (up to date)")
+    let snaps = snapshots > 0 ? " • \(snapshots) " + (snapshots == 1 ? "snapshot" : "snapshots") : ""
+    return active + state + snaps
+}
+

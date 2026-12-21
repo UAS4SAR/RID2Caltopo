@@ -463,6 +463,7 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun healthAndDetectRateComeFromLiveFrames() {
+        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("HEALTH"))).podId, 2, 3))
         val health = P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("HEALTH")))
         val detect = P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("DETECT")))
         val src = P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = detect.seq, podId = detect.podId, payload = ByteArray(14)))
@@ -511,6 +512,7 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun linkDropLogsTheLastHealthUptimes() {
+        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, P.decodeFrame(P.fromHex(BtrxProtocolTest.EXAMPLES.getValue("HEALTH"))).podId, 2, 3))
         model.detach(sender, "first")
         assertTrue(logs.toString(), logs.contains("link drop (first): no Desk Pod HEALTH this session; no Drone Pod HEALTH"))
         model.attach(sender)
@@ -1985,6 +1987,7 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun droneHealthPairingHeldIsShownAndDoesNotStartPairing() {
+        model.restorePairedPod(BtrxDeskPodModel.PairedPod(pod, 0x45D35AF0L, 2, 3))
         liveHealth(pod, 0x45D35AF0L, confirmed = 1)
         val h = model.snapshot().dronePodHealth!!.health
         val flagged = h.copy(flags = h.flags or P.FLAG_PAIRING_HELD)
@@ -2698,17 +2701,17 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun oneConfirmedHealthIsAdoptedUntilATableTakesOver() {
+        // Renamed in spirit: a confirmed HEALTH on the unpaired Channel 0 never adopts.
         ready()
         clearSent()
         confirmedHealth(pod, podIdA)
-        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
-        assertOnlyScanCfg()
-        assertTrue(logs.any { it.contains("from confirmed HEALTH") })
+        assertNull(model.snapshot().pairedPod)
+        assertNull(model.snapshot().dronePodHealth)
+        assertTrue(logs.none { it.contains("from confirmed HEALTH") })
 
         hear(otherNode, podIdB)
         podKeys(P.PodKey(otherNode, 5, 1, 0, 0))
         assertEquals(adopted(otherNode, podIdB), model.snapshot().pairedPod)
-        assertTrue(logs.any { it.contains("POD_KEYS does not list") })
         assertNoAdoptionFrames()
     }
 
@@ -2719,7 +2722,6 @@ class BtrxDeskPodModelTest {
         confirmedHealth(pod, podIdA)
         confirmedHealth(otherNode, podIdB)
         assertNull(model.snapshot().pairedPod)
-        assertTrue(logs.any { it.contains("more than one confirmed Drone Pod") })
         assertTrue(sender.sent.all {
             val t = P.decodeFrame(it.second).type
             t == P.SCAN_CFG || t == P.STEER_MUTE
@@ -2743,6 +2745,7 @@ class BtrxDeskPodModelTest {
     fun aTableThatConfirmsTheHealthPodKeepsItAndALaterMissClearsIt() {
         ready()
         confirmedHealth(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
         podKeys(P.PodKey(pod, 3, 1, 0, 0))
         assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
         val u = unpaired
@@ -2877,15 +2880,17 @@ class BtrxDeskPodModelTest {
 
     @Test
     fun emptyKeyTableStillAdoptsTheFirstConfirmedHealth() {
+        // An empty POD_KEYS table is authoritative: no Drone Pod is paired on this Desk Pod.
         ready()
         clearSent()
         podKeys()
         hear(0x4A5CBDB0L, 0x6C43C883L)
         confirmedHealth(0x4A5CBDB0L, 0x6C43C883L)
-        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), model.snapshot().pairedPod)
-        assertTrue(logs.any { it.contains("from confirmed HEALTH") })
+        assertNull(model.snapshot().pairedPod)
+        assertNull(model.snapshot().dronePodHealth)
+        assertTrue(logs.none { it.contains("from confirmed HEALTH") })
         podKeys()
-        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), model.snapshot().pairedPod)
+        assertNull(model.snapshot().pairedPod)
     }
 
     @Test
@@ -2911,9 +2916,10 @@ class BtrxDeskPodModelTest {
         )
         assertNull(fresh.snapshot().pairedPod)
         fresh.onConfigured(desk)
-        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), fresh.snapshot().pairedPod)
-        assertEquals(1, got.size)
-        assertTrue(lines.any { it.contains("from confirmed HEALTH") })
+        // A confirmed HEALTH never adopts, even once the Desk Pod node is known.
+        assertNull(fresh.snapshot().pairedPod)
+        assertEquals(0, got.size)
+        assertTrue(lines.none { it.contains("from confirmed HEALTH") })
 
         val later = BtrxDeskPodModel(
             object : BtrxClient.Logger {
@@ -2931,7 +2937,7 @@ class BtrxDeskPodModelTest {
         )
         assertNull(later.snapshot().pairedPod)
         later.setLink(BtrxDeskPodModel.LinkStatus(BtrxDeskPodModel.LinkKind.BLUETOOTH, BtrxDeskPodModel.LinkPhase.READY))
-        assertEquals(adopted(0x4A5CBDB0L, 0x6C43C883L), later.snapshot().pairedPod)
+        assertNull(later.snapshot().pairedPod)
     }
 
     @Test
@@ -2941,11 +2947,14 @@ class BtrxDeskPodModelTest {
         ready()
         clearSent()
         hear(pod, podIdA)
-        assertEquals(hinted, model.snapshot().pairedPod)
-        assertTrue(logs.any { it.contains("from saved hint") })
-        assertEquals(listOf(7), model.snapshot().savedIgnores)
+        // A saved hint alone does not adopt; only the Desk Pod's POD_KEYS table does.
+        assertNull(model.snapshot().pairedPod)
         podKeys()
+        assertNull(model.snapshot().pairedPod)
+        // Listed in state 0/1: adopted, and the hint restores dev ids and saved ignores.
+        podKeys(P.PodKey(pod, 3, 1, 0, 0))
         assertEquals(hinted, model.snapshot().pairedPod)
+        assertEquals(listOf(7), model.snapshot().savedIgnores)
     }
 
     // ---- RC-26: acceptance lasts the process; dropouts of that Desk Pod ----
@@ -3256,5 +3265,65 @@ class BtrxDeskPodModelTest {
         assertEquals(n + 1, scanCfgs().size)
         assertTrue(logs.any { it.contains("tx SCAN_CFG scan_mode=active (link ready)") })
         assertNull(model.snapshot().scanWarning)
+    }
+
+    // ---- Channel 0 is the unpaired channel: no Drone Pod status until paired ----
+
+    @Test
+    fun emptyPodKeysAndUnpairedChannel0HealthDoesNotAdoptOrShowStatus() {
+        ready()
+        podKeys()
+        hear(0x4A5CBDB0L, 0x6C43C883L)
+        confirmedHealth(0x4A5CBDB0L, 0x6C43C883L)
+        val src = P.decodeFrame(P.encodeFrame(P.SRC_REPORT, seq = ++podSeq, podId = 0x6C43C883L, payload = ByteArray(14)))
+        repeat(3) { model.onFrame(src, meta(0x4A5CBDB0L)) }
+        val s = model.snapshot()
+        assertNull(s.pairedPod)
+        assertNull(s.dronePodHealth)
+        assertEquals(0, s.detectsLastMinute)
+        assertTrue(BtrxDeskPodText.healthLines(s).none { it.contains("confirmed, listening") })
+    }
+
+    @Test
+    fun savedHintIsNotAdoptedWhenTheDeskPodRepliesWithAnEmptyPodKeys() {
+        model.rememberPairedHint(BtrxDeskPodModel.PairedPod(pod, podIdA, 0x4C8C125BL, 0x351C2971L))
+        ready()
+        hear(pod, podIdA)
+        confirmedHealth(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
+        podKeys()
+        hear(pod, podIdA)
+        confirmedHealth(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
+        assertNull(model.snapshot().dronePodHealth)
+    }
+
+    @Test
+    fun pairingOverChannel0StillCompletesAndShowsTheDronePod() {
+        ready()
+        podKeys()
+        confirmedHealth(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
+        model.startPairing(); deskPair(1)
+        assertEquals(PairStep.WAIT_NOD, model.snapshot().pairing.step)
+        assertNull(model.snapshot().dronePodHealth)
+        pairReq(); model.confirmPod(); pairAck(); keyAck()
+        val paired = model.snapshot().pairedPod
+        assertNotNull(paired)
+        assertEquals(pod, paired!!.node)
+        assertEquals(pod, model.snapshot().dronePodHealth?.node)
+        confirmedHealth(pod, paired.podId)
+        assertEquals(pod, model.snapshot().dronePodHealth?.node)
+    }
+
+    @Test
+    fun nonEmptyPodKeysStillAdoptsThePairedPod() {
+        ready()
+        hear(pod, podIdA)
+        assertNull(model.snapshot().pairedPod)
+        podKeys(P.PodKey(pod, 3, 1, 0, 0))
+        assertEquals(adopted(pod, podIdA), model.snapshot().pairedPod)
+        confirmedHealth(pod, podIdA)
+        assertEquals(pod, model.snapshot().dronePodHealth?.node)
     }
 }

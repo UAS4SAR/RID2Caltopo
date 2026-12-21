@@ -27,12 +27,12 @@ final class MapCoveragePublishBothAvailabilityTests: XCTestCase {
         XCTAssertFalse(c.bothModesPublishable(directory: dir))
 
         // Visual only: not both.
-        c.onSample(sample(t: 1_000_000, sensor: .wide))
+        onSampleWithDwell(c, sample(t: 1_000_000, sensor: .wide))
         XCTAssertGreaterThan(c.cellCount(for: .visual), 0)
         XCTAssertFalse(c.bothModesPublishable(directory: dir))
 
         // Add IR and save both modes.
-        c.onSample(sample(lat: 39.0004, t: 1_001_000, sensor: .ir))
+        onSampleWithDwell(c, sample(lat: 39.0004, t: 1_001_000, sensor: .ir))
         XCTAssertGreaterThan(c.cellCount(for: .ir), 0)
         XCTAssertTrue(c.bothModesPublishable(directory: dir), "both modes have live cells")
         c.selectMode(.visual)

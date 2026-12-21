@@ -15,6 +15,8 @@ public struct MapCoverageLegendInfo: Equatable, Sendable {
     public var cellSizeMeters: Double
     public var cellCount: Int
     public var bidirectional: Bool
+    /// Min Dwell (seconds) used for dwell scoring when this sheet was rendered.
+    public var minDwellSeconds: Double = MapCoverageSettings.defaultMinDwellSeconds
 
     public init(deviceName: String?, drones: [String], pilots: [String], startLocal: String, finishLocal: String,
                 minPitchDegrees: Double, imperial: Bool, sensors: String,
@@ -59,7 +61,7 @@ public struct MapCoverageLegendInfo: Equatable, Sendable {
             }
             return out
         }
-        return MapCoverageLegendInfo(
+        let info = MapCoverageLegendInfo(
             deviceName: deviceName,
             drones: distinct([droneDesignator] + drones),
             pilots: distinct(pilots),
@@ -75,6 +77,9 @@ public struct MapCoverageLegendInfo: Equatable, Sendable {
             bidirectional: settings.bidirectional,
             sensorMode: sensorMode
         )
+        var built = info
+        built.minDwellSeconds = MapCoverageSettings.clampMinDwell(settings.minDwellSeconds)
+        return built
     }
 }
 
@@ -126,7 +131,25 @@ public enum MapCoverageLegend {
             ("Drone: " + (info.drones.isEmpty ? "unknown" : info.drones.joined(separator: ", ")), "Min Gimbal Pitch: \(pitchText(info.minPitchDegrees))"),
             (info.pilots.isEmpty ? "" : "Pilot: " + info.pilots.joined(separator: ", "), "Bidirectional: \(info.bidirectional ? "On" : "Off")"),
             ("\(cellText) cells - \(info.cellCount) cells (\(areaText))", "Scoring: Cumulative POD"),
+            (minDwellText(info.minDwellSeconds), darkerGreenText(info.minDwellSeconds)),
         ]
+    }
+
+    /// Seconds without trailing ".0" noise: 1.5 -> "1.5", 2.0 -> "2".
+    public static func minDwellText(_ seconds: Double) -> String {
+        "Min Dwell: \(MapCoverageLegendInfo.num(MapCoverageSettings.clampMinDwell(seconds))) s"
+    }
+
+    public static func darkerGreenText(_ seconds: Double) -> String {
+        "Darker green up to \(MapCoverageLegendInfo.num(2 * MapCoverageSettings.clampMinDwell(seconds))) s"
+    }
+
+    /// Colour-bar entries: the score bands plus the dark green reached at 2x Min Dwell total dwell.
+    static func swatchEntries(_ info: MapCoverageLegendInfo) -> [([Int], String)] {
+        let dark = MapCoverageColor.rgba(pixelsPerFoot: 1, required: 1, alpha: 1, greenDepth: 1)
+        func ch(_ v: Double) -> Int { max(0, min(255, Int(v * 255.0))) }
+        return swatches.map { (swatchRGB($0.0), $0.1) } +
+            [([ch(dark.r), ch(dark.g), ch(dark.b)], "darker >=\(MapCoverageLegendInfo.num(2 * MapCoverageSettings.clampMinDwell(info.minDwellSeconds))) s dwell")]
     }
 
     /// Flat list of all legend text, for tests.
@@ -156,7 +179,7 @@ public enum MapCoverageLegend {
         }
         func swatchRowWidth(_ sc: Int) -> Int {
             var w = 0
-            for (_, label) in swatches { w += 10 * sc + 4 * sc + Font.width(label, sc) + 8 * sc }
+            for (_, label) in swatchEntries(info) { w += 10 * sc + 4 * sc + Font.width(label, sc) + 8 * sc }
             if info.bidirectional { w += Font.width("Single-pass: lighter", sc) }
             return w
         }
@@ -220,8 +243,7 @@ public enum MapCoverageLegend {
         y += 3 * ls
         let swatch = 8 * ls
         var x = pad
-        for (ratio, label) in swatches {
-            let c = swatchRGB(ratio)
+        for (c, label) in swatchEntries(info) {
             rect(x - 1, y - 1, swatch + 2, swatch + 2, dark)
             rect(x, y, swatch, swatch, c)
             x += swatch + 4 * ls
