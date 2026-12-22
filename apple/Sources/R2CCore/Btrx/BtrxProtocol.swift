@@ -267,6 +267,8 @@ public enum BtrxProtocol {
     public static let IMUCAL_F_TRUSTED = 0x20
     /// The chip's accelerometer offsets moved since the level step.
     public static let IMUCAL_F_REPEAT_PART_A = 0x40
+    /// Build 0x011D: the Drone Pod's IMU has no compass (a BMI160). HEALTH byte 61 and IMU_CAL_ACK byte 3.
+    public static let IMUCAL_F_NO_COMPASS = 0x80
     /// IMU_CAL_ACK face / y_points value for "not known".
     public static let IMU_UNKNOWN = 0xFF
 
@@ -1016,6 +1018,7 @@ public enum BtrxProtocol {
         if flags & IMUCAL_F_COMPASS_SAVED != 0 { names.append("compass-saved") }
         if flags & IMUCAL_F_TRUSTED != 0 { names.append("trusted") }
         if flags & IMUCAL_F_REPEAT_PART_A != 0 { names.append("recheck-mount") }
+        if flags & IMUCAL_F_NO_COMPASS != 0 { names.append("no-compass") }
         return names.isEmpty ? "none" : names.joined(separator: ",")
     }
 

@@ -456,6 +456,8 @@ private fun isTrackLikeFeature(properties: JSONObject?, className: String): Bool
     // Active drone tracks are rendered by the drone tracking system; suppress them
     // here to avoid double-rendering. Archived tracks stay renderable as map-folder artifacts.
     if (className == "LiveTrack") return true
+    // Markers (and media attached to them) in the active Drone Tracks folder are not tracks; draw them like iOS.
+    if (className == "Marker" || className == "MapMediaObject") return false
     val folderId = properties?.optString("folderId").orEmpty()
     val mapTrackFolderId = CaltopoMap.GetFolderId().orEmpty()
     if (folderId.isNotBlank() && folderId == mapTrackFolderId) return true

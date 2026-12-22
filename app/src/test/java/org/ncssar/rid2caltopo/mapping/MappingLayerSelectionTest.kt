@@ -18,6 +18,7 @@ class MappingLayerSelectionTest {
             arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
             when (method.name) {
                 "putString" -> { if (args[1] == null) values.remove(args[0] as String) else values[args[0] as String] = args[1]; proxy }
+                "putStringSet" -> { values[args[0] as String] = (args[1] as Set<*>).toSet(); proxy }
                 "remove" -> { values.remove(args[0] as String); proxy }
                 "apply" -> null
                 else -> error("Unexpected preference edit ${method.name}")
@@ -28,6 +29,7 @@ class MappingLayerSelectionTest {
             when (method.name) {
                 "getAll" -> values.toMap()
                 "getString" -> values[args[0]] ?: args[1]
+                "getStringSet" -> values[args[0]] ?: args[1]
                 "edit" -> editor
                 else -> error("Unexpected preference read ${method.name}")
             }

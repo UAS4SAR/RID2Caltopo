@@ -33,6 +33,8 @@ final class BtrxNordicOtaTransfer: NSObject, BtrxOtaImageTransfer, DFUServiceDel
         initiator.progressDelegate = self
         initiator.logger = self
         initiator.forceDfu = true
+        // PRN 8 (<= 10): the Adafruit UF2 bootloader's legacy DFU rejects faster bursts with Status 6 OPERATION FAILED.
+        initiator.packetReceiptNotificationParameter = 8
         initiator.alternativeAdvertisingNameEnabled = false
         controller = initiator.start(target: peripheral)
         if controller == nil { finish("Could not start the firmware transfer.") }

@@ -343,7 +343,9 @@ class BtrxImuCal {
     fun onOrient(o: P.Orient, nowMs: Long) {
         lastNowMs = nowMs
         lastOrientMs = nowMs
-        sawBno = true
+        // Build 0x011C on a BMI160 sends empty ORIENT frames with flags 0x00. Only a magnetic
+        // heading (ORI_F_MAGNETIC, set by a BNO055 in NDOF) marks the pod as a BNO055.
+        if (o.magnetic) sawBno = true
         noteCal(o.cal, nowMs)
         noteTrusted(o.trusted, nowMs)
         if (o.trusted) noteHdg(3, nowMs)
@@ -360,7 +362,8 @@ class BtrxImuCal {
     fun onHealth(imuCal: P.HealthImuCal?, nowMs: Long) {
         lastNowMs = nowMs
         if (imuCal == null) return
-        sawBno = true
+        // Build 0x011D says explicitly that the IMU has no compass; otherwise a calibration tail means a BNO055.
+        if (imuCal.flags and P.IMUCAL_F_NO_COMPASS != 0) sawBno = false else sawBno = true
         noteCal(imuCal.cal, nowMs)
         noteHdg(imuCal.hdgQ, nowMs)
         noteTrusted(imuCal.flags and P.IMUCAL_F_TRUSTED != 0, nowMs)
@@ -381,7 +384,11 @@ class BtrxImuCal {
      */
     fun onAck(ack: P.ImuCalAck, nowMs: Long = Long.MIN_VALUE): Boolean {
         sessionResult = false
-        if (ack.cal != null) sawBno = true
+        if (ack.flags and P.IMUCAL_F_NO_COMPASS != 0) {
+            sawBno = false
+        } else if (ack.cal != null) {
+            sawBno = true
+        }
         val t = if (nowMs == Long.MIN_VALUE) lastNowMs else nowMs.also { lastNowMs = it }
         if (ack.op == P.IMUCAL_OP_SESSION && startTag != null && ack.tag != startTag) return false
         calibrated = ack.calibrated

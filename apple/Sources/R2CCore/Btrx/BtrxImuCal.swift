@@ -370,7 +370,9 @@ public final class BtrxImuCal {
     /// and does not end a session.
     public func onOrient(_ o: BtrxProtocol.Orient, nowMs: Int64) {
         lastNowMs = nowMs
-        sawBno = true
+        // Build 0x011C on a BMI160 sends empty ORIENT frames with flags 0x00. Only a magnetic
+        // heading (ORI_F_MAGNETIC, set by a BNO055 in NDOF) marks the pod as a BNO055.
+        if o.magnetic { sawBno = true }
         lastOrientMs = nowMs
         noteCal(o.cal, nowMs)
         noteTrusted(o.trusted, nowMs)
@@ -386,7 +388,8 @@ public final class BtrxImuCal {
     public func onHealth(_ imuCal: BtrxProtocol.HealthImuCal?, nowMs: Int64) {
         lastNowMs = nowMs
         guard let imuCal else { return }
-        sawBno = true
+        // Build 0x011D says explicitly that the IMU has no compass; otherwise a calibration tail means a BNO055.
+        if imuCal.flags & P.IMUCAL_F_NO_COMPASS != 0 { sawBno = false } else { sawBno = true }
         noteCal(imuCal.cal, nowMs)
         noteHdg(imuCal.hdgQ, nowMs)
         noteTrusted(imuCal.flags & P.IMUCAL_F_TRUSTED != 0, nowMs)
@@ -406,7 +409,11 @@ public final class BtrxImuCal {
     @discardableResult
     public func onAck(_ ack: BtrxProtocol.ImuCalAck, nowMs: Int64? = nil) -> Bool {
         sessionResult = false
-        if ack.cal != nil { sawBno = true }
+        if ack.flags & P.IMUCAL_F_NO_COMPASS != 0 {
+            sawBno = false
+        } else if ack.cal != nil {
+            sawBno = true
+        }
         let t: Int64
         if let nowMs { lastNowMs = nowMs; t = nowMs } else { t = lastNowMs }
         if ack.op == P.IMUCAL_OP_SESSION, let startTag, ack.tag != startTag { return false }

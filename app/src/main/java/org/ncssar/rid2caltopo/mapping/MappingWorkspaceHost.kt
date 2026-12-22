@@ -80,7 +80,7 @@ fun MappingWorkspaceHost(onViewRequested: () -> Unit = {}) {
     }
     MappingWorkspaceContent(mission, processing, view, libraryOpen=libraryOpen, assignments=assignments, onHidePreview={
         scope.launch {
-            withContext(Dispatchers.IO) { MappingLayer.selectLocal(context, null) }
+            withContext(Dispatchers.IO) { MappingLayer.hideLocalPreview(context) }
             MappingWorkspaceState.layersChanged(); MappingWorkspaceState.close()
         }
     })

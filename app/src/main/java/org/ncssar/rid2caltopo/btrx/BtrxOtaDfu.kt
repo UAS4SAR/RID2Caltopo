@@ -157,6 +157,8 @@ internal class BtrxOtaDfu(
                 .setForeground(true)
                 .setDisableNotification(false)
                 .setPacketsReceiptNotificationsEnabled(true)
+                // PRN 8 (<= 10): the Adafruit UF2 bootloader's legacy DFU rejects faster bursts with Status 6 OPERATION FAILED.
+                .setPacketsReceiptNotificationsValue(8)
                 .setUnsafeExperimentalButtonlessServiceInSecureDfuEnabled(false)
                 .setZip(Uri.fromFile(File(path)), path)
             try {

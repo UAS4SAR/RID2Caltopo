@@ -1062,7 +1062,11 @@ class BtrxDeskPodModel(
                     val now = clock()
                     imuCal.onOrient(o, now)
                     if (!meta.backlog) cable.onOrient(now)?.let { log.debug(it) }
-                    compassTrust.onSample(now, o.magUt, imuCal.view(now).compass.refUt, o.fieldOff, o.magCal3, o.ok)
+                    // A non-magnetic ORIENT (flags without ORI_F_MAGNETIC, e.g. the empty 0x011C BMI160
+                    // frame) says nothing about the compass and does not feed live compass trust.
+                    if (o.magnetic) {
+                        compassTrust.onSample(now, o.magUt, imuCal.view(now).compass.refUt, o.fieldOff, o.magCal3, o.ok)
+                    }
                 }
             }
         }

@@ -3,3 +3,4 @@ Latest changes:
 - Recording status is more reliable, with fewer false "not recording" warnings.
 - Logs no longer contain precise coordinates.
 - New Map Coverage layer tracks searched ground from live drone camera telemetry, with Save/Restore, GeoTIFF export with legend, and Publish/Remove to CalTopo Map Sheets.
+- This release addresses a marker display issue.

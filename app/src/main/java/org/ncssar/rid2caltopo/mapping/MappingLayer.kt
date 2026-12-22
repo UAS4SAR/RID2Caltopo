@@ -98,10 +98,21 @@ data class MappingLayer(val id: String, val incidentId: String, val title: Strin
                 return false
             }
             preferences.edit().putString("selectedLocalLayer",layer.id).apply()
+            // Selecting a layer shows it again after "Hide local preview" hid it (iOS sets it visible on select).
+            visibility(context,layer.incidentId,layer.id,true)
             // One-shot map zoom, matching iOS localPreviewZoomToken — only explicit select zooms.
             MappingWorkspaceState.requestLocalPreviewZoom()
             org.ncssar.rid2caltopo.data.CaltopoClient.CTDebug("MappingLayer","Selected local layer=${layer.id.take(8)}")
             return true
+        }
+        /**
+         * "Hide local preview": clears the selected preview and hides every saved local layer, matching iOS
+         * AppleLocalMappingView ("Hide local preview"). Selecting a layer again unhides it in [selectLocal].
+         * Reads and writes preferences: call on Dispatchers.IO.
+         */
+        fun hideLocalPreview(context:Context) {
+            selectLocal(context,null)
+            for(layer in savedLayers(context)) visibility(context,layer.incidentId,layer.id,false)
         }
         fun selectedLocal(context:Context):MappingLayer? {
             val preferences=context.getSharedPreferences("mapping_layers",0)

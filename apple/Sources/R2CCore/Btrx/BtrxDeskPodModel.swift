@@ -1245,8 +1245,12 @@ public final class BtrxDeskPodModel {
                 let now = clock()
                 imuCal.onOrient(orient, nowMs: now)
                 if !meta.backlog, let line = cable.onOrient(nowMs: now) { log.debug(line) }
-                compassTrust.noteOrient(atMs: now, ok: orient.ok, magCal: orient.magCal3,
-                                        magUt: Double(orient.magUt), firmwareFieldOff: orient.fieldOff)
+                // A non-magnetic ORIENT (flags without ORI_F_MAGNETIC, e.g. the empty 0x011C BMI160
+                // frame) says nothing about the compass and does not feed live compass trust.
+                if orient.magnetic {
+                    compassTrust.noteOrient(atMs: now, ok: orient.ok, magCal: orient.magCal3,
+                                            magUt: Double(orient.magUt), firmwareFieldOff: orient.fieldOff)
+                }
             }
         default: break
         }

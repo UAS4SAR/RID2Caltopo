@@ -334,6 +334,9 @@ object BtrxProtocol {
     const val IMUCAL_F_TRUSTED = 0x20
     /** The chip's accelerometer offsets moved since the level step. */
     const val IMUCAL_F_REPEAT_PART_A = 0x40
+
+    /** Build 0x011D: the Drone Pod's IMU has no compass (a BMI160). HEALTH byte 61 and IMU_CAL_ACK byte 3. */
+    const val IMUCAL_F_NO_COMPASS = 0x80
     /** face / y_points value for "not known". */
     const val IMU_UNKNOWN = 0xFF
 
@@ -1064,6 +1067,7 @@ object BtrxProtocol {
         if (flags and IMUCAL_F_COMPASS_SAVED != 0) add("compass-saved")
         if (flags and IMUCAL_F_TRUSTED != 0) add("trusted")
         if (flags and IMUCAL_F_REPEAT_PART_A != 0) add("recheck-mount")
+        if (flags and IMUCAL_F_NO_COMPASS != 0) add("no-compass")
     }.joinToString(",").ifEmpty { "none" }
 
     /** BNO055 calibration nibbles: bits 6-7 system, 4-5 gyro, 2-3 accelerometer, 0-1 magnetometer. */
