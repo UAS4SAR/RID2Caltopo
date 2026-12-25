@@ -6,6 +6,8 @@ repo_root="${script_dir:h}"
 if ! command -v cmake >/dev/null && [[ -x "$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake" ]]; then
     export PATH="$HOME/Library/Android/sdk/cmake/3.22.1/bin:$PATH"
 fi
+# CMake 4 rejects cmake_minimum_required(VERSION < 3.5) in vendored subprojects (ceres-solver asks for 2.8.0).
+export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
 native_mode=cache
 archive_path=""
 bundle_id="org.ncssar.RID2CaltopoApple"
@@ -181,7 +183,7 @@ echo "[5/10] Color and person-relevance qualifications"
 )
 
 echo "[6/10] Shared Swift and mapping parity tests"
-cmake_binary="${CMAKE:-$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake}"
+cmake_binary="${CMAKE:-$(command -v cmake || echo "$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake")}"
 "$cmake_binary" --build "$script_dir/Build/Mapping/macos" --target R2CMappingNativeTests R2CMappingPipelineTests R2CSurfaceRefinementTests -j4
 "$script_dir/Build/Mapping/macos/bin/R2CMappingNativeTests"
 "$script_dir/Build/Mapping/macos/bin/R2CSurfaceRefinementTests"

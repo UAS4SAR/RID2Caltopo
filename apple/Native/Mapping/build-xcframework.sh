@@ -13,6 +13,9 @@ WORK="$R2C_NATIVE_WORK/Mapping"
 DEPS="$WORK/dependencies"
 CMAKE="${CMAKE:-$(command -v cmake || echo "$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake")}"
 NINJA="${NINJA:-$(command -v ninja || echo "$(dirname "$CMAKE")/ninja")}"
+# CMake 4 rejects cmake_minimum_required(VERSION < 3.5) in vendored subprojects (openMVG's ceres-solver
+# asks for 2.8.0). The environment variable also reaches nested configure steps in new build trees.
+export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
 OPENMVG_SOURCE="$DEPS/openmvg"
 OPENCV_SOURCE="$DEPS/opencv-4.12.0"
 
@@ -72,6 +75,7 @@ build_slice() {
   fi
   "$CMAKE" -S "$source_dir" -B "$dir" -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$(xcrun --sdk "$sdk" --show-sdk-path)" \
+    -DCMAKE_POLICY_VERSION_MINIMUM="$CMAKE_POLICY_VERSION_MINIMUM" \
     -DOPENMVG_SOURCE="$OPENMVG_SOURCE" -DOPENCV_SOURCE="$OPENCV_SOURCE" -DR2C_ROOT="$r2c_root" "${args[@]}"
   "$CMAKE" --build "$dir" --target R2CMappingNative -j4
   mkdir -p "$dir/Headers/R2CMappingNative"
