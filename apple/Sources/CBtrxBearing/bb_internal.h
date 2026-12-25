@@ -92,7 +92,7 @@ typedef struct {
     bool est_valid;                  /* from the last publish (eviction preference) */
     uint64_t heard_order;            /* monotone counter of last heard (draw order) */
     /* strength trail: strongest patch mean at the drone position, every report heard */
-    struct { int64_t t; float e, n; int8_t rssi; } trail[BTRX_BEARING_TRAIL_MAX];
+    struct { int64_t t; float e, n, agl; int8_t rssi, rp, rs; } trail[BTRX_BEARING_TRAIL_MAX];
     int32_t trail_head, trail_n;
     int8_t last_rssi;
     /* own aircraft suggestion: current run of strong reports */
@@ -431,9 +431,11 @@ int bb_pose_ready(const btrx_bearing_t *h, int64_t t_end, int64_t now, int32_t *
 int bb_pose_at(btrx_bearing_t *h, int64_t t_end, bb_pose_at_t *out);
 int bb_pose_pos(btrx_bearing_t *h, int64_t t_rep, bb_pose_at_t *out);   /* position and AGL only */
 bool bb_drone_speed(btrx_bearing_t *h, int64_t t_rep, float *mps);
-void bb_source_heard_at(btrx_bearing_t *h, bb_source_t *s, int64_t t, float e, float n, int8_t rssi);
+void bb_source_heard_at(btrx_bearing_t *h, bb_source_t *s, int64_t t, float e, float n, float agl, int8_t rssi,
+        int8_t rp, int8_t rs);
 void bb_cover_add(btrx_bearing_t *h, float e, float n);
 void bb_cover_penalty(btrx_bearing_t *h, const bb_source_t *s, int64_t now_us, float *e);   /* coarse view, in place */
+float bb_level_term(btrx_bearing_t *h, const bb_source_t *s, int64_t now_us, float *e, float eff);
 bool bb_launch_key(const btrx_bearing_t *h, uint64_t key);
 
 /* bb_tiles.c */
@@ -462,7 +464,7 @@ int32_t bb_diversity_count(btrx_bearing_t *h, int32_t slot, int64_t t, float e, 
 void bb_diversity_drop_slot(btrx_bearing_t *h, int32_t slot);
 
 /* bb_estimate.c */
-void bb_estimate(btrx_bearing_t *h, const float *e, float eff, float yaw_span, float baseline,
+void bb_estimate(btrx_bearing_t *h, const bb_source_t *s, const float *e, float eff, float yaw_span, float baseline,
         btrx_bearing_estimate_t *out);
 
 /* bb_render.c */

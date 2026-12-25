@@ -330,3 +330,162 @@ void bb_cover_penalty(btrx_bearing_t *h, const bb_source_t *s, int64_t now_us, f
         }
     }
 }
+
+/* ---------- relative-RSSI level term (v2) ---------- */
+#define BB_LEVEL_BINS 96
+#define BB_LEVEL_H_M 10.0f
+#define BB_LEVEL_V_M 10.0f
+#define BB_LEVEL_SIGMA_DB 5.0f
+#define BB_LEVEL_MIN_BASELINE_M 15.0f
+#define BB_LEVEL_MIN_SPREAD_DB 3.0f
+#define BB_LEVEL_ENV_DB 3.0f          /* envelope: median of readings within 3 dB of the bin max */
+#define BB_LEVEL_DIR_REF 2.0f         /* nats of directional contrast per effective report, nominal */
+#define BB_LEVEL_GAIN_MAX 3.0f
+#define BB_LEVEL_CUE_FULL 0.75f       /* both-side fraction at/below which directional cue is weak */
+#define BB_LEVEL_CUE_NONE 0.95f       /* both-side fraction at/above which directional cue is trusted */
+
+typedef struct { int32_t ix, iy, iz; float e, n, agl, w; int16_t r[12]; uint8_t nr; int8_t rmax; } bb_lbin_t;
+
+static float median_small(float *v, int n) {
+    for (int i = 1; i < n; i++) { float x = v[i]; int j = i - 1; while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; } v[j + 1] = x; }
+    return n & 1 ? v[n / 2] : 0.5f * (v[n / 2 - 1] + v[n / 2]);
+}
+
+/* Score each grid cell by how well 3D slant range explains relative RSSI differences
+ * across 3D (east, north, AGL) binned trail observations. Each bin keeps the upper
+ * envelope of its readings (median of those within BB_LEVEL_ENV_DB of the bin max), so a
+ * low, strong pass is not averaged down by high passes over the same spot or by yaw nulls.
+ * TX-power invariant: closed-form P0(x,y) cancels any constant dBm offset.
+ * The term is scaled with the directional evidence (eff) so long fade windows with
+ * hundreds of accumulated reports cannot drown the RSSI gradient. */
+float bb_level_term(btrx_bearing_t *h, const bb_source_t *s, int64_t now_us, float *e, float eff) {
+    if (!s || !(h->cfg.level_term_weight > 0) || s->trail_n < 2) return 0.0f;
+    bb_lbin_t bins[BB_LEVEL_BINS];
+    int32_t nb = 0;
+    int32_t n_heard = 0, n_both = 0;
+    const double fade_s = (double)h->fade_total_s;
+    const double fade_p = (double)h->fade_shape_p;
+    for (int32_t i = 0; i < s->trail_n; i++) {
+        int32_t k = (s->trail_head + i) % BTRX_BEARING_TRAIL_MAX;
+        int8_t rssi = s->trail[k].rssi;
+        if (rssi <= BTRX_BEARING_RSSI_NOT_HEARD) continue;
+        double age = (double)(now_us - s->trail[k].t) / 1e6;
+        if (age >= fade_s) continue;
+        float wf = age <= 0.0 ? 1.0f : (float)(1.0 - pow(age / fade_s, fade_p));
+        if (!(wf > 0.0f)) continue;
+        float pe = s->trail[k].e, pn = s->trail[k].n;
+        float pagl = s->trail[k].agl > 1.0f ? s->trail[k].agl : 1.0f;
+        n_heard++;
+        if (s->trail[k].rp > BTRX_BEARING_RSSI_NOT_HEARD && s->trail[k].rs > BTRX_BEARING_RSSI_NOT_HEARD) n_both++;
+        int32_t ix = (int32_t)floorf(pe / BB_LEVEL_H_M), iy = (int32_t)floorf(pn / BB_LEVEL_H_M);
+        int32_t iz = (int32_t)floorf(pagl / BB_LEVEL_V_M);
+        int32_t hit = -1;
+        for (int32_t b = 0; b < nb; b++)
+            if (bins[b].ix == ix && bins[b].iy == iy && bins[b].iz == iz) { hit = b; break; }
+        if (hit < 0) {
+            if (nb >= BB_LEVEL_BINS) continue;
+            hit = nb++;
+            bins[hit].ix = ix; bins[hit].iy = iy; bins[hit].iz = iz;
+            bins[hit].e = bins[hit].n = bins[hit].agl = bins[hit].w = 0;
+            bins[hit].nr = 0; bins[hit].rmax = -128;
+        }
+        bb_lbin_t *b = &bins[hit];
+        b->e += wf * pe; b->n += wf * pn; b->agl += wf * pagl; b->w += wf;
+        if (rssi > b->rmax) b->rmax = rssi;
+        if (b->nr < 12) b->r[b->nr++] = rssi;
+        else {  /* replace the weakest stored reading if this one is stronger */
+            int m = 0;
+            for (int q = 1; q < 12; q++) if (b->r[q] < b->r[m]) m = q;
+            if (rssi > b->r[m]) b->r[m] = rssi;
+        }
+    }
+    if (nb < 2) return 0.0f;
+    float mine = INFINITY, maxe = -INFINITY, minn = INFINITY, maxn = -INFINITY;
+    float rmin = 1e9f, rmax = -1e9f, sum_w = 0.0f;
+    float agl2[BB_LEVEL_BINS], env[BB_LEVEL_BINS];
+    int32_t keep = 0;
+    for (int32_t b = 0; b < nb; b++) {
+        bb_lbin_t *q = &bins[b];
+        float inv = 1.0f / q->w;
+        float ce = q->e * inv, cn = q->n * inv, ca = q->agl * inv;
+        float top[12]; int nt = 0;
+        for (int j = 0; j < q->nr; j++) if ((float)q->r[j] >= (float)q->rmax - BB_LEVEL_ENV_DB) top[nt++] = (float)q->r[j];
+        float rv = nt ? median_small(top, nt) : (float)q->rmax;
+        float w = q->w > 1.0f ? 1.0f : q->w;
+        bins[keep].e = ce; bins[keep].n = cn; bins[keep].agl = ca; bins[keep].w = w;
+        env[keep] = rv;
+        sum_w += w;
+        agl2[keep] = ca * ca;
+        if (ce < mine) mine = ce;
+        if (ce > maxe) maxe = ce;
+        if (cn < minn) minn = cn;
+        if (cn > maxn) maxn = cn;
+        if (rv < rmin) rmin = rv;
+        if (rv > rmax) rmax = rv;
+        keep++;
+    }
+    nb = keep;
+    if (!(sum_w > 0.0f) || hypotf(maxe - mine, maxn - minn) < BB_LEVEL_MIN_BASELINE_M
+            || rmax - rmin < BB_LEVEL_MIN_SPREAD_DB) return 0.0f;
+
+    const int32_t W = h->cfg.grid_cells;
+    const float cell = h->cfg.cell_m, fp = h->cfg.footprint_m;
+    const double west = h->vtx0 * BB_TILE * (double)cell;
+    const double south = h->vty0 * BB_TILE * (double)cell;
+    int32_t c0 = (int32_t)floor((mine - fp - west) / cell);
+    int32_t c1 = (int32_t)ceil((maxe + fp - west) / cell);
+    int32_t rS0 = (int32_t)floor((minn - fp - south) / cell);
+    int32_t rS1 = (int32_t)ceil((maxn + fp - south) / cell);
+    if (c0 < 0) c0 = 0;
+    if (c1 >= W) c1 = W - 1;
+    int32_t r0 = W - 1 - rS1, r1 = W - 1 - rS0;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= W) r1 = W - 1;
+    if (c0 > c1 || r0 > r1) return 0.0f;
+
+    const float k_pl = 5.0f * h->cfg.range_exponent / logf(10.0f);
+    const float nu = h->cfg.student_nu;
+    const float half_nu1 = 0.5f * (nu + 1.0f);
+    const float inv_ns2 = 1.0f / (nu * BB_LEVEL_SIGMA_DB * BB_LEVEL_SIGMA_DB);
+    const float lnpf = logf(h->cfg.p_far);
+    float gain = eff > 1.0f ? eff * BB_LEVEL_DIR_REF / (-lnpf) : 1.0f;
+    if (gain < 1.0f) gain = 1.0f;
+    if (gain > BB_LEVEL_GAIN_MAX) gain = BB_LEVEL_GAIN_MAX;
+    /* Directional-cue trust: when both antennas report on nearly every reading the
+     * L/R difference is a real bearing cue, so the level term stays at its base weight.
+     * When one side is often missing (weak, noisy or degraded antenna) the cue is poor
+     * and the relative-RSSI term is allowed to grow with the accumulated evidence. */
+    float both_frac = n_heard > 0 ? (float)n_both / (float)n_heard : 1.0f;
+    float weak = (BB_LEVEL_CUE_NONE - both_frac) / (BB_LEVEL_CUE_NONE - BB_LEVEL_CUE_FULL);
+    if (weak < 0.0f) weak = 0.0f;
+    if (weak > 1.0f) weak = 1.0f;
+    gain = 1.0f + (gain - 1.0f) * weak;
+    const float scale = h->cfg.level_term_weight * gain;
+    const float inv_w = 1.0f / sum_w;
+    float p_arr[BB_LEVEL_BINS];
+
+    for (int32_t row = r0; row <= r1; row++) {
+        float y = (float)(south + ((double)(W - 1 - row) + 0.5) * cell);
+        float *er = e + (size_t)row * W;
+        for (int32_t col = c0; col <= c1; col++) {
+            float x = (float)(west + ((double)col + 0.5) * cell);
+            float p0 = 0.0f;
+            for (int32_t b = 0; b < nb; b++) {
+                float dx = x - bins[b].e, dy = y - bins[b].n;
+                float d2 = dx * dx + dy * dy + agl2[b];
+                float pi = env[b] + k_pl * logf(d2);
+                p_arr[b] = pi;
+                p0 += bins[b].w * pi;
+            }
+            p0 *= inv_w;
+            float acc = 0.0f;
+            for (int32_t b = 0; b < nb; b++) {
+                float res = p_arr[b] - p0;
+                float l = -half_nu1 * log1pf(res * res * inv_ns2);
+                if (l > lnpf) acc += bins[b].w * (l - lnpf);
+            }
+            er[col] += scale * acc;
+        }
+    }
+    return weak;
+}

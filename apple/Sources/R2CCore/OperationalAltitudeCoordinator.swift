@@ -32,6 +32,8 @@ public struct OperationalAircraftAltitudeDisplay: Sendable, Equatable {
     public let aglStale: Bool
     public let aglUsesTerrain: Bool
     public let rangeFeet: Double?
+    /// Telemetry timestamp of the sample from which aglFeet was computed.
+    public let telemetryTimestamp: Date?
 
     public init(
         atoFeet: Double?,
@@ -42,7 +44,8 @@ public struct OperationalAircraftAltitudeDisplay: Sendable, Equatable {
         aol: OperationalAOLState = .init(),
         positionStale: Bool = false,
         atoStatus: OperationalMeasurementStatus = .available,
-        aglStatus: OperationalMeasurementStatus = .available
+        aglStatus: OperationalMeasurementStatus = .available,
+        telemetryTimestamp: Date? = nil
     ) {
         self.positionStale=positionStale;self.atoStatus=atoStatus;self.aglStatus=aglStatus
         self.aol = aol
@@ -51,6 +54,7 @@ public struct OperationalAircraftAltitudeDisplay: Sendable, Equatable {
         self.aglStale = aglStale
         self.aglUsesTerrain = aglUsesTerrain
         self.rangeFeet = rangeFeet
+        self.telemetryTimestamp = telemetryTimestamp
     }
 }
 
@@ -335,7 +339,8 @@ public struct OperationalAltitudeCoordinator: Sendable {
             aol: !freshTelemetry ? .init(reason: "Aircraft position/altitude stale",status:.stale) : aolTakeoffCoordinate == nil ? .init(reason: "Takeoff ground reference not observed", status: .calibrationRequired) : displayedAOL,
             positionStale: receivedAt != nil && !freshTelemetry,
             atoStatus: atoMeters == nil ? .unknown : .available,
-            aglStatus: aolTakeoffCoordinate == nil && relativeHeightReference != .ground ? .calibrationRequired : usesTerrain && (currentTerrain?.stale == true || !terrainMatchesPosition) || aglMeters == nil ? (terrainPending ? .pending : .unknown) : .available
+            aglStatus: aolTakeoffCoordinate == nil && relativeHeightReference != .ground ? .calibrationRequired : usesTerrain && (currentTerrain?.stale == true || !terrainMatchesPosition) || aglMeters == nil ? (terrainPending ? .pending : .unknown) : .available,
+            telemetryTimestamp: receivedAt
         )
     }
 

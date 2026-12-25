@@ -73,6 +73,43 @@ public enum MapCoveragePublisher {
         return u.uuidString.lowercased()
     }
 
+    /// Local-time day prefix "ddMMM" (e.g. "25Dec"), English month abbreviation, never UTC.
+    public static func dayPrefix(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "ddMMM"
+        return f.string(from: now)
+    }
+
+    /// "<ddMMM> <deviceName> Visual Coverage" / "<ddMMM> <deviceName> IR Coverage". Idempotent: an existing day prefix is replaced.
+    public static func datedSheetTitle(deviceName: String?, mode: CoverageSensorMode, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let n = (deviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Already a dated sheet title: replace its day prefix rather than appending "<mode> Coverage" again.
+        if let r = n.range(of: #"^\d{2}[A-Z][a-z]{2} "#, options: .regularExpression), n.hasSuffix(" Coverage") {
+            var rest = n
+            rest.removeSubrange(r)
+            return "\(dayPrefix(now: now, timeZone: timeZone)) \(rest)"
+        }
+        return "\(dayPrefix(now: now, timeZone: timeZone)) \(sheetTitle(deviceName: deviceName, mode: mode))"
+    }
+
+    /// Repeatable sheet id per device + map + sensor mode + local day ("ddMMM"), so each day's sheet is separate
+    /// and same-day republishes update that day's sheet.
+    public static func datedDeterministicSheetID(deviceID: String, mapID: String, mode: CoverageSensorMode, dayPrefix: String) -> String {
+        var b = Array(Insecure.MD5.hash(data: Data("rid2caltopo:coverage-sheet:\(deviceID):\(mapID):\(mode.key):\(dayPrefix)".utf8)))
+        b[6] = (b[6] & 0x0F) | 0x30
+        b[8] = (b[8] & 0x3F) | 0x80
+        let u = UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+        return u.uuidString.lowercased()
+    }
+
+    /// Stored published id only if that sheet is still on the map with `title` (i.e. it is this day's sheet).
+    public static func storedSheetIDForTitle(_ sheets: [MapSheet], storedID: String?, title: String) -> String? {
+        guard let stored = storedID?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty else { return nil }
+        return sheets.first { $0.id.caseInsensitiveCompare(stored) == .orderedSame && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == title }?.id
+    }
+
     public static func sheetTitle(deviceName: String?) -> String { sheetTitle(deviceName: deviceName, mode: .visual) }
 
     /// "<deviceName> Visual Coverage" / "<deviceName> IR Coverage" (fallback "RID2Caltopo Visual Coverage" / "RID2Caltopo IR Coverage").

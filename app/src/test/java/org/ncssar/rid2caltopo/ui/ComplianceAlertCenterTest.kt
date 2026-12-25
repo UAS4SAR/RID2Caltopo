@@ -51,6 +51,33 @@ class ComplianceAlertCenterTest {
         assertNull(ComplianceAlertCenter.uiState.value)
     }
 
+    @Test
+    fun staleDisplaySampleDoesNotRepeatAfterCooldownWhenDroneDescended() {
+        val t0 = 100_000L
+        setLocallyOwned("DRONE1")
+        ComplianceAlertCenter.updateCandidates(
+            listOf(candidate(aglFt = 205.0, telemetryTimestampMs = t0)),
+            nowMs = t0,
+        )
+        assertNotNull(ComplianceAlertCenter.uiState.value)
+
+        // 18 seconds later (> 15 s repeat cooldown), displayState still carries the old
+        // 205 ft sample timestamp (t0) before recomputation finishes: must NOT re-fire.
+        val t18 = t0 + 18_000L
+        ComplianceAlertCenter.updateCandidates(
+            listOf(candidate(aglFt = 205.0, telemetryTimestampMs = t0)),
+            nowMs = t18,
+        )
+        assertNull(ComplianceAlertCenter.uiState.value)
+
+        // Once recomputed to 13 ft at t18, alert remains cleared.
+        ComplianceAlertCenter.updateCandidates(
+            listOf(candidate(aglFt = 13.0, telemetryTimestampMs = t18)),
+            nowMs = t18,
+        )
+        assertNull(ComplianceAlertCenter.uiState.value)
+    }
+
     private fun setLocallyOwned(remoteId: String) {
         val fixture = TestR2cRuntimeFactory.create("compliance-alert")
         fixture.setAsDefaultRuntime()

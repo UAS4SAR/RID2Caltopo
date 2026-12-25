@@ -874,10 +874,12 @@ class BtrxBearingLayer(
         if (lagTrace) traceLog("BBv1 S $t1Us ${t.t2} ${t.t3} $t4Us")
     }
 
-    /** Worker: the app (re)connected to the Desk Pod. Drops sources carried in this process. */
-    fun onConnected() {
+    /** Worker: the app (re)connected to the Desk Pod. [clearDisplay] only for a different Desk Pod
+     *  (Dec 22 2026): a reconnect to the same Desk Pod keeps the displayed sources, signal book,
+     *  pinpoint and ignores. */
+    fun onConnected(clearDisplay: Boolean = false) {
         finishBacklog()
-        clearDisplayedSession()
+        if (clearDisplay) clearDisplayedSession()
         podBuildEvidence.reset()
         if (handle == 0L) return
         val now = monoUs()

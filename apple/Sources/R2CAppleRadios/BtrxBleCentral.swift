@@ -135,6 +135,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     var onDetection: (@Sendable (Bool) -> Void)?
 
     private var peripheral: CBPeripheral?
+    /// Desk Pod node of the last completed configuration in this process (kept across link drops).
+    private var lastConfiguredDeskNode: UInt32?
     private var toRadio: CBCharacteristic?
     private var fromRadio: CBCharacteristic?
     private var fromNum: CBCharacteristic?
@@ -1352,9 +1354,12 @@ extension BtrxBleCentral: CBPeripheralDelegate {
 
 extension BtrxBleCentral: BtrxClientListener {
     func onConfigured(localNode: UInt32) {
-        model.endPinpointTemp(BtrxPodMuteSync.reasonReset)
+        // Dec 22 2026: a reconnect to the same Desk Pod keeps the displayed BTRX state.
+        let clearDisplay = BtrxDisplaySession.reconnectClearsDisplay(previousNode: lastConfiguredDeskNode, connectedNode: localNode)
+        lastConfiguredDeskNode = localNode
+        if clearDisplay { model.endPinpointTemp(BtrxPodMuteSync.reasonReset) }
         model.onConfigured(localNode: localNode)
-        bearing.onConnected()
+        bearing.onConnected(clearDisplay: clearDisplay)
         publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
         onPinpointTemp?(false)
         onReady()
@@ -1751,8 +1756,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     /// Call once at launch; connects only when the operator turned Bluetooth on (and then
     /// turns the bearing layer on, Nov 23).
+    /// Dec 22 2026: the UI `.task` can run again when the app returns to the front; only the
+    /// first call in this process begins a new display session.
     public func start() {
-        central.beginSession()
+        if BtrxDisplaySession.claimDeskPodStart() { central.beginSession() }
         if bluetoothEnabled { central.setEnabled(true, remembered: rememberedPeripheral) }
         if bluetoothEnabled { autoBearingOn("BTRX enabled at launch") }
     }

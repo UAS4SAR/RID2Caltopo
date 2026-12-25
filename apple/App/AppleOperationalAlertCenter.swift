@@ -44,6 +44,7 @@ final class AppleOperationalAlertCenter: ObservableObject {
         maximumTrackDelaySeconds: Double = 30,
         bridgeLastSeenAt: Date? = nil,
         pairedSEILastActivityAt: [String: Date] = [:],
+        pairedVideoStoppedAt: [String: Date] = [:],
         /// Own-ship SEI relative-up (metres) for streamed aircraft only. Used when RID AGL is stale.
         pairedSEIRelativeUpMeters: [String: Double] = [:],
         maximumSampleAgeSeconds: Double = OperationalAltitudeAlertNotifier.maximumSampleAge,
@@ -108,7 +109,15 @@ final class AppleOperationalAlertCenter: ObservableObject {
                     distanceFromTakeoffFeet: takeoffDistance,
                     bridgeCheckDistanceFeet: bridgeCheckDistanceFeet,
                     maximumTrackDelaySeconds: maximumTrackDelaySeconds,
-                    hasPreviouslyExceededBridgeDistance: exceededBridge.contains(track.aircraftID)
+                    hasPreviouslyExceededBridgeDistance: exceededBridge.contains(track.aircraftID),
+                    landed: OperationalSignalLossPolicy.isLanded(
+                        grounded: track.lastObservation.grounded,
+                        heightMeters: track.lastObservation.heightMeters ?? pairedSEIRelativeUpMeters[track.aircraftID],
+                        speedMetersPerSecond: track.lastObservation.speedMetersPerSecond
+                    ),
+                    videoStreamStoppedSecondsAgo: pairedVideoStoppedAt[track.aircraftID].map {
+                        max(0, now.timeIntervalSince($0))
+                    }
                 ))
                 if decision.hasExceededBridgeDistance { exceededBridge.insert(track.aircraftID) }
                 if decision.alert, !mutedSignalFlights.contains(track.aircraftID) {
@@ -131,10 +140,11 @@ final class AppleOperationalAlertCenter: ObservableObject {
             // map marker colour changes, on both platforms.
             // Own-ship SEI: when RID/BLE AGL is stale but paired DJI SEI relative-up
             // is fresh, prefer SEI for this altitude advisory only (never proximity).
+            let display = altitudeDisplay[track.aircraftID]
             guard !mutedAltitudeFlights.contains(track.aircraftID),
                   let sample = OperationalOwnShipAltitudePreference.resolve(
-                    ridAglFeet: altitudeDisplay[track.aircraftID]?.aglFeet,
-                    ridTelemetryAt: track.lastAircraftMessageAt,
+                    ridAglFeet: display?.aglFeet,
+                    ridTelemetryAt: display?.telemetryTimestamp ?? track.lastAircraftMessageAt,
                     seiRelativeUpMeters: pairedSEIRelativeUpMeters[track.aircraftID],
                     seiTelemetryAt: pairedSEILastActivityAt[track.aircraftID],
                     now: now,

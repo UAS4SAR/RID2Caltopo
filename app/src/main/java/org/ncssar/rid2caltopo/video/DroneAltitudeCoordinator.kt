@@ -662,6 +662,10 @@ internal class DroneAltitudeCoordinator(
 
     // ── Display state recompute ───────────────────────────────────────────────────────────────
 
+    internal fun recomputeDisplayStateNow(designator: String) {
+        recomputeDisplayState(designator)
+    }
+
     private fun recomputeDisplayState(designator: String) {
         val state       = droneStates[designator] ?: return
         val remoteId    = state.remoteId
@@ -798,6 +802,15 @@ internal class DroneAltitudeCoordinator(
             android.os.SystemClock.elapsedRealtime())
         val aol = if (telemetryAge !in 0..4999) AolState(reason = "Aircraft position/altitude stale", status = MeasurementStatus.Stale)
             else displayedResult
+        val posTimestampMs = state.source.mostRecentMsecTimestamp
+        val heightTimestampMs = state.source.lastRidHeightReceivedAtMsec
+        val usesRidHeightForAgl = ridHeightAtoM != null && calibration?.seedSource != AtoSeedSource.MANUAL
+        val sampleTimestampMs = when {
+            usesRidHeightForAgl && heightTimestampMs > 0L && posTimestampMs > 0L ->
+                minOf(heightTimestampMs, posTimestampMs)
+            usesRidHeightForAgl && heightTimestampMs > 0L -> heightTimestampMs
+            else -> posTimestampMs
+        }
         displayStateByDesignator[designator] = DroneDisplayState(
             aol = aol,
             positionStale = telemetryAge !in 0..4999,
@@ -818,6 +831,7 @@ internal class DroneAltitudeCoordinator(
             aglUsesDem = usingDemAgl,
             atoFt = atoFt,
             rangeFt = rangeFt,
+            telemetryTimestampMs = sampleTimestampMs,
         )
         // BTRX bearing layer (Developer Tools): height above ground for its pose ring.
         org.ncssar.rid2caltopo.btrx.BtrxBearingFeed.sink?.noteAgl(designator, aglFt?.takeIf { !aglStale }?.times(0.3048))

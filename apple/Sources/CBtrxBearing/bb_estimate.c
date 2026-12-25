@@ -3,6 +3,10 @@
 #include <string.h>
 #include "bb_internal.h"
 
+#define BB_EST_HYST_NATS 1.5f
+#define BB_EST_BLEND_LO 0.15f
+#define BB_EST_BLEND_HI 0.30f
+
 /* Flood fill of cells with p > thr connected to `seed`, not already in `mask`.
  * Marks them with `label`; returns mass, and sums for the mean and covariance. */
 static double flood(btrx_bearing_t *h, const float *e, float emax, int32_t seed, uint8_t label,
@@ -35,7 +39,7 @@ static double flood(btrx_bearing_t *h, const float *e, float emax, int32_t seed,
     return mass;
 }
 
-void bb_estimate(btrx_bearing_t *h, const float *e, float eff, float yaw_span, float baseline,
+void bb_estimate(btrx_bearing_t *h, const bb_source_t *s, const float *e, float eff, float yaw_span, float baseline,
         btrx_bearing_estimate_t *out) {
     int32_t W = h->cfg.grid_cells, N = W * W;
     float cell = h->cfg.cell_m;
@@ -48,10 +52,66 @@ void bb_estimate(btrx_bearing_t *h, const float *e, float eff, float yaw_span, f
     memset(h->scr_mask, 0, (size_t)N);
     double total = 0;
     for (int32_t c = 0; c < N; c++) total += exp((double)(e[c] - emax));
+
+    /* Peak-switch hysteresis: if the previous published estimate lies in a connected lobe
+     * whose peak is within BB_EST_HYST_NATS of the global max, hold that lobe as primary
+     * instead of flipping on noise. */
+    int32_t seed = arg;
+    const float thr = logf(0.01f);
+    if (s && s->est_have && h->have_anchor) {
+        double pe, pn;
+        bb_local(h, s->est_lat, s->est_lon, &pe, &pn);
+        double west = h->vtx0 * BB_TILE * (double)cell, south = h->vty0 * BB_TILE * (double)cell;
+        int32_t pc = (int32_t)floor((pe - west) / cell);
+        int32_t pr = W - 1 - (int32_t)floor((pn - south) / cell);
+        if (pc >= 0 && pc < W && pr >= 0 && pr < W) {
+            int32_t pcell = pr * W + pc;
+            if (e[pcell] - emax > thr) {
+                /* Flood from previous cell to check if it is a separate competitive lobe. */
+                double dummy;
+                (void)flood(h, e, emax, pcell, 3, &dummy, &dummy, &dummy, &dummy, &dummy);
+                if (h->scr_mask[arg] != 3) {
+                    int32_t pbest = pcell;
+                    for (int32_t c = 0; c < N; c++)
+                        if (h->scr_mask[c] == 3 && e[c] > e[pbest]) pbest = c;
+                    if (emax - e[pbest] <= BB_EST_HYST_NATS) seed = pbest;
+                }
+                memset(h->scr_mask, 0, (size_t)N);
+            }
+        }
+    }
+
     double sx, sy, sxx, syy, sxy;
-    double m1 = flood(h, e, emax, arg, 1, &sx, &sy, &sxx, &syy, &sxy);
-    double mx = sx / m1, my = sy / m1;
-    double cxx = sxx / m1 - mx * mx, cyy = syy / m1 - my * my, cxy = sxy / m1 - mx * my;
+    double m1 = flood(h, e, emax, seed, 1, &sx, &sy, &sxx, &syy, &sxy);
+
+    /* Second peak: the strongest cell outside the primary region. */
+    int32_t arg2 = -1;
+    for (int32_t c = 0; c < N; c++)
+        if (!h->scr_mask[c] && e[c] - emax > thr && (arg2 < 0 || e[c] > e[arg2])) arg2 = c;
+    double m2 = 0, sx2 = 0, sy2 = 0, sxx2 = 0, syy2 = 0, sxy2 = 0;
+    if (arg2 >= 0) {
+        m2 = flood(h, e, emax, arg2, 2, &sx2, &sy2, &sxx2, &syy2, &sxy2);
+        out->second_mass = (float)(m2 / total);
+        double e2 = (h->vtx0 * BB_TILE) * (double)cell + sx2 / m2 * cell;
+        double n2 = (h->vty0 * BB_TILE) * (double)cell + sy2 / m2 * cell;
+        bb_latlon(h, e2, n2, &out->second_lat_deg, &out->second_lon_deg);
+        out->ambiguous = out->second_mass >= h->cfg.second_peak_mass;
+    }
+
+    /* Smooth multi-lobe credible region: when a competing lobe holds >= 15% of posterior
+     * mass, smoothly blend it into the reported mean & covariance (full blend by 30%) so
+     * the locus starts broad and tightens smoothly instead of jumping between lobes. */
+    double bm = m1, bsx = sx, bsy = sy, bsxx = sxx, bsyy = syy, bsxy = sxy;
+    if (arg2 >= 0 && out->second_mass > BB_EST_BLEND_LO) {
+        double alpha = (out->second_mass - BB_EST_BLEND_LO) / (BB_EST_BLEND_HI - BB_EST_BLEND_LO);
+        if (alpha > 1.0) alpha = 1.0;
+        bm += alpha * m2;
+        bsx += alpha * sx2; bsy += alpha * sy2;
+        bsxx += alpha * sxx2; bsyy += alpha * syy2; bsxy += alpha * sxy2;
+    }
+
+    double mx = bsx / bm, my = bsy / bm;
+    double cxx = bsxx / bm - mx * mx, cyy = bsyy / bm - my * my, cxy = bsxy / bm - mx * my;
     /* cells -> metres, plus a cell's own variance */
     cxx = (cxx + 1.0 / 12.0) * cell * cell;
     cyy = (cyy + 1.0 / 12.0) * cell * cell;
@@ -68,19 +128,6 @@ void bb_estimate(btrx_bearing_t *h, const float *e, float eff, float yaw_span, f
     out->axis_minor_1s_m = (float)sqrt(l2);
     out->axis_major_deg = bb_wrap360((float)(90.0 - ang / BB_DEG));
     if (out->axis_major_deg >= 180.0f) out->axis_major_deg -= 180.0f;
-    /* second peak: the strongest cell outside the main region */
-    int32_t arg2 = -1;
-    const float thr = logf(0.01f);
-    for (int32_t c = 0; c < N; c++)
-        if (!h->scr_mask[c] && e[c] - emax > thr && (arg2 < 0 || e[c] > e[arg2])) arg2 = c;
-    if (arg2 >= 0) {
-        double m2 = flood(h, e, emax, arg2, 2, &sx, &sy, &sxx, &syy, &sxy);
-        out->second_mass = (float)(m2 / total);
-        double e2 = (h->vtx0 * BB_TILE) * (double)cell + sx / m2 * cell;
-        double n2 = (h->vty0 * BB_TILE) * (double)cell + sy / m2 * cell;
-        bb_latlon(h, e2, n2, &out->second_lat_deg, &out->second_lon_deg);
-        out->ambiguous = out->second_mass >= h->cfg.second_peak_mass;
-    }
     out->valid = eff >= (float)h->cfg.est_min_reports
         && (yaw_span >= h->cfg.est_min_yaw_span_deg || baseline >= h->cfg.est_min_baseline_m)
         && 2.0f * out->axis_major_1s_m <= h->cfg.est_max_axis_2s_m;

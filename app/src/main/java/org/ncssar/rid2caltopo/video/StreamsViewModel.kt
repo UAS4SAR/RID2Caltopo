@@ -451,6 +451,7 @@ data class OverLimitDroneUiState(
     val staleDem: Boolean,
     val usingDemAgl: Boolean,
     val atoFt: Double?,
+    val telemetryTimestampMs: Long = 0L,
 )
 
 private data class ProcessLoadSnapshot(
@@ -1262,6 +1263,7 @@ data class DroneDisplayState(
     val aglUsesDem: Boolean = false,
     val atoFt: Double?,
     val rangeFt: Double? = null,
+    val telemetryTimestampMs: Long = 0L,
 )
 
 data class AutomaticStreamPairingRequest(
@@ -1731,6 +1733,7 @@ class StreamsViewModel(
                 activeKeys.add(key)
                 val state = _droneStates.getOrPut(key) { DroneSpecState(spec) }
                 state.updateFrom(spec)
+                altitudeCoordinator.recomputeDisplayStateNow(key)
                 altitudeCoordinator.prefetchTerrainForLocation(spec.lastLat, spec.lastLng)
             }
         }
@@ -1746,12 +1749,13 @@ class StreamsViewModel(
         var maxRangeFt: Double? = null
         val overLimit = _droneStates.mapNotNull { (designator, state) ->
             if (state.source.isLocalArchiveOnly) return@mapNotNull null
+            val displayState = altitudeCoordinator.displayStateByDesignator[designator] ?: return@mapNotNull null
+            val sampleTimestampMs = displayState.telemetryTimestampMs
             if (!ComplianceAlertCenter.isFreshAltitudeSample(
-                    state.source.mostRecentMsecTimestamp,
+                    sampleTimestampMs,
                     complianceNowMs,
                 )
             ) return@mapNotNull null
-            val displayState = altitudeCoordinator.displayStateByDesignator[designator] ?: return@mapNotNull null
             val aglFt = displayState.aglFt
             if (aglFt != null && aglFt.isFinite()) {
                 maxAglFt = maxOf(maxAglFt ?: aglFt, aglFt)
@@ -1769,7 +1773,8 @@ class StreamsViewModel(
                 muted = designator in mutedComplianceAlertDesignators,
                 staleDem = displayState.aglStale,
                 usingDemAgl = displayState.aglUsesDem,
-                atoFt = displayState.atoFt
+                atoFt = displayState.atoFt,
+                telemetryTimestampMs = sampleTimestampMs,
             )
         }.sortedByDescending { it.aglFt }
         _overLimitDrones.value = overLimit
@@ -1785,12 +1790,10 @@ class StreamsViewModel(
                         aglFt = it.aglFt,
                         thresholdFt = it.thresholdFt,
                         staleDem = it.staleDem,
-                        telemetryTimestampMs = _droneStates[it.mappedId]
-                            ?.source
-                            ?.mostRecentMsecTimestamp
-                            ?: 0L,
+                        telemetryTimestampMs = it.telemetryTimestampMs,
                     )
-                }
+                },
+            nowMs = complianceNowMs,
         )
     }
 
@@ -1813,10 +1816,7 @@ class StreamsViewModel(
                         aglFt = it.aglFt,
                         thresholdFt = it.thresholdFt,
                         staleDem = it.staleDem,
-                        telemetryTimestampMs = _droneStates[it.mappedId]
-                            ?.source
-                            ?.mostRecentMsecTimestamp
-                            ?: 0L,
+                        telemetryTimestampMs = it.telemetryTimestampMs,
                     )
                 }
         )
@@ -1834,10 +1834,7 @@ class StreamsViewModel(
                     aglFt = it.aglFt,
                     thresholdFt = it.thresholdFt,
                     staleDem = it.staleDem,
-                    telemetryTimestampMs = _droneStates[it.mappedId]
-                        ?.source
-                        ?.mostRecentMsecTimestamp
-                        ?: 0L,
+                    telemetryTimestampMs = it.telemetryTimestampMs,
                 )
             }
         )
@@ -4663,8 +4660,15 @@ class StreamsViewModel(
                     CaltopoClient.ShowToast(AndroidClueStore.NO_FLIGHT_MESSAGE)
                     return@launch
                 }
-                val bitmap = withContext(Dispatchers.Default) { btrxClueCard(draft.title, draft.description) }
                 val mapped = spec.mappedId?.trim().orEmpty()
+                // Pilot, drone designator and track label of the bound aircraft, as normal clues record them.
+                val description = org.ncssar.rid2caltopo.btrx.BtrxRc477.withAircraftIdentity(
+                    draft.description,
+                    pilot = spec.owner,
+                    designator = if (mapped.isEmpty()) spec.remoteId else mapped,
+                    trackLabel = spec.trackLabel(),
+                )
+                val bitmap = withContext(Dispatchers.Default) { btrxClueCard(draft.title, description) }
                 val clue = PendingClue(
                     droneSpec = spec,
                     designator = if (mapped.isEmpty()) spec.remoteId else mapped,
@@ -4684,11 +4688,11 @@ class StreamsViewModel(
                     showCrosshairCoordinates = false,
                     preview = null,
                     title = draft.title,
-                    description = draft.description,
+                    description = description,
                     binding = binding,
                 )
                 val context = freezeClueDestination(accepted, clue, publish)
-                val saved = persistClueLocally(clue, draft.title, draft.description, publish, context) ?: return@launch
+                val saved = persistClueLocally(clue, draft.title, description, publish, context) ?: return@launch
                 android.util.Log.i(
                     tag,
                     org.ncssar.rid2caltopo.btrx.BtrxAccuracyRing.ringLine(

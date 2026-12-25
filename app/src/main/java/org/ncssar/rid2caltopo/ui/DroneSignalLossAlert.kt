@@ -79,6 +79,8 @@ private data class FlightMonitorState(
 object DroneSignalLossAlertCenter : CtDroneSpec.DroneSpecsChangedListener {
     private const val ALERT_IDLE_THRESHOLD_MS = 2_000L
     private const val ALERT_BOOTSTRAP_IDLE_THRESHOLD_MS = 10_000L
+    internal const val LANDED_MAX_HEIGHT_METERS = 3.0
+    internal const val VIDEO_STOP_GRACE_MS = 25_000L
     private const val MIN_VOLUME = 0.20f
     private const val MAX_VOLUME = 0.80f
 
@@ -233,7 +235,12 @@ object DroneSignalLossAlertCenter : CtDroneSpec.DroneSpecsChangedListener {
                     referenceDistanceFt = oorReferenceDistanceFt,
                     bridgeCheckDistanceFt = bridgeCheckDistanceFt
                 )
-                if (returnedToBridge || returnedToTakeoff || stationaryNearBridge) {
+                val landedOnGround = isLandedOnGround(
+                    reportedAirborne = spec.aolReportedAirborne,
+                    ridHeightMeters = spec.lastRidHeightM.takeIf { it > -999.0 },
+                    stationaryRidReports = spec.hasStationaryRidReports()
+                )
+                if (returnedToBridge || returnedToTakeoff || stationaryNearBridge || landedOnGround) {
                     if (priorState.lossObservedWhileFar) {
                         CTDebug(
                             SIGNAL_LOSS_ALERT_TAG,
@@ -248,17 +255,36 @@ object DroneSignalLossAlertCenter : CtDroneSpec.DroneSpecsChangedListener {
                     if (signalIdleMs > effectiveIdleThresholdMs) {
                         CTDebug(
                             SIGNAL_LOSS_ALERT_TAG,
-                            "Suppressing LOS for returned/stationary ${spec.mappedId} flightKey=$flightKey " +
+                            "Suppressing LOS for returned/stationary/landed ${spec.mappedId} flightKey=$flightKey " +
                                 "distanceFt=${"%.1f".format(distanceFt)} signalIdleMs=$signalIdleMs " +
                                 "thresholdMs=$effectiveIdleThresholdMs " +
                                 "bridgeCheckDistanceFt=${"%.1f".format(bridgeCheckDistanceFt)} " +
                                 "takeoffDistanceFt=${takeoffDistanceFt?.let { "%.1f".format(it) } ?: "unknown"} " +
                                 "returnToTakeoffDistanceFt=${"%.1f".format(returnToTakeoffDistanceFt)} " +
-                                "stationaryRidReports=${spec.hasStationaryRidReports()}"
+                                "stationaryRidReports=${spec.hasStationaryRidReports()} " +
+                                "landedOnGround=$landedOnGround"
                         )
                     }
                     flightMonitorState[flightKey] = FlightMonitorState(
                         hasExceededDistanceThreshold = true,
+                        lossObservedWhileFar = false,
+                        alertStartedAtMs = null,
+                        outOfRangeNotified = priorState.outOfRangeNotified && spec.isOutOfRange
+                    )
+                    return@mapNotNull null
+                }
+                val videoStoppedAtMs = StreamFlightActivityRegistry.lastVideoStoppedAtMsForRemoteId(spec.remoteId)
+                if (signalIdleMs > effectiveIdleThresholdMs &&
+                    shouldSuppressForRecentVideoStop(videoStoppedAtMs = videoStoppedAtMs, nowMs = nowMs)
+                ) {
+                    CTDebug(
+                        SIGNAL_LOSS_ALERT_TAG,
+                        "Suppressing LOS during video-stop grace window ${spec.mappedId} flightKey=$flightKey " +
+                            "signalIdleMs=$signalIdleMs videoStoppedAgoMs=${nowMs - videoStoppedAtMs} " +
+                            "graceMs=$VIDEO_STOP_GRACE_MS"
+                    )
+                    flightMonitorState[flightKey] = FlightMonitorState(
+                        hasExceededDistanceThreshold = bridgeVerified,
                         lossObservedWhileFar = false,
                         alertStartedAtMs = null,
                         outOfRangeNotified = priorState.outOfRangeNotified && spec.isOutOfRange
@@ -516,6 +542,29 @@ object DroneSignalLossAlertCenter : CtDroneSpec.DroneSpecsChangedListener {
         takeoffDistanceFt = takeoffDistanceFt,
         returnToTakeoffDistanceFt = returnToTakeoffDistanceFt
     )
+
+    internal fun isLandedOnGround(
+        reportedAirborne: Boolean?,
+        ridHeightMeters: Double?,
+        stationaryRidReports: Boolean,
+    ): Boolean {
+        if (reportedAirborne == false) return true
+        if (reportedAirborne == true) return false
+        return stationaryRidReports &&
+            ridHeightMeters != null &&
+            ridHeightMeters.isFinite() &&
+            ridHeightMeters > -999.0 &&
+            ridHeightMeters <= LANDED_MAX_HEIGHT_METERS
+    }
+
+    internal fun shouldSuppressForRecentVideoStop(
+        videoStoppedAtMs: Long,
+        nowMs: Long,
+        graceMs: Long = VIDEO_STOP_GRACE_MS,
+    ): Boolean =
+        videoStoppedAtMs > 0L &&
+            nowMs >= videoStoppedAtMs &&
+            nowMs - videoStoppedAtMs <= graceMs
 
     internal fun isStationaryNearBridgeForTests(
         bridgeVerified: Boolean,

@@ -1251,23 +1251,6 @@ public actor CaltopoLiveClient {
         }
     }
 
-    /// Dated "Drone Tracks <ddMMM>" archive folder for a flight: adopt from the map snapshot, otherwise create.
-    /// Returns nil when it cannot be resolved; publishing then leaves the sheet at the map root.
-    public func coverageArchiveFolderID(trackFolderName: String, flightStartMs: Int64) async -> String? {
-        let date = flightStartMs > 0 ? Date(timeIntervalSince1970: Double(flightStartMs) / 1000.0) : Date()
-        let archiveName = CaltopoTrackFolderResolver.archiveFolderName(trackFolderName: trackFolderName, date: date)
-        do {
-            let snapshot = try await fetchMapArtifacts(refresh: false)
-            if let adopted = CaltopoTrackFolderResolver.adoptedFolderID(named: archiveName, in: snapshot), !adopted.isEmpty {
-                return adopted
-            }
-            let created = try await createFolder(title: archiveName, visible: false, labelVisible: false)
-            return created.isEmpty ? nil : created
-        } catch {
-            return nil
-        }
-    }
-
     private func makeSignedGetRequest(path: String, now: Date) throws -> URLRequest {
         guard let url = httpsURL(path: path), var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { throw CaltopoLiveClientError.invalidURL }

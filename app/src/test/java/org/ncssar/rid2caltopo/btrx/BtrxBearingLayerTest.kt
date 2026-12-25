@@ -62,6 +62,7 @@ class BtrxBearingLayerTest {
         override fun setFade(handle: Long, totalS: Float, shapeP: Float): Int { calls += "fade $totalS $shapeP"; return 0 }
         override fun setStableSrcIds(handle: Long, stable: Boolean): Int { calls += "stable $stable"; return 0 }
         override fun reset(handle: Long, what: Int, key: Long): Int = 0
+        override fun signalUnmapAll(handle: Long): Int { calls += "unmapAll"; return 0 }
         override fun setFocus(handle: Long, key: Long): Int { calls += "focus $key"; return 0 }
         override fun setFocusFilter(handle: Long, classMask: Int, companyId: Int, hideOthers: Boolean): Int {
             calls += "filter $classMask $companyId $hideOthers"; return 0
@@ -779,5 +780,30 @@ class BtrxBearingLayerTest {
         assertTrue(l.ignoredByAll.value.isEmpty())
         assertEquals("BBIGN restore: 3 no longer ignored here", logs.last())
         assertEquals(0, l.restoreIgnoreAll())
+    }
+
+    /** Dec 22 2026: a reconnect to the same Desk Pod keeps the displayed BTRX state. */
+    @Test fun sameDeskPodReconnectKeepsDisplayedStateAndDifferentDeskPodClears() {
+        val a = 0x66c842caL
+        val b = 0x12345678L
+        assertFalse(BtrxDisplaySession.reconnectClearsDisplay(null, a))
+        assertFalse(BtrxDisplaySession.reconnectClearsDisplay(a, a))
+        assertTrue(BtrxDisplaySession.reconnectClearsDisplay(a, b))
+
+        val e = FakeEngine()
+        val l = layer(e)
+        l.start(BtrxBearingSettings(), false, true)
+        e.calls.clear()
+        l.onConnected(BtrxDisplaySession.reconnectClearsDisplay(a, a))
+        assertFalse("same Desk Pod reconnect keeps the signal book and engine sources", e.calls.contains("unmapAll"))
+        l.onConnected()
+        assertFalse("default reconnect keeps the displayed state", e.calls.contains("unmapAll"))
+        l.onConnected(BtrxDisplaySession.reconnectClearsDisplay(a, b))
+        assertTrue("a different Desk Pod clears", e.calls.contains("unmapAll"))
+        // The reconnect burst still starts.
+        pings.clear()
+        l.onConnected(false)
+        tickAt(l, now + 200_000L)
+        assertEquals(1, pings.size)
     }
 }

@@ -980,6 +980,18 @@ class BtrxDeskPodModel(
         return false
     }
 
+    /**
+     * link_weak follows the LoRa link as it is now. Desk Pod HEALTH carries its last LoRa reading
+     * but arrives only every 30-60 s, so every live frame from the paired Drone Pod that the Desk
+     * Pod heard over LoRa (rx_rssi != 0; frames from the phone/USB link carry 0) refreshes it too.
+     * Backlog frames never reach here.
+     */
+    private fun noteLinkLora(meta: BtrxClient.RadioMeta) {
+        if (meta.backlog || meta.rxRssi == 0) return
+        deskLoraRssi = meta.rxRssi
+        deskLoraSnr = Math.round(meta.rxSnr)
+    }
+
     private fun onPodTraffic(frame: P.Frame, meta: BtrxClient.RadioMeta) {
         if (meta.backlog) {
             // A paired pod's HEALTH in the connect backlog is still its build. Nothing else from
@@ -995,6 +1007,7 @@ class BtrxDeskPodModel(
             return
         }
         lastRssi = meta.rxRssi; lastSnr = meta.rxSnr
+        noteLinkLora(meta)
         when (frame.type) {
             P.HEALTH -> {
                 val h = P.parseHealth(frame.payload)

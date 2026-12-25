@@ -85,6 +85,31 @@ object MapCoverageGeoTiff {
         return intArrayOf(ch(c.r), ch(c.g), ch(c.b), ch(c.a))
     }
 
+    /** Colour ratio of a shaded cell (same scale as the live overlay: green starts at 1.0), or null when unshaded. */
+    fun cellColorRatio(cell: MapCoverageCell, settings: MapCoverageSettings): Double? {
+        val visible = maxOf(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
+        val ir = cell.bestPixelsPerFoot[2]
+        val vRatio = if (settings.requiredPixelsPerFoot > 0) visible / settings.requiredPixelsPerFoot else 0.0
+        val irRatio = if (settings.requiredIRPixelsPerFoot > 0) ir / settings.requiredIRPixelsPerFoot else 0.0
+        if (!(maxOf(irRatio, vRatio) > 0.0)) return null
+        val passes = cell.scoringPassDwells()
+        val md = settings.minDwellSeconds
+        val pod = maxOf(
+            if (visible > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredPixelsPerFoot, md) else 0.0,
+            if (ir > 0) MapCoveragePod.cumulativeDwell(passes, settings.requiredIRPixelsPerFoot, md) else 0.0,
+        )
+        val scored = MapCoveragePod.colorRatio(pod)
+        if (!(scored > 0) && MapCoveragePod.dwellUnscored(passes)) return null
+        return if (scored > 0) scored else 0.01
+    }
+
+    /** True when [grid] has at least one shaded cell at or above the green threshold (kept in GeoTIFFs). */
+    fun hasGreenCells(grid: MapCoverageGrid, settings: MapCoverageSettings): Boolean =
+        grid.snapshotCells().any { (_, _, cell) -> (cellColorRatio(cell, settings) ?: 0.0) >= EXPORT_MIN_RATIO }
+
+    /** GeoTIFFs (Map Sheets and exports) keep only cells at or above the green threshold. */
+    const val EXPORT_MIN_RATIO = 1.0
+
     /** Encodes the coverage grid into a classic little-endian RGBA Deflate GeoTIFF in EPSG:3857. */
     fun encode(
         grid: MapCoverageGrid,
@@ -118,14 +143,26 @@ object MapCoverageGeoTiff {
         var maxMx = Double.NEGATIVE_INFINITY
         var maxMy = Double.NEGATIVE_INFINITY
         val shaded = ArrayList<Pair<DoubleArray, IntArray>>(snapshot.size)
+        var subThresholdCount = 0
         for ((ix, iy, cell) in snapshot) {
             val rgba = cellRgbaBytes(cell, settings) ?: continue
+            val ratio = cellColorRatio(cell, settings) ?: continue
+            if (ratio < EXPORT_MIN_RATIO) {
+                subThresholdCount++
+                continue
+            }
             val b = cellMercBounds(ix, iy)
             if (b[0] < minMx) minMx = b[0]
             if (b[1] < minMy) minMy = b[1]
             if (b[2] > maxMx) maxMx = b[2]
             if (b[3] > maxMy) maxMy = b[3]
             shaded.add(b to rgba)
+        }
+        if (shaded.isEmpty() && subThresholdCount > 0) {
+            // Only red/orange/yellow cells: still write a valid, fully transparent GeoTIFF (legend included when
+            // requested) so archiving an in-progress search succeeds; it is fully transparent, so nothing shows.
+            minMx = 0.0; minMy = 0.0; maxMx = size / cosOrigin; maxMy = size / cosOrigin
+            shaded.add(doubleArrayOf(minMx, minMy, maxMx, maxMy) to intArrayOf(0, 0, 0, 0))
         }
         require(shaded.isNotEmpty()) { "No shaded coverage cells to export." }
 

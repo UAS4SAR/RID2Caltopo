@@ -7,6 +7,7 @@ public struct PairedVideoFlightActivityStore: Sendable, Equatable {
     private var manuallyUnpairedStreamIDs: Set<String> = []
     private var livePublisherStreamIDs: Set<String> = []
     private var lastTelemetryAtByStreamID: [String: Date] = [:]
+    private var lastPublisherStoppedAtByStreamID: [String: Date] = [:]
 
     public init() {}
 
@@ -44,12 +45,15 @@ public struct PairedVideoFlightActivityStore: Sendable, Equatable {
         let stream = Self.normalized(streamID)
         guard !stream.isEmpty else { return }
         livePublisherStreamIDs.insert(stream)
+        lastPublisherStoppedAtByStreamID.removeValue(forKey: stream)
     }
 
     public mutating func publisherStopped(streamID: String, at date: Date) {
         let stream = Self.normalized(streamID)
         guard !stream.isEmpty else { return }
-        livePublisherStreamIDs.remove(stream)
+        if livePublisherStreamIDs.remove(stream) != nil {
+            lastPublisherStoppedAtByStreamID[stream] = date
+        }
     }
 
     public mutating func telemetryReceived(streamID: String, at date: Date) {
@@ -86,6 +90,19 @@ public struct PairedVideoFlightActivityStore: Sendable, Equatable {
             let activity = lastTelemetryAtByStreamID[streamID]
             guard let activity else { return }
             result[aircraftID] = max(result[aircraftID] ?? .distantPast, activity)
+        }
+    }
+
+    public func videoStoppedAtByAircraftID() -> [String: Date] {
+        let activeAircraftIDs = Set(
+            livePublisherStreamIDs.compactMap { aircraftIDByStreamID[$0] }
+        )
+        return aircraftIDByStreamID.reduce(into: [:]) { result, entry in
+            let (streamID, aircraftID) = entry
+            guard !activeAircraftIDs.contains(aircraftID),
+                  let stoppedAt = lastPublisherStoppedAtByStreamID[streamID]
+            else { return }
+            result[aircraftID] = max(result[aircraftID] ?? .distantPast, stoppedAt)
         }
     }
 

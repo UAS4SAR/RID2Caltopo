@@ -929,10 +929,12 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         if let line = backlogBurst.finish() { log(line) }
     }
 
-    /// BTRX queue: the app (re)connected to the Desk Pod. Drops sources carried in this process.
-    public func onConnected() {
+    /// BTRX queue: the app (re)connected to the Desk Pod. `clearDisplay` only for a different
+    /// Desk Pod (Dec 22 2026): a reconnect to the same Desk Pod keeps the displayed sources,
+    /// signal book, pinpoint and ignores.
+    public func onConnected(clearDisplay: Bool = false) {
         finishBacklog()
-        clearDisplayedSession()
+        if clearDisplay { clearDisplayedSession() }
         guard isRunning else { return }
         podBuild.reset()
         let now = monoUs()

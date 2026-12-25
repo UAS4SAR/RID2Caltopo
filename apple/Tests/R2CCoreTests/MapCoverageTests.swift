@@ -434,7 +434,7 @@ final class MapCoverageArchiveTests: XCTestCase {
         let grid = MapCoverageGrid()
         let brush = MapCoverageBrush()
         let settings = MapCoverageSettings(enabled: true)
-        XCTAssertEqual(processWithDwell(brush, sample(), grid: grid, settings: settings), .paint)
+        XCTAssertEqual(processWithDwell(brush, sample(agl: 20), grid: grid, settings: settings), .paint)  // low AGL: reaches green, which GeoTIFFs keep
 
         let encoded = try MapCoverageGeoTiff.encode(grid: grid, settings: settings)
         XCTAssertGreaterThanOrEqual(encoded.width, 1)
@@ -1094,6 +1094,16 @@ final class MapCoveragePublisherTests: XCTestCase {
         guard case .failed = out else { return XCTFail("\(out)") }
         XCTAssertEqual(t.posts.map { $0.0 }, ["/api/v1/rendergeo"])
     }
+
+    func testMapSheetPublishWithoutFolderSendsNullFolderID() async throws {
+        let t = FakeTransport(ok(#"{"id":"job-1","manual":false}"#), [ok(doneJSON)], ok(#"{"id":"feature-1"}"#))
+        let out = try await run(t, folder: nil)
+        guard case let .published(_, _, _, folder, _) = out else { return XCTFail("\(out)") }
+        XCTAssertNil(folder)
+        let props = parse(t.posts[1].1)["properties"] as! [String: Any]
+        XCTAssertTrue(props["folderId"] is NSNull)
+    }
+
 }
 
 final class MapCoverageLocalTimeTests: XCTestCase {

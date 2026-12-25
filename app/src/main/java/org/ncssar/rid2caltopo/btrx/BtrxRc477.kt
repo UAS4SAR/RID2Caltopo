@@ -206,6 +206,23 @@ object BtrxRc477 {
         return lines.joinToString("\n")
     }
 
+    /**
+     * Adds the pilot, drone designator and track label of the aircraft the clue is bound to,
+     * ahead of the device fields. A blank or missing value is left out, so no empty label line
+     * is written. Lines already present are not repeated.
+     */
+    fun withAircraftIdentity(description: String, pilot: String?, designator: String?, trackLabel: String?): String {
+        val head = ArrayList<String>()
+        pilot?.trim()?.takeIf { it.isNotEmpty() }?.let { head += "found by: $it" }
+        designator?.trim()?.takeIf { it.isNotEmpty() }?.let { head += "Designator: $it" }
+        trackLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { head += "Track label: $it" }
+        val existing = description.split("\n").map { it.trim() }.toSet()
+        val fresh = head.filter { it !in existing }
+        if (fresh.isEmpty()) return description
+        val body = description.trim()
+        return if (body.isEmpty()) fresh.joinToString("\n") else fresh.joinToString("\n") + "\n" + body
+    }
+
     /** Drawn ring radius in metres. Below 5 becomes 5, above 2000 becomes 2000. NaN, infinite and negative stay NaN. */
     fun ringRadiusM(plusMinus2sM: Float): Double {
         val m = plusMinus2sM.toDouble()

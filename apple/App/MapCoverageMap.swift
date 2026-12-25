@@ -285,7 +285,7 @@ final class MapCoverageRuntime: ObservableObject {
     private func coverageDeviceID() -> String { AppleDeviceIdentity.installationID() }
     func coverageSheetTitle() -> String { coverageSheetTitle(controller.selectedMode) }
     func coverageSheetTitle(_ mode: CoverageSensorMode) -> String {
-        MapCoveragePublisher.sheetTitle(deviceName: AppleDeviceIdentity.displayName, mode: mode)
+        MapCoveragePublisher.datedSheetTitle(deviceName: AppleDeviceIdentity.displayName, mode: mode)
     }
 
     /// Clears published marks for one mode's archives with the listing and meta writes on the coverage I/O queue.
@@ -408,15 +408,19 @@ final class MapCoverageRuntime: ObservableObject {
 
     /// The other mode's deterministic id, which must never be matched, replaced or removed by this mode.
     private func otherModeSheetID(mapID: String, mode: CoverageSensorMode) -> String {
-        MapCoveragePublisher.deterministicSheetID(deviceID: coverageDeviceID(), mapID: mapID, mode: mode == .ir ? .visual : .ir)
+        MapCoveragePublisher.datedDeterministicSheetID(deviceID: coverageDeviceID(), mapID: mapID, mode: mode == .ir ? .visual : .ir,
+                                                       dayPrefix: MapCoveragePublisher.dayPrefix())
     }
 
     /// Candidate ids of this device's coverage sheet for `mode`, best first, plus whether a sheet was matched on the map.
     private func sheetTarget(_ client: CaltopoLiveClient, mapID: String, mode: CoverageSensorMode) async -> (target: String, matched: Bool, candidates: [String]) {
-        let det = MapCoveragePublisher.deterministicSheetID(deviceID: coverageDeviceID(), mapID: mapID, mode: mode)
+        let det = MapCoveragePublisher.datedDeterministicSheetID(deviceID: coverageDeviceID(), mapID: mapID, mode: mode,
+                                                                 dayPrefix: MapCoveragePublisher.dayPrefix())
         let other = otherModeSheetID(mapID: mapID, mode: mode)
-        let stored = storedSheetID(mapID: mapID, mode: mode).flatMap { $0.caseInsensitiveCompare(other) == .orderedSame ? nil : $0 }
         let sheets = await mapSheets(client).filter { $0.id.caseInsensitiveCompare(other) != .orderedSame }
+        // A stored id from an earlier day's sheet must not be updated or removed by today's publish/remove.
+        let stored = MapCoveragePublisher.storedSheetIDForTitle(sheets, storedID: storedSheetID(mapID: mapID, mode: mode), title: coverageSheetTitle(mode))
+            .flatMap { $0.caseInsensitiveCompare(other) == .orderedSame ? nil : $0 }
         let matched = MapCoveragePublisher.matchExistingSheet(sheets, deterministicID: det, storedID: stored, title: coverageSheetTitle(mode))
         var candidates = [matched, stored, det].compactMap { $0 }
         candidates = candidates.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
@@ -430,10 +434,10 @@ final class MapCoverageRuntime: ObservableObject {
 
     /// Saves current coverage, then uploads its GeoTIFF to CalTopo and attaches/updates this device's
     /// single coverage Map Sheet. All status updates run in order on the main actor.
-    func publishNow(settings: AppleCaltopoSettings, trackFolderName: String) async {
+    func publishNow(settings: AppleCaltopoSettings) async {
         publishBusy = true
         defer { publishBusy = false }
-        _ = await publishMode(controller.selectedMode, settings: settings, trackFolderName: trackFolderName, label: nil)
+        _ = await publishMode(controller.selectedMode, settings: settings, label: nil)
     }
 
     /// True when both Visual and IR have current cells or a saved archive.
@@ -445,7 +449,7 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     /// Publishes Visual then IR sequentially, each to its own sheet, ending with a status naming successes and failures.
-    func publishBothNow(settings: AppleCaltopoSettings, trackFolderName: String) async {
+    func publishBothNow(settings: AppleCaltopoSettings) async {
         publishBusy = true
         defer { publishBusy = false }
         var failures: [CoverageSensorMode: String?] = [:]
@@ -453,7 +457,7 @@ final class MapCoverageRuntime: ObservableObject {
         let sharedClient = settings.configuration.liveConfiguration.flatMap { try? CaltopoLiveClient(configuration: $0, snapshotReads: .shared) }
         for mode in [CoverageSensorMode.visual, CoverageSensorMode.ir] {
             publishStatus = "Publishing \(mode.displayName) to CalTopo…"
-            let r = await publishMode(mode, settings: settings, trackFolderName: trackFolderName,
+            let r = await publishMode(mode, settings: settings,
                                       label: "Publishing \(mode.displayName) to CalTopo", client: sharedClient)
             failures[mode] = r.ok ? nil : r.message
         }
@@ -462,7 +466,7 @@ final class MapCoverageRuntime: ObservableObject {
     }
 
     /// Publishes one mode. Returns success and the final status message.
-    private func publishMode(_ mode: CoverageSensorMode, settings: AppleCaltopoSettings, trackFolderName: String,
+    private func publishMode(_ mode: CoverageSensorMode, settings: AppleCaltopoSettings,
                              label: String?, client sharedClient: CaltopoLiveClient? = nil) async -> (ok: Bool, message: String) {
         let prefix = label.map { "\($0): " } ?? ""
         publishStatus = label.map { "\($0)…" } ?? "Saving coverage…"
@@ -475,6 +479,16 @@ final class MapCoverageRuntime: ObservableObject {
                 : "Publish failed while saving coverage: \(error.localizedDescription)"
             publishStatus = msg
             AppleLog.warning("MapCoveragePublish", "publish failed while saving coverage")
+            return (false, msg)
+        }
+        let dir = directory
+        let incident = controller.incidentID
+        let coverageSettings = controller.settings
+        let green = (try? await io { MapCoverageController.publishHasGreenCoverage(directory: dir, incidentID: incident, settings: coverageSettings, mode: mode, archiveId: req.archiveId) }) ?? true
+        if !green {
+            let msg = "No green coverage to publish."
+            publishStatus = msg
+            AppleLog.warning("MapCoveragePublish", "publish declined: no green coverage")
             return (false, msg)
         }
         guard let live = settings.configuration.liveConfiguration else {
@@ -494,10 +508,10 @@ final class MapCoverageRuntime: ObservableObject {
         }
         if cachedArchives.isEmpty { await refreshArchiveIndex() }
         let entry = cachedArchives.first { $0.archiveId == req.archiveId } ?? controller.lastArchiveEntry
-        let folderID = await client.coverageArchiveFolderID(trackFolderName: trackFolderName, flightStartMs: entry?.startTimeMs ?? 0)
+        // Map Sheets are not filed in the Archive Directory; let CalTopo place them (folderID nil).
         let title = coverageSheetTitle(mode)
         let target = await sheetTarget(client, mapID: live.mapID, mode: mode)
-        AppleLog.info("MapCoveragePublish", "publish start archive=\(req.archiveId) bytes=\(req.byteCount) folder=\(folderID != nil ? "archive" : "none")")
+        AppleLog.info("MapCoveragePublish", "publish start archive=\(req.archiveId) bytes=\(req.byteCount) folder=none")
         // Progress hops to the main actor in order through one stream; the publish result never waits on it.
         let (stream, continuation) = AsyncStream<String>.makeStream()
         let progressTask = Task { @MainActor [weak self] in
@@ -507,7 +521,7 @@ final class MapCoverageRuntime: ObservableObject {
             mapID: live.mapID,
             geoTiffURL: req.geoTiffURL,
             title: title,
-            folderID: folderID,
+            folderID: nil,
             transport: client.coveragePublishTransport(),
             targetSheetID: target.target,
             allowNullIDFallback: !target.matched,
@@ -775,7 +789,6 @@ final class MapCoverageMapAttachment {
 struct MapCoverageSettingsView: View {
     @ObservedObject var runtime = MapCoverageRuntime.shared
     @ObservedObject var caltopoSettings: AppleCaltopoSettings
-    var trackFolderName: String = "Drone Tracks"
     @State private var publishing = false
     @State private var publishResult: String?
     @State private var confirmReset = false
@@ -941,7 +954,7 @@ struct MapCoverageSettingsView: View {
                         actionMessage = nil
                         publishResult = nil
                         Task {
-                            await runtime.publishNow(settings: caltopoSettings, trackFolderName: trackFolderName)
+                            await runtime.publishNow(settings: caltopoSettings)
                             publishResult = runtime.publishStatus
                             publishing = false
                         }
@@ -961,7 +974,7 @@ struct MapCoverageSettingsView: View {
                             actionMessage = nil
                             publishResult = nil
                             Task {
-                                await runtime.publishBothNow(settings: caltopoSettings, trackFolderName: trackFolderName)
+                                await runtime.publishBothNow(settings: caltopoSettings)
                                 publishResult = runtime.publishStatus
                                 publishing = false
                             }

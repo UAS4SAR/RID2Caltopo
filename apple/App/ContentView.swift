@@ -762,7 +762,9 @@ struct ContentView: View {
                 }
                 // btrx Desk Pod: connects only after the operator turns Bluetooth on in Desk Pod.
                 deskPod.start()
-                BtrxRc33Model.shared.resetDisplayed()
+                // Dec 22 2026: only the first run in this process resets the signals panel; a
+                // re-run when the app comes back to the front keeps it.
+                if BtrxDisplaySession.claimPanelReset() { BtrxRc33Model.shared.resetDisplayed() }
                 // Record locally for every flight; CurrentFlightPublicationGate alone gates publish.
                 ridTracks.configureFlightRecording { _ in true }
                 peerCoordinator.ownershipContextChanged = { remoteID in
@@ -3616,6 +3618,7 @@ struct ContentView: View {
             maximumTrackDelaySeconds: Double(orgConfigSettings.newTrackDelaySeconds),
             bridgeLastSeenAt: bluetoothScanner.bridgeLastSeenAt,
             pairedSEILastActivityAt: streamRegistry.djiSEILastActivityByAircraftID(),
+            pairedVideoStoppedAt: streamRegistry.pairedVideoStoppedAtByAircraftID(),
             pairedSEIRelativeUpMeters: streamRegistry.djiSEIRelativeUpMetersByAircraftID(),
             maximumSampleAgeSeconds: RidAlertPositionFreshness.maximumAgeSeconds(
                 inBackground: alertEvaluationInBackground

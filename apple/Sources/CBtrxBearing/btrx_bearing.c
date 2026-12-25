@@ -16,7 +16,7 @@ void btrx_bearing_config_default(btrx_bearing_config_t *c) {
     c->footprint_m = 400; c->recentre_margin_m = 300;
     c->sigma_sample_db = 5.5f; c->sigma_c0_db = 0.5f; c->c0_db = 0; c->sigma_model_db = 2;
     c->student_nu = 4; c->p_far = 0.05f; c->scan_floor_dbm = -100; c->hpbw_deg = 90;
-    c->level_term_weight = 0;
+    c->level_term_weight = 1.0f;
     c->tempering = 0.5f; c->info_ref_db = 2;
     c->diversity_m = 5; c->diversity_deg = 5; c->diversity_window_ms = 30000; c->diversity_cap = 9;
     c->fade_total_s = 600; c->fade_shape_p = 1; c->bucket_min_s = 6; c->bucket_max_s = 60;
@@ -94,6 +94,7 @@ static bool config_ok(const btrx_bearing_config_t *c) {
     if (!(c->footprint_m > 0) || !fin(c->recentre_margin_m)) return false;
     if (!(c->sigma_sample_db > 0) || !(c->student_nu > 0) || !(c->p_far > 0 && c->p_far < 1)) return false;
     if (!(c->hpbw_deg > 0) || !(c->tempering > 0) || !(c->info_ref_db > 0)) return false;
+    if (!(c->level_term_weight >= 0) || !fin(c->level_term_weight)) return false;
     if (!(c->fade_total_s >= 1) || !(c->fade_shape_p >= 1 && c->fade_shape_p <= 4)) return false;
     if (!(c->bucket_min_s > 0) || !(c->bucket_max_s >= c->bucket_min_s)) return false;
     if (c->buckets_per_source < 1 || c->tile_pool_tiles < 1) return false;
@@ -554,12 +555,13 @@ static void pending_push(btrx_bearing_t *h, const bb_pending_t *p) {
 /* Every report that heard a source with the drone position known (gated or not): the
  * strength trail, and the own-aircraft suggestion (strong for own_hold_ms while the
  * drone moved own_moved_m: a source on the airframe; Nov 16, the ..148C at -30 dBm). */
-void bb_source_heard_at(btrx_bearing_t *h, bb_source_t *s, int64_t t, float e, float n, int8_t rssi) {
+void bb_source_heard_at(btrx_bearing_t *h, bb_source_t *s, int64_t t, float e, float n, float agl, int8_t rssi,
+        int8_t rp, int8_t rs) {
     int32_t cap = BTRX_BEARING_TRAIL_MAX;
     int32_t at = (s->trail_head + s->trail_n) % cap;
     if (s->trail_n == cap) { s->trail_head = (s->trail_head + 1) % cap; at = (s->trail_head + cap - 1) % cap; }
     else s->trail_n++;
-    s->trail[at].t = t; s->trail[at].e = e; s->trail[at].n = n; s->trail[at].rssi = rssi;
+    s->trail[at].t = t; s->trail[at].e = e; s->trail[at].n = n; s->trail[at].agl = agl; s->trail[at].rssi = rssi; s->trail[at].rp = rp; s->trail[at].rs = rs;
     if (rssi >= h->cfg.own_rssi_dbm) {
         if (s->own_t0 == 0 || t - s->own_last > 10000000) {
             s->own_t0 = t; s->own_e0 = e; s->own_n0 = n; s->own_moved = 0;
@@ -742,7 +744,8 @@ static void evaluate(btrx_bearing_t *h, bb_pending_t *p, int64_t now) {
         if (hs0 && rs->rssi_stbd > best) best = rs->rssi_stbd;
         if (best != BTRX_BEARING_RSSI_NOT_HEARD) {
             s->last_rssi = best;
-            if (have_pos) bb_source_heard_at(h, s, t_rep, (float)pp.e, (float)pp.n, best);
+            if (have_pos) bb_source_heard_at(h, s, t_rep, (float)pp.e, (float)pp.n, pp.agl, best,
+                hp0 ? rs->rssi_port : (int8_t)BTRX_BEARING_RSSI_NOT_HEARD, hs0 ? rs->rssi_stbd : (int8_t)BTRX_BEARING_RSSI_NOT_HEARD);
             if (have_pos) launch_check(h, s, t_rep, &pp, best);
             /* range cap level: mean of both sides (the antenna pattern's port - stbd split
              * would read a side lobe several dB hot), one side alone 3 dB down */

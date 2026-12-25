@@ -78,3 +78,33 @@ private func run(_ notifier: inout OperationalAltitudeAlertNotifier, agl: Double
     #expect(!RidProximityEligibility.allows(locallyConfirmed: false, coordinationRequired: false, coordinatorEligible: false))
     #expect(!RidProximityEligibility.allows(locallyConfirmed: true, coordinationRequired: true, coordinatorEligible: false))
 }
+
+@Test func altitudeDisplayCarriesSampleTimestampSoStaleOverLimitIsRejected() {
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    var coordinator = OperationalAltitudeCoordinator()
+    coordinator.ingest(RidObservation(
+        source: .bluetoothLegacy,
+        aircraftId: "DRONE1",
+        receivedAt: t0,
+        latitude: 39.0,
+        longitude: -120.0,
+        altitudeMeters: 550.0,
+        heightMeters: 62.5,
+        heightReference: .takeoff
+    ))
+    let display = coordinator.display(at: t0)
+    #expect(display.telemetryTimestamp == t0)
+
+    // 18 seconds later, even if a newer track timestamp arrived before display recomputed,
+    // using display.telemetryTimestamp rejects the stale 205 ft sample.
+    let t18 = t0.addingTimeInterval(18)
+    let resolved = OperationalOwnShipAltitudePreference.resolve(
+        ridAglFeet: display.aglFeet,
+        ridTelemetryAt: display.telemetryTimestamp,
+        seiRelativeUpMeters: nil,
+        seiTelemetryAt: nil,
+        now: t18,
+        maximumAgeSeconds: OperationalAltitudeAlertNotifier.maximumSampleAge
+    )
+    #expect(resolved == nil)
+}

@@ -273,4 +273,30 @@ class BtrxRc477Test {
         )
 
     private fun hex(s: String) = ByteArray(s.length / 2) { i -> s.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+
+    @Test fun btrxClueIncludesPilotDesignatorAndTrackLabel() {
+        val body = BtrxRc477.clueDescription(
+            BtrxRc477.ClueText(maker = "Garmin", lastRssiDbm = -80, maxRssiDbm = -71, reports = 147, timeText = "2:52 PM PST"),
+        )
+        val out = BtrxRc477.withAircraftIdentity(body, "Ken", "1sar7DjMtrc4td", "1sar7DjMtrc4td_144729Dec24")
+        val lines = out.split("\n")
+        assertEquals("found by: Ken", lines[0])
+        assertEquals("Designator: 1sar7DjMtrc4td", lines[1])
+        assertEquals("Track label: 1sar7DjMtrc4td_144729Dec24", lines[2])
+        assertEquals(body, lines.drop(3).joinToString("\n"))
+        // Applying twice does not repeat the lines.
+        assertEquals(out, BtrxRc477.withAircraftIdentity(out, "Ken", "1sar7DjMtrc4td", "1sar7DjMtrc4td_144729Dec24"))
+    }
+
+    @Test fun btrxClueOmitsBlankAircraftIdentity() {
+        val body = "Maker: Garmin\nEstimated from BTRX bearings; not a GPS fix of the device"
+        assertEquals(body, BtrxRc477.withAircraftIdentity(body, null, null, null))
+        assertEquals(body, BtrxRc477.withAircraftIdentity(body, "  ", "", " \n"))
+        val partial = BtrxRc477.withAircraftIdentity(body, "", "1sar7DjMtrc4td", null)
+        assertEquals("Designator: 1sar7DjMtrc4td\n" + body, partial)
+        assertFalse(partial.contains("found by"))
+        assertFalse(partial.contains("Track label"))
+        val pilotOnly = BtrxRc477.withAircraftIdentity(body, " Ken ", null, "  ")
+        assertEquals("found by: Ken\n" + body, pilotOnly)
+    }
 }

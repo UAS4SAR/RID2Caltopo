@@ -692,6 +692,22 @@ public final class MapCoverageController {
         try MapCoveragePublishRequest.build(entry: entry, geoTiffURL: renderPublishGeoTiff(directory: directory, entry: entry, mode: mode, settings: settings))
     }
 
+    /// Publish guard: true when the saved grid behind `archiveId` for `mode` has at least one green cell.
+    /// GeoTIFFs keep only green cells, so publishing without any would upload a blank sheet. Export is not guarded.
+    /// If the saved grid cannot be loaded, publishing proceeds as before. Disk I/O: call off the main thread.
+    public func publishHasGreenCoverage(directory: URL, mode: CoverageSensorMode, archiveId: String) -> Bool {
+        Self.publishHasGreenCoverage(directory: directory, incidentID: incidentID, settings: settings, mode: mode, archiveId: archiveId)
+    }
+
+    /// Same publish guard from Sendable values only, so callers can run it off the main actor without capturing the controller.
+    public static func publishHasGreenCoverage(directory: URL, incidentID: String, settings: MapCoverageSettings, mode: CoverageSensorMode, archiveId: String) -> Bool {
+        let inc = incidentID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "standalone" : incidentID
+        guard let entry = MapCoverageArchiveStore.list(cluesDirectory: directory, incidentID: inc).first(where: { $0.archiveId == archiveId }) else { return true }
+        let g = MapCoverageGrid()
+        guard (try? MapCoverageArchiveStore.loadModeGrid(g, cluesDirectory: directory, entry: entry, mode: mode)) == true else { return true }
+        return MapCoverageGeoTiff.hasGreenCells(g, settings: settings)
+    }
+
     public var currentSettings: MapCoverageSettings { settings }
 
     /// Ensures current coverage is archived to GeoTIFF and builds a publish/export request.

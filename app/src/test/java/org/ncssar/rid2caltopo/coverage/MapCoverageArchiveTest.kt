@@ -92,7 +92,7 @@ class MapCoverageArchiveTest {
         val grid = MapCoverageGrid()
         val brush = MapCoverageBrush()
         val settings = MapCoverageSettings(enabled = true)
-        assertEquals(MapCoverageGateResult.PAINT, brush.processWithDwell(sample(), grid, settings))
+        assertEquals(MapCoverageGateResult.PAINT, brush.processWithDwell(sample(agl = 20.0), grid, settings))  // low AGL: reaches green, which GeoTIFFs keep
 
         val encoded = MapCoverageGeoTiff.encode(grid, settings)
         assertTrue(encoded.width >= 1 && encoded.height >= 1)

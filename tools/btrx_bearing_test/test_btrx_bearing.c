@@ -2669,6 +2669,51 @@ static void test_ident(void) {
 }
 
 /* RC-27 labels, info_hash and advert_from_ad. Same cases as tools/btrx_bearing_test/vectors/rc27_vectors.json. */
+
+/* Dec 25 2026: a NEW_SIGNAL advert (window_end_ms 0) held before its source exists must keep
+ * the manufacturer when the pod has been up for more than 120 s. */
+static void test_rc103_held_advert(void) {
+    printf("RC-103 held advert with window_end_ms 0 after 120 s pod uptime\n");
+    btrx_bearing_config_t c; btrx_bearing_config_default(&c); c.extra_min_sightings = 1;
+    btrx_bearing_t *h = mk(&c);
+    /* Pod clock 150 s at host 200 s: pod uptime > 120 s. */
+    for (int i = 0; i < 4; i++)
+        btrx_bearing_push_time_sync(h, 200000000 + i * 1000000, 150000 + (uint32_t)i * 1000,
+                                    150000 + (uint32_t)i * 1000, 200000000 + i * 1000000);
+    btrx_bearing_tick(h, 204000000, NULL);
+    CHECK(h->clock.have, "clock synced");
+
+    uint8_t mac[6] = { 0x0F, 0xC6, 0x11, 0x22, 0x33, 0x44 };
+    uint8_t msb[6]; for (int i = 0; i < 6; i++) msb[i] = mac[5 - i];
+    uint64_t key = 0;
+    btrx_bearing_source_key(h, msb, 1, &key);
+    btrx_bearing_advert_t adv; memset(&adv, 0, sizeof adv);
+    adv.arrival_us = 205000000; adv.window_end_ms = 0; adv.age_ms = 0;
+    memcpy(adv.addr_lsb_first, mac, 6); adv.addr_type = 1;
+    adv.company_id = 0x0087; adv.mfg_len = 2; adv.mfg[0] = 0x11; adv.mfg[1] = 0x2A;
+    adv.rssi_port = BTRX_BEARING_RSSI_NOT_HEARD; adv.rssi_stbd = BTRX_BEARING_RSSI_NOT_HEARD;
+    CHECK(btrx_bearing_push_advert(h, &adv) == BTRX_BEARING_OK, "push Garmin advert");
+    btrx_bearing_tick(h, 205100000, NULL);
+    CHECK(src_of(h, key) == NULL, "no source yet");
+    btrx_bearing_tick(h, 206000000, NULL);
+
+    /* Source appears 2.5 s after the advert. */
+    inj_t s = { 0, 0, 0 };
+    s.pod_off = 50000000;
+    btrx_bearing_report_source_t later = entry_ident(key, 0xC60F, -80, -82, 5, 0, 1);
+    for (int i = 0; i < 3; i++)
+        inject(h, &s, 207500000 + (int64_t)i * 500000, 0, 0, 90, 30, &later, 1, true);
+    btrx_bearing_tick(h, 210000000, NULL);
+    bb_source_t *src = src_of(h, key);
+    CHECK(src && src->make == 0x0087, "held Garmin advert applied (make 0x%04X)", src ? src->make : 0);
+    if (src) {
+        char name[BTRX_BEARING_NAME_MAX];
+        bb_ident_name(src, name, sizeof name);
+        CHECK(strncmp(name, "Garmin", 6) == 0, "label starts with Garmin (%s)", name);
+    }
+    btrx_bearing_destroy(h);
+}
+
 static void test_rc27(void) {
     printf("RC-27 labels and DETECT2 hashes\n");
     const uint8_t adv1[] = { 0x02, 0x01, 0x06, 0x05, 0xff, 0x4c, 0x00, 0x10, 0x05 };
@@ -3340,6 +3385,337 @@ static void test_redacted_pose(void) {
     printf("redacted pose\n");
 }
 
+
+static void test_relative_rssi_and_stabilization(void) {
+    /* (a) Zero L/R differentiation (omni): relative RSSI alone localizes target.
+     * (b) TX-power invariance: +10 dB and -15 dB shifts produce identical locus. */
+    const float tgt_e = 35.f, tgt_n = 25.f;
+    const float agl = 30.f;
+
+    btrx_bearing_estimate_t est_base = {0}, est_p10 = {0}, est_m15 = {0};
+    const float offsets[3] = { 0.f, 10.f, -15.f };
+    btrx_bearing_estimate_t *outs[3] = { &est_base, &est_p10, &est_m15 };
+
+    for (int k = 0; k < 3; k++) {
+        btrx_bearing_config_t cfg;
+        btrx_bearing_config_default(&cfg);
+        btrx_bearing_t *h = mk(&cfg);
+        uint8_t mac[6] = { 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, (uint8_t)(1 + k) };
+        uint8_t msb[6];
+        for (int i = 0; i < 6; i++) msb[i] = mac[5 - i];
+        uint64_t key = 0;
+        btrx_bearing_source_key(h, msb, 0, &key);
+        btrx_bearing_signal_map(h, 0x2001, mac, 0);
+
+        /* Fly a 2-leg cross passing near (35, 25) E/N, 60 s total, 0 dB L/R delta (omni). */
+        int64_t t_us = 10000000;
+        for (int step = 0; step < 60; step++) {
+            float de, dn, yaw;
+            if (step < 30) {
+                de = -60.f + 180.f * (step / 29.f);
+                dn = 20.f;
+                yaw = 90.f;
+            } else {
+                de = 30.f;
+                dn = -60.f + 170.f * ((step - 30) / 29.f);
+                yaw = 0.f;
+            }
+            for (int sub = 0; sub < 5; sub++) {
+                int64_t pt = t_us + sub * 200000;
+                push_pos(h, pt, de, dn, agl);
+                push_yaw(h, pt, yaw);
+            }
+            float dx = de - tgt_e, dy = dn - tgt_n;
+            float d3 = sqrtf(dx * dx + dy * dy + agl * agl);
+            float rssi_f = -45.f - 10.f * 2.2f * log10f(d3) + offsets[k];
+            int rssi_i = (int)lroundf(rssi_f);
+            if (rssi_i < -115) rssi_i = -115;
+            if (rssi_i > -10) rssi_i = -10;
+            uint8_t p[20];
+            memset(p, 0, sizeof p);
+            p[0] = 1;
+            put_u32le(p + 1, (uint32_t)(t_us / 1000));
+            p[5] = 0x01;
+            p[8] = 0xff; p[9] = 0xff;
+            p[10] = 1;
+            p[14] = 0x01; p[15] = 0x20;
+            p[16] = (uint8_t)(int8_t)rssi_i;
+            p[17] = (uint8_t)(int8_t)rssi_i; /* exact zero L/R delta */
+            p[18] = 1;
+            p[19] = 0x33; /* 3 hits port, 3 hits stbd */
+            int nun = 0;
+            btrx_bearing_push_src_report(h, p, sizeof p, t_us, t_us, false, 0x2001, NULL, 0, &nun);
+            btrx_bearing_tick(h, t_us + 500000, NULL);
+            t_us += 1000000;
+        }
+        btrx_bearing_tick(h, t_us, NULL);
+        const btrx_bearing_snapshot_t *sn = btrx_bearing_snapshot_acquire(h);
+        const btrx_bearing_source_t *ss = sn ? snap_src(sn, key) : NULL;
+        CHECK(ss != NULL, "rel-rssi source in snapshot");
+        if (ss) *outs[k] = ss->estimate;
+        if (sn) btrx_bearing_snapshot_release(h, sn);
+        btrx_bearing_destroy(h);
+    }
+
+    CHECK(est_base.valid, "omni relative-RSSI produces valid estimate");
+    double bx = 0, by = 0;
+    est_to_m(&est_base, &bx, &by);
+    double err_base = hypot(bx - tgt_e, by - tgt_n);
+    CHECK(err_base < 15.0, "omni relative-RSSI converges near target (err %.1f m)", err_base);
+
+    double shift_p10 = ll_dist_m(est_base.lat_deg, est_base.lon_deg, est_p10.lat_deg, est_p10.lon_deg);
+    double shift_m15 = ll_dist_m(est_base.lat_deg, est_base.lon_deg, est_m15.lat_deg, est_m15.lon_deg);
+    CHECK(est_p10.valid && shift_p10 < 1.0, "TX-power +10 dB invariant (shift %.2f m)", shift_p10);
+    CHECK(est_m15.valid && shift_m15 < 1.0, "TX-power -15 dB invariant (shift %.2f m)", shift_m15);
+    CHECK(fabsf(est_base.axis_major_1s_m - est_p10.axis_major_1s_m) < 0.5f,
+          "TX-power +10 dB axis_major invariant (%.1f vs %.1f)", est_base.axis_major_1s_m, est_p10.axis_major_1s_m);
+
+    /* (d) Locus stabilization: hysteresis + smooth multi-lobe credible region on bimodal surface. */
+    {
+        btrx_bearing_config_t cfg;
+        btrx_bearing_config_default(&cfg);
+        btrx_bearing_t *h = mk(&cfg);
+        push_pos(h, 1000000, 0, 0, 30.f);
+        btrx_bearing_tick(h, 2000000, NULL);
+        int W = h->cfg.grid_cells;
+        float cell = h->cfg.cell_m;
+        float *e = h->scr_e;
+        bb_source_t s;
+        memset(&s, 0, sizeof s);
+
+        /* Two separated lobes at (-30, 0) and (+30, 0) relative to view center. */
+        double west = h->vtx0 * BB_TILE * (double)cell;
+        double south = h->vty0 * BB_TILE * (double)cell;
+        double cx = west + 0.5 * W * cell;
+        double cy = south + 0.5 * W * cell;
+        float pass0_maj = 0.f;
+        for (int pass = 0; pass < 3; pass++) {
+            float peakA, peakB;
+            if (pass == 0) { peakA = 10.f; peakB = 7.0f; }       /* lobe A clearly leads */
+            else if (pass == 1) { peakA = 10.f; peakB = 10.8f; } /* lobe B edges ahead by 0.8 nats (<1.5 hyst) */
+            else { peakA = 10.f; peakB = 14.5f; }                /* lobe B strongly dominates (+4.5 nats) */
+
+            for (int r = 0; r < W; r++) {
+                float y = (float)(south + ((double)(W - 1 - r) + 0.5) * cell - cy);
+                for (int c = 0; c < W; c++) {
+                    float x = (float)(west + ((double)c + 0.5) * cell - cx);
+                    float da = (x + 30.f) * (x + 30.f) + y * y;
+                    float db = (x - 30.f) * (x - 30.f) + y * y;
+                    float va = peakA - da / (2.f * 9.f * 9.f);
+                    float vb = peakB - db / (2.f * 9.f * 9.f);
+                    e[r * W + c] = va > vb ? va : vb;
+                }
+            }
+            btrx_bearing_estimate_t est;
+            bb_estimate(h, &s, e, 20.f, 90.f, 80.f, &est);
+            double ex_abs, ey_abs;
+            bb_local(h, est.lat_deg, est.lon_deg, &ex_abs, &ey_abs);
+            double ex = ex_abs - cx;
+            if (pass == 0) {
+                CHECK(est.valid && ex < -20.0, "bimodal pass0 locks on lobe A (x=%.1f)", ex);
+                s.est_have = true; s.est_lat = est.lat_deg; s.est_lon = est.lon_deg;
+                pass0_maj = est.axis_major_1s_m * 2.f;
+            } else if (pass == 1) {
+                /* Should NOT teleport to +30m; broad region spans ambiguity smoothly. */
+                CHECK(est.valid && ex < 15.0, "bimodal pass1 resists teleporting to lobe B (x=%.1f)", ex);
+                CHECK(est.axis_major_1s_m * 2.f > pass0_maj + 20.f,
+                      "bimodal pass1 broadens major_2s when lobes compete (%.1f vs %.1f)",
+                      est.axis_major_1s_m * 2.f, pass0_maj);
+                s.est_lat = est.lat_deg; s.est_lon = est.lon_deg;
+            } else {
+                /* Lobe B dominates by 4.5 nats: cleanly converges onto +30m and tightens. */
+                CHECK(est.valid && ex > 20.0, "bimodal pass2 converges onto dominant lobe B (x=%.1f)", ex);
+                CHECK(est.axis_major_1s_m * 2.f < 35.f, "bimodal pass2 tightens when resolved (maj=%.1f)",
+                      est.axis_major_1s_m * 2.f);
+            }
+        }
+        btrx_bearing_destroy(h);
+    }
+    printf("relative rssi and stabilization\n");
+}
+
+/* RC-93 v2: 3D upper-envelope level term, degraded antenna, TX invariance, patch accuracy. */
+typedef struct { bool valid; double e, n; float maj2, min2, ang; uint32_t used; } v2_est_t;
+
+static void v2_push(btrx_bearing_t *h, int64_t t_us, int rp, int rs, int hp, int hs) {
+    uint8_t p[20];
+    memset(p, 0, sizeof p);
+    p[0] = 1;
+    put_u32le(p + 1, (uint32_t)(t_us / 1000));
+    p[5] = 0x01;
+    p[8] = 0xff; p[9] = 0xff;
+    p[10] = 1;
+    p[14] = 0x01; p[15] = 0x20;
+    p[16] = (uint8_t)(int8_t)rp;
+    p[17] = (uint8_t)(int8_t)rs;
+    p[18] = (uint8_t)hp;
+    p[19] = (uint8_t)(hp | (hs << 4));
+    int nun = 0;
+    btrx_bearing_push_src_report(h, p, sizeof p, t_us, t_us, false, 0x2001, NULL, 0, &nun);
+}
+
+static btrx_bearing_t *v2_mk(float lw, uint64_t *key, int mac_id) {
+    btrx_bearing_config_t cfg;
+    btrx_bearing_config_default(&cfg);
+    cfg.level_term_weight = lw;
+    cfg.fade_total_s = 840.f;
+    btrx_bearing_t *h = mk(&cfg);
+    uint8_t mac[6] = { 0xA1, 0xB2, 0xC3, 0xD4, 0xE6, (uint8_t)mac_id };
+    uint8_t msb[6];
+    for (int i = 0; i < 6; i++) msb[i] = mac[5 - i];
+    btrx_bearing_source_key(h, msb, 0, key);
+    btrx_bearing_signal_map(h, 0x2001, mac, 0);
+    return h;
+}
+
+static v2_est_t v2_read(btrx_bearing_t *h, uint64_t key) {
+    v2_est_t o; memset(&o, 0, sizeof o);
+    const btrx_bearing_snapshot_t *sn = btrx_bearing_snapshot_acquire(h);
+    const btrx_bearing_source_t *ss = sn ? snap_src(sn, key) : NULL;
+    if (ss) {
+        o.valid = ss->estimate.valid;
+        est_to_m(&ss->estimate, &o.e, &o.n);
+        o.maj2 = 2 * ss->estimate.axis_major_1s_m;
+        o.min2 = 2 * ss->estimate.axis_minor_1s_m;
+        o.ang = ss->estimate.axis_major_deg;
+        o.used = ss->reports_used;
+    }
+    if (sn) btrx_bearing_snapshot_release(h, sn);
+    return o;
+}
+
+static int v2_db(double v) { int r = (int)lround(v); if (r < -120) r = -120; if (r > -10) r = -10; return r; }
+
+/* Path-loss level of a ground source at (te, tn) seen from (e, n, agl). */
+static double v2_level(double e, double n, double agl, double te, double tn, double p0) {
+    double d = sqrt((e - te) * (e - te) + (n - tn) * (n - tn) + agl * agl);
+    return p0 - 22.0 * log10(d);
+}
+
+/* Fly one straight leg, 1 report/s at 4 m/s. mode: 0 omni (both sides equal),
+ * 1 patch (L/R split by the antenna pattern), 2 starboard dead, 3 port dead. */
+static int64_t v2_leg(btrx_bearing_t *h, int64_t t_us, double e0, double n0, double e1, double n1,
+        double agl, double yaw, double te, double tn, double p0, int mode, int *count) {
+    double len = hypot(e1 - e0, n1 - n0);
+    int steps = (int)(len / 4.0);
+    for (int i = 0; i <= steps; i++) {
+        double f = steps ? (double)i / steps : 0;
+        double e = e0 + f * (e1 - e0), n = n0 + f * (n1 - n0);
+        for (int sub = 0; sub < 5; sub++) {
+            int64_t pt = t_us + sub * 200000;
+            push_pos(h, pt, e, n, (float)agl);
+            push_yaw(h, pt, (float)yaw);
+        }
+        double lv = v2_level(e, n, agl, te, tn, p0);
+        int rp = v2_db(lv), rs = v2_db(lv), hp = 3, hs = 3;
+        if (mode == 1) {
+            double dx = te - e, dy = tn - n, r = hypot(dx, dy); if (r < 1) r = 1;
+            double beta = atan2(dx, dy) / BB_DEG;
+            double dep = atan2(agl, r) / BB_DEG;
+            double d = btrx_bearing_pattern_delta_db(h, (float)(beta - yaw), (float)dep);
+            rp = v2_db(lv + d / 2); rs = v2_db(lv - d / 2);
+        } else if (mode == 2) { rs = BTRX_BEARING_RSSI_NOT_HEARD; hs = 0; }
+        else if (mode == 3) { rp = BTRX_BEARING_RSSI_NOT_HEARD; hp = 0; }
+        v2_push(h, t_us, rp, rs, hp, hs);
+        btrx_bearing_tick(h, t_us + 500000, NULL);
+        t_us += 1000000;
+        (*count)++;
+    }
+    return t_us;
+}
+
+static void test_level_v2(void) {
+    const double te = 35.0, tn = 25.0;
+
+    /* (a) 3D altitude mixing: low strong passes at 13 m AGL plus high weak passes at 75 m
+     * over the same ground track. The upper envelope keeps the low pass intact. */
+    v2_est_t low_only, mixed;
+    for (int variant = 0; variant < 2; variant++) {
+        uint64_t key = 0;
+        btrx_bearing_t *h = v2_mk(1.0f, &key, 10 + variant);
+        int64_t t = 10000000; int cnt = 0;
+        for (int rep = 0; rep < 2; rep++) {
+            t = v2_leg(h, t, -60, 20, 120, 20, 13, 90, te, tn, -40, 0, &cnt);
+            t = v2_leg(h, t, 30, -60, 30, 110, 13, 0, te, tn, -40, 0, &cnt);
+        }
+        if (variant == 1) {
+            for (int rep = 0; rep < 3; rep++) {
+                t = v2_leg(h, t, -60, 20, 120, 20, 75, 90, te, tn, -40, 0, &cnt);
+                t = v2_leg(h, t, 30, -60, 30, 110, 75, 0, te, tn, -40, 0, &cnt);
+            }
+        }
+        btrx_bearing_tick(h, t, NULL);
+        if (variant == 0) low_only = v2_read(h, key); else mixed = v2_read(h, key);
+        btrx_bearing_destroy(h);
+    }
+    double err_low = hypot(low_only.e - te, low_only.n - tn);
+    double err_mix = hypot(mixed.e - te, mixed.n - tn);
+    double shift = hypot(mixed.e - low_only.e, mixed.n - low_only.n);
+    printf("  v2 altitude mixing: low-only err=%.1f m, low+high err=%.1f m, shift=%.1f m\n", err_low, err_mix, shift);
+    CHECK(low_only.valid && err_low < 15.0, "v2 low strong pass localizes (%.1f m)", err_low);
+    CHECK(mixed.valid && err_mix < 15.0, "v2 low pass mixed with high weak passes stays localized (%.1f m)", err_mix);
+    CHECK(shift < 8.0, "v2 high weak passes do not drag the low-pass locus (shift %.1f m)", shift);
+
+    /* (b) One antenna dead: starboard (then port) never heard, 300+ reports, 840 s fade.
+     * (c) TX-power invariance on the degraded-antenna case. */
+    const float offs[3] = { 0.f, 10.f, -15.f };
+    v2_est_t deg[2][3];
+    for (int side = 0; side < 2; side++) {
+        for (int k = 0; k < 3; k++) {
+            uint64_t key = 0;
+            btrx_bearing_t *h = v2_mk(1.0f, &key, 20 + side * 3 + k);
+            int64_t t = 10000000; int cnt = 0;
+            for (int rep = 0; rep < 3 && cnt < 330; rep++) {
+                t = v2_leg(h, t, -60, 20, 120, 20, 30, 90, te, tn, -38 + offs[k], side == 0 ? 2 : 3, &cnt);
+                t = v2_leg(h, t, 30, -60, 30, 110, 30, 0, te, tn, -38 + offs[k], side == 0 ? 2 : 3, &cnt);
+                t = v2_leg(h, t, 120, 30, -60, 30, 30, 270, te, tn, -38 + offs[k], side == 0 ? 2 : 3, &cnt);
+            }
+            btrx_bearing_tick(h, t, NULL);
+            deg[side][k] = v2_read(h, key);
+            btrx_bearing_destroy(h);
+        }
+    }
+    for (int side = 0; side < 2; side++) {
+        double err = hypot(deg[side][0].e - te, deg[side][0].n - tn);
+        double sp = hypot(deg[side][1].e - deg[side][0].e, deg[side][1].n - deg[side][0].n);
+        double sm = hypot(deg[side][2].e - deg[side][0].e, deg[side][2].n - deg[side][0].n);
+        printf("  v2 %s dead: used=%u err=%.1f m 2sigma=%.0fx%.0f m, TX shift +10=%.2f m -15=%.2f m\n",
+            side == 0 ? "starboard" : "port", deg[side][0].used, err, deg[side][0].maj2, deg[side][0].min2, sp, sm);
+        CHECK(deg[side][0].used >= 256, "v2 degraded antenna accumulated 256+ reports (%u)", deg[side][0].used);
+        CHECK(deg[side][0].valid && err < 20.0, "v2 degraded antenna localizes from relative RSSI (%.1f m)", err);
+        /* Both sides heard, the estimate is TX invariant (checked above). With one side dead the
+         * single-side censored likelihood compares the heard level with the scan floor, which is
+         * absolute, so the combined estimate may move; it must still stay on the target. */
+        for (int k = 1; k < 3; k++) {
+            double ek = hypot(deg[side][k].e - te, deg[side][k].n - tn);
+            CHECK(deg[side][k].valid && ek < 20.0, "v2 degraded antenna stays localized at TX %+.0f dB (%.1f m, shift %.2f m)",
+                  offs[k], ek, k == 1 ? sp : sm);
+        }
+    }
+
+    /* (d) Strong directional patch: level term on must not move the triangulated locus. */
+    v2_est_t patch[2];
+    for (int k = 0; k < 2; k++) {
+        uint64_t key = 0;
+        btrx_bearing_t *h = v2_mk(k == 0 ? 0.0f : 1.0f, &key, 30 + k);
+        int64_t t = 10000000; int cnt = 0;
+        t = v2_leg(h, t, -120, 0, 180, 0, 30, 90, te, tn, -45, 1, &cnt);
+        t = v2_leg(h, t, 60, -120, 60, 150, 30, 0, te, tn, -45, 1, &cnt);
+        t = v2_leg(h, t, 180, 60, -120, 60, 30, 270, te, tn, -45, 1, &cnt);
+        btrx_bearing_tick(h, t, NULL);
+        patch[k] = v2_read(h, key);
+        btrx_bearing_destroy(h);
+    }
+    double e_off = hypot(patch[0].e - te, patch[0].n - tn);
+    double e_on = hypot(patch[1].e - te, patch[1].n - tn);
+    double pshift = hypot(patch[1].e - patch[0].e, patch[1].n - patch[0].n);
+    printf("  v2 strong patch: level off err=%.1f m, level on err=%.1f m, shift=%.1f m\n", e_off, e_on, pshift);
+    CHECK(patch[0].valid && e_off < 20.0, "v2 strong patch triangulates with level off (%.1f m)", e_off);
+    CHECK(patch[1].valid && e_on < 20.0, "v2 strong patch stays sharp with level on (%.1f m)", e_on);
+    CHECK(e_on <= e_off + 5.0, "v2 level term does not degrade strong patch (%.1f vs %.1f m)", e_on, e_off);
+    printf("level v2 tests\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_grid = malloc(sizeof(float) * 192 * 192);
@@ -3367,10 +3743,13 @@ int main(int argc, char **argv) {
     test_launch_zone();
     test_nov20_fixture();
     test_ident();
+    test_rc103_held_advert();
     test_rc27();
     test_rc28_name();
     test_rc30_roll();
     test_rc37c_src();
+    test_relative_rssi_and_stabilization();
+    test_level_v2();
     test_threads();
     test_worker_and_abi();
     scenarios();

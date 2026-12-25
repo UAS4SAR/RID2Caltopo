@@ -501,6 +501,19 @@ class MapCoverageController(
     }
 
     /**
+     * Publish guard: true when the saved grid behind [archiveId] for [mode] has at least one green cell.
+     * GeoTIFFs keep only green cells, so publishing without any would upload a blank sheet. Export is not guarded.
+     * If the saved grid cannot be loaded, publishing proceeds as before.
+     */
+    fun publishHasGreenCoverage(directory: java.io.File, mode: CoverageSensorMode, archiveId: String): Boolean {
+        val entry = listArchives(directory).firstOrNull { it.archiveId == archiveId } ?: return true
+        val g = MapCoverageGrid()
+        val loaded = runCatching { MapCoverageArchiveStore.loadModeGrid(g, directory, entry, mode) }.getOrDefault(false)
+        if (!loaded) return true
+        return MapCoverageGeoTiff.hasGreenCells(g, settings)
+    }
+
+    /**
      * GeoTIFF to publish for [mode]. A combined snapshot's IR half is written beside its IR archive grid
      * (`<id>-ir.publish.tif`) so the snapshot's own GeoTIFFs are left as archived.
      */

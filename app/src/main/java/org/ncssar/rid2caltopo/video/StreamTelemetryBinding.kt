@@ -125,6 +125,7 @@ object StreamFlightActivityRegistry {
     private var livePublishers: Set<String> = emptySet()
     private val acceptedStreamPositions = mutableMapOf<String, Long>()
     private val lastTelemetryElapsedMs = mutableMapOf<String, Long>()
+    private val lastPublisherStoppedAtMs = mutableMapOf<String, Long>()
 
     @JvmStatic
     fun bindRuntime(streamDesignator: String, remoteId: String) {
@@ -155,6 +156,14 @@ object StreamFlightActivityRegistry {
     fun replaceLivePublishers(designators: Collection<String>, observedAtMs: Long) {
         val normalized = designators.map(::normalizeDesignator).filter(String::isNotEmpty).toSet()
         synchronized(lock) {
+            for (stopped in livePublishers) {
+                if (stopped !in normalized) {
+                    lastPublisherStoppedAtMs[stopped] = observedAtMs
+                }
+            }
+            for (active in normalized) {
+                lastPublisherStoppedAtMs.remove(active)
+            }
             livePublishers = normalized
         }
     }
@@ -212,6 +221,17 @@ object StreamFlightActivityRegistry {
         }
     }
 
+    @JvmStatic
+    fun lastVideoStoppedAtMsForRemoteId(remoteId: String): Long {
+        val remote = remoteId.trim()
+        if (remote.isEmpty()) return 0L
+        synchronized(lock) {
+            val designators = boundDesignatorsForRemoteIdLocked(remote)
+            if (designators.any { it in livePublishers }) return 0L
+            return designators.mapNotNull { lastPublisherStoppedAtMs[it] }.maxOrNull() ?: 0L
+        }
+    }
+
     internal fun resetForTests() {
         synchronized(lock) {
             runtimeBindings.clear()
@@ -219,6 +239,7 @@ object StreamFlightActivityRegistry {
             livePublishers = emptySet()
             acceptedStreamPositions.clear()
             lastTelemetryElapsedMs.clear()
+            lastPublisherStoppedAtMs.clear()
         }
     }
 

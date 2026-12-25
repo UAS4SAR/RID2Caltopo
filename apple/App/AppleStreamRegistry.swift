@@ -214,6 +214,10 @@ final class AppleStreamRegistry: ObservableObject {
         return flightActivity.activityByAircraftID(at: date)
     }
 
+    func pairedVideoStoppedAtByAircraftID() -> [String: Date] {
+        flightActivity.videoStoppedAtByAircraftID()
+    }
+
     func djiSEILastActivityByAircraftID() -> [String: Date] {
         sessions.reduce(into: [:]) { result, session in
             guard let aircraftID = flightActivity.boundAircraftID(for: session.id),

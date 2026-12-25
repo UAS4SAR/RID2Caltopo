@@ -315,7 +315,7 @@ object MapCoverageRuntime {
     private fun deviceId(): String = runCatching { CaltopoMap.GetMyUUID() }.getOrDefault("")
 
     fun coverageSheetTitle(): String = coverageSheetTitle(controllerRef.selectedMode)
-    fun coverageSheetTitle(mode: CoverageSensorMode): String = MapCoveragePublisher.sheetTitle(deviceName(), mode)
+    fun coverageSheetTitle(mode: CoverageSensorMode): String = MapCoveragePublisher.datedSheetTitle(deviceName(), mode)
 
     /** Selects the Visual or IR coverage shown and acted on. */
     fun selectMode(mode: CoverageSensorMode) {
@@ -372,12 +372,14 @@ object MapCoverageRuntime {
 
     /** Other mode's deterministic id; the legacy (pre-split) sheet id is never a candidate for either mode. */
     private fun otherModeId(mapId: String, mode: CoverageSensorMode) =
-        MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, if (mode == CoverageSensorMode.IR) CoverageSensorMode.VISUAL else CoverageSensorMode.IR)
+        MapCoveragePublisher.datedDeterministicSheetId(deviceId(), mapId, if (mode == CoverageSensorMode.IR) CoverageSensorMode.VISUAL else CoverageSensorMode.IR,
+            MapCoveragePublisher.dayPrefix())
 
     /** Candidate ids of this device's coverage sheet, best first. */
     private fun sheetCandidates(mapId: String, mode: CoverageSensorMode): List<String> {
-        val det = MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, mode)
-        val stored = storedSheetId(mapId, mode)
+        val det = MapCoveragePublisher.datedDeterministicSheetId(deviceId(), mapId, mode, MapCoveragePublisher.dayPrefix())
+        // A stored id from an earlier day's sheet must not be updated or removed by today's publish/remove.
+        val stored = MapCoveragePublisher.storedSheetIdForTitle(mapSheets(), storedSheetId(mapId, mode), coverageSheetTitle(mode))
         val matched = MapCoveragePublisher.matchExistingSheet(
             mapSheets().filterNot { it.id.equals(otherModeId(mapId, mode), true) }, det, stored, coverageSheetTitle(mode))
         return listOfNotNull(matched, stored, det).filterNot { it.equals(otherModeId(mapId, mode), true) }
@@ -498,6 +500,12 @@ object MapCoverageRuntime {
             org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, msg)
             return@withContext Result.failure(Exception(msg))
         }
+        if (!controllerRef.publishHasGreenCoverage(cluesDir(), mode, req.archiveId)) {
+            val msg = "No green coverage to publish."
+            _publishStatus.value = msg
+            org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, msg)
+            return@withContext Result.failure(Exception(msg))
+        }
         val entry = controllerRef.listArchives(cluesDir()).firstOrNull { it.archiveId == req.archiveId } ?: controllerRef.lastArchiveEntry
         val mapId = runCatching { CaltopoMap.GetMapId() }.getOrDefault("")
         if (mapId.isBlank()) {
@@ -506,19 +514,18 @@ object MapCoverageRuntime {
             org.ncssar.rid2caltopo.data.CaltopoClient.CTWarn(tag, "publish aborted: no map connected")
             return@withContext Result.failure(Exception(msg))
         }
-        val folderStart = entry?.startTimeMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
-        val folderId = runCatching { CaltopoMap.resolveArchiveFolderIdForFlight(folderStart) }.getOrNull()?.takeIf { it.isNotBlank() }
+        // Map Sheets are not filed in the Archive Directory; let CalTopo place them (folderId null).
         org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag,
-            "publish start archive=${req.archiveId} bytes=${req.byteCount} folder=${if (folderId != null) "archive" else "none"}")
+            "publish start archive=${req.archiveId} bytes=${req.byteCount} folder=none")
         val title = coverageSheetTitle(mode)
-        val det = MapCoveragePublisher.deterministicSheetId(deviceId(), mapId, mode)
+        val det = MapCoveragePublisher.datedDeterministicSheetId(deviceId(), mapId, mode, MapCoveragePublisher.dayPrefix())
         val matched = MapCoveragePublisher.matchExistingSheet(
-            mapSheets().filterNot { it.id.equals(otherModeId(mapId, mode), true) }, det, storedSheetId(mapId, mode), title)
+            mapSheets().filterNot { it.id.equals(otherModeId(mapId, mode), true) }, det, MapCoveragePublisher.storedSheetIdForTitle(mapSheets(), storedSheetId(mapId, mode), title), title)
         val outcome = MapCoveragePublisher.publish(
             mapId = mapId,
             geoTiff = req.geoTiffFile,
             title = title,
-            folderId = folderId,
+            folderId = null,
             transport = publishTransport,
             targetSheetId = matched ?: det,
             allowNullIdFallback = matched == null,
@@ -531,7 +538,7 @@ object MapCoverageRuntime {
                 val msg = "Published to CalTopo: ${outcome.title}" + if (outcome.updatedInPlace) " (updated in place)" else ""
                 _publishStatus.value = msg
                 _archiveSummary.value = msg
-                org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag, "publish ok archive=${req.archiveId} folder=${if (outcome.folderId != null) "archive" else "none"}")
+                org.ncssar.rid2caltopo.data.CaltopoClient.CTInfo(tag, "publish ok archive=${req.archiveId} folder=${if (outcome.folderId != null) "set" else "none"}")
                 Result.success(outcome)
             }
             is MapCoveragePublisher.Outcome.Failed -> {

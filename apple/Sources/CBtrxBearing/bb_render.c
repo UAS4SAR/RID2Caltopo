@@ -210,8 +210,9 @@ void bb_publish(btrx_bearing_t *h, int64_t now_us) {
         o->peak_alpha = peak;
         o->alpha = alpha;
         if (in_window > 0) {
+            bb_level_term(h, s, now_us, h->scr_e, eff);
             bb_cover_penalty(h, s, now_us, h->scr_e);
-            bb_estimate(h, h->scr_e, eff, yaw_span, baseline, &o->estimate);
+            bb_estimate(h, s, h->scr_e, eff, yaw_span, baseline, &o->estimate);
         }
         else { memset(&o->estimate, 0, sizeof o->estimate); o->estimate.second_lat_deg = o->estimate.second_lon_deg = NAN; }
         /* suggested own aircraft: no estimate until the user decides (Nov 16) */

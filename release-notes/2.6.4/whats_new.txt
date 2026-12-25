@@ -1,0 +1,5 @@
+Latest changes:
+- Published Map Sheets and GeoTIFF exports now keep only confirmed green coverage (the live overlay keeps the full ramp) and decline cleanly if none exists yet.
+- Published Map Sheets now use CalTopo's default placement, start with the local date (e.g., 25Dec ...), and create a separate sheet each day.
+- Fixed stale repeat altitude warnings after climb or descent changes.
+- Suppressed false "Drone Signal Lost" alerts on the ground or right after stopping video.

@@ -2485,6 +2485,66 @@ func operationalDeviceNamePreservesExplicitOverrideAndRejectsOpaqueHostname() {
         hasPreviouslyExceededBridgeDistance: true
     ))
     #expect(!returned.alert)
+
+    let landedAwayFromTakeoff = OperationalSignalLossPolicy.evaluate(.init(
+        signalIdleSeconds: 20,
+        trackTelemetryIdleSeconds: 20,
+        pairedSEIIdleSeconds: 15,
+        learnedIntervalSeconds: nil,
+        learnedSamples: 0,
+        distanceFromDeviceFeet: 500,
+        distanceFromTakeoffFeet: 600,
+        bridgeCheckDistanceFeet: 300,
+        maximumTrackDelaySeconds: 30,
+        hasPreviouslyExceededBridgeDistance: true,
+        landed: true
+    ))
+    #expect(!landedAwayFromTakeoff.alert)
+
+    let recentlyStoppedVideo = OperationalSignalLossPolicy.evaluate(.init(
+        signalIdleSeconds: 20,
+        trackTelemetryIdleSeconds: 20,
+        pairedSEIIdleSeconds: 12,
+        learnedIntervalSeconds: nil,
+        learnedSamples: 0,
+        distanceFromDeviceFeet: 500,
+        distanceFromTakeoffFeet: 600,
+        bridgeCheckDistanceFeet: 300,
+        maximumTrackDelaySeconds: 30,
+        hasPreviouslyExceededBridgeDistance: true,
+        videoStreamStoppedSecondsAgo: 12
+    ))
+    #expect(!recentlyStoppedVideo.alert)
+
+    let videoStoppedPastGrace = OperationalSignalLossPolicy.evaluate(.init(
+        signalIdleSeconds: 20,
+        trackTelemetryIdleSeconds: 20,
+        pairedSEIIdleSeconds: 30,
+        learnedIntervalSeconds: nil,
+        learnedSamples: 0,
+        distanceFromDeviceFeet: 500,
+        distanceFromTakeoffFeet: 600,
+        bridgeCheckDistanceFeet: 300,
+        maximumTrackDelaySeconds: 30,
+        hasPreviouslyExceededBridgeDistance: true,
+        videoStreamStoppedSecondsAgo: 30
+    ))
+    #expect(videoStoppedPastGrace.alert)
+
+    #expect(OperationalSignalLossPolicy.isLanded(grounded: true, heightMeters: 20, speedMetersPerSecond: 5))
+    #expect(!OperationalSignalLossPolicy.isLanded(grounded: false, heightMeters: 0.5, speedMetersPerSecond: 0))
+    #expect(OperationalSignalLossPolicy.isLanded(grounded: nil, heightMeters: 1.2, speedMetersPerSecond: 0.1))
+    #expect(!OperationalSignalLossPolicy.isLanded(grounded: nil, heightMeters: 15.0, speedMetersPerSecond: 0.0))
+
+    var activity = PairedVideoFlightActivityStore()
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    activity.pair(streamID: "1sar7djmtrc4td", aircraftID: "DRONE1")
+    activity.publisherStarted(streamID: "1sar7djmtrc4td", at: t0)
+    #expect(activity.videoStoppedAtByAircraftID()["DRONE1"] == nil)
+    activity.publisherStopped(streamID: "1sar7djmtrc4td", at: t0.addingTimeInterval(10))
+    #expect(activity.videoStoppedAtByAircraftID()["DRONE1"] == t0.addingTimeInterval(10))
+    activity.publisherStarted(streamID: "1sar7djmtrc4td", at: t0.addingTimeInterval(20))
+    #expect(activity.videoStoppedAtByAircraftID()["DRONE1"] == nil)
 }
 
 @Test func bridgeAudioMonitoringPausesOnlyWhenEveryActiveFlightHasFreshPairedSEI() {

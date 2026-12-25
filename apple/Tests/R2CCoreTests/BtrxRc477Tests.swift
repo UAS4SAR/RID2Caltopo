@@ -291,4 +291,27 @@ final class BtrxRc477Tests: XCTestCase {
             return UInt8(s[start..<end], radix: 16)!
         }
     }
+
+    func testBtrxClueIncludesPilotDesignatorAndTrackLabel() {
+        let body = BtrxRc477.clueDescription(
+            BtrxRc477.ClueText(maker: "Garmin", lastRssiDbm: -80, maxRssiDbm: -71, reports: 147, timeText: "2:52 PM PST"))
+        let out = BtrxRc477.withAircraftIdentity(body, pilot: "Ken", designator: "1sar7DjMtrc4td", trackLabel: "1sar7DjMtrc4td_144729Dec24")
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(lines[0], "found by: Ken")
+        XCTAssertEqual(lines[1], "Designator: 1sar7DjMtrc4td")
+        XCTAssertEqual(lines[2], "Track label: 1sar7DjMtrc4td_144729Dec24")
+        XCTAssertEqual(lines.dropFirst(3).joined(separator: "\n"), body)
+        XCTAssertEqual(BtrxRc477.withAircraftIdentity(out, pilot: "Ken", designator: "1sar7DjMtrc4td", trackLabel: "1sar7DjMtrc4td_144729Dec24"), out)
+    }
+
+    func testBtrxClueOmitsBlankAircraftIdentity() {
+        let body = "Maker: Garmin\nEstimated from BTRX bearings; not a GPS fix of the device"
+        XCTAssertEqual(BtrxRc477.withAircraftIdentity(body, pilot: nil, designator: nil, trackLabel: nil), body)
+        XCTAssertEqual(BtrxRc477.withAircraftIdentity(body, pilot: "  ", designator: "", trackLabel: " \n"), body)
+        let partial = BtrxRc477.withAircraftIdentity(body, pilot: "", designator: "1sar7DjMtrc4td", trackLabel: nil)
+        XCTAssertEqual(partial, "Designator: 1sar7DjMtrc4td\n" + body)
+        XCTAssertFalse(partial.contains("found by"))
+        XCTAssertFalse(partial.contains("Track label"))
+        XCTAssertEqual(BtrxRc477.withAircraftIdentity(body, pilot: " Ken ", designator: nil, trackLabel: "  "), "found by: Ken\n" + body)
+    }
 }

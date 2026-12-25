@@ -862,7 +862,14 @@ struct RIDTrackMapView: View {
             return
         }
         let observation = track.lastObservation
-        let jpeg = await Task.detached { btrxClueJPEG(title: box.title, body: box.body) }.value
+        // Pilot, drone designator and track label of the bound aircraft, as normal clues record them.
+        let identity = identityStore.identity(for: aircraftID)
+        let designator = identity?.mappedID ?? aircraftID
+        let trackLabel = CaltopoTrackLabel.androidCompatible(
+            baseLabel: identity?.displayLabel ?? aircraftID, firstWaypointAt: track.flightStartedAt)
+        let body = BtrxRc477.withAircraftIdentity(
+            box.body, pilot: identity?.pilotCallsign, designator: designator, trackLabel: trackLabel)
+        let jpeg = await Task.detached { btrxClueJPEG(title: box.title, body: body) }.value
         guard !jpeg.isEmpty else {
             clueError = "Clue could not be saved locally; it was not submitted."
             return
@@ -870,7 +877,7 @@ struct RIDTrackMapView: View {
         let draft = AppleClueDraft(
             capturedAt: box.captured,
             aircraftID: aircraftID,
-            designator: identityStore.identity(for: aircraftID)?.mappedID ?? aircraftID,
+            designator: designator,
             droneLatitude: observation.latitude,
             droneLongitude: observation.longitude,
             droneAltitudeMeters: observation.altitudeMeters,
@@ -882,7 +889,7 @@ struct RIDTrackMapView: View {
             atoMeters: nil,
             gimbalAngleDegrees: -90,
             title: box.title,
-            description: box.body,
+            description: body,
             binding: binding
         )
         do {
@@ -1246,7 +1253,7 @@ struct RIDTrackMapView: View {
         }
         .sheet(isPresented: $showMapCoverage) {
             NavigationStack {
-                MapCoverageSettingsView(caltopoSettings: caltopoSettings, trackFolderName: orgSettings.trackFolder)
+                MapCoverageSettingsView(caltopoSettings: caltopoSettings)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showMapCoverage = false } } }
             }
         }

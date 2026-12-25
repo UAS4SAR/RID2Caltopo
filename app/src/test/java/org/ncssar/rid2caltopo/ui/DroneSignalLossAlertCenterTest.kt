@@ -243,4 +243,91 @@ class DroneSignalLossAlertCenterTest {
             )
         )
     }
+
+    @Test
+    fun isLandedOnGround_suppressesExplicitGroundOrLowStationary() {
+        assertEquals(
+            true,
+            DroneSignalLossAlertCenter.isLandedOnGround(
+                reportedAirborne = false,
+                ridHeightMeters = 15.0,
+                stationaryRidReports = false
+            )
+        )
+        assertEquals(
+            true,
+            DroneSignalLossAlertCenter.isLandedOnGround(
+                reportedAirborne = null,
+                ridHeightMeters = 1.5,
+                stationaryRidReports = true
+            )
+        )
+        assertEquals(
+            false,
+            DroneSignalLossAlertCenter.isLandedOnGround(
+                reportedAirborne = true,
+                ridHeightMeters = 1.0,
+                stationaryRidReports = true
+            )
+        )
+        assertEquals(
+            false,
+            DroneSignalLossAlertCenter.isLandedOnGround(
+                reportedAirborne = null,
+                ridHeightMeters = 25.0,
+                stationaryRidReports = true
+            )
+        )
+    }
+
+    @Test
+    fun recentVideoStop_suppressesDuringGraceWindowAndExpiresAfterward() {
+        val stoppedAt = 100_000L
+        assertEquals(
+            true,
+            DroneSignalLossAlertCenter.shouldSuppressForRecentVideoStop(
+                videoStoppedAtMs = stoppedAt,
+                nowMs = stoppedAt + 12_000L
+            )
+        )
+        assertEquals(
+            true,
+            DroneSignalLossAlertCenter.shouldSuppressForRecentVideoStop(
+                videoStoppedAtMs = stoppedAt,
+                nowMs = stoppedAt + DroneSignalLossAlertCenter.VIDEO_STOP_GRACE_MS
+            )
+        )
+        assertEquals(
+            false,
+            DroneSignalLossAlertCenter.shouldSuppressForRecentVideoStop(
+                videoStoppedAtMs = stoppedAt,
+                nowMs = stoppedAt + DroneSignalLossAlertCenter.VIDEO_STOP_GRACE_MS + 1L
+            )
+        )
+        assertEquals(
+            false,
+            DroneSignalLossAlertCenter.shouldSuppressForRecentVideoStop(
+                videoStoppedAtMs = 0L,
+                nowMs = stoppedAt + 1_000L
+            )
+        )
+    }
+
+    @Test
+    fun streamFlightActivityRegistry_recordsVideoStopAndClearsOnRestart() {
+        org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.resetForTests()
+        try {
+            org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.bindRuntime("1sar7djmtrc4td", "DRONE1")
+            org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.replaceLivePublishers(listOf("1sar7djmtrc4td"), 10_000L)
+            assertEquals(0L, org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.lastVideoStoppedAtMsForRemoteId("DRONE1"))
+
+            org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.replaceLivePublishers(emptyList(), 20_000L)
+            assertEquals(20_000L, org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.lastVideoStoppedAtMsForRemoteId("DRONE1"))
+
+            org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.replaceLivePublishers(listOf("1sar7djmtrc4td"), 25_000L)
+            assertEquals(0L, org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.lastVideoStoppedAtMsForRemoteId("DRONE1"))
+        } finally {
+            org.ncssar.rid2caltopo.video.StreamFlightActivityRegistry.resetForTests()
+        }
+    }
 }

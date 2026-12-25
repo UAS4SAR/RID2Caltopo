@@ -292,4 +292,17 @@ class MapCoveragePublisherTest {
         assertTrue(out is MapCoveragePublisher.Outcome.Failed)
         assertEquals(listOf("POST /api/v1/rendergeo", "DELETE /api/v1/map/MAP/MapGeoImage/sheet-7"), t.calls)
     }
+
+    @Test fun mapSheetPublishWithoutFolderSendsNullFolderId() {
+        val t = FakeTransport(
+            ok("""{"id":"job-1","manual":false}"""),
+            mutableListOf(ok(doneJson)),
+            ok("""{"id":"feature-1"}"""),
+        )
+        val out = run(t, folder = null)
+        assertTrue(out.toString(), out is MapCoveragePublisher.Outcome.Published)
+        assertNull((out as MapCoveragePublisher.Outcome.Published).folderId)
+        val attach = t.posts.first { it.first == "/api/v1/map/MAP123/MapGeoImage" }.second
+        assertTrue(attach.getJSONObject("properties").isNull("folderId"))
+    }
 }

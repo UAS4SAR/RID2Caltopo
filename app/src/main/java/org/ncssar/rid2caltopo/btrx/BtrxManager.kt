@@ -82,6 +82,8 @@ object BtrxManager {
     private val requested = mutableSetOf<String>()
     private val arbiter = BtrxLinkArbiter()
     private var bleStatus = LinkStatus(LinkKind.BLUETOOTH, LinkPhase.OFF)
+    /** Worker: Desk Pod node of the last completed configuration in this process (kept across link drops). */
+    private var lastConfiguredDeskNode: Long? = null
 
     val logger = object : BtrxClient.Logger {
         override fun info(message: String) = CaltopoClient.CTInfo(TAG, message)
@@ -390,10 +392,17 @@ object BtrxManager {
         override fun onConfigured(localNode: Long) {
             model.onConfigured(localNode)
             worker.execute {
-                model.endPinpointTemp(BtrxPodMuteSync.REASON_RESET)
-                bearing.onConnected()
-                _pinpoint.value = null
-                _pinpointOthersMuted.value = false
+                // Dec 22 2026: a reconnect to the same Desk Pod keeps the displayed BTRX state.
+                val clearDisplay = BtrxDisplaySession.reconnectClearsDisplay(lastConfiguredDeskNode, localNode)
+                lastConfiguredDeskNode = localNode
+                if (clearDisplay) {
+                    model.endPinpointTemp(BtrxPodMuteSync.REASON_RESET)
+                }
+                bearing.onConnected(clearDisplay)
+                if (clearDisplay) {
+                    _pinpoint.value = null
+                    _pinpointOthersMuted.value = false
+                }
             }
         }
         override fun onConnectBacklogDrained() {

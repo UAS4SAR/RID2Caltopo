@@ -573,7 +573,10 @@ void bb_ident_advert(btrx_bearing_t *h, const btrx_bearing_advert_t *a) {
     btrx_bearing_ident_t id;
     btrx_bearing_interpret_advert(a, &id);
     int64_t t;
-    if (h->clock.have)
+    /* NEW_SIGNAL full records carry no window end (window_end_ms 0): time them by arrival,
+     * otherwise t = clock.off_us (~ -pod uptime) and apply_adv_memory drops the held advert
+     * once the pod has been up for more than 120 s (Dec 25 2026: Garmin 0x0087 not labelled). */
+    if (h->clock.have && a->window_end_ms != 0)
         t = (int64_t)a->window_end_ms * 1000 + h->clock.off_us;
     else
         t = a->arrival_us;

@@ -446,6 +446,8 @@ public struct OperationalSignalLossInput: Sendable, Equatable {
     public let bridgeCheckDistanceFeet: Double
     public let maximumTrackDelaySeconds: Double
     public let hasPreviouslyExceededBridgeDistance: Bool
+    public let landed: Bool
+    public let videoStreamStoppedSecondsAgo: Double?
 
     public init(
         signalIdleSeconds: Double,
@@ -457,7 +459,9 @@ public struct OperationalSignalLossInput: Sendable, Equatable {
         distanceFromTakeoffFeet: Double?,
         bridgeCheckDistanceFeet: Double,
         maximumTrackDelaySeconds: Double,
-        hasPreviouslyExceededBridgeDistance: Bool
+        hasPreviouslyExceededBridgeDistance: Bool,
+        landed: Bool = false,
+        videoStreamStoppedSecondsAgo: Double? = nil
     ) {
         self.signalIdleSeconds = signalIdleSeconds
         self.trackTelemetryIdleSeconds = trackTelemetryIdleSeconds ?? signalIdleSeconds
@@ -469,6 +473,8 @@ public struct OperationalSignalLossInput: Sendable, Equatable {
         self.bridgeCheckDistanceFeet = bridgeCheckDistanceFeet
         self.maximumTrackDelaySeconds = maximumTrackDelaySeconds
         self.hasPreviouslyExceededBridgeDistance = hasPreviouslyExceededBridgeDistance
+        self.landed = landed
+        self.videoStreamStoppedSecondsAgo = videoStreamStoppedSecondsAgo
     }
 }
 
@@ -479,6 +485,23 @@ public struct OperationalSignalLossDecision: Sendable, Equatable {
 }
 
 public enum OperationalSignalLossPolicy {
+    public static let landedMaxHeightMeters: Double = 3.0
+    public static let landedMaxSpeedMetersPerSecond: Double = 0.5
+    public static let videoStopGraceSeconds: Double = 25.0
+
+    public static func isLanded(
+        grounded: Bool?,
+        heightMeters: Double?,
+        speedMetersPerSecond: Double?
+    ) -> Bool {
+        if let grounded { return grounded }
+        guard let heightMeters, heightMeters.isFinite, heightMeters <= landedMaxHeightMeters,
+              let speedMetersPerSecond, speedMetersPerSecond.isFinite,
+              speedMetersPerSecond <= landedMaxSpeedMetersPerSecond
+        else { return false }
+        return true
+    }
+
     public static func evaluate(_ input: OperationalSignalLossInput) -> OperationalSignalLossDecision {
         let dynamic = input.learnedSamples >= 2 && (input.learnedIntervalSeconds ?? 0) > 0
             ? (input.learnedIntervalSeconds ?? 0) * 2.5
@@ -494,10 +517,15 @@ public enum OperationalSignalLossPolicy {
             input.trackTelemetryIdleSeconds,
             input.pairedSEIIdleSeconds ?? .infinity
         )
+        let recentlyStoppedVideo = input.videoStreamStoppedSecondsAgo.map {
+            $0 >= 0 && $0 <= videoStopGraceSeconds
+        } ?? false
         return OperationalSignalLossDecision(
             alert: exceeded
                 && !returnedToDevice
                 && !returnedToTakeoff
+                && !input.landed
+                && !recentlyStoppedVideo
                 && input.signalIdleSeconds > threshold
                 && redundantTelemetryIdleSeconds > threshold,
             hasExceededBridgeDistance: exceeded,

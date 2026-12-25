@@ -211,6 +211,21 @@ public enum BtrxRc477 {
         return lines.joined(separator: "\n")
     }
 
+    /// Adds the pilot, drone designator and track label of the aircraft the clue is bound to,
+    /// ahead of the device fields. A blank or missing value is left out, so no empty label line
+    /// is written. Lines already present are not repeated.
+    public static func withAircraftIdentity(_ description: String, pilot: String?, designator: String?, trackLabel: String?) -> String {
+        var head: [String] = []
+        if let pilot = pilot?.trimmingCharacters(in: .whitespacesAndNewlines), !pilot.isEmpty { head.append("found by: \(pilot)") }
+        if let designator = designator?.trimmingCharacters(in: .whitespacesAndNewlines), !designator.isEmpty { head.append("Designator: \(designator)") }
+        if let trackLabel = trackLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !trackLabel.isEmpty { head.append("Track label: \(trackLabel)") }
+        let existing = Set(description.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) })
+        let fresh = head.filter { !existing.contains($0) }
+        if fresh.isEmpty { return description }
+        let body = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? fresh.joined(separator: "\n") : fresh.joined(separator: "\n") + "\n" + body
+    }
+
     /// Drawn ring radius in metres. Below 5 becomes 5, above 2000 becomes 2000. NaN, infinite and negative stay NaN.
     public static func ringRadiusM(_ plusMinus2sM: Float) -> Double {
         let m = Double(plusMinus2sM)

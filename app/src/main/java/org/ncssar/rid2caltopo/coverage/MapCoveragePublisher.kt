@@ -76,6 +76,32 @@ object MapCoveragePublisher {
         return "$base ${mode.displayName} Coverage"
     }
 
+    private val DATE_PREFIX = Regex("^\\d{2}[A-Z][a-z]{2} ")
+
+    /** Local-time day prefix "ddMMM" (e.g. "25Dec"), English month abbreviation, never UTC. */
+    fun dayPrefix(nowMs: Long = System.currentTimeMillis(), zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String =
+        java.text.SimpleDateFormat("ddMMM", java.util.Locale.US).apply { timeZone = zone }.format(java.util.Date(nowMs))
+
+    /** "<ddMMM> <deviceName> Visual Coverage" / "<ddMMM> <deviceName> IR Coverage". Idempotent: an existing day prefix is replaced. */
+    fun datedSheetTitle(deviceName: String?, mode: CoverageSensorMode, nowMs: Long = System.currentTimeMillis(),
+                        zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        val n = deviceName?.trim().orEmpty()
+        // Already a dated sheet title: replace its day prefix rather than appending "<mode> Coverage" again.
+        if (DATE_PREFIX.containsMatchIn(n) && n.endsWith(" Coverage")) return dayPrefix(nowMs, zone) + " " + n.replace(DATE_PREFIX, "")
+        return dayPrefix(nowMs, zone) + " " + sheetTitle(deviceName, mode)
+    }
+
+    /** Repeatable sheet id per device + map + sensor mode + local day (ddMMM), so each day's sheet is separate
+     * and same-day republishes update that day's sheet. */
+    fun datedDeterministicSheetId(deviceId: String, mapId: String, mode: CoverageSensorMode, dayPrefix: String): String =
+        java.util.UUID.nameUUIDFromBytes("rid2caltopo:coverage-sheet:$deviceId:$mapId:${mode.key}:$dayPrefix".toByteArray(Charsets.UTF_8)).toString()
+
+    /** Stored published id only if that sheet is still on the map with [title] (i.e. it is this day's sheet). */
+    fun storedSheetIdForTitle(sheets: List<MapSheet>, storedId: String?, title: String): String? {
+        if (storedId.isNullOrBlank()) return null
+        return sheets.firstOrNull { it.id.equals(storedId, true) && it.title.trim() == title }?.id
+    }
+
     /** Title of the single coverage sheet published by builds before separate Visual/IR sheets. */
     fun legacySheetTitle(deviceName: String?): String {
         val n = deviceName?.trim().orEmpty()
