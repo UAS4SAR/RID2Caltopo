@@ -23,6 +23,8 @@ class BtrxOtaUpdate(
         fun setListenIgnore()
         /** False when starboard cannot be addressed (no paired Drone Pod). */
         fun sendStarboardStop(): Boolean
+        /** START (0x40) to starboard when an update ends and starboard was stopped without rebooting. */
+        fun sendStarboardStart(): Boolean = true
         fun sendDeskStop()
         fun sendDfu(target: Int, op: Int, token: Long)
         /** Stop Desk Pod reconnect and scanning while this pod's DFU link is in use. */
@@ -119,6 +121,7 @@ class BtrxOtaUpdate(
     private var lastProgress = -1
     private var transferDeadline = 0L
     private var deskHeld = false
+    private var starboardStopped = false
     private var recoverAny = false
     private var deskLinkReady = true
     private var linkDownAt = 0L
@@ -203,6 +206,7 @@ class BtrxOtaUpdate(
         if (phase == Phase.BOOTLOADER || phase == Phase.TRANSFER || inBootloader) dfu.abort()
         dfu.stopWatch()
         releaseDesk()
+        resumeStarboardIfStopped()
         log("BBOTA cancel")
         phase = Phase.CANCELLED
         message = BtrxOtaText.CANCELLED
@@ -504,6 +508,7 @@ class BtrxOtaUpdate(
             log("BBOTA stop_scan timeout")
             return
         }
+        starboardStopped = true
         log("BBOTA stop_scan sent")
         phase = Phase.STOP_SCAN
         deadline = now + STOP_SETTLE_MS
@@ -776,9 +781,18 @@ class BtrxOtaUpdate(
         transport.releaseDeskLink()
     }
 
+    private fun resumeStarboardIfStopped() {
+        if (!starboardStopped) return
+        starboardStopped = false
+        if (transport.sendStarboardStart()) {
+            log("BBOTA start_scan sent")
+        }
+    }
+
     private fun nodeOk(item: Item, build: Int) {
         item.ok = true
         item.fail = null
+        if (item.node == BtrxFirmwareOffer.Node.STARBOARD) starboardStopped = false
         dfu.stopWatch()
         log("BBOTA ${nameOf(item)} rejoined build=${hex(build)}")
         index++
@@ -788,6 +802,7 @@ class BtrxOtaUpdate(
 
     private fun finishOk() {
         releaseDesk()
+        resumeStarboardIfStopped()
         phase = Phase.DONE
         message = if (claimAllUpdated()) BtrxOtaText.allUpdated(bundled) else BtrxOtaText.FINISHED
         step = message!!
@@ -803,6 +818,7 @@ class BtrxOtaUpdate(
         item?.fail = text
         dfu.stopWatch()
         releaseDesk()
+        resumeStarboardIfStopped()
         phase = Phase.FAILED
         message = text
         step = text

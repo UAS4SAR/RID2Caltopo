@@ -2074,6 +2074,8 @@ SRC_REPORT records are 6 bytes. The payload is `14 + 6n`, n = 0 to 33. Any other
 
 GATTQ_CFG is always 6 bytes. `protect_id` is the current steering target src id, or 0xFFFF when there is none. The app never sends a 4-byte cfg. `allow_target` stays unset. A target change resends the whole cfg, at most once per 2 s; a change inside that window is sent when it elapses, or at once on reconnect or pod restart. Turning the setting off also sends 6 bytes. A 5-byte ack is still accepted (`protect_id` absent). A 7-byte ack carries `protect_id`; a longer ack uses the first 7 bytes. A 6-byte ack is malformed. SIGNAL_ACK still splits at 51 pairs.
 
+Build 0x011E (fw-v0.1.9), Query Details: GATTQ_CFG byte 0 = 2 is a targeted one-shot query. The frame stays 6 bytes; bytes 4..5 are the src_id (u16 LE) of the one source to query, not `protect_id`. `min_rssi` 0 means the -80 dBm default, `per_min` is 0, and `flags` is the usual include-RPA bit (an RPA is allowed even when that bit is clear; an NRPA is never queried). The app does not send it when the Drone Pod is not connected, its build is unknown or below 0x011E, src_id is 0 or 0xFFFF, or a query is already in flight. The pod always answers with NEW_SIGNAL TLV 0x10 for that src_id: status 0 ok, 1 partial, 2 no DIS, 3 connect fail, 4 ATT refused, 5 link lost/timeout, 6 not connectable, 7 denylist, 8 unknown src_id. Statuses 6..8 are kept (9 and above stay bad tags). The pod turns gattq off after the one-shot; the app holds its periodic on = 1 resend for 10 s after sending on = 2, and ends the query with a timeout message if no TLV 0x10 arrives in 30 s.
+
 ## RC-39
 
 Android `versionCode` 459. `versionName` stays 2.6.1. Apple `CURRENT_PROJECT_VERSION` is 459. The shared C engine is unchanged.

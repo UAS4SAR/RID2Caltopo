@@ -51,7 +51,7 @@ public enum BtrxScanGate {
 
     public static func sheetRow(mode: BtrxListenMode, gate: Result) -> SheetRow {
         let name = mode == .scan ? "Scan" : "Muted"
-        let other = mode == .scan ? "Muted" : "Scan"
+        let other = mode == .scan ? "Mute" : "Scan"
         return SheetRow(title: sheetTitle, mode: name, switchLabel: other, hint: gate.state == .READY ? nil : gate.hint)
     }
 

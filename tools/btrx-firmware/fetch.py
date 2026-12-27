@@ -105,6 +105,17 @@ def tag_commit(tag):
     raise Fail("tag %s does not point to a commit" % tag)
 
 
+def same_tree(commit, sha7):
+    """True when the asset's build commit differs from the tag commit but has the identical tree
+    (fw-v0.1.9: tag ed6b799, build commit 24d502a, same tree). Any lookup failure is a mismatch."""
+    try:
+        a = gh_json("repos/%s/commits/%s" % (REPO, commit))["commit"]["tree"]["sha"]
+        b = gh_json("repos/%s/commits/%s" % (REPO, sha7))["commit"]["tree"]["sha"]
+    except Exception:
+        return False
+    return bool(a) and a == b
+
+
 def fetch(mode):
     rel = gh_json("repos/%s/releases/latest" % REPO)
     tag = rel.get("tag_name", "")
@@ -119,7 +130,7 @@ def fetch(mode):
         raise Fail("release %s has %d assets matching btrx-rak4631-<sha7>-0x<build>-bno055-dfu.zip; need exactly one" % (tag, len(zips)))
     name, mt = zips[0]
     sha7, build = mt.group(1), mt.group(2).lower()
-    if not commit.startswith(sha7):
+    if not commit.startswith(sha7) and not same_tree(commit, sha7):
         raise Fail("%s does not carry %s's commit %s" % (name, tag, commit[:7]))
     if "SHA256SUMS" not in assets:
         raise Fail("release %s has no SHA256SUMS" % tag)

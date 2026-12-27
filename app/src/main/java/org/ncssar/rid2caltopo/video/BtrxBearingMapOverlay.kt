@@ -71,6 +71,8 @@ class BtrxBearingMapOverlay(
     private val labelMeta = HashMap<Long, LabelMeta>()
     private val ellipseLabels = ArrayList<LabelMeta>()
     private val labelHits = BtrxRc39Display.LabelHits()
+    /** Display-only smoothing of the drawn estimate marker, its ellipses and its label. */
+    private val displaySmoother = org.ncssar.rid2caltopo.btrx.BtrxDisplaySmoother()
 
     /** Source key of the topmost label box at this screen point, or null. */
     fun labelHitAt(x: Float, y: Float): Long? = labelHits.hit(x, y)
@@ -164,6 +166,7 @@ class BtrxBearingMapOverlay(
             shownName[s.key] = BtrxRc477.labelName(s, info)
         }
         val ellipses = ArrayList<Pair<BtrxBearingSource, BtrxRc35.SearchEllipse>>()
+        displaySmoother.retain(snap.sources.mapTo(HashSet()) { it.key })
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
             if (ignoring || mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
@@ -217,7 +220,13 @@ class BtrxBearingMapOverlay(
             val category = shownCategory[s.key] ?: BtrxCategory.UNKNOWN
             val search = BtrxRc35.searchEllipse(s, snap.tUs, trend, focused, show = true, name = name)
             if (search != null) ellipses += s to search
-            val est = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
+            val rawEst = s.estimate?.takeIf { BtrxBearingView.estimateShown(s, d, snap.focusKey) }
+            // Draw the marker, its ellipses and its label at the smoothed point. The source's own
+            // estimate (solver, clue coordinates) is untouched.
+            val est = rawEst?.let { e ->
+                val p = displaySmoother.position(s.key, e.lat, e.lon, snap.tUs)
+                if (p.lat == e.lat && p.lon == e.lon) e else e.copy(lat = p.lat, lon = p.lon)
+            }
             if (est != null) {
                 for (k in 1..2) {
                     ellipsePath(proj, est.lat, est.lon, k * est.axisMajor1sM, k * est.axisMinor1sM, est.axisMajorDeg)

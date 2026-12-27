@@ -1,6 +1,7 @@
 package org.ncssar.rid2caltopo.ui
 
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -10,11 +11,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import org.ncssar.rid2caltopo.btrx.BtrxBearingText
 import org.ncssar.rid2caltopo.btrx.BtrxBearingView
 import org.ncssar.rid2caltopo.btrx.BtrxDeviceClue
 import org.ncssar.rid2caltopo.btrx.BtrxManager
+import org.ncssar.rid2caltopo.btrx.BtrxQueryDetails
 import org.ncssar.rid2caltopo.btrx.BtrxRc33
 import org.ncssar.rid2caltopo.btrx.BtrxRc35
 import org.ncssar.rid2caltopo.btrx.BtrxRc39Display
@@ -46,6 +56,7 @@ fun BtrxEnableReportsDialog(onDismiss: () -> Unit) {
  * Tap on a source ellipse or make/model label. The argument is the bearing-layer source key
  * (decimal). Mute is the session mute. Focus selects the source. Cancel closes the sheet.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
     val snap by BtrxManager.bearing.snapshot.collectAsState()
@@ -71,6 +82,14 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
     val estimateShown = shot != null && BtrxBearingView.estimateShown(src, display, shot.focusKey)
     var askIgnored by remember { mutableStateOf<String?>(null) }
     var pendingDraft by remember { mutableStateOf<BtrxDeviceClue.Draft?>(null) }
+    val deskDetected = remember { BtrxManager.deskPodDetected() }
+    var queryFeedback by remember { mutableStateOf<String?>(null) }
+    val queryNotice by BtrxManager.queryDetailsNotice.collectAsState()
+    LaunchedEffect(queryNotice) {
+        val n = queryNotice ?: return@LaunchedEffect
+        queryFeedback = n
+        BtrxManager.clearQueryDetailsNotice()
+    }
     val lines = BtrxRc35.ellipseLines(
         BtrxRc477.shownLabel(src, info),
         listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN,
@@ -81,9 +100,24 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Column { lines.forEach { Text(it) } } },
+        title = {
+            Column {
+                lines.forEach { Text(it) }
+                queryFeedback?.let { feedback ->
+                    if (feedback == BtrxQueryDetails.IN_FLIGHT) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(feedback, Modifier.padding(start = 8.dp))
+                        }
+                    } else {
+                        Text(feedback)
+                    }
+                }
+            }
+        },
         confirmButton = {
-            Row {
+            // Wraps onto a second line when Query Details joins Mute, Focus, Submit clue and Cancel.
+            FlowRow {
                 // Build 492: a reversible Mute/Unmute (shading hidden), the same as the sources panel.
                 val sessionMuted = src.key in BtrxManager.bearing.sessionMutedKeys
                 TextButton(onClick = {
@@ -125,6 +159,17 @@ fun BtrxSourceActionsSheet(sourceKey: String, onDismiss: () -> Unit) {
                             else -> onDismiss()
                         }
                     }) { Text(BtrxRc39Display.SUBMIT_CLUE) }
+                }
+                // Same panel as Submit clue. Hidden until a Desk Pod is detected this session.
+                if (deskDetected) {
+                    val querying = queryFeedback == BtrxQueryDetails.IN_FLIGHT
+                    TextButton(
+                        enabled = !querying,
+                        onClick = {
+                            queryFeedback = BtrxQueryDetails.IN_FLIGHT
+                            BtrxManager.queryDetails(src.srcId) { text -> queryFeedback = text }
+                        },
+                    ) { Text(BtrxQueryDetails.BUTTON) }
                 }
                 TextButton(onClick = onDismiss) { Text(BtrxRc39Display.CANCEL) }
             }

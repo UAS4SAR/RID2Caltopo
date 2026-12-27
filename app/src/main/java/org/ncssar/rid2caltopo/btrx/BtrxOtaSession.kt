@@ -79,6 +79,7 @@ internal class BtrxOtaSession(
     private val transport = object : BtrxOtaUpdate.Transport {
         override fun setListenIgnore() = forceListenIgnore()
         override fun sendStarboardStop(): Boolean = model.sendOtaStarboardStop()
+        override fun sendStarboardStart(): Boolean = model.sendOtaStarboardStart()
         override fun sendDeskStop() { model.sendOtaDeskStop() }
         override fun sendDfu(target: Int, op: Int, token: Long) { model.sendOtaDfu(target, op, token) }
         override fun holdDeskLink() = holdDesk()

@@ -143,6 +143,7 @@ public enum BtrxOtaCommand: Sendable, Equatable {
     case verifyZip
     case setListenIgnore
     case sendStop(desk: Bool)
+    case sendStart
     case sendDfu(target: Int, op: Int, token: UInt32)
     case findBootloader
     case startTransfer
@@ -232,6 +233,7 @@ public struct BtrxOtaUpdate: Sendable {
     private var succeeded: [BtrxOtaNode] = []
     private var health = BtrxOtaHealth()
     private var needDeskStop = false
+    private var starboardStopped = false
     private var deadlineOn = false
     private var deadline: Int64 = 0
     private var arms = 0
@@ -693,12 +695,14 @@ public struct BtrxOtaUpdate: Sendable {
         if node == .desk {
             needDeskStop = health.deskScanning == 1
             if !needDeskStop { return beginArm(pendingIndex, nowMs: nowMs) }
+            starboardStopped = true
             stage = .stopScan
             armDeadline(nowMs, Self.deskStopTimeoutMs)
             sheet = progressSheet(step: place, progress: nil, overall: nil)
             return [.sendStop(desk: true), .log("BBOTA stop_scan sent")]
         }
         needDeskStop = false
+        starboardStopped = true
         stage = .stopScan
         armDeadline(nowMs, Self.stopSettleMs)
         sheet = progressSheet(step: place, progress: nil, overall: nil)
@@ -789,6 +793,7 @@ public struct BtrxOtaUpdate: Sendable {
 
     private mutating func succeed(_ index: Int, build: Int, nowMs: Int64) -> [BtrxOtaCommand] {
         let node = nodes[index].node
+        if node == .starboard { starboardStopped = false }
         if leftInBootloader == node || recoverAny { leftInBootloader = nil }
         succeeded.append(node)
         let name = recoverAny ? "board" : node.logName
@@ -822,6 +827,11 @@ public struct BtrxOtaUpdate: Sendable {
 
     private mutating func finish(ok: Bool, message: String?, warn: String?, log: String) -> [BtrxOtaCommand] {
         let released = releaseDesk()
+        var resume: [BtrxOtaCommand] = []
+        if starboardStopped {
+            starboardStopped = false
+            resume = [.sendStart, .log("BBOTA start_scan sent")]
+        }
         deadlineOn = false
         stage = .finished
         var lines: [String] = []
@@ -832,7 +842,7 @@ public struct BtrxOtaUpdate: Sendable {
         sheet = BtrxOtaSheet(mode: .finished, title: BtrxOtaText.title, lines: lines, step: "", progress: nil, overall: nil,
                              groundOn: ground, airborneReason: nil, startEnabled: false,
                              showsStart: false, showsCancel: false, showsClose: true)
-        return released + [.log(log)]
+        return released + resume + [.log(log)]
     }
 
     /// "All pods updated" only when this run included every node, or each node left out already

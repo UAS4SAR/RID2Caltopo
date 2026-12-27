@@ -518,13 +518,15 @@ public enum BtrxReadiness {
         guard pod else { note("scan", "unknown", "-"); return }
         if input.scanWarning == BtrxScan.warnNoAck { fail("scan", scanNoAckShort, scanNoAckText); return }
         if input.scanWarning == BtrxScan.warnRefused { fail("scan", scanRefusedShort, scanRefusedText); return }
-        let passive = input.healthScanMode == .PASSIVE || input.healthScanMode == .NOT_SCANNING
+        let healthFresh = input.droneHealthAgeS.map { $0.isFinite && $0 <= healthStaleS } ?? false
+        let linkDown = input.steerAgeS == nil || input.steerAgeS! > steerFreshS
+        let passive = input.healthScanMode == .PASSIVE || (input.healthScanMode == .NOT_SCANNING && !linkDown)
         let settled = !input.scanAwaitingAck && input.scanAckedActive != nil
-        if input.scanWarning == BtrxScan.warnMismatchPassive || (input.activeScanRequested && passive && settled) {
+        if input.scanWarning == BtrxScan.warnMismatchPassive || (input.activeScanRequested && healthFresh && passive && settled) {
             fail("scan", scanOffShort, scanOffText); return
         }
         if input.scanWarning == BtrxScan.warnMismatchActive
-            || (!input.activeScanRequested && input.healthScanMode == .ACTIVE && settled) {
+            || (!input.activeScanRequested && healthFresh && input.healthScanMode == .ACTIVE && settled) {
             fail("scan", scanMismatchShort, scanMismatchText); return
         }
         if input.scanAwaitingAck { note("scan", "unknown", "-"); return }

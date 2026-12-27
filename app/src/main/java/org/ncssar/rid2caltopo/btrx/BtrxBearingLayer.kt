@@ -501,6 +501,8 @@ class BtrxBearingLayer(
     var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Long) -> Unit)? = null
     /** A live NEW_SIGNAL src id. Pinpoint's temporary mute uses it. Null RSSI. */
     var onFreshSrcId: ((Int) -> Unit)? = null
+    /** Live (not backlog) NEW_SIGNAL entries, for the targeted Query Details result. */
+    var onDevInfoResult: ((List<BtrxRc37Wire.NewSignalEntry>) -> Unit)? = null
     /** Pinpoint state for the open source, and any BBPIN lines due. The manager logs them. */
     val pinpoint = BtrxPinpoint.Session()
     /** User mutes and the Pinpoint temp set. Read on the BTRX worker before a snapshot copy. */
@@ -648,6 +650,7 @@ class BtrxBearingLayer(
         refreshSignalDecisions()
         val result = signals.onNewSignal(parsed, nowMs)
         log(result.log)
+        if (!backlog) onDevInfoResult?.invoke(parsed.entries)
         if (!backlog) {
             for (e in parsed.entries) if (e.srcId != 0) onFreshSrcId?.invoke(e.srcId)
         }
@@ -675,8 +678,19 @@ class BtrxBearingLayer(
                     h, arrivalUs, 0, 0, e.mac, e.addrType, 0, ad.companyId, ad.uuid16, ad.mfg, ad.fpHash,
                     P.RSSI_NOT_HEARD, P.RSSI_NOT_HEARD, ad.name, ad.nameShortened,
                 )
-                val info = BtrxDeviceInfoParser.parse(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0))
-                if (!backlog && deviceInfo.update(e.srcId, info, nowMs)) log(BtrxDeviceInfoText.logLine(e.srcId, info))
+                val info = BtrxDeviceInfoParser.parse(e.adv ?: ByteArray(0), e.rsp ?: ByteArray(0)).let { parsedInfo ->
+                    // GATT Device Information strings from NEW_SIGNAL TLVs 0x11..0x15 (same as iOS).
+                    if (!e.hasDevInfoTags) parsedInfo else parsedInfo.copy(
+                        manufacturerName = e.manufacturer ?: parsedInfo.manufacturerName,
+                        modelNumber = e.model ?: parsedInfo.modelNumber,
+                        serialNumber = e.serial ?: parsedInfo.serialNumber,
+                        firmwareRevision = e.firmware ?: parsedInfo.firmwareRevision,
+                        hardwareRevision = e.hardware ?: parsedInfo.hardwareRevision,
+                    )
+                }
+                if (!backlog && deviceInfo.update(e.srcId, info, nowMs)) {
+                    log(BtrxDeviceInfoText.logLine(e.srcId, info))
+                }
             }
         }
         if (result.have.isNotEmpty()) sendSignalAck(P.SACK_HAVE, result.have)

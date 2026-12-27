@@ -565,13 +565,16 @@ object BtrxReadiness {
         val warning = input.scanWarning
         if (warning == BtrxScan.WARN_NO_ACK) return fail(ID_SCAN, SHORT_SCAN_NO_ACK, TEXT_SCAN_NO_ACK)
         if (warning == BtrxScan.WARN_REFUSED) return fail(ID_SCAN, SHORT_SCAN_REFUSED, TEXT_SCAN_REFUSED)
-        val passive = input.healthScanMode == BtrxScanMode.PASSIVE || input.healthScanMode == BtrxScanMode.NOT_SCANNING
+        val healthFresh = healthImuFresh(input)
+        val linkDown = input.steerAgeS == null || input.steerAgeS > STEER_FRESH_S
+        val passive = input.healthScanMode == BtrxScanMode.PASSIVE ||
+            (input.healthScanMode == BtrxScanMode.NOT_SCANNING && !linkDown)
         val settled = !input.scanAwaitingAck && input.scanAckedActive != null
-        if (warning == BtrxScan.WARN_MISMATCH_PASSIVE || (input.activeScanRequested && passive && settled)) {
+        if (warning == BtrxScan.WARN_MISMATCH_PASSIVE || (input.activeScanRequested && healthFresh && passive && settled)) {
             return fail(ID_SCAN, SHORT_SCAN_OFF, TEXT_SCAN_OFF)
         }
         if (warning == BtrxScan.WARN_MISMATCH_ACTIVE ||
-            (!input.activeScanRequested && input.healthScanMode == BtrxScanMode.ACTIVE && settled)
+            (!input.activeScanRequested && healthFresh && input.healthScanMode == BtrxScanMode.ACTIVE && settled)
         ) {
             return fail(ID_SCAN, SHORT_SCAN_MISMATCH, TEXT_SCAN_MISMATCH)
         }

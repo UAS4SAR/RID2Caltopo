@@ -206,7 +206,8 @@ object BtrxRc37Wire {
                         TAG_RSP -> rsp = body
                         TAG_DEV -> {
                             val st = body[0].toInt() and 0xFF
-                            if (st > 5) bad++
+                            // 0..5 periodic query; 6..8 build 0x011E targeted one-shot result.
+                            if (st > 8) bad++
                             else {
                                 hasDev = true
                                 dev = DevInfoStatus(st, body[1].toInt() and 0xFF, body[2].toInt() and 0xFF, body[3].toInt() and 0xFF)
@@ -266,6 +267,18 @@ object BtrxRc37Wire {
     fun gattqCfgFrame(seq: Int, podId: Long, on: Boolean, minRssi: Int, perMin: Int, flags: Int, protectId: Int): ByteArray =
         BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq = seq, podId = podId, payload = encodeGattqCfg(on, minRssi, perMin, flags, protectId))
 
+    /** GATTQ_CFG byte 0 = 2: build 0x011E targeted one-shot query of [srcId]. Bytes 4..5 are src_id, not protect_id. */
+    const val GATTQ_ON_TARGETED = 2
+
+    fun encodeGattqTargeted(srcId: Int, minRssi: Int = 0, flags: Int = 0): ByteArray =
+        byteArrayOf(
+            GATTQ_ON_TARGETED.toByte(), minRssi.toByte(), 0, (flags and 0xFF).toByte(),
+            (srcId and 0xFF).toByte(), ((srcId ushr 8) and 0xFF).toByte(),
+        )
+
+    fun gattqTargetedFrame(seq: Int, podId: Long, srcId: Int, minRssi: Int = 0, flags: Int = 0): ByteArray =
+        BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq = seq, podId = podId, payload = encodeGattqTargeted(srcId, minRssi, flags))
+
     /**
      * 5 bytes: legacy ack, [GattqCfg.protectId] null. 7 or more: protect_id at offset 5, tail ignored.
      * 6 bytes, or shorter than 5, is malformed.
@@ -289,6 +302,9 @@ object BtrxRc37Wire {
         3 -> "connect-failed"
         4 -> "needs-pairing"
         5 -> "link-lost"
+        6 -> "not-connectable"
+        7 -> "denylist"
+        8 -> "unknown-src"
         else -> status.toString()
     }
 

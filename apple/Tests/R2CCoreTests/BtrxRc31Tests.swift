@@ -234,4 +234,26 @@ final class BtrxRc31Tests: XCTestCase {
         XCTAssertTrue(failed.logTransitions.contains("BBREADY check=imu_roll result=fail text=\(BtrxReadiness.rollGroundText)"))
         XCTAssertTrue(failed.logTransitions.contains("BBREADY ready=0 fails=imu_roll"))
     }
+
+    func testStoppedPodWithNoReportsLeadsWithLinkNotActiveScanOff() {
+        var input = readyInput()
+        input.steerAgeS = 500
+        input.healthScanMode = .NOT_SCANNING
+        input.activeScanRequested = true
+        input.scanAckedActive = true
+        input.droneHealthAgeS = 5
+        let report = BtrxReadiness.evaluate(input)
+        XCTAssertFalse(report.fails.contains { $0.id == "scan" })
+        XCTAssertEqual(report.badge, "BTRX: \(BtrxReadiness.linkShort)")
+    }
+
+    func testStaleHealthDoesNotEmitActiveScanOff() {
+        var input = readyInput()
+        input.healthScanMode = .PASSIVE
+        input.activeScanRequested = true
+        input.scanAckedActive = true
+        input.droneHealthAgeS = BtrxReadiness.healthStaleS + 10
+        let report = BtrxReadiness.evaluate(input)
+        XCTAssertFalse(report.fails.contains { $0.id == "scan" })
+    }
 }

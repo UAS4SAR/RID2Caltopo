@@ -649,3 +649,30 @@ private struct Rig {
         return try! BtrxProtocol.parseDfuAck(p)
     }
 }
+
+extension BtrxOtaUpdateTests {
+    func testPortOnlyOtaSendsStartWhenPortRejoins() {
+        var rig = Rig(rows: [.update(.port, 0x0115)])
+        rig.reachArm()
+        let done = rig.passNode(.port)
+        XCTAssertEqual(rig.m.sheet.mode, .finished)
+        XCTAssertTrue(done.contains(.sendStart))
+        XCTAssertTrue(rig.allLogs.contains("BBOTA start_scan sent"))
+    }
+
+    func testStarboardOtaDoesNotSendRedundantStartAfterStarboardReboots() {
+        var rig = Rig(rows: [.update(.starboard, 0x0115)])
+        rig.reachArm()
+        let done = rig.passNode(.starboard)
+        XCTAssertEqual(rig.m.sheet.mode, .finished)
+        XCTAssertFalse(done.contains(.sendStart))
+    }
+
+    func testCancelAfterStopSendsStart() {
+        var rig = Rig(rows: [.update(.port, 0x0115)])
+        rig.reachArm()
+        let cancelled = rig.run(rig.m.cancel())
+        XCTAssertEqual(rig.m.sheet.mode, .finished)
+        XCTAssertTrue(cancelled.contains(.sendStart))
+    }
+}

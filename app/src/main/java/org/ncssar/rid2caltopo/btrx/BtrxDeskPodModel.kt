@@ -553,6 +553,7 @@ class BtrxDeskPodModel(
                 endPinpointTempLocked(BtrxPodMuteSync.REASON_DISCONNECT)
                 scanLinkDownLocked()
                 resetPodBuildLocked()
+                endTargetedQueryOnDisconnectLocked()
             }
             takeOutbox()
         }
@@ -791,6 +792,7 @@ class BtrxDeskPodModel(
      */
     private fun clearPairedPodLocked(userInitiated: Boolean) {
         if (pairedPod == null) return
+        endTargetedQueryOnDisconnectLocked()
         clearPodStateLocked("the Drone Pod was unpaired")
         pairedPod = null
         pairedAtMs = 0L
@@ -1401,7 +1403,9 @@ class BtrxDeskPodModel(
             else -> Unit
         }
         if (pairing.step in ACTIVE_STEPS) pairing = pairing.copy(windowSecondsLeft = window.secondsLeft(now))
-        gattqProtect.poll(now)?.let { sendGattqLocked(readDeviceInfo, it) }
+        if (!targetedQuery.busy) gattqProtect.poll(now)?.let { sendGattqLocked(readDeviceInfo, it) }
+        expireTargetedQueryLocked(now)
+        resumeGattqAfterQueryLocked()
         if (scanInFlight && now - scanSentAtMs >= SCAN_ACK_TIMEOUT_MS) {
             if (!scanRetried) {
                 scanRetried = true
@@ -2332,10 +2336,106 @@ class BtrxDeskPodModel(
 
     private fun noteGattqTargetLocked(now: Long) {
         val id = gattqProtect.onTarget(steering.currentSrc, now) ?: return
+        // A GATTQ_CFG on=1 now would cancel the pending one-shot on the pod.
+        if (targetedQuery.busy) return
         sendGattqLocked(readDeviceInfo, id)
     }
 
+    private val targetedQuery = BtrxQueryDetails.Pending()
+    /** Result or timeout text of a targeted details query, for the UI. */
+    var onQueryDetailsNotice: ((String) -> Unit)? = null
+
+    /**
+     * Query Details: GATTQ_CFG on = 2 for one source. Returns the text to show now:
+     * [BtrxQueryDetails.IN_FLIGHT] when sent, otherwise why it was not sent.
+     * Runs on the caller's thread; the frame goes out through the outbox like other sends.
+     */
+    fun queryDetails(srcId: Int): String {
+        var notice: String
+        val sends = synchronized(this) {
+            val now = clock()
+            val pod = pairedPod
+            val connected = pod != null && link.phase == LinkPhase.READY && sender?.isReady == true && !pairedQuiet(now)
+            val build = lastHealth?.takeIf { pod != null && it.node == pod.node }?.health?.buildHash
+            val gate = BtrxQueryDetails.gate(connected, build, srcId, targetedQuery.busy)
+            if (gate != null) {
+                notice = gate
+            } else {
+                val flags = if (includePrivateAddresses) P.GATTQ_F_INCLUDE_RPA else 0
+                enqueue(pod!!.node, channel0 = false) { seq -> BtrxRc37Wire.gattqTargetedFrame(seq, pod.podId, srcId, 0, flags) }
+                targetedQuery.start(srcId, now)
+                // Hold the periodic on=1 resend off while the one-shot runs.
+                gattqSentAt = now
+                log.debug("tx GATTQ_CFG on=2 min_rssi=0 per_min=0 flags=0x%02x src=0x%04x".format(flags, srcId))
+                notice = BtrxQueryDetails.IN_FLIGHT
+            }
+            takeOutbox()
+        }
+        deliver(sends)
+        return notice
+    }
+
+    /** NEW_SIGNAL entries from the bearing layer. Ends a pending targeted query on its TLV 0x10. */
+    fun onQueryDetailsSignal(entries: List<BtrxRc37Wire.NewSignalEntry>) {
+        var notice: String? = null
+        synchronized(this) {
+            for (e in entries) {
+                val st = e.devInfoStatus ?: continue
+                if (!targetedQuery.matches(e.srcId, true)) continue
+                targetedQuery.clear()
+                gattqResumeWanted = true
+                val details = BtrxQueryDetails.detailsText(e.manufacturer, e.model, e.serial, e.firmware, e.hardware)
+                notice = BtrxQueryDetails.resultText(st.status, details)
+                log.debug("query details src=0x%04x status=%d %s".format(e.srcId, st.status, BtrxRc37Wire.devInfoStatusName(st.status)))
+                break
+            }
+        }
+        notice?.let { onQueryDetailsNotice?.invoke(it) }
+        val sends = synchronized(this) {
+            resumeGattqAfterQueryLocked()
+            takeOutbox()
+        }
+        deliver(sends)
+    }
+
+    private fun expireTargetedQueryLocked(now: Long) {
+        targetedQuery.expire(now)?.let { text ->
+            log.debug("query details timed out")
+            gattqResumeWanted = true
+            onQueryDetailsNotice?.invoke(text)
+        }
+    }
+
+    /**
+     * The Desk Pod link dropped or the Drone Pod was unpaired while a targeted query was pending.
+     * The answer can no longer arrive: end the query and tell the UI, and restore pod-wide
+     * GATTQ once the pod is reachable again.
+     */
+    private fun endTargetedQueryOnDisconnectLocked() {
+        if (!targetedQuery.busy) return
+        targetedQuery.clear()
+        gattqResumeWanted = true
+        log.debug("query details ended: disconnected")
+        onQueryDetailsNotice?.invoke(BtrxQueryDetails.NOT_CONNECTED)
+    }
+
+    /** Set when a targeted query ends; pod-wide GATTQ (on=1) is off on the pod until the app sends it again. */
+    private var gattqResumeWanted = false
+
+    /**
+     * After a targeted query ends (result, timeout, or disconnect), send GATTQ_CFG on=1 again with
+     * the latest desired protect target. Held until the pod can be reached.
+     */
+    private fun resumeGattqAfterQueryLocked() {
+        if (!gattqResumeWanted || targetedQuery.busy) return
+        val id = gattqProtect.flush() ?: gattqProtect.protectId(steering.currentSrc)
+        if (sendGattqLocked(readDeviceInfo, id)) gattqResumeWanted = false
+    }
+
     private fun sendGattqLocked(on: Boolean, protectId: Int = gattqProtect.protectId(steering.currentSrc)): Boolean {
+        // Every background GATTQ_CFG (on=1 or on=0) waits while a targeted on=2 query is pending:
+        // the pod replaces its query state with any later cfg, which would cancel the one-shot.
+        if (targetedQuery.busy) return false
         val pod = pairedPod ?: return false
         if (!srcReportPodLocked() || link.phase != LinkPhase.READY || sender?.isReady != true) return false
         val flags = if (on && includePrivateAddresses) P.GATTQ_F_INCLUDE_RPA else 0
@@ -2343,6 +2443,7 @@ class BtrxDeskPodModel(
         val now = clock()
         gattqSentAt = now
         gattqProtect.commit(protectId, now)
+        gattqResumeWanted = false
         log.debug("tx GATTQ_CFG on=${if (on) 1 else 0} min_rssi=0 per_min=0 flags=0x%02x protect=0x%04x".format(flags, protectId))
         return true
     }
@@ -2803,6 +2904,36 @@ class BtrxDeskPodModel(
             val pod = pairedPod ?: return false
             if (sender?.isReady != true) return false
             enqueue(pod.node, channel0 = false) { seq -> P.stopFrame(seq, pod.podId, 1, 0, 0) }
+            takeOutbox()
+        }
+        deliver(sends)
+        return true
+    }
+
+    /**
+     * START (0x40) to the paired Drone Pod's node on the pod channel, mirroring [sendOtaStarboardStop].
+     * Sent after OTA when starboard was stopped and did not reboot (e.g. port-only update or cancel/fail).
+     */
+    fun sendOtaStarboardStart(): Boolean {
+        val sends = synchronized(this) {
+            val pod = pairedPod ?: return false
+            if (sender?.isReady != true) return false
+            enqueue(pod.node, channel0 = false) { seq -> P.startFrame(seq, pod.podId, 1, 0, 0) }
+            takeOutbox()
+        }
+        deliver(sends)
+        return true
+    }
+
+    /**
+     * If the Drone Pod last reported NOT_SCANNING, send START (0x40) so Scan resumes reports.
+     */
+    fun resumePodScanningIfStopped(): Boolean {
+        val sends = synchronized(this) {
+            if (podScanMode != BtrxScanMode.NOT_SCANNING) return false
+            val pod = pairedPod ?: return false
+            if (sender?.isReady != true) return false
+            enqueue(pod.node, channel0 = false) { seq -> P.startFrame(seq, pod.podId, 1, 0, 0) }
             takeOutbox()
         }
         deliver(sends)

@@ -74,6 +74,14 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pinned: true), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1), d, focusKey: 1))
         XCTAssertTrue(BtrxBearingView.labelShown(src(2, reports: 1, focusMatch: true), d, focusKey: 1)) // tentative successor
+        // Bearing-only (no location estimate): a map label only when focused or pinned.
+        XCTAssertFalse(BtrxBearingView.labelShown(src(1, reports: 25, pm: nil), d, focusKey: 0))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pm: nil, pinned: true), d, focusKey: 0))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pm: nil), d, focusKey: 1))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(2, reports: 1, pm: nil, focusMatch: true), d, focusKey: 1))
+        // An estimate wider than the limit is not drawn, so its unfocused label is not drawn either.
+        XCTAssertFalse(BtrxBearingView.labelShown(src(1, reports: 25, pm: 90), d, focusKey: 0))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 25, pm: 90), d, focusKey: 1))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: -3, minReports: 0).clamped(),
                        BtrxBearingDisplay(maxPlusMinusM: 0, minReports: 1))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: 400, minReports: 99).clamped(), BtrxBearingDisplay(maxPlusMinusM: 100, minReports: 30))

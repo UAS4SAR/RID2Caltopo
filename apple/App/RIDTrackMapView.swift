@@ -769,6 +769,10 @@ struct RIDTrackMapView: View {
     @State private var btrxClueBox: BtrxClueBox?
     @State private var btrxIgnoredAsk = false
     @State private var btrxIgnoredReview: ClueDroneConfirmationRequest?
+    /// Query Details feedback: in flight, a gate reason, or the TLV 0x10 result.
+    @State private var btrxQueryNotice: String?
+    /// A Query Details request is waiting for the Drone Pod. Shows the spinner HUD and disables the button.
+    @State private var btrxQueryInFlight = false
     private var btrxActionSource: BtrxBearingSource? {
         guard let key = btrxSourceAction else { return nil }
         return btrxCenter?.bearingSnapshot?.sources.first { $0.key == key && !$0.superseded }
@@ -1330,6 +1334,16 @@ struct RIDTrackMapView: View {
             get: { clueError != nil },
             set: { if !$0 { clueError = nil } }
         )) { Button("OK") { clueError = nil } } message: { Text(clueError ?? "") }
+        .alert(BtrxQueryDetails.button, isPresented: Binding(
+            get: { btrxQueryNotice != nil },
+            set: { if !$0 { btrxQueryNotice = nil } }
+        )) { Button("OK") { btrxQueryNotice = nil } } message: { Text(btrxQueryNotice ?? "") }
+        .onChange(of: btrxCenter?.queryDetailsNotice) { _, next in
+            guard let next else { return }
+            btrxQueryNotice = next
+            btrxQueryInFlight = false
+            btrxCenter?.queryDetailsNotice = nil
+        }
     }
 
     var body: some View {
@@ -1928,12 +1942,29 @@ struct RIDTrackMapView: View {
             .overlay(alignment: .bottom) {
                 if !inset, btrxOnMap, let btrxCenter { BtrxOwnAircraftSuggestion(center: btrxCenter).padding(.bottom, 120).padding(.horizontal, 56) }
             }
+            // Query Details in flight: spinner beside the in-flight text until the result, a refusal, or the 30 s timeout.
+            .overlay(alignment: .bottom) {
+                if !inset, btrxOnMap, btrxQueryInFlight {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(BtrxQueryDetails.inFlight)
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 150)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("btrx-query-details-progress")
+                }
+            }
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
                     // Compact: a live stream is not recorded because Capture Streams is off (Nov 18).
                     if !inset { NotCapturingStreamBanner() }
                     if !inset, btrxOnMap, let btrxCenter {
-                        BtrxFocusChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) })
+                        BtrxFocusChip(center: btrxCenter, onFocus: { src in btrxFocusRequest = BtrxFocusRequest(source: src) },
+                                      onOpenSource: { key in btrxInspect = nil; btrxPanel = nil; btrxSourceAction = key })
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
                 }
@@ -1965,6 +1996,22 @@ struct RIDTrackMapView: View {
                     }
                     if btrxCanSubmitClue {
                         Button(BtrxRc39Display.submitClue) { beginBtrxClue() }
+                    }
+                    // Same panel as Submit clue. Hidden until a Desk Pod is detected this session.
+                    if btrxCenter?.deskPodDetected == true, let src = btrxActionSource {
+                        Button(BtrxQueryDetails.button) {
+                            btrxSourceAction = nil
+                            btrxQueryInFlight = true
+                            btrxCenter?.queryDetails(srcId: src.srcId) { text in
+                                if text == BtrxQueryDetails.inFlight {
+                                    btrxQueryInFlight = true
+                                } else {
+                                    btrxQueryInFlight = false
+                                    btrxQueryNotice = text
+                                }
+                            }
+                        }
+                        .disabled(btrxQueryInFlight)
                     }
                     Button(BtrxRc39Display.cancel, role: .cancel) { btrxSourceAction = nil }
                 } else {
@@ -8115,6 +8162,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     static let pinRadiusPt: CGFloat = 9
     private var display = BtrxBearingDisplay()
     private let labelHits = BtrxRc39Display.LabelHits()
+    /// Display-only smoothing of the drawn estimate marker, its ellipses and its label.
+    private let displaySmoother = BtrxDisplaySmoother()
     /// Drone name/telemetry label boxes as map rects (main thread sets; draw reads).
     private var obstacles: [MKMapRect] = []
 
@@ -8252,6 +8301,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         var items: [BtrxLabelLayout.Item] = []
         var labelMeta: [Int64: LabelMeta] = [:]
         var ellipseAreas: [(UInt64, Double, Bool)] = []
+        displaySmoother.retain(Set(snap.sources.map(\.key)))
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden || mode == .lastHeard { continue }
@@ -8348,14 +8398,20 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                     }
                 }
             }
-            if let est = s.estimate, BtrxBearingView.estimateShown(s, display, focusKey: snap.focusKey) {
+            let drawnEstimate = s.estimate != nil && BtrxBearingView.estimateShown(s, display, focusKey: snap.focusKey)
+            // Draw the marker, its ellipses and its label at the smoothed point. The source's own
+            // estimate (solver, clue coordinates) is untouched.
+            let drawnPoint: BtrxDisplaySmoother.Point? = drawnEstimate ? s.estimate.map {
+                displaySmoother.position(key: s.key, lat: $0.lat, lon: $0.lon, stamp: snap.tUs)
+            } : nil
+            if drawnEstimate, let est = s.estimate, let at = drawnPoint {
                 let ring = (focused ? 2 : 1.5) * px
                 for k: Float in [1, 2] {
-                    let path = ellipsePath(est.lat, est.lon, k * est.axisMajor1sM, k * est.axisMinor1sM, est.axisMajorDeg)
+                    let path = ellipsePath(at.lat, at.lon, k * est.axisMajor1sM, k * est.axisMinor1sM, est.axisMajorDeg)
                     ctx.addPath(path); ctx.setStrokeColor(UIColor.white.withAlphaComponent(focused ? 0.8 : 0.4).cgColor); ctx.setLineWidth((focused ? 4 : 1.5) * px); ctx.strokePath()
                     ctx.addPath(path); ctx.setStrokeColor(color.withAlphaComponent((k == 1 ? 1 : 0.67) * (dim ? 0.33 : 1) * (focused ? 1 : 0.55)).cgColor); ctx.setLineWidth(ring); ctx.strokePath()
                 }
-                let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: est.lat, longitude: est.lon)))
+                let c = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: at.lat, longitude: at.lon)))
                 if s.pinned {
                     drawPin(at: c, color: color.withAlphaComponent(dim ? 0.5 : 1), px: px, in: ctx)
                 } else {
@@ -8365,14 +8421,13 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 }
             }
             // Own-suspect sources never get a map label. Ellipse-only labels stay capped.
-            let drawnEstimate = s.estimate != nil && BtrxBearingView.estimateShown(s, display, focusKey: snap.focusKey)
             let ellipseOnly = !drawnEstimate && search != nil
             let wantLabel = !s.ownSuspect && !dim && (focused || presence >= 0.5) && BtrxBearingView.labelShown(s, display, focusKey: snap.focusKey)
                 && (!ellipseOnly || ellipseLabels.contains(s.key))
             if wantLabel {
                 let anchor: CGPoint?
-                if drawnEstimate, let est = s.estimate {
-                    anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: est.lat, longitude: est.lon)))
+                if drawnEstimate, let at = drawnPoint {
+                    anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: at.lat, longitude: at.lon)))
                 } else if let search {
                     anchor = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: search.lat, longitude: search.lon)))
                 } else if let lat = s.labelLat, let lon = s.labelLon {
@@ -8987,6 +9042,7 @@ struct BtrxMapStatusChip: View {
         .alert(BtrxRc39Display.reportsIgnoredTitle, isPresented: $enableReports) {
             Button(BtrxRc39Display.enableReports) {
                 if let log = ui.setListen(.scan) { center.bearing.logDebug(log) }
+                center.resumePodScanningIfStopped()
             }
             Button(BtrxRc39Display.notNow, role: .cancel) {}
         } message: {

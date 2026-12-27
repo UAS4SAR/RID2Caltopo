@@ -724,6 +724,10 @@ public enum BtrxProtocol {
         return out
     }
 
+    public static func startFrame(seq: Int, podId: UInt32 = 0, sessionId: UInt32, timeMs: UInt32, profile: Int) -> [UInt8] {
+        encodeFrame(START, seq: seq, podId: podId, payload: stopPayload(sessionId: sessionId, timeMs: timeMs, profile: profile))
+    }
+
     public static func stopFrame(seq: Int, podId: UInt32 = 0, sessionId: UInt32, timeMs: UInt32, profile: Int) -> [UInt8] {
         encodeFrame(STOP, seq: seq, podId: podId, payload: stopPayload(sessionId: sessionId, timeMs: timeMs, profile: profile))
     }

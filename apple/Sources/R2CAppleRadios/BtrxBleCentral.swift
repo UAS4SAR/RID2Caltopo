@@ -184,6 +184,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             layer.onSrcSample = { [weak m] sample, report, arrival in m?.onSrcSample(sample, report, arrivalMs: arrival) }
             layer.onDeviceLink = { [weak m] op, srcId in m?.carryDeviceLink(op: op, srcId: srcId) }
             layer.onFreshSrcId = { [weak m] srcId in m?.notePinpointFresh(srcId: srcId, rssiDbm: nil) }
+            layer.onDevInfoResult = { [weak m] entries in m?.onQueryDetailsSignal(entries) }
             m.enginePicksTarget = true
             m.onOwnOp3 = { [weak layer] srcId in layer?.noteOwnOp3(srcId) }
             m.onOwnSaved = { [weak layer] srcId in
@@ -395,6 +396,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func dismissScanWarning() { queue.async { [self] in model.dismissScanWarning(); publish() } }
     func setActiveScan(_ on: Bool) { queue.async { [self] in model.setActiveScan(on); publish() } }
     func setReadDeviceInfo(_ on: Bool) { queue.async { [self] in model.setReadDeviceInfo(on); publish() } }
+    func runQueryDetails(srcId: Int, done: @escaping @Sendable (String) -> Void) {
+        queue.async { [self] in done(model.queryDetails(srcId: srcId)) }
+    }
+    func setQueryDetailsNotice(_ handler: @escaping @Sendable (String) -> Void) {
+        queue.async { [self] in model.onQueryDetailsNotice = handler }
+    }
     func setIncludePrivateAddresses(_ on: Bool) { queue.async { [self] in model.setIncludePrivateAddresses(on); publish() } }
     func ignoreSourceSaved(_ srcId: Int) { queue.async { [self] in model.ignoreSourceSaved(srcId); publish() } }
     func ignoreAllExcept(_ srcIds: [Int], keepId: String, localCount: Int) {
@@ -1574,6 +1581,9 @@ public final class BtrxDeskPodCenter: ObservableObject {
         let savedIgnores = (defaults.array(forKey: Self.keySavedIgnores) as? [Int]) ?? []
         let activeScan = BtrxScan.readActiveScan(defaults)
         central = BtrxBleCentral(events: events, paired: paired, savedIgnores: savedIgnores, activeScan: activeScan)
+        central.setQueryDetailsNotice { [weak self] text in
+            Task { @MainActor in self?.queryDetailsNotice = text }
+        }
         central.onDetection = { [weak self] found in
             Task { @MainActor in
                 guard let self else { return }
@@ -1833,6 +1843,17 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func dismissScanWarning() { central.dismissScanWarning() }
     /// Active Bluetooth scanning. Default on. Persisted under `btrx.activeScan`.
     public func setActiveScan(_ on: Bool) { central.setActiveScan(on) }
+    /// Latest Query Details feedback (result or timeout). The map shows it in an alert.
+    @Published public var queryDetailsNotice: String?
+
+    /// Query Details for one source. Runs on the Bluetooth queue, never the main thread.
+    /// `feedback` gets the immediate text (in flight, or why not) on the main actor.
+    public func queryDetails(srcId: Int, feedback: @escaping @MainActor (String) -> Void) {
+        central.runQueryDetails(srcId: srcId) { text in
+            Task { @MainActor in feedback(text) }
+        }
+    }
+
     /// "Read device info". Default on. Persisted under `btrx_read_device_info`.
     public func setReadDeviceInfo(_ on: Bool) {
         defaults.set(on, forKey: BtrxScan.readDeviceInfoKey)
@@ -1912,6 +1933,15 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     /// Nearby Signals panel visibility. The bulk-mute line is counted only while this is shown.
     public func setSignalsPanelShown(_ shown: Bool) { central.setSignalsPanelShown(shown) }
+
+    /// If the Drone Pod is stopped (NOT_SCANNING), send START (0x40) on the Bluetooth queue.
+    public func resumePodScanningIfStopped() {
+        central.otaOnQueue { model in
+            if model.resumePodScanningIfStopped() {
+                OperationalBridgePacketLog.write?("DEBUG", "Btrx", "BBUI scan start_pod sent")
+            }
+        }
+    }
 
     /// Snapshot-less Nearby list or summary chip. Builds seen-signal rows, then at most once a second.
     public func setNearbyPanelShown(_ shown: Bool, token: Int) { central.setNearbyPanelShown(shown, token: token) }

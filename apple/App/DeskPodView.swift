@@ -1388,6 +1388,7 @@ struct BtrxStatusSheet: View {
                     center.bearing.logDebug(BtrxRc33.sheetTap("listen"))
                     let next: BtrxListenMode = ui.listen == .ignore ? .scan : .ignore
                     if let log = ui.setListen(next) { center.bearing.logDebug(log) }
+                    if next == .scan { center.resumePodScanningIfStopped() }
                 }
             }
             if let hint = row.hint {
@@ -1409,6 +1410,8 @@ struct BtrxFocusChip: View {
     private static let linkBlue = Color(red: 0x8A / 255, green: 0xB4 / 255, blue: 0xF8 / 255)
     @ObservedObject var center: BtrxDeskPodCenter
     var onFocus: (BtrxBearingSource) -> Void = { _ in }
+    /// A Nearby signals row tap: open the same source actions as a map label tap.
+    var onOpenSource: (UInt64) -> Void = { _ in }
     @ObservedObject private var ui = BtrxRc33Model.shared
     @State private var signalHolder = Rc40SignalOrder()
     @State private var orderEpoch = 0
@@ -1932,7 +1935,9 @@ struct BtrxFocusChip: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 0) {
+            .contentShape(Rectangle())
+            .onTapGesture { onOpenSource(src.key) }
+            HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 // Build 492: reversible Mute/Unmute, the same as the sources panel.
                 let sessionMuted = center.bearing.sessionMutedKeys.contains(src.key)
@@ -1940,10 +1945,22 @@ struct BtrxFocusChip: View {
                     if sessionMuted { center.bearing.releaseSessionMute(src.key) }
                     if src.muted || sessionMuted { center.bearing.setMuted([src.key], muted: false) }
                     else { center.bearing.setMuted([src.key], muted: true); ignore(src, snap) }
-                }.font(.caption2)
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
+                .foregroundStyle(Self.linkBlue)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
                 Button(focused ? BtrxRc39Display.unfocus : BtrxRc39Display.focus) {
                     if focused { center.bearing.clearFocus() } else { onFocus(src) }
-                }.font(.caption2)
+                }
+                .font(.caption2)
+                .buttonStyle(.plain)
+                .foregroundStyle(Self.linkBlue)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
                 Menu {
                     Button(BtrxRc33.pinpointThis) {
                         pinpointPicker = false
@@ -1954,8 +1971,12 @@ struct BtrxFocusChip: View {
                     BtrxIgnoreAllExceptButton(center: center, source: src)
                 } label: {
                     Text("⋯")
+                        .font(.callout.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.caption2)
+                .buttonStyle(.plain)
+                .accessibilityLabel("More actions")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

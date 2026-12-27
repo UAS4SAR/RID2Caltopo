@@ -252,7 +252,7 @@ class BtrxRc38Test {
         val shown = BtrxScanGate.sheetRow(BtrxRc35.ListenMode.SCAN, ready)
         assertEquals(BtrxScanGate.NEW_SIGNALS, shown.title)
         assertEquals(BtrxScanGate.MODE_SCAN, shown.mode)
-        assertEquals(BtrxScanGate.MODE_IGNORE, shown.button)
+        assertEquals(BtrxScanGate.ACTION_MUTE, shown.button)
         assertNull(shown.hint)
     }
 

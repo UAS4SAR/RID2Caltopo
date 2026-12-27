@@ -262,7 +262,8 @@ public enum BtrxRc37Wire {
                         case tagRsp: rsp = body
                         case tagDev:
                             let st = Int(body[0])
-                            if st > 5 { bad += 1 }
+                            // 0..5 periodic query; 6..8 build 0x011E targeted one-shot result.
+                            if st > 8 { bad += 1 }
                             else {
                                 hasDev = true
                                 dev = DevInfoStatus(status: st, rflags: Int(body[1]), denied: Int(body[2]), attempts: Int(body[3]))
@@ -328,6 +329,20 @@ public enum BtrxRc37Wire {
                                  payload: encodeGattqCfg(on: on, minRssi: minRssi, perMin: perMin, flags: flags, protectId: protectId))
     }
 
+    /// GATTQ_CFG byte 0 = 2: build 0x011E targeted one-shot query of `srcId`. Bytes 4..5 are src_id, not protect_id.
+    public static let gattqOnTargeted: UInt8 = 2
+
+    public static func encodeGattqTargeted(srcId: Int, minRssi: Int = 0, flags: Int = 0) -> [UInt8] {
+        let id = srcId & 0xFFFF
+        return [gattqOnTargeted, UInt8(bitPattern: Int8(truncatingIfNeeded: minRssi)), 0,
+                UInt8(flags & 0xFF), UInt8(id & 0xFF), UInt8((id >> 8) & 0xFF)]
+    }
+
+    public static func gattqTargetedFrame(seq: Int, podId: UInt32, srcId: Int, minRssi: Int = 0, flags: Int = 0) -> [UInt8] {
+        BtrxProtocol.encodeFrame(BtrxProtocol.GATTQ_CFG, seq: seq, podId: podId,
+                                 payload: encodeGattqTargeted(srcId: srcId, minRssi: minRssi, flags: flags))
+    }
+
     /// 5 bytes: legacy, protect_id nil. 7 or more: protect_id at offset 5, tail ignored. 6, or shorter than 5, is malformed.
     public static func parseGattqCfgAck(_ p: [UInt8]) throws -> GattqCfg {
         if p.count != gattqAckLen && p.count < gattqAckWithId {
@@ -350,6 +365,9 @@ public enum BtrxRc37Wire {
         case 3: return "connect-failed"
         case 4: return "needs-pairing"
         case 5: return "link-lost"
+        case 6: return "not-connectable"
+        case 7: return "denylist"
+        case 8: return "unknown-src"
         default: return String(status)
         }
     }

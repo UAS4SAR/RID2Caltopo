@@ -20,6 +20,7 @@ object BtrxScanGate {
     const val NEW_SIGNALS = "New signals: Mute / Scan"
     const val MODE_IGNORE = "Muted"
     const val MODE_SCAN = "Scan"
+    const val ACTION_MUTE = "Mute"
 
     data class Decision(val state: State, val hint: String?)
 
@@ -55,7 +56,7 @@ object BtrxScanGate {
 
     fun sheetRow(mode: BtrxRc35.ListenMode, decision: Decision): SheetRow {
         val current = if (mode == BtrxRc35.ListenMode.IGNORE) MODE_IGNORE else MODE_SCAN
-        val next = if (mode == BtrxRc35.ListenMode.IGNORE) MODE_SCAN else MODE_IGNORE
+        val next = if (mode == BtrxRc35.ListenMode.IGNORE) MODE_SCAN else ACTION_MUTE
         return SheetRow(NEW_SIGNALS, current, next, decision.hint)
     }
 

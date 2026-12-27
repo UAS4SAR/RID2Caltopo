@@ -270,6 +270,7 @@ final class BtrxRc38Tests: XCTestCase {
         let ready = BtrxScanGate.evaluate(deskReady: true, paired: true, status: .OK(build: 0x0111), podReporting: true)
         let clear = BtrxScanGate.sheetRow(mode: .scan, gate: ready)
         XCTAssertEqual(clear.mode, "Scan")
+        XCTAssertEqual(clear.switchLabel, "Mute")
         XCTAssertNil(clear.hint)
         let line = BtrxScanGate.logLine(state: .WAITING, status: .UNKNOWN, hint: BtrxPodBuild.WAITING_FOR_POD)
         XCTAssertEqual(line, "BBUI scan_gate state=WAITING build=none reason=Waiting for Drone Pod")

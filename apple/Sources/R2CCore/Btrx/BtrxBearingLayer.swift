@@ -362,6 +362,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public var onDeviceLink: ((Int, Int) -> Void)?
     /// A live NEW_SIGNAL src id. Pinpoint's temporary mute uses it. Nil RSSI.
     public var onFreshSrcId: ((Int) -> Void)?
+    /// Live (not backlog) NEW_SIGNAL entries, for the targeted Query Details result.
+    public var onDevInfoResult: (([BtrxRc37Wire.NewSignalEntry]) -> Void)?
     /// Sends SIGNAL_ACK (op, pairs). True when it went out.
     public var sendSignalAck: (Int, [BtrxRc37Wire.SignalPair]) -> Bool = { _, _ in false }
     private var ownOp3 = Set<Int>()
@@ -775,6 +777,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
         guard let msg = try? BtrxProtocol.parseNewSignal(frame.payload) else { return }
         let result = signals.onNewSignal(msg, nowMs: wallMs())
         log(result.log)
+        if !backlog { onDevInfoResult?(msg.entries) }
         if !backlog {
             for e in msg.entries where e.srcId != 0 { onFreshSrcId?(e.srcId) }
         }

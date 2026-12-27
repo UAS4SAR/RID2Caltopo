@@ -140,9 +140,13 @@ public enum BtrxBearingView {
         return d.maxPlusMinusM <= 0 || e.plusMinus2sM <= Float(d.maxPlusMinusM)
     }
 
-    /// The label is drawn: enough reports, or pinned, or the focused logical device. Superseded: never.
+    /// The label is drawn: the focused logical device or a pinned source, even without a fix;
+    /// otherwise enough reports and a drawn location estimate (``estimateShown(_:_:focusKey:)``).
+    /// A bearing-only source that is neither focused nor pinned gets no map label; it stays in
+    /// Nearby signals. Superseded: never.
     public static func labelShown(_ s: BtrxBearingSource, _ d: BtrxBearingDisplay, focusKey: UInt64) -> Bool {
-        !s.superseded && (keyFocused(s, focusKey: focusKey) || s.pinned || s.logicalReportsInWindow >= d.minReports)
+        !s.superseded && (keyFocused(s, focusKey: focusKey) || s.pinned
+            || (s.logicalReportsInWindow >= d.minReports && estimateShown(s, d, focusKey: focusKey)))
     }
 
     /// Label placement priority: focused, pinned, valid estimate, then more reports. Nov 23: a

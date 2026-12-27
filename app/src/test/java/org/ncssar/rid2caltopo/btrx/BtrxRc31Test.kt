@@ -298,4 +298,32 @@ class BtrxRc31Test {
         assertTrue(readyLines.contains("BBREADY check=imu_mount result=pass text=-"))
         assertEquals("BBREADY ready=1 fails=-", readyLines.last())
     }
+
+    @Test
+    fun stoppedPodWithNoReportsLeadsWithLinkNotActiveScanOff() {
+        val report = BtrxReadiness.evaluate(
+            ready().copy(
+                steerAgeS = 500f,
+                healthScanMode = BtrxScanMode.NOT_SCANNING,
+                activeScanRequested = true,
+                scanAckedActive = true,
+                droneHealthAgeS = 5f,
+            )
+        )
+        assertTrue(report.fails.none { it.id == BtrxReadiness.ID_SCAN })
+        assertEquals("BTRX: ${BtrxReadiness.SHORT_LINK}", report.badge)
+    }
+
+    @Test
+    fun staleHealthDoesNotEmitActiveScanOff() {
+        val report = BtrxReadiness.evaluate(
+            ready().copy(
+                healthScanMode = BtrxScanMode.PASSIVE,
+                activeScanRequested = true,
+                scanAckedActive = true,
+                droneHealthAgeS = BtrxReadiness.HEALTH_STALE_S + 10f,
+            )
+        )
+        assertTrue(report.fails.none { it.id == BtrxReadiness.ID_SCAN })
+    }
 }

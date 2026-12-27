@@ -658,6 +658,7 @@ public final class BtrxDeskPodModel {
         pausedForUSB = bluetoothPausedForUSB
         if status.phase == .ready { deskLinkWasReady = true }
         if previous.phase == .ready && status.phase != .ready {
+            endTargetedQueryOnDisconnect()
             podBuild.reset()
             healthBuildByNode.removeAll(); healthReadingByNode.removeAll()
             endPinpointTemp(BtrxPodMuteSync.reasonDisconnect)
@@ -813,6 +814,7 @@ public final class BtrxDeskPodModel {
 
     /// Clears the paired pod, its hint, and (when it was set) the persisted copy via ``onForgotten``.
     private func clearPairedPod(why: String, suppressAdoption: Bool) {
+        if pairedPod != nil { endTargetedQueryOnDisconnect() }
         let had = pairedPod != nil
         clearPodState(why: "the Drone Pod was unpaired")
         pairedPod = nil
@@ -1591,9 +1593,11 @@ public final class BtrxDeskPodModel {
         flushSessionReset()
         flushScanMuteReset()
         compassTrust.tick(nowMs: now)
-        if let id = gattqProtect.poll(nowMs: now) {
+        expireTargetedQuery()
+        if !targetedQuery.busy, let id = gattqProtect.poll(nowMs: now) {
             _ = sendGattq(on: readDeviceInfo, protectId: id)
         }
+        resumeGattqAfterQuery()
         if let r = imuCal.tick(nowMs: now) { sendImuCal(r) }
         if let line = imuCal.takeTimeoutNotice() { log.warn("imu cal: \(line)") }
         buttonConfirm.tick(nowMs: now)
@@ -1771,6 +1775,24 @@ public final class BtrxDeskPodModel {
         if includeDesk, let local = localNode {
             s.sendFrame(to: local, frame: BtrxProtocol.encodeFrame(BtrxProtocol.STOP, seq: s.nextSeq(), payload: payload), channel: 0)
         }
+    }
+
+    /// START (0x40) to the paired starboard node on its pod channel, mirroring ``otaSendStop``.
+    /// Sent after OTA when starboard was stopped and did not reboot (e.g. port-only update or cancel/fail).
+    public func otaSendStart() {
+        guard let s = sender, s.isReady, let pod = pairedPod else { return }
+        s.sendFrame(to: pod.node,
+                    frame: BtrxProtocol.startFrame(seq: s.nextSeq(), podId: pod.podId, sessionId: 1,
+                                                   timeMs: UInt32(truncatingIfNeeded: clock()), profile: 0),
+                    channel: channel(for: pod.node))
+    }
+
+    /// If the Drone Pod last reported NOT_SCANNING, send START (0x40) so Scan resumes reports.
+    @discardableResult
+    public func resumePodScanningIfStopped() -> Bool {
+        guard podScanMode == .NOT_SCANNING, let s = sender, s.isReady, pairedPod != nil else { return false }
+        otaSendStart()
+        return true
     }
 
     /// DFU_REQ. Target 3 goes to the Desk Pod's own node on channel 0. Targets 1 and 2 go to
@@ -2625,11 +2647,84 @@ public final class BtrxDeskPodModel {
 
     private func noteGattqTarget(now: Int64) {
         guard let id = gattqProtect.onTarget(steering.currentSrc, nowMs: now) else { return }
+        // A GATTQ_CFG on=1 now would cancel the pending one-shot on the pod.
+        if targetedQuery.busy { return }
+        _ = sendGattq(on: readDeviceInfo, protectId: id)
+    }
+
+    private let targetedQuery = BtrxQueryDetails.Pending()
+    /// Result or timeout text of a targeted details query, for the UI.
+    public var onQueryDetailsNotice: ((String) -> Void)?
+
+    /// Query Details: GATTQ_CFG on = 2 for one source. Returns the text to show now:
+    /// in flight when sent, otherwise why it was not sent.
+    public func queryDetails(srcId: Int) -> String {
+        let now = clock()
+        let pod = pairedPod
+        let connected = pod != nil && link.phase == .ready && (sender?.isReady ?? false) && !pairedQuiet(now)
+        let build = lastHealth.flatMap { h in pod != nil && h.node == pod!.node ? h.health.buildHash : nil }
+        if let gate = BtrxQueryDetails.gate(droneConnected: connected, droneBuild: build, srcId: srcId, busy: targetedQuery.busy) {
+            return gate
+        }
+        guard let pod, let s = sender else { return BtrxQueryDetails.sendFailed }
+        let flags = includePrivateAddresses ? BtrxProtocol.gattqFIncludeRpa : 0
+        s.sendFrame(to: pod.node, frame: BtrxRc37Wire.gattqTargetedFrame(seq: s.nextSeq(), podId: pod.podId, srcId: srcId, minRssi: 0, flags: flags), channel: channel(for: pod.node))
+        targetedQuery.start(srcId, nowMs: now)
+        // Hold the periodic on = 1 resend off while the one-shot runs.
+        gattqSentAt = now
+        log.debug(String(format: "tx GATTQ_CFG on=2 min_rssi=0 per_min=0 flags=0x%02x src=0x%04x", flags, srcId))
+        return BtrxQueryDetails.inFlight
+    }
+
+    /// NEW_SIGNAL entries from the bearing layer. Ends a pending targeted query on its TLV 0x10.
+    public func onQueryDetailsSignal(_ entries: [BtrxRc37Wire.NewSignalEntry]) {
+        for e in entries {
+            guard let st = e.devInfoStatus, targetedQuery.matches(e.srcId, hasStatus: true) else { continue }
+            targetedQuery.clear()
+            gattqResumeWanted = true
+            let details = BtrxQueryDetails.detailsText(manufacturer: e.manufacturer, model: e.model, serial: e.serial, firmware: e.firmware, hardware: e.hardware)
+            log.debug(String(format: "query details src=0x%04x status=%d %@", e.srcId, st.status, BtrxRc37Wire.devInfoStatusName(st.status)))
+            onQueryDetailsNotice?(BtrxQueryDetails.resultText(status: st.status, details: details))
+            resumeGattqAfterQuery()
+            return
+        }
+    }
+
+    private func expireTargetedQuery() {
+        if let text = targetedQuery.expire(nowMs: clock()) {
+            log.debug("query details timed out")
+            gattqResumeWanted = true
+            onQueryDetailsNotice?(text)
+        }
+    }
+
+    /// The Desk Pod link dropped or the Drone Pod was unpaired while a targeted query was pending.
+    /// The answer can no longer arrive: end the query and tell the UI, and restore pod-wide
+    /// GATTQ once the pod is reachable again.
+    private func endTargetedQueryOnDisconnect() {
+        guard targetedQuery.busy else { return }
+        targetedQuery.clear()
+        gattqResumeWanted = true
+        log.debug("query details ended: disconnected")
+        onQueryDetailsNotice?(BtrxQueryDetails.notConnected)
+    }
+
+    /// Set when a targeted query ends; pod-wide GATTQ (on=1) is off on the pod until the app sends it again.
+    private var gattqResumeWanted = false
+
+    /// After a targeted query ends (result, timeout, or disconnect), send GATTQ_CFG on=1 again with
+    /// the latest desired protect target. Held until the pod can be reached.
+    private func resumeGattqAfterQuery() {
+        guard gattqResumeWanted, !targetedQuery.busy else { return }
+        let id = gattqProtect.flush() ?? gattqProtect.protectId(steering.currentSrc)
         _ = sendGattq(on: readDeviceInfo, protectId: id)
     }
 
     @discardableResult
     private func sendGattq(on: Bool, protectId: Int? = nil) -> Bool {
+        // Every background GATTQ_CFG (on=1 or on=0) waits while a targeted on=2 query is pending:
+        // the pod replaces its query state with any later cfg, which would cancel the one-shot.
+        if targetedQuery.busy { return false }
         guard srcReportPod(), let pod = pairedPod, link.phase == .ready, let s = sender, s.isReady else { return false }
         let id = protectId ?? gattqProtect.protectId(steering.currentSrc)
         let flags = on && includePrivateAddresses ? BtrxProtocol.gattqFIncludeRpa : 0
@@ -2637,6 +2732,7 @@ public final class BtrxDeskPodModel {
         let now = clock()
         gattqSentAt = now
         gattqProtect.commit(id, nowMs: now)
+        gattqResumeWanted = false
         log.debug(String(format: "tx GATTQ_CFG on=%d min_rssi=0 per_min=0 flags=0x%02x protect=0x%04x", on ? 1 : 0, flags, id))
         return true
     }

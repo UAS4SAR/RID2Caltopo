@@ -151,6 +151,11 @@ object BtrxManager {
         bearing.sendSignalAck = { op: Int, pairs: List<BtrxRc37Wire.SignalPair> -> model.sendSignalAck(op, pairs) }
         bearing.onSrcSample = { sample, report, arrival -> model.onSrcSample(sample, report, arrival) }
         bearing.onFreshSrcId = { srcId -> model.notePinpointFresh(srcId, null) }
+        bearing.onDevInfoResult = { entries -> model.onQueryDetailsSignal(entries) }
+        model.onQueryDetailsNotice = { text ->
+            _queryDetailsNotice.value = text
+            android.os.Handler(android.os.Looper.getMainLooper()).post { CaltopoClient.ShowToast(text) }
+        }
         bearing.onDeviceLink = { op, srcId -> model.carryDeviceLink(op, srcId) }
         model.enginePicksTarget = true
         model.onOwnOp3 = { srcId -> bearing.noteOwnOp3(srcId) }
@@ -784,6 +789,26 @@ object BtrxManager {
     /** Scan / Ignore for this process only. Every launch starts in Ignore. Not a pod mute. */
     val listen = BtrxRc35.CueSession()
     val listenUi: StateFlow<BtrxRc35.ListenUi> = listen.ui
+    private val _queryDetailsNotice = MutableStateFlow<String?>(null)
+    /** Latest Query Details feedback (result or timeout). Cleared by the UI after showing it. */
+    val queryDetailsNotice: StateFlow<String?> = _queryDetailsNotice.asStateFlow()
+
+    fun clearQueryDetailsNotice() { _queryDetailsNotice.value = null }
+
+    /** A Desk Pod was identified this session. Nothing about BTRX shows before that. */
+    fun deskPodDetected(): Boolean = BtrxRadioCoordinator.deskPodFoundThisSession()
+
+    /**
+     * Query Details for one source. [onFeedback] gets the immediate text (in flight, or why not)
+     * on the main thread. The send runs on the BTRX worker, never the main thread.
+     */
+    fun queryDetails(srcId: Int, onFeedback: (String) -> Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        worker.execute {
+            val text = model.queryDetails(srcId)
+            main.post { onFeedback(text) }
+        }
+    }
 
     init {
         bearing.onListenDrop = { src -> listen.noteDrop(src)?.let { logger.debug(it) } }
@@ -807,6 +832,7 @@ object BtrxManager {
                 val snap = bearing.snapshot.value
                 val sources = if (snap == null) emptyList() else bearing.podMuteSources(snap)
                 model.clearPodMutesForScan(sources)
+                if (model.resumePodScanningIfStopped()) logDebug("BBUI scan start_pod sent")
                 bearing.clearSessionHides()
                 bearing.resetForScan()
                 _pinpoint.value = null

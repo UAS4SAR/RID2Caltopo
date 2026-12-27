@@ -533,6 +533,10 @@ object BtrxProtocol {
         return out
     }
 
+    /** START (0x40) to a pod. Header pod_id is the paired pod's for starboard, 0 for the Desk Pod. */
+    fun startFrame(seq: Int, podId: Long, sessionId: Long, timeMs: Long, profile: Int): ByteArray =
+        encodeFrame(START, seq = seq, podId = podId, payload = stopPayload(sessionId, timeMs, profile))
+
     /** STOP (0x41) to a pod. Header pod_id is the paired pod's for starboard, 0 for the Desk Pod. */
     fun stopFrame(seq: Int, podId: Long, sessionId: Long, timeMs: Long, profile: Int): ByteArray =
         encodeFrame(STOP, seq = seq, podId = podId, payload = stopPayload(sessionId, timeMs, profile))

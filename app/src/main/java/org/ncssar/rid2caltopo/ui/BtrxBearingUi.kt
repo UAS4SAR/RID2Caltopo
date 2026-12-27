@@ -944,6 +944,10 @@ private fun BtrxSignalsPanel(
     val strongest = if (listen.mode == BtrxRc35.ListenMode.IGNORE) null else BtrxRc33.strongestKey(listed, s.tUs)
     val focused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.focusedSource(s.sources, s.focusKey)
     var ignoreAll by remember { mutableStateOf<org.ncssar.rid2caltopo.btrx.BtrxBearingSource?>(null) }
+    // A row-body tap opens the same source actions (Mute / Focus / Query Details / Submit clue) as a map label tap.
+    var rowActions by remember { mutableStateOf<Long?>(null) }
+    // Hoisted above LazyColumn so 1 Hz list updates never drop an open ⋯ menu.
+    var rowMenuKey by remember { mutableStateOf<Long?>(null) }
     BoxWithConstraints(modifier) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Color(0xE6202020), contentColor = Color.White) {
         Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
@@ -998,14 +1002,19 @@ private fun BtrxSignalsPanel(
                     }
                 }
                 items(listed, key = { it.key }) { src ->
-                    var rowMenu by remember { mutableStateOf(false) }
                     val dim = BtrxRc39Display.rowStale(src.key, currentSet, BtrxRc34.ageMs(s.tUs, src.lastHeardUs))
                     val rc35Trend = listen.trends[src.srcId] ?: BtrxRc35.Trend.UNKNOWN
                     val category = categories[src.key] ?: org.ncssar.rid2caltopo.btrx.BtrxCategory.UNKNOWN
                     val priorityRow = org.ncssar.rid2caltopo.btrx.BtrxRc477.highlighted(category)
                     val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, s.focusKey)
                     Column(Modifier.fillMaxWidth().alpha(if (dim) 0.55f else 1f)) {
-                        Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable {
+                                BtrxManager.logDebug("BBUI tap id=btrx_nearby_row")
+                                rowActions = src.key
+                            },
+                            verticalAlignment = Alignment.Top,
+                        ) {
                             if (priorityRow) {
                                 Box(Modifier.padding(end = 4.dp).width(3.dp).fillMaxHeight().background(Color(0xFFFFC107)))
                             }
@@ -1075,16 +1084,21 @@ private fun BtrxSignalsPanel(
                                 Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxRc39Display.FOCUS, color = Color(0xFF8AB4F8), style = MaterialTheme.typography.bodySmall)
                             }
                             Box {
-                                TextButton(onClick = { rowMenu = true }) { Text("⋯", color = Color.White) }
-                                DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
+                                TextButton(
+                                    onClick = { rowMenuKey = src.key },
+                                    modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp),
+                                ) {
+                                    Text("⋯", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                }
+                                DropdownMenu(expanded = rowMenuKey == src.key, onDismissRequest = { rowMenuKey = null }) {
                                     DropdownMenuItem(
                                         text = { Text(BtrxRc33.PINPOINT_THIS) },
                                         enabled = src.srcId != 0,
-                                        onClick = { rowMenu = false; openPinpointRow(src.key, src.srcId) },
+                                        onClick = { rowMenuKey = null; openPinpointRow(src.key, src.srcId) },
                                     )
                                     DropdownMenuItem(
                                         text = { Text(BtrxBearingText.IGNORE_ALL_EXCEPT) },
-                                        onClick = { rowMenu = false; ignoreAll = src },
+                                        onClick = { rowMenuKey = null; ignoreAll = src },
                                     )
                                 }
                             }
@@ -1118,6 +1132,9 @@ private fun BtrxSignalsPanel(
                 openPinpointRow(row.key, row.srcId)
             },
         )
+    }
+    rowActions?.let { key ->
+        BtrxSourceActionsSheet(sourceKey = key.toString(), onDismiss = { rowActions = null })
     }
 }
 

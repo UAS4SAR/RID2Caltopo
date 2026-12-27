@@ -176,6 +176,8 @@ public final class BtrxOtaSession: ObservableObject {
             }
         case .sendStop(let desk):
             central?.otaOnQueue { $0.otaSendStop(includeDesk: desk) }
+        case .sendStart:
+            central?.otaOnQueue { $0.otaSendStart() }
         case .sendDfu(let target, let op, let token):
             central?.otaOnQueue { $0.otaSendDfu(target: target, op: op, token: token) }
         case .findBootloader:

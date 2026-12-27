@@ -299,6 +299,8 @@ class BtrxOta487Test {
         val dfu = ArrayList<Triple<Int, Int, Long>>()
         override fun setListenIgnore() {}
         override fun sendStarboardStop(): Boolean { starboardStops++; return true }
+        var starboardStarts = 0
+        override fun sendStarboardStart(): Boolean { starboardStarts++; return true }
         override fun sendDeskStop() {}
         override fun sendDfu(target: Int, op: Int, token: Long) { dfu += Triple(target, op, token) }
         fun arms() = dfu.count { it.second == P.DFU_OP_ARM }
@@ -339,6 +341,42 @@ class BtrxOta487Test {
     }
 
     private fun harness() = Harness()
+
+    @Test
+    fun portOnlyOtaSendsStarboardStartWhenPortRejoins() {
+        val h = harness()
+        h.start(BtrxOtaUpdate.Target(BtrxFirmwareOffer.Node.PORT, 0x0119))
+        h.ack(P.DFU_S_ARMED, P.DFU_OP_ARM, token = 0x1111)
+        h.ack(P.DFU_S_RESTARTING, P.DFU_OP_GO, token = 0x1111)
+        h.machine.onBootloaderFound(h.t)
+        h.machine.onDfuDone(h.t)
+        h.health(scanning = 0, build = 0x011A, portBuild = 0x011A)
+        assertEquals(BtrxOtaUpdate.Phase.DONE, h.machine.phase)
+        assertEquals(1, h.transport.starboardStarts)
+        assertTrue(h.machine.logs.contains("BBOTA start_scan sent"))
+    }
+
+    @Test
+    fun starboardOtaDoesNotSendRedundantStartAfterStarboardReboots() {
+        val h = harness()
+        h.start(BtrxOtaUpdate.Target(BtrxFirmwareOffer.Node.STARBOARD, 0x0119))
+        h.ack(P.DFU_S_ARMED, P.DFU_OP_ARM, token = 0x2222, target = P.DFU_T_STARBOARD)
+        h.ack(P.DFU_S_RESTARTING, P.DFU_OP_GO, token = 0x2222, target = P.DFU_T_STARBOARD)
+        h.machine.onBootloaderFound(h.t)
+        h.machine.onDfuDone(h.t)
+        h.health(scanning = 1, build = 0x011A, portBuild = 0x011A)
+        assertEquals(BtrxOtaUpdate.Phase.DONE, h.machine.phase)
+        assertEquals(0, h.transport.starboardStarts)
+    }
+
+    @Test
+    fun cancelAfterStopSendsStarboardStart() {
+        val h = harness()
+        h.start(BtrxOtaUpdate.Target(BtrxFirmwareOffer.Node.PORT, 0x0119), settle = false)
+        h.machine.cancel(h.t + 100)
+        assertEquals(BtrxOtaUpdate.Phase.CANCELLED, h.machine.phase)
+        assertEquals(1, h.transport.starboardStarts)
+    }
 
     companion object {
         const val ADDR = "AA:05:04:03:02:01"

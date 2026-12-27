@@ -82,6 +82,14 @@ class BtrxBearingViewTest {
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pinned = true), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1), d, 1L))
         assertTrue(BtrxBearingView.labelShown(src(2, reports = 1, focusMatch = true), d, 1L)) // tentative successor
+        // Bearing-only (no location estimate): a map label only when focused or pinned.
+        assertFalse(BtrxBearingView.labelShown(src(1, reports = 25, pm = null), d, 0L))
+        assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pm = null, pinned = true), d, 0L))
+        assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pm = null), d, 1L))
+        assertTrue(BtrxBearingView.labelShown(src(2, reports = 1, pm = null, focusMatch = true), d, 1L))
+        // An estimate wider than the limit is not drawn, so its unfocused label is not drawn either.
+        assertFalse(BtrxBearingView.labelShown(src(1, reports = 25, pm = 90f), d, 0L))
+        assertTrue(BtrxBearingView.labelShown(src(1, reports = 25, pm = 90f), d, 1L))
         assertEquals(BtrxBearingDisplay(0, 1), BtrxBearingDisplay(-3, 0).clamped())
         assertEquals(BtrxBearingDisplay(100, 30), BtrxBearingDisplay(400, 99).clamped())
         assertEquals(BtrxBearingDisplay(10, 5), BtrxBearingDisplay(4, 5).clamped())
