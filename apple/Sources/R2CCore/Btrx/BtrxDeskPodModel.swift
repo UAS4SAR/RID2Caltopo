@@ -2554,7 +2554,7 @@ public final class BtrxDeskPodModel {
         let step = mutePlanner.endPinpointTemp(reason: reason, nowMs: clock(), send: send)
         applyMuteStep(step)
         let kept = mutePlanner.keptIds()
-        for (id in temps) where !kept.contains(id) { muteAcks.markNotHeld(id) }
+        for id in temps where !kept.contains(id) { muteAcks.markNotHeld(id) }
         return step
     }
 

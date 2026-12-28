@@ -543,7 +543,7 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         if 1 + desired.count < beforeTemp.count {
             pending.removeAll()
             pending.append(BtrxPodMuteSync.Send(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, label: "-", prio: "-", reason: reason))
-            for (s in desired) { pending.append(add(s, reason)) }
+            for s in desired { pending.append(add(s, reason)) }
             logs.append("BBMUTE pinpoint_temp clear temps=\(beforeTemp.count) user=\(desired.count)")
         } else {
             queueDiff()
