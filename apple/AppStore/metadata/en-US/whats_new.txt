@@ -3,4 +3,4 @@ Latest changes:
 - Mark Subject or Mark Team on a source, show hidden searchers, and sweep launch / ICP from the BTRX panels.
 - With an incident map and more than one BTRX drone online, tablets share compact bearing lines so a source can be located from two aircraft.
 - Standalone mode keeps single-drone BTRX unchanged and does not use tracker coordination for BTRX.
-- Bundled Drone Pod firmware is fw-v0.1.11 (0x0120). Over-the-air updates flash Port before Starboard.
+- Bundled Drone Pod firmware is fw-v0.1.12 (0x0121). Over-the-air updates flash Port before Starboard.

@@ -237,6 +237,7 @@ class BtrxSearcherFilterTest {
         assertEquals(4, sess.count)
         assertEquals(0xAA, sess.crc)
         assertTrue(P.sessionIgnoreSupported(0x0120))
+        assertTrue(P.sessionIgnoreSupported(0x0121))
         assertFalse(P.sessionIgnoreSupported(0x011F))
     }
 
