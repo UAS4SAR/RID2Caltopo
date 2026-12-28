@@ -128,6 +128,7 @@ class BtrxOta486Test {
             machine.start(
                 t, nodes.toList(), 0x0119, BtrxOtaUpdate.ZipSha { true },
                 listenWasIgnore = true, starboardScanning, null, 0,
+                knownBuilds = mapOf(BtrxFirmwareOffer.Node.PORT to 0x0119),
             )
         }
         fun tick(to: Long) { t = to; machine.tick(t) }

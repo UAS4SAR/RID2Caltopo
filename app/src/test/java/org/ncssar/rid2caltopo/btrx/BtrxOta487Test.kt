@@ -323,7 +323,7 @@ class BtrxOta487Test {
         fun start(
             vararg nodes: BtrxOtaUpdate.Target,
             settle: Boolean = true,
-            known: Map<BtrxFirmwareOffer.Node, Int?> = emptyMap(),
+            known: Map<BtrxFirmwareOffer.Node, Int?> = mapOf(BtrxFirmwareOffer.Node.PORT to 0x011A),
         ) {
             machine.start(
                 t, nodes.toList(), 0x011A, BtrxOtaUpdate.ZipSha { true }, true, 0, null, 0,

@@ -38,6 +38,7 @@ public enum BtrxOtaText {
     public static let checksum = "Bundled firmware failed its checksum. Update not started."
     public static let scan = "Could not stop Drone Pod scanning. Update not started."
     public static let portSilent = "The starboard board cannot hear the port board."
+    public static let portBeforeStarboard = "Update the Port board before Starboard. Starboard first would leave Port unreachable over the air."
     public static let cancelled = "Update cancelled."
     public static let stepCheck = "Checking the bundled firmware."
     public static let adviceAda = "Use Finish update if it stays in update mode. Power-cycle it if it does not come back. Flash over USB if Finish update does not work."
@@ -284,7 +285,7 @@ public struct BtrxOtaUpdate: Sendable {
         ground = false
         confirmLines = rows.map(\.text)
         recoveryConfirm = false
-        nodes = rows.filter { $0.action == .update }.map { Item(node: $0.node, build: $0.build) }
+        nodes = Self.ordered(rows.filter { $0.action == .update }.map { Item(node: $0.node, build: $0.build) })
         succeeded = []
         pendingIndex = 0
         bootloaderRisk = false
@@ -351,6 +352,14 @@ public struct BtrxOtaUpdate: Sendable {
         self.health = health
         if readyBootloader == nil || readyBootloader != leftInBootloader {
             leftInBootloader = nil
+        }
+        nodes = Self.ordered(nodes)
+        if starboardBlockedByPort() {
+            stage = .finished
+            sheet = BtrxOtaSheet(mode: .finished, title: BtrxOtaText.title, lines: [BtrxOtaText.portBeforeStarboard],
+                                 step: "", progress: nil, overall: nil, groundOn: ground, airborneReason: nil,
+                                 startEnabled: false, showsStart: false, showsCancel: false, showsClose: true)
+            return [.log("BBOTA start refused: port before starboard")]
         }
         let names = nodes.map(\.node.logName).joined(separator: ",")
         stage = .verify
@@ -1025,6 +1034,27 @@ public struct BtrxOtaUpdate: Sendable {
                      groundOn: ground, airborneReason: airborne ? BtrxOtaText.airborne : nil,
                      startEnabled: ground && !airborne && (recoveryConfirm || !nodes.isEmpty),
                      showsStart: true, showsCancel: true, showsClose: false)
+    }
+
+    /// Port (Pod B) before starboard (Pod A) before the Desk Pod. 0x0120 raises the inter-board cable baud.
+    private static func ordered(_ items: [Item]) -> [Item] {
+        items.sorted { rank($0.node) < rank($1.node) }
+    }
+
+    private static func rank(_ node: BtrxOtaNode) -> Int {
+        switch node {
+        case .port: return 0
+        case .starboard: return 1
+        case .desk: return 2
+        }
+    }
+
+    /// Starboard OTA is refused unless port is in this run or already at the bundled build.
+    private func starboardBlockedByPort() -> Bool {
+        if !nodes.contains(where: { $0.node == .starboard }) { return false }
+        if nodes.contains(where: { $0.node == .port }) { return false }
+        guard let port = health.portBuild else { return true }
+        return port < bundled
     }
 
     private func progressSheet(step: String, progress: String?, overall: String?) -> BtrxOtaSheet {
