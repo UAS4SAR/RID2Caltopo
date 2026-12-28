@@ -112,6 +112,15 @@ object BtrxFrameLog {
         P.NEW_SIGNAL -> BtrxRc37Wire.parseNewSignal(p).let { BtrxSignalBook().onNewSignal(it, 0L).log.removePrefix("NEW_SIGNAL ") }
         P.SIGNAL_ACK -> signalAckBody(p)
         P.MUTE_ACK -> P.parseMuteAck(p).let { "op=${BtrxMuteAckTrack.opName(it.op)} id=0x%04x result=${it.result} evicted=0x%04x mute=%d".format(it.srcId, it.evicted, it.muteCount) }
+        P.SESSION_IGNORE -> {
+            if (p.size < 5) "short" else {
+                val n = p[4].toInt() and 0xFF
+                "ver=${p[0].toInt() and 0xFF} op=${p[1].toInt() and 0xFF} seq=${p[2].toInt() and 0xFF} ttl=${p[3].toInt() and 0xFF} n=$n"
+            }
+        }
+        P.SESSION_IGNORE_ACK -> P.parseSessionIgnoreAck(p).let {
+            "ver=${it.version} op=${it.op} seq=${it.batchSeq} ok=${it.ok} applied=${it.applied} skipped=${it.skipped} total=${it.total} crc=0x%04x gen=${it.sessGen}".format(it.crc16)
+        }
         P.GATTQ_CFG -> if (p.size == BtrxRc37Wire.GATTQ_ACK_LEN || p.size >= BtrxRc37Wire.GATTQ_ACK_WITH_ID) {
             P.parseGattqCfgAck(p).let {
                 "on=${it.on} min_rssi=${it.minRssi} per_min=${it.perMin} flags=0x%02x ok=${it.ok} ${BtrxRc37Wire.protectLog(it.protectId)}".format(it.flags)

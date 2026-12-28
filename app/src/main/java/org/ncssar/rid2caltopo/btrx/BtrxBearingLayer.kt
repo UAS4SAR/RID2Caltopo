@@ -202,6 +202,9 @@ class BtrxBearingSnapshot(
     val focusFilter: BtrxBearingFocusFilter = BtrxBearingFocusFilter(),
     /** A focus (key or filter) is active: [BtrxBearingSource.focusMatch] says who is in it. */
     val focusActive: Boolean = focusKey != 0L,
+    /** C snapshot launch point. Null when the engine has none. Wrapper-only; ABI 8 unchanged. */
+    val launchLat: Double? = null,
+    val launchLon: Double? = null,
 )
 
 class BtrxBearingFine(
@@ -524,6 +527,11 @@ class BtrxBearingLayer(
      * aircraft. Ignore is not delivered here.
      */
     var onDeviceLink: ((Int, Int) -> Unit)? = null
+    /** Fingerprint match even when the old id has no Decision. newId, oldId. */
+    var onFingerprintLink: ((Int, Int) -> Unit)? = null
+    var onSrcRemapped: ((Int) -> Unit)? = null
+    /** Pre-takeoff RSSI while ListenMode is IGNORE (feedPinpoint still runs). */
+    var onGroundRssi: ((Int, Int) -> Unit)? = null
     /** Sends SIGNAL_ACK (op, pairs). True when it went out. */
     var sendSignalAck: (Int, List<BtrxRc37Wire.SignalPair>) -> Boolean = { _, _ -> false }
 
@@ -615,6 +623,7 @@ class BtrxBearingLayer(
                 if (rec.srcId == 0) continue
                 val peak = listOfNotNull(rec.rssiPort, rec.rssiStbd).maxOrNull()
                 deviceInfo.updateSignal(rec.srcId, rec.rssiPort, rec.rssiStbd, peak, rec.nPort + rec.nStbd, now, live = true)
+                if (peak != null && !airborne) onGroundRssi?.invoke(rec.srcId, peak)
             }
         }
         val fed = pinpoint.ingest(BtrxPinpoint.Report.from(parsed), now, live = live)
@@ -658,6 +667,7 @@ class BtrxBearingLayer(
             log("BBSIG id=0x%04x remapped: old address gone, per-id state cleared".format(id))
             BtrxRc35.EllipseBook.drop(id)
             deviceInfo.drop(id)
+            onSrcRemapped?.invoke(id)
         }
         for (link in result.links) {
             log("BBLINK devinfo id=0x%04x same device as id=0x%04x".format(link.newId, link.oldId))
@@ -666,6 +676,7 @@ class BtrxBearingLayer(
             if (link.decision.ignored) appIgnored.add(link.newId)
             for (op in link.decision.wireOps()) onDeviceLink?.invoke(op, link.newId)
         }
+        for ((newId, oldId) in result.fingerprintLinks) onFingerprintLink?.invoke(newId, oldId)
         withHandle(Unit) { h ->
             for (e in parsed.entries) engine.signalMap(h, e.srcId, e.mac, e.addrType)
             for (e in parsed.entries) {
@@ -701,6 +712,8 @@ class BtrxBearingLayer(
     private var mismatchLogMs = 0L
     /** Src ids whose own-aircraft ignore was sent as STEER_MUTE op 3. */
     private val ownOp3 = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    fun ownSrcIds(): Set<Int> = ownOp3.toSet()
+    fun signalMapping(srcId: Int): BtrxSignalBook.Addr? = signals.mapping(srcId)
     /** Src ids the user ignored in the app. Not sent to the pod. */
     private val appIgnored = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
@@ -1426,8 +1439,11 @@ class BtrxBearingLayer(
             companyId = m[BtrxBearingNative.META_FOCUS_COMPANY].toInt(),
             hideOthers = bits and 2 != 0,
         )
+        val launchValid = m.size > BtrxBearingNative.META_LAUNCH_VALID && m[BtrxBearingNative.META_LAUNCH_VALID] != 0.0
+        val launchLat = if (launchValid) m[BtrxBearingNative.META_LAUNCH_LAT] else null
+        val launchLon = if (launchValid) m[BtrxBearingNative.META_LAUNCH_LON] else null
         return BtrxBearingSnapshot(m[0].toLong(), m[1].toLong(), w, ht, m[4], m[5], m[6], m[7], rgba, sources, stats, focusKey, fine, trail,
-            focusFilter = filter, focusActive = bits and 1 != 0)
+            focusFilter = filter, focusActive = bits and 1 != 0, launchLat = launchLat, launchLon = launchLon)
     }
 
     /** Same snapshot with stamped labels or a corrected focus key (RC-30). */
@@ -1437,6 +1453,7 @@ class BtrxBearingLayer(
         focusActive: Boolean = this.focusActive,
     ) = BtrxBearingSnapshot(
         seq, tUs, width, height, north, south, east, west, rgba, sources, stats, focusKey, fine, trail, focusFilter, focusActive,
+        launchLat, launchLon,
     )
 
     // ---- UI ----

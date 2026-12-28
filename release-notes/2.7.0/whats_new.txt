@@ -1,0 +1,5 @@
+Latest changes:
+- BTRX can now tell likely search-team signals from unexplained sources when an incident map is loaded, and hide the likely team signals on the map.
+- Mark Subject or Mark Team on a source, show hidden searchers, and sweep launch / ICP from the BTRX panels.
+- With an incident map and more than one BTRX drone online, tablets share compact bearing lines so a source can be located from two aircraft.
+- Standalone mode keeps single-drone BTRX unchanged and does not use tracker coordination for BTRX.

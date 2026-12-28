@@ -161,6 +161,12 @@ public struct TrackerPeerZone: Sendable, Equatable, Identifiable {
     public let caltopoRTTMilliseconds: Int64
     public let lastSeenMilliseconds: Int64
     public let online: Bool
+    public let btrxActive: Bool
+    public init(zoneID: String, name: String, latitude: Double, longitude: Double, caltopoRTTMilliseconds: Int64, lastSeenMilliseconds: Int64, online: Bool, btrxActive: Bool = false) {
+        self.zoneID = zoneID; self.name = name; self.latitude = latitude; self.longitude = longitude
+        self.caltopoRTTMilliseconds = caltopoRTTMilliseconds; self.lastSeenMilliseconds = lastSeenMilliseconds
+        self.online = online; self.btrxActive = btrxActive
+    }
 }
 
 public struct TrackerRelaySighting: Sendable, Equatable {
@@ -223,6 +229,7 @@ public enum TrackerCoordinationEvent: Sendable, Equatable {
     case ownerExpired(remoteID: String)
     case relaySighting(TrackerRelaySighting)
     case peerTrafficPosition(TrackerPeerTrafficPosition)
+    case peerBtrxLobDigest(fromZoneID: String, payload: Data)
     case trafficSchedule(TrackerTrafficSchedule)
     case droneConfirmed(identity: TrackerCoordinationIdentity, confirmedByZoneID: String, confirmedLocally: Bool)
     case droneClaimConflict(identity: TrackerCoordinationIdentity)
@@ -327,8 +334,11 @@ public enum TrackerCoordinationWire {
             "appVersionCode": client.appVersionCode,
             "trackerFunctionalityRelease": TrackerCoordinationClient.trackerFunctionalityRelease,
             "caltopoRttMs": position.caltopoRTTMilliseconds,
+            "btrxActive": BtrxIncidentScope.hasIncidentMap(client.mapID) && btrxActive,
         ])
     }
+
+    public static var btrxActive = false
 
     public static func heartbeat(
         client: TrackerCoordinationClient,
@@ -345,6 +355,7 @@ public enum TrackerCoordinationWire {
             "lat": finite(position.latitude),
             "lng": finite(position.longitude),
             "caltopoRttMs": position.caltopoRTTMilliseconds,
+            "btrxActive": BtrxIncidentScope.hasIncidentMap(client.mapID) && btrxActive,
         ])
     }
 
@@ -646,6 +657,10 @@ public struct TrackerCoordinationProtocolState: Sendable {
                 return [.ignored(messageType: type)]
             }
             return [.relaySighting(relay)]
+        case "peer_btrx_lob_digest":
+            let from = firstNonEmpty(string(object["fromZoneId"]), string(object["zoneId"]))
+            let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+            return [.peerBtrxLobDigest(fromZoneID: from, payload: data)]
         case "peer_traffic_position":
             guard let traffic = parsePeerTraffic(object), traffic.sourceZoneID != localZoneID else {
                 return [.ignored(messageType: type)]
@@ -748,7 +763,8 @@ public struct TrackerCoordinationProtocolState: Sendable {
                 longitude: finiteNumber(zone["lng"]),
                 caltopoRTTMilliseconds: number(zone["caltopoRttMs"])?.int64Value ?? 2_000,
                 lastSeenMilliseconds: number(zone["lastSeenMs"])?.int64Value ?? receivedAtMilliseconds,
-                online: number(zone["online"])?.boolValue ?? true
+                online: number(zone["online"])?.boolValue ?? true,
+                btrxActive: number(zone["btrxActive"])?.boolValue ?? false
             )
         }
     }

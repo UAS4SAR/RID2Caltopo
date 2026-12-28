@@ -741,6 +741,14 @@ final class AppleTrackerCoordinator: ObservableObject {
         zoneName = AppleDeviceIdentity.displayName
         client = Self.makeClient(mapID: "", zoneID: zoneID, zoneName: zoneName)
         protocolState = TrackerCoordinationProtocolState(localZoneID: zoneID)
+        BtrxSearcherHub.zoneId = zoneID
+        BtrxSearcherHub.sendDigest = { [weak self] payload in
+            Task { @MainActor in
+                guard let self, BtrxIncidentScope.hasIncidentMap(self.mapID), self.connected else { return }
+                guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+                self.send(data)
+            }
+        }
     }
 
     deinit {
@@ -1195,7 +1203,8 @@ final class AppleTrackerCoordinator: ObservableObject {
             pendingConfirmations: pendingConfirmations.count,
             hasLiveVideo: hasLiveManagedVideoStream,
             activeMediaConnections: mediaPeersByRequestID.count,
-            activeTrackerInteractions: activeTrackerInteractions
+            activeTrackerInteractions: activeTrackerInteractions,
+            btrxRelayHold: BtrxIncidentScope.hasIncidentMap(mapID) && (TrackerCoordinationWire.btrxActive || peers.contains(where: { $0.btrxActive && $0.online }))
         )
     }
 
@@ -1510,8 +1519,18 @@ final class AppleTrackerCoordinator: ObservableObject {
                 case let .heartbeatAcknowledged(sequence, _):
                     heartbeatAcknowledgedAtMilliseconds = Self.nowMilliseconds
                     heartbeatSequenceAcknowledged = sequence
+                case let .peerBtrxLobDigest(fromZoneID, payload):
+                    if BtrxIncidentScope.hasIncidentMap(mapID),
+                       let obj = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] {
+                        BtrxSearcherHub.runtime?.relay.ingestPeer(obj, nowMs: Self.nowMilliseconds)
+                    }
+                    _ = fromZoneID
                 case let .peersUpdated(updatedPeers):
                     peers = updatedPeers
+                    BtrxSearcherHub.onlinePeerBtrxCount = updatedPeers.filter { $0.online && $0.btrxActive }.count
+                    for peer in updatedPeers where !peer.btrxActive {
+                        BtrxSearcherHub.runtime?.relay.dropPeer(peer.zoneID)
+                    }
                     peerPresenceRevision &+= 1
                     let presenceRevision = peerPresenceRevision
                     onlineIncidentPeer = nil

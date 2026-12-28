@@ -91,6 +91,13 @@ public enum BtrxFrameLog {
                 + faultSuffix(h.role, h.flags)
         case P.SRC_REPORT:
             return srcReportBody(try P.parseSrcReport(p))
+        case P.SESSION_IGNORE:
+            if p.count < 5 { return "short" }
+            return "ver=\(p[0]) op=\(p[1]) seq=\(p[2]) ttl=\(p[3]) n=\(p[4])"
+        case P.SESSION_IGNORE_ACK:
+            let a = try P.parseSessionIgnoreAck(p)
+            return String(format: "ver=%d op=%d seq=%d ok=%d applied=%d skipped=%d total=%d crc=0x%04x gen=%d",
+                          a.version, a.op, a.batchSeq, a.ok, a.applied, a.skipped, a.total, a.crc16, a.sessGen)
         case P.NEW_SIGNAL:
             return String(BtrxSignalBook().onNewSignal(try BtrxRc37Wire.parseNewSignal(p), nowMs: 0).log.dropFirst("NEW_SIGNAL ".count))
         case P.SIGNAL_ACK:

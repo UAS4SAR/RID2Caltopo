@@ -62,6 +62,9 @@ public enum BtrxProtocol {
     /// Build 0x0111: SRC_REPORT, NEW_SIGNAL, SIGNAL_ACK, MUTE_ACK. Older pods are too old to use.
     public static let buildSrcReport = 0x0111
     public static func speaksSrcReport(_ buildHash: Int?) -> Bool { (buildHash ?? -1) >= buildSrcReport }
+    /// Build 0x0120: RAM session-ignore table, SESSION_IGNORE 0x81 / ACK 0x82, 78-byte HEALTH.
+    public static let buildSessionIgnore = 0x0120
+    public static func sessionIgnoreSupported(_ buildHash: Int?) -> Bool { (buildHash ?? -1) >= buildSessionIgnore }
 
     public static let HELLO = 0x01, HELLO_ACK = 0x02, PAIR_REQ = 0x10, PAIR_CONFIRM = 0x11, PAIR_ACK = 0x12
     /// Retired in build 0x010F: reserved, do not reuse, and do not send. Kept so frame logs of
@@ -121,6 +124,10 @@ public enum BtrxProtocol {
     public static let NEW_SIGNAL = 0x7E
     /// Pod A to R2C: answer to STEER_MUTE ops 0-2 (build 0x0111).
     public static let MUTE_ACK = 0x7F
+    /// R2C to Pod A: RAM session-ignore batch (build 0x0120).
+    public static let SESSION_IGNORE = 0x81
+    /// Pod A to R2C: SESSION_IGNORE answer (build 0x0120).
+    public static let SESSION_IGNORE_ACK = 0x82
 
     private static let msgNames: [Int: String] = [
         HELLO: "HELLO", HELLO_ACK: "HELLO_ACK", PAIR_REQ: "PAIR_REQ", PAIR_CONFIRM: "PAIR_CONFIRM",
@@ -136,6 +143,7 @@ public enum BtrxProtocol {
         ORIENT: "ORIENT", DETECT2: "DETECT2", SIGNAL_ACK: "SIGNAL_ACK", GATTQ_CFG: "GATTQ_CFG",
         GATTQ_GET: "GATTQ_GET", GATTQ_RES: "GATTQ_RES",
         SRC_REPORT: "SRC_REPORT", NEW_SIGNAL: "NEW_SIGNAL", MUTE_ACK: "MUTE_ACK",
+        SESSION_IGNORE: "SESSION_IGNORE", SESSION_IGNORE_ACK: "SESSION_IGNORE_ACK",
     ]
 
     public static func typeName(_ type: Int) -> String { msgNames[type] ?? String(format: "0x%02x", type) }
@@ -528,6 +536,13 @@ public enum BtrxProtocol {
         /// Bytes 70-71 (build 0x0119), starboard HEALTH: the port board's build. Nil when the
         /// payload is shorter than 72. 0 means unknown (no PORT_STAT, or port is before 0x0119).
         public var portBuild: Int? = nil
+        /// Bytes 72-77 (build 0x0120). Nil when the payload is shorter than 78.
+        public var session: HealthSession? = nil
+    }
+
+    public struct HealthSession: Sendable, Equatable {
+        public let gen: Int, count: Int, crc: Int
+        public init(gen: Int, count: Int, crc: Int) { self.gen = gen; self.count = count; self.crc = crc }
     }
 
     /// HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH.
@@ -580,6 +595,8 @@ public enum BtrxProtocol {
     public static let healthUartLen = 70
     /// 72-byte HEALTH (build 0x0119): bytes 70-71 are the port board's build.
     public static let healthPortLen = 72
+    /// 78-byte HEALTH (build 0x0120): bytes 72-77 are sess_gen, sess_count, sess_crc.
+    public static let healthSessLen = 78
     public static let gattqOn = 0x01
     public static let gattqRunning = 0x02
     public static let uartPodAFast = 0x01
@@ -668,7 +685,8 @@ public enum BtrxProtocol {
                       portScanLostPerS: cable ? (u16(p, 65) == 0xFFFF ? nil : u16(p, 65)) : nil,
                       portUartLostPerS: cable ? u16(p, 67) : nil,
                       uartState: p.count >= healthUartLen ? Int(p[69]) : nil,
-                      portBuild: p.count >= healthPortLen ? u16(p, 70) : nil)
+                      portBuild: p.count >= healthPortLen ? u16(p, 70) : nil,
+                      session: p.count >= healthSessLen ? HealthSession(gen: u16(p, 72), count: u16(p, 74), crc: u16(p, 76)) : nil)
     }
 
     public static func dfuStatusName(_ status: Int) -> String {
@@ -1136,6 +1154,20 @@ public enum BtrxProtocol {
     public static func steerMuteFrame(seq: Int, podId: UInt32, op: Int, srcId: Int = 0) -> [UInt8] {
         encodeFrame(STEER_MUTE, seq: seq, podId: podId, payload: steerMutePayload(op: op, srcId: srcId))
     }
+
+    public static func encodeSessionIgnore(op: Int, batchSeq: Int, ttlMin: Int, ids: [Int]) throws -> [UInt8] {
+        try BtrxRc37Wire.encodeSessionIgnore(op: op, batchSeq: batchSeq, ttlMin: ttlMin, ids: ids)
+    }
+
+    public static func sessionIgnoreFrame(seq: Int, podId: UInt32, op: Int, batchSeq: Int, ttlMin: Int, ids: [Int]) -> [UInt8] {
+        encodeFrame(SESSION_IGNORE, seq: seq, podId: podId, payload: (try? encodeSessionIgnore(op: op, batchSeq: batchSeq, ttlMin: ttlMin, ids: ids)) ?? [])
+    }
+
+    public static func parseSessionIgnoreAck(_ p: [UInt8]) throws -> BtrxRc37Wire.SessionIgnoreAck {
+        try BtrxRc37Wire.parseSessionIgnoreAck(p)
+    }
+
+    public static func sessionTableCrc(_ entries: [(Int, [UInt8])]) -> Int { BtrxRc37Wire.sessionTableCrc(entries) }
 
     public static func roleGetFrame(seq: Int) -> [UInt8] { encodeFrame(ROLE_GET, seq: seq) }
 

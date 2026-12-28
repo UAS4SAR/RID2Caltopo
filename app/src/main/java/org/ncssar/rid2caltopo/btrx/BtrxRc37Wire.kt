@@ -337,4 +337,75 @@ object BtrxRc37Wire {
         }
         return best
     }
+
+    const val SESS_VERSION = 1
+    const val SESS_OP_CLEAR = 0
+    const val SESS_OP_ADD = 1
+    const val SESS_OP_REMOVE = 2
+    const val SESS_OP_REPLACE = 3
+    const val SESS_MAX_IDS = 100
+    const val SESS_ACK_LEN = 12
+    const val SESS_TTL_MIN = 15
+    const val SESS_TABLE_MAX = 512
+
+    class SessionIgnoreAck(
+        val version: Int, val op: Int, val batchSeq: Int, val ok: Int,
+        val applied: Int, val skipped: Int, val total: Int, val crc16: Int, val sessGen: Int,
+    )
+
+    fun encodeSessionIgnore(op: Int, batchSeq: Int, ttlMin: Int, ids: List<Int>): ByteArray {
+        if (ids.size > SESS_MAX_IDS) throw BtrxProtocol.PayloadException("SESSION_IGNORE count ${ids.size} > $SESS_MAX_IDS")
+        if (op == SESS_OP_CLEAR && ids.isNotEmpty()) throw BtrxProtocol.PayloadException("SESSION_IGNORE CLEAR requires count 0")
+        val p = ByteArray(5 + 2 * ids.size)
+        p[0] = SESS_VERSION.toByte()
+        p[1] = op.toByte()
+        p[2] = batchSeq.toByte()
+        p[3] = ttlMin.toByte()
+        p[4] = ids.size.toByte()
+        for (i in ids.indices) {
+            val id = ids[i] and 0xFFFF
+            p[5 + 2 * i] = id.toByte()
+            p[6 + 2 * i] = (id ushr 8).toByte()
+        }
+        return p
+    }
+
+    fun parseSessionIgnoreAck(p: ByteArray): SessionIgnoreAck {
+        if (p.size < SESS_ACK_LEN) throw BtrxProtocol.PayloadException("SESSION_IGNORE_ACK too short (${p.size} < $SESS_ACK_LEN)")
+        fun u8(i: Int) = p[i].toInt() and 0xFF
+        fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        return SessionIgnoreAck(u8(0), u8(1), u8(2), u8(3), u8(4), u8(5), u16(6), u16(8), u16(10))
+    }
+
+    /** CRC-16/CCITT-FALSE over used entries as addr_type, mac[0..5], sorted unsigned. Empty = 0xFFFF. */
+    fun sessionTableCrc(entries: List<Pair<Int, ByteArray>>): Int {
+        if (entries.isEmpty()) return 0xFFFF
+        val rows = entries.map { (type, mac) ->
+            ByteArray(7).also { row ->
+                row[0] = type.toByte()
+                for (i in 0 until 6) row[1 + i] = mac.getOrElse(i) { 0 }
+            }
+        }.sortedWith { a, b ->
+            for (i in 0 until 7) {
+                val d = (a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF)
+                if (d != 0) return@sortedWith d
+            }
+            0
+        }
+        val buf = ByteArray(rows.size * 7)
+        for (i in rows.indices) System.arraycopy(rows[i], 0, buf, i * 7, 7)
+        return BtrxProtocol.crc16(buf)
+    }
+
+    fun maxSessionIgnoreIds(channel: Int = 1): Int {
+        var best = 0
+        for (n in 0..SESS_MAX_IDS) {
+            val frame = BtrxProtocol.sessionIgnoreFrame(1, 1L, SESS_OP_ADD, 1, SESS_TTL_MIN, List(n) { it + 1 })
+            if (frame.size > BtrxClient.MAX_SEND_FRAME) break
+            val radio = MeshtasticSerial.toRadioPacket(1L, 1L, BtrxProtocol.PRIVATE_APP_PORT, frame, channel, hopLimit = 0)
+            if (radio.size > BtrxClient.MAX_TO_RADIO_BLE) break
+            best = n
+        }
+        return best
+    }
 }

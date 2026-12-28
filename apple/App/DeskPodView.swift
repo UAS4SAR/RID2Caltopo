@@ -643,6 +643,14 @@ struct BtrxBearingSection: View {
             Text(BtrxBearingText.layerTitle).fontWeight(.semibold)
             Text(BtrxBearingText.layerHint).font(.footnote).foregroundStyle(.secondary)
             Toggle(BtrxScan.title, isOn: Binding(get: { pod.activeScanRequested }, set: { center.setActiveScan($0) }))
+            Toggle("Searcher filtering", isOn: Binding(get: { center.searcherFiltering }, set: { center.setSearcherFiltering($0) }))
+            if center.searcher.enabled {
+                HStack {
+                    Button("Show searchers (\(center.searcher.tier3Count))") { center.setShowSearchers(!center.searcher.showSearchers) }
+                    Button("Sweep launch / ICP") { center.sweepLaunchIcp() }
+                }
+                .font(.footnote)
+            }
             BtrxOneLineScroll(text: BtrxScan.explanation, foreground: Color.secondary)
             if let warning = pod.scanWarning {
                 BtrxIgnoreWarningRow(text: warning) { center.dismissScanWarning() }

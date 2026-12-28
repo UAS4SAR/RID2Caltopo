@@ -74,6 +74,9 @@ object BtrxProtocol {
     /** Build 0x0111: SRC_REPORT, NEW_SIGNAL, SIGNAL_ACK, MUTE_ACK. Older pods are too old to use. */
     const val BUILD_SRC_REPORT = 0x0111
     fun speaksSrcReport(buildHash: Int?): Boolean = buildHash != null && buildHash >= BUILD_SRC_REPORT
+    /** Build 0x0120: RAM session-ignore table, SESSION_IGNORE 0x81 / ACK 0x82, 78-byte HEALTH. */
+    const val BUILD_SESSION_IGNORE = 0x0120
+    fun sessionIgnoreSupported(buildHash: Int?): Boolean = buildHash != null && buildHash >= BUILD_SESSION_IGNORE
 
     // Message types (section 5 of the R2C integration brief).
     const val HELLO = 0x01
@@ -155,6 +158,10 @@ object BtrxProtocol {
     /** Pod A to R2C: answer to STEER_MUTE ops 0-2 (build 0x0111). */
     const val MUTE_ACK = 0x7F
     const val HEALTH = 0x80
+    /** R2C to Pod A: RAM session-ignore batch (build 0x0120). */
+    const val SESSION_IGNORE = 0x81
+    /** Pod A to R2C: SESSION_IGNORE answer (build 0x0120). */
+    const val SESSION_IGNORE_ACK = 0x82
     const val DFU_REQ = 0x90
     const val DFU_ACK = 0x91
 
@@ -175,6 +182,7 @@ object BtrxProtocol {
         GATTQ_GET to "GATTQ_GET", GATTQ_RES to "GATTQ_RES",
         SRC_REPORT to "SRC_REPORT", NEW_SIGNAL to "NEW_SIGNAL", MUTE_ACK to "MUTE_ACK",
         HEALTH to "HEALTH",
+        SESSION_IGNORE to "SESSION_IGNORE", SESSION_IGNORE_ACK to "SESSION_IGNORE_ACK",
         DFU_REQ to "DFU_REQ", DFU_ACK to "DFU_ACK",
     )
 
@@ -679,7 +687,14 @@ object BtrxProtocol {
          * is older than 0x0119. Starboard's own build stays in [buildHash].
          */
         val portBuild: Int? = null,
+        /**
+         * Bytes 72-77 (build 0x0120): session-ignore generation, count, and table CRC.
+         * Null when the payload is shorter than 78 bytes.
+         */
+        val session: HealthSession? = null,
     )
+
+    data class HealthSession(val gen: Int, val count: Int, val crc: Int)
 
     /** HEALTH bytes 60-62 (build 0x010F). Absent on shorter HEALTH. */
     data class HealthImuCal(val cal: Int, val flags: Int, val hdgQ: Int)
@@ -716,6 +731,8 @@ object BtrxProtocol {
     const val HEALTH_UART_LEN = 70
     /** 72-byte HEALTH (build 0x0119): bytes 70-71 are the port board's build. 0 = unknown. */
     const val HEALTH_PORT_BUILD_LEN = 72
+    /** 78-byte HEALTH (build 0x0120): bytes 72-77 are sess_gen, sess_count, sess_crc. */
+    const val HEALTH_SESS_LEN = 78
     const val GATTQ_ON = 0x01
     const val GATTQ_RUNNING = 0x02
     const val UART_POD_A_FAST = 0x01
@@ -815,6 +832,7 @@ object BtrxProtocol {
             portUartLostPerS = if (p.size >= HEALTH_CABLE_LEN) u16(p, 67) else null,
             uartState = if (p.size >= HEALTH_UART_LEN) u8(p, 69) else null,
             portBuild = if (p.size >= HEALTH_PORT_BUILD_LEN) u16(p, 70) else null,
+            session = if (p.size >= HEALTH_SESS_LEN) HealthSession(u16(p, 72), u16(p, 74), u16(p, 76)) else null,
         )
     }
 
@@ -1181,6 +1199,16 @@ object BtrxProtocol {
      */
     fun steerMuteFrame(seq: Int, podId: Long, op: Int, srcId: Int = 0): ByteArray =
         encodeFrame(STEER_MUTE, seq = seq, podId = podId, payload = steerMutePayload(op, srcId))
+
+    fun encodeSessionIgnore(op: Int, batchSeq: Int, ttlMin: Int, ids: List<Int>): ByteArray =
+        BtrxRc37Wire.encodeSessionIgnore(op, batchSeq, ttlMin, ids)
+
+    fun sessionIgnoreFrame(seq: Int, podId: Long, op: Int, batchSeq: Int, ttlMin: Int, ids: List<Int>): ByteArray =
+        encodeFrame(SESSION_IGNORE, seq = seq, podId = podId, payload = encodeSessionIgnore(op, batchSeq, ttlMin, ids))
+
+    fun parseSessionIgnoreAck(p: ByteArray) = BtrxRc37Wire.parseSessionIgnoreAck(p)
+
+    fun sessionTableCrc(entries: List<Pair<Int, ByteArray>>) = BtrxRc37Wire.sessionTableCrc(entries)
 
     fun roleGetFrame(seq: Int): ByteArray = encodeFrame(ROLE_GET, seq = seq)
 

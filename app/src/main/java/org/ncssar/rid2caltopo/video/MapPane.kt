@@ -1055,6 +1055,11 @@ internal fun SplitMapPane(
     }
     val btrxBearingStatus by org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.status.collectAsState()
     val btrxDisplay by org.ncssar.rid2caltopo.btrx.BtrxManager.bearingDisplay.collectAsState()
+    val btrxSearcher by org.ncssar.rid2caltopo.btrx.BtrxManager.searcherState.collectAsState()
+    LaunchedEffect(btrxSearcher) {
+        btrxOverlay.searcher = btrxSearcher
+        currentMapView?.invalidate()
+    }
     LaunchedEffect(btrxDisplay) {
         btrxOverlay.display = btrxDisplay
         currentMapView?.invalidate()

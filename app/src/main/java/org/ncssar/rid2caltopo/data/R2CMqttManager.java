@@ -91,6 +91,7 @@ public class R2CMqttManager {
         public volatile long    caltopoRttMs = 2_000; // pessimistic default
         public volatile boolean online       = false;
         public volatile long    lastSeenMs   = 0;
+        public volatile boolean btrxActive   = false;
         /** Uptime timer started when we first hear from this peer. */
         public final SimpleTimer uptime = new SimpleTimer();
         /** Drones currently owned by this peer (for UI display). */

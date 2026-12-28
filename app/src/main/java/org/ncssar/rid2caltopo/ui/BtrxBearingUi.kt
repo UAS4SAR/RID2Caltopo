@@ -122,6 +122,10 @@ fun BtrxBearingSection() {
         Text(BtrxScan.TITLE, Modifier.weight(1f))
         Switch(checked = pod.activeScanRequested, onCheckedChange = { BtrxManager.setActiveScan(it) })
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Searcher filtering", Modifier.weight(1f))
+        Switch(checked = BtrxManager.searcherFilteringEnabled(), onCheckedChange = { BtrxManager.setSearcherFiltering(it) })
+    }
     Text(
         BtrxScan.EXPLANATION,
         Modifier.horizontalScroll(rememberScrollState()),
@@ -412,6 +416,13 @@ fun BtrxBearingPanel(
         BtrxPopupHeader(onDismiss = onDismiss) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(BtrxBearingText.PANEL_TITLE, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                val searcherUi by BtrxManager.searcherState.collectAsState()
+                TextButton(onClick = { BtrxManager.searcher.setShowSearchers(!searcherUi.showSearchers) }) {
+                    Text("Show searchers (${searcherUi.tier3Count})", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { BtrxManager.sweepLaunchIcp() }) {
+                    Text("Sweep launch / ICP", style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton(onClick = { order.requestRefresh(); refreshTick++ }) {
                     Text(BtrxRc39Display.REFRESH, style = MaterialTheme.typography.bodySmall)
                 }
@@ -441,6 +452,12 @@ fun BtrxBearingPanel(
                     val rowFocused = org.ncssar.rid2caltopo.btrx.BtrxBearingView.keyFocused(src, s.focusKey)
                     TextButton(onClick = { if (rowFocused) BtrxManager.bearing.clearFocus() else onFocus(src) }) {
                         Text(if (rowFocused) BtrxRc39Display.UNFOCUS else BtrxBearingText.FOCUS, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { BtrxManager.markSearcherSubject(src) }) {
+                        Text("Mark Subject", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { BtrxManager.markSearcherTeam(src) }) {
+                        Text("Mark Team", style = MaterialTheme.typography.bodySmall)
                     }
                     if (BtrxBearingView.estimateShown(src, display, s.focusKey)) {
                         TextButton(onClick = {
@@ -953,6 +970,8 @@ private fun BtrxSignalsPanel(
         Column(Modifier.padding(8.dp).fillMaxWidth().heightIn(max = maxHeight)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(BtrxRc33.nearbyTitle(listed.size), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                val searcherChip by BtrxManager.searcherState.collectAsState()
+                Text("Searchers (${searcherChip.tier3Count})", style = MaterialTheme.typography.labelSmall)
                 BtrxRc39Display.refreshHint(orderHolder.order.heldNew(currentIds))?.let { hint ->
                     Text(hint, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }

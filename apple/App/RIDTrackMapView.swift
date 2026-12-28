@@ -350,6 +350,7 @@ private final class AppleMapArtifactModel: ObservableObject {
         Self.visibilityPreferences.prepareLegacyMigration(domainAndPort: configuration.domainAndPort)
         configurationFingerprint = fingerprint
         configuredMapID = configuration.mapID
+        BtrxSearcherHub.noteMapId(configuration.mapID)
         configuredVisibilityScope = scope
         configuredSource = configuration
         refreshTask?.cancel()
@@ -362,6 +363,7 @@ private final class AppleMapArtifactModel: ObservableObject {
             hiddenItemIDs = []
             snapshot = CaltopoArtifactSnapshot()
             featureStore = CaltopoArtifactFeatureStore()
+            BtrxSearcherHub.clear?()
             lastSuccessfulCursorMilliseconds = 0
             fullReloadRequested = false
         }
@@ -550,6 +552,12 @@ private final class AppleMapArtifactModel: ObservableObject {
             let (updatedStore, value) = try await Task.detached(priority: .userInitiated) {
                 var updatedStore = previousStore
                 updatedStore.apply(changes, replacing: fullReconciliation)
+                let nowMs = Int64(requestStartedAt.timeIntervalSince1970 * 1_000)
+                if fullReconciliation {
+                    BtrxSearcherHub.apply?(updatedStore.featuresByID, [], true, nowMs)
+                } else {
+                    BtrxSearcherHub.apply?(changes.featuresByID, Array(changes.deletedFeatureIDs), false, nowMs)
+                }
                 return (updatedStore, try updatedStore.snapshot())
             }.value
             guard !Task.isCancelled, mapID == configuredMapID else { return }
@@ -1985,6 +1993,10 @@ struct RIDTrackMapView: View {
                         if sessionMuted { center.bearing.releaseSessionMute(src.key) }
                         center.bearing.setMuted([src.key], muted: !actionMuted)
                         btrxSourceAction = nil
+                    }
+                    if btrxCenter?.searcher.enabled == true, let src = btrxActionSource {
+                        Button("Mark Subject") { btrxCenter?.markSearcherSubject(src); btrxSourceAction = nil }
+                        Button("Mark Team") { btrxCenter?.markSearcherTeam(src); btrxSourceAction = nil }
                     }
                     Button(btrxActionFocused ? BtrxRc39Display.unfocus : BtrxRc39Display.focus) {
                         if btrxActionFocused {
@@ -8166,6 +8178,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let displaySmoother = BtrxDisplaySmoother()
     /// Drone name/telemetry label boxes as map rects (main thread sets; draw reads).
     private var obstacles: [MKMapRect] = []
+    private var searcher = BtrxSearcherUiState()
 
     /// Main thread: Developer Tools thresholds and the drone label boxes; redraws.
     func setLayout(display: BtrxBearingDisplay, obstacles: [MKMapRect]) {
@@ -8174,6 +8187,13 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         self.display = display; self.obstacles = obstacles
         lock.unlock()
         if changed { setNeedsDisplay() }
+    }
+
+    func setSearcher(_ state: BtrxSearcherUiState) {
+        lock.lock()
+        searcher = state
+        lock.unlock()
+        setNeedsDisplay()
     }
 
     init(overlay: MKOverlay, nowUs: @escaping () -> Int64) {
@@ -8305,6 +8325,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden || mode == .lastHeard { continue }
+            if searcher.enabled, let view = searcher.byKey[s.key], BtrxTierStyle.hiddenFromMap(tier: view.tier, showSearchers: searcher.showSearchers) { continue }
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
             let area: Double
             if let e = s.estimate {
@@ -8318,19 +8339,32 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             }
             ellipseAreas.append((s.key, area, focused))
         }
-        let ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
-            .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
+        let ellipseLabels: Set<UInt64>
+        if searcher.enabled {
+            ellipseLabels = BtrxTierStyle.ellipseLabelKeys(candidates: ellipseAreas.map { key, area, focused in
+                let view = searcher.byKey[key]
+                return .init(key: key, tier: view?.tier ?? .t1Priority, labelShown: true, area: area, focused: focused)
+            }, showSearchers: searcher.showSearchers)
+        } else {
+            ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
+                .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
+        }
         func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint, estimate: Bool, ellipseOnly: Bool, plusMinus: Float) {
             let size = Self.labelSize(text, px: px, icon: true)
             let id = Int64(bitPattern: s.key)
             items.append(BtrxLabelLayout.Item(id: id, anchorX: Float(a.x), anchorY: Float(a.y), width: Float(size.width),
-                                              height: Float(size.height), priority: BtrxBearingView.labelPriority(s, snap, category: categories[s.key] ?? BtrxCategory.unknown)))
+                                              height: Float(size.height), priority: {
+                                                  let base = BtrxBearingView.labelPriority(s, snap, category: categories[s.key] ?? BtrxCategory.unknown)
+                                                  guard searcher.enabled, let view = searcher.byKey[s.key] else { return base }
+                                                  return BtrxTierStyle.labelPriority(base: base, tier: view.tier, override: view.override, focused: BtrxBearingView.keyFocused(s, focusKey: snap.focusKey))
+                                              }()))
             labelMeta[id] = LabelMeta(text: text, category: categories[s.key] ?? BtrxCategory.unknown, rgb: s.rgb, anchor: a,
                                       estimate: estimate, ellipseOnly: ellipseOnly, plusMinus: plusMinus)
         }
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden { continue }
+            if searcher.enabled, let view = searcher.byKey[s.key], BtrxTierStyle.hiddenFromMap(tier: view.tier, showSearchers: searcher.showSearchers) { continue }
             if mode == .lastHeard {
                 drawLastHeard(s, snap: snap, px: px, name: names[s.key], in: ctx) { source, text, at in
                     addLabel(source, text, at, estimate: false, ellipseOnly: false, plusMinus: .nan)
@@ -8341,7 +8375,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key))
+            let suffix = searcher.enabled ? (searcher.byKey[s.key].map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: s.rgb, override: $0.override).suffix } ?? "") : ""
+            let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key)) + suffix
             ctx.saveGState()
             defer { ctx.restoreGState() }
             ctx.setAlpha(CGFloat(presence))
@@ -8360,13 +8395,26 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             if let search, mode != .lastHeard {
                 let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
                 let thin = !focused
+                let view = searcher.enabled ? searcher.byKey[s.key] : nil
+                let paint = view.map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: s.rgb, override: $0.override) }
+                let drawColor: UIColor
+                if let paint {
+                    drawColor = UIColor(red: CGFloat((paint.rgb >> 16) & 0xFF) / 255, green: CGFloat((paint.rgb >> 8) & 0xFF) / 255,
+                                        blue: CGFloat(paint.rgb & 0xFF) / 255, alpha: 1)
+                } else {
+                    drawColor = color
+                }
                 ctx.addPath(path)
-                ctx.setFillColor(color.withAlphaComponent(search.fillAlpha * (thin ? 0.55 : 1) * (dim ? 0.45 : 1)).cgColor)
+                let fill = paint.map { CGFloat($0.fillAlpha) / 255 } ?? (search.fillAlpha * (thin ? 0.55 : 1))
+                ctx.setFillColor(drawColor.withAlphaComponent(fill * (dim ? 0.45 : 1)).cgColor)
                 ctx.fillPath()
                 ctx.addPath(path)
-                ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : (thin ? 0.55 : 0.9)) * (dim ? 0.45 : 1)).cgColor)
-                ctx.setLineWidth((thin ? 1.5 : 2.5) * px)
+                let stroke = paint.map { CGFloat($0.strokeAlpha) / 255 } ?? ((search.faint ? 0.35 : (thin ? 0.55 : 0.9)))
+                ctx.setStrokeColor(drawColor.withAlphaComponent(stroke * (dim ? 0.45 : 1)).cgColor)
+                ctx.setLineWidth(CGFloat(paint?.strokeWidthPt ?? (thin ? 1.5 : 2.5)) * px)
+                if paint?.dashed == true { ctx.setLineDash(phase: 0, lengths: [4 * px, 4 * px]) }
                 ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
             }
             if BtrxRc39Display.showBearingRays, BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
@@ -8748,6 +8796,7 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         renderer?.setLayout(display: center?.bearingDisplay ?? BtrxBearingDisplay(), obstacles: droneLabelRects(map))
         let maps = labelMaps(snap)
         renderer?.show(snap, names: maps.names, categories: maps.categories)
+        if let center { renderer?.setSearcher(center.searcher) }
         center?.bearing.noteRendered(snap.seq)
         updateFadeTimer()
     }

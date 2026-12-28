@@ -12,6 +12,7 @@
  *   [12] fine north [13] fine south [14] fine east [15] fine west
  *   [16..] stats (BBN_STATS_* below, 89 used; ABI 6 appends roll_implausible, roll_distrusted),
  *   [112] trail point count (focused source),
+ *   [105] launch_valid [106] launch_lat [107] launch_lon (wrapper only; ABI 8 unchanged),
  *   [113] focus bits (1 = active, 2 = hide others) [114] focus class mask [115] focus company id (-1 none),
  *   [116 + 56*i ..] source i (bbn_meta below). Per source (ABI 4 indices 47..55):
  *   47 make, 48 model_kind, 49 model, 50 addr_type, 51 instance, 52 link_state,
@@ -442,6 +443,9 @@ static void bbn_meta(const btrx_bearing_snapshot_t *s, double *m) {
     m[12] = s->fine_north_deg; m[13] = s->fine_south_deg; m[14] = s->fine_east_deg; m[15] = s->fine_west_deg;
     bbn_stats(&s->stats, m + BBN_META_STATS);
     m[BBN_META_TRAIL_COUNT] = s->trail_count;
+    m[105] = s->launch_valid ? 1 : 0;
+    m[106] = s->launch_valid ? s->launch_lat_deg : 0;
+    m[107] = s->launch_valid ? s->launch_lon_deg : 0;
     m[113] = (s->focus_active ? 1 : 0) | (s->focus_hide_others ? 2 : 0);
     m[114] = s->focus_class_mask; m[115] = s->focus_company_id;
     for (int k = 0; k < s->source_count && k < BTRX_BEARING_MAX_SOURCES; k++) {

@@ -156,6 +156,7 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     private var tickTimer: DispatchSourceTimer?
     /// The BTRX bearing layer (Developer Tools); confined to ``queue`` like the model.
     private(set) var bearing: BtrxBearingLayer!
+    let searcher = BtrxSearcherRuntime()
     private var bearingTimer: DispatchSourceTimer?
 
     init(events: Events, paired: Model.PairedPod?, savedIgnores: [Int] = [], activeScan: Bool = true) {
@@ -183,6 +184,22 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             layer.sendSignalAck = { [weak m] op, pairs in m?.sendSignalAck(op: op, pairs: pairs) ?? false }
             layer.onSrcSample = { [weak m] sample, report, arrival in m?.onSrcSample(sample, report, arrivalMs: arrival) }
             layer.onDeviceLink = { [weak m] op, srcId in m?.carryDeviceLink(op: op, srcId: srcId) }
+            layer.onFingerprintLink = { [weak self] newId, oldId in self?.searcher.noteFingerprint(newId: newId, oldId: oldId) }
+            layer.onSrcRemapped = { [weak self] srcId in
+                self?.searcher.noteRemap(srcId)
+                self?.model.queueSessionRemove(srcId)
+            }
+            layer.onGroundRssi = { [weak self] srcId, rssi in self?.searcher.noteGroundRssi(srcId: srcId, rssi: rssi) }
+            BtrxSearcherHub.runtime = searcher
+            BtrxSearcherHub.apply = { [weak self] features, deleted, full, now in
+                self?.queue.async { self?.searcher.applyArtifactDelta(featuresByID: features, deleted: deleted, full: full, nowMs: now) }
+            }
+            BtrxSearcherHub.clear = { [weak self] in self?.queue.async { self?.searcher.clearContext() } }
+            BtrxSearcherHub.setMapId = { [weak self] id in self?.queue.async { self?.searcher.mapId = id; self?.searcher.context.setMapId(id) } }
+            if !BtrxSearcherHub.mapId.isEmpty {
+                searcher.mapId = BtrxSearcherHub.mapId
+                searcher.context.setMapId(BtrxSearcherHub.mapId)
+            }
             layer.onFreshSrcId = { [weak m] srcId in m?.notePinpointFresh(srcId: srcId, rssiDbm: nil) }
             layer.onDevInfoResult = { [weak m] entries in m?.onQueryDetailsSignal(entries) }
             m.enginePicksTarget = true
@@ -213,6 +230,31 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                     self.publishPinpoint(view: nil, updateView: false, rebuild: false, resort: false)
                 }
                 self.publish()
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                self.searcher.noteSrcReport(nowMs: now)
+                let scan = BtrxListenSession.shared.mode == .scan
+                let result = self.searcher.onPublished(
+                    snap: snap, nowMs: now, nowUs: snap.tUs, airborne: self.bearing.airborne, listenScan: scan,
+                    pinpointSrcId: self.bearing.pinpoint.srcId, continuity: [], rotation: [],
+                    droneLat: nil, droneLon: nil, podSync: self.model.sessionIgnore.podSync,
+                    rays: { self.bearing.ellipseRays(srcId: $0) }, log: { self.log.debug($0) })
+                self.model.applySearcherIntents(adds: result.pendingAdds, removes: result.pendingRemoves, nowMs: now) {
+                    self.bearing.signalMapping($0)
+                }
+                let incident = BtrxIncidentScope.hasIncidentMap(self.searcher.mapId)
+                let active = incident && self.searcher.btrxActive(layerRunning: true, airborne: self.bearing.airborne, listenScan: scan, nowMs: now)
+                TrackerCoordinationWire.btrxActive = active
+                let peers = 0
+                let relayOn = BtrxIncidentScope.relayEnabled(mapId: self.searcher.mapId, localBtrxActive: active, onlinePeerBtrxCount: max(peers, BtrxSearcherHub.onlinePeerBtrxCount))
+                if let digest = self.searcher.relay.maybeDigest(
+                    nowMs: now, nowUs: snap.tUs, sources: snap.sources,
+                    tiers: result.byKey.mapValues(\.tier),
+                    excluded: { $0.ignored || $0.superseded || $0.srcId == 0 },
+                    ownSrcIds: Array(self.bearing.ownSrcIds()), drone: self.bearing.steeringDesignator,
+                    relayEnabled: relayOn, forceFull: false
+                ) {
+                    BtrxSearcherHub.sendDigest?(self.searcher.relay.encode(digest, mapId: self.searcher.mapId, zoneId: BtrxSearcherHub.zoneId))
+                }
             }
             // The saved pod is a hint (ignores, dev ids). The Desk Pod's table adopts the live pod.
             m.restorePairedPod(paired, savedIgnoreIds: savedIgnores)
@@ -395,6 +437,12 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
     func dismissIgnoreWarning() { queue.async { [self] in model.dismissIgnoreWarning(); publish() } }
     func dismissScanWarning() { queue.async { [self] in model.dismissScanWarning(); publish() } }
     func setActiveScan(_ on: Bool) { queue.async { [self] in model.setActiveScan(on); publish() } }
+    func setSearcherFiltering(_ on: Bool) {
+        queue.async { [self] in
+            searcher.setEnabled(on)
+            if !on { model.clearSessionIgnore() }
+        }
+    }
     func setReadDeviceInfo(_ on: Bool) { queue.async { [self] in model.setReadDeviceInfo(on); publish() } }
     func runQueryDetails(srcId: Int, done: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in done(model.queryDetails(srcId: srcId)) }
@@ -1524,6 +1572,8 @@ public final class BtrxDeskPodCenter: ObservableObject {
     /// "Show bearing layer on map" switches are gone, and the saved overlay choice is dropped).
     /// Same as Android.
     @Published public private(set) var telemetryWindow: BtrxTelemetryWindow = .map
+    @Published public private(set) var searcher = BtrxSearcherUiState()
+    @Published public var searcherFiltering = true
 
     private static let keyEnabled = "btrx.desk_pod.ble_enabled"
     /// Old "Show steering overlay on the stream" choice; removed at launch (Nov 23).
@@ -1542,6 +1592,9 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         bluetoothEnabled = defaults.bool(forKey: Self.keyEnabled)
+        if defaults.object(forKey: "btrx.searcher_filtering") != nil {
+            searcherFiltering = defaults.bool(forKey: "btrx.searcher_filtering")
+        }
         // Ken, Nov 23: no way to hide BTRX telemetry any more; drop the old saved choice.
         if let old = defaults.object(forKey: Self.keyOverlayShown) as? Bool {
             defaults.removeObject(forKey: Self.keyOverlayShown)
@@ -1680,6 +1733,7 @@ public final class BtrxDeskPodCenter: ObservableObject {
 
     private func apply(_ s: Model.Snapshot) {
         snapshot = s
+        searcher = central.searcher.state
         ota.note(snapshot: s)
         updateMapStatus()
         ensureBundledFirmware()
@@ -1843,6 +1897,41 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func dismissScanWarning() { central.dismissScanWarning() }
     /// Active Bluetooth scanning. Default on. Persisted under `btrx.activeScan`.
     public func setActiveScan(_ on: Bool) { central.setActiveScan(on) }
+    public func setShowSearchers(_ on: Bool) {
+        central.queue.async { [central] in central.searcher.setShowSearchers(on) }
+    }
+    public func sweepLaunchIcp() {
+        central.queue.async { [central] in
+            guard let snap = central.bearing.currentSnapshot() else { return }
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let sources = snap.sources.map { s in
+                BtrxSearcherClassifier.SourceIn(
+                    key: s.key, srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, rgb: Int(s.rgb),
+                    fingerprint: .init(companyId: s.companyId, make: s.make, modelKind: s.modelKind, model: s.model, addrType: s.addrType, devClass: s.devClass),
+                    estimate: s.estimate, lastRssiDbm: s.lastRssiDbm, maxRssiDbm: s.maxRssiDbm,
+                    lastHeardMs: now, firstHeardMs: now, effectiveReports: s.effectiveReports,
+                    launch: s.launch, ignored: s.ignored, superseded: s.superseded, provisional: s.provisional,
+                    muted: s.muted, ownSuspect: s.ownSuspect, ownCleared: s.ownCleared, linkState: s.linkState)
+            }
+            _ = central.searcher.classifier.sweepNow(.init(nowMs: now, sources: sources, context: central.searcher.context.snapshot(nowMs: now), airborne: central.bearing.airborne))
+        }
+    }
+    public func markSearcherSubject(_ src: BtrxBearingSource) {
+        central.queue.async { [central] in
+            central.searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .subject)
+            central.model.queueSessionRemove(src.srcId)
+        }
+    }
+    public func markSearcherTeam(_ src: BtrxBearingSource) {
+        central.queue.async { [central] in
+            central.searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .team)
+        }
+    }
+    public func setSearcherFiltering(_ on: Bool) {
+        searcherFiltering = on
+        defaults.set(on, forKey: "btrx.searcher_filtering")
+        central.setSearcherFiltering(on)
+    }
     /// Latest Query Details feedback (result or timeout). The map shows it in an alert.
     @Published public var queryDetailsNotice: String?
 
