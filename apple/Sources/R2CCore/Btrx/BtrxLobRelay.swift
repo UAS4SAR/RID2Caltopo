@@ -1,7 +1,7 @@
 import Foundation
 
 /// Client-side multi-drone LOB relay. Cross-drone identity is src_id.
-public final class BtrxLobRelay {
+public final class BtrxLobRelay: @unchecked Sendable {
     public struct Lob: Equatable, Sendable {
         public var srcId: Int
         public var lat: Double
@@ -49,6 +49,7 @@ public final class BtrxLobRelay {
     public static let maxPeers = 8
     public static let maxLobsPerPeer = 24
 
+    private let lock = NSLock()
     private var remote: [String: RemoteLob] = [:]
     private var lastSent: [Int: Lob] = [:]
     private var lastDigestMs: Int64 = 0
@@ -61,6 +62,7 @@ public final class BtrxLobRelay {
     public init() {}
 
     public func reset() {
+        lock.lock(); defer { lock.unlock() }
         remote.removeAll(); lastSent.removeAll(); lastDigestMs = 0; seq = 0
         lastOwn = []; ownUpdatedMs = 0; peerOwn.removeAll()
         sourceEpoch = UUID().uuidString
@@ -79,6 +81,7 @@ public final class BtrxLobRelay {
     public func maybeDigest(nowMs: Int64, nowUs: Int64, sources: [BtrxBearingSource],
                             tiers: [UInt64: BtrxSearcherClassifier.Tier], excluded: (BtrxBearingSource) -> Bool,
                             ownSrcIds: [Int], drone: String?, relayEnabled: Bool, forceFull: Bool) -> Digest? {
+        lock.lock(); defer { lock.unlock() }
         guard relayEnabled else { return nil }
         if !forceFull && lastDigestMs != 0 && nowMs - lastDigestMs < Self.digestGapMs { return nil }
         var lobs: [Lob] = []
@@ -137,9 +140,10 @@ public final class BtrxLobRelay {
     }
 
     public func ingestPeer(_ payload: [String: Any], nowMs: Int64) {
+        lock.lock(); defer { lock.unlock() }
         let from = payload["fromZoneId"] as? String ?? ""
         guard !from.isEmpty else { return }
-        expire(nowMs)
+        expireLocked(nowMs)
         let peers = Set(remote.values.map(\.fromZoneId))
         if !peers.contains(from) && peers.count >= Self.maxPeers { return }
         let rows = payload["lobs"] as? [[String: Any]] ?? []
@@ -158,22 +162,30 @@ public final class BtrxLobRelay {
     }
 
     public func dropPeer(_ fromZoneId: String) {
+        lock.lock(); defer { lock.unlock() }
         remote = remote.filter { $0.value.fromZoneId != fromZoneId }
         peerOwn.removeValue(forKey: fromZoneId)
     }
 
     public func expire(_ nowMs: Int64) {
+        lock.lock(); defer { lock.unlock() }
+        expireLocked(nowMs)
+    }
+
+    private func expireLocked(_ nowMs: Int64) {
         remote = remote.filter { nowMs - $0.value.receivedTs <= Self.lobTtlMs }
         peerOwn = peerOwn.filter { nowMs - $0.value.0 <= 90_000 }
     }
 
     public func peerOwnSrcIds(nowMs: Int64) -> Set<Int> {
-        expire(nowMs)
+        lock.lock(); defer { lock.unlock() }
+        expireLocked(nowMs)
         return peerOwn.values.reduce(into: Set<Int>()) { $0.formUnion($1.1) }
     }
 
     public func fuse(srcId: Int, localCompany: Int, localRays: [BtrxRayFit.Obs], nowMs: Int64) -> FusedFix? {
-        expire(nowMs)
+        lock.lock(); defer { lock.unlock() }
+        expireLocked(nowMs)
         let remotes = remote.values.filter {
             $0.lob.srcId == srcId && (localCompany == 0 || $0.lob.co == nil || $0.lob.co == 0 || $0.lob.co == localCompany)
         }

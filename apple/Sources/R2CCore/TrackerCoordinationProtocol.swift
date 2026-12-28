@@ -338,7 +338,13 @@ public enum TrackerCoordinationWire {
         ])
     }
 
-    public static var btrxActive = false
+    private static let btrxActiveLock = NSLock()
+    nonisolated(unsafe) private static var btrxActiveStorage = false
+    /// Local BTRX presence advertised in hello/heartbeat. Written from the BTRX queue, read on the tracker path.
+    public static var btrxActive: Bool {
+        get { btrxActiveLock.lock(); defer { btrxActiveLock.unlock() }; return btrxActiveStorage }
+        set { btrxActiveLock.lock(); btrxActiveStorage = newValue; btrxActiveLock.unlock() }
+    }
 
     public static func heartbeat(
         client: TrackerCoordinationClient,

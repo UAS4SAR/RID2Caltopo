@@ -443,6 +443,36 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             if !on { model.clearSessionIgnore() }
         }
     }
+    func setShowSearchers(_ on: Bool) {
+        queue.async { [self] in searcher.setShowSearchers(on) }
+    }
+    func sweepLaunchIcp() {
+        queue.async { [self] in
+            guard let snap = bearing.currentSnapshot() else { return }
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let sources = snap.sources.map { s in
+                BtrxSearcherClassifier.SourceIn(
+                    key: s.key, srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, rgb: Int(s.rgb),
+                    fingerprint: .init(companyId: s.companyId, make: s.make, modelKind: s.modelKind, model: s.model, addrType: s.addrType, devClass: s.devClass),
+                    estimate: s.estimate, lastRssiDbm: s.lastRssiDbm, maxRssiDbm: s.maxRssiDbm,
+                    lastHeardMs: now, firstHeardMs: now, effectiveReports: s.effectiveReports,
+                    launch: s.launch, ignored: s.ignored, superseded: s.superseded, provisional: s.provisional,
+                    muted: s.muted, ownSuspect: s.ownSuspect, ownCleared: s.ownCleared, linkState: s.linkState)
+            }
+            _ = searcher.classifier.sweepNow(.init(nowMs: now, sources: sources, context: searcher.context.snapshot(nowMs: now), airborne: bearing.airborne))
+        }
+    }
+    func markSearcherSubject(_ src: BtrxBearingSource) {
+        queue.async { [self] in
+            searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .subject)
+            model.queueSessionRemove(src.srcId)
+        }
+    }
+    func markSearcherTeam(_ src: BtrxBearingSource) {
+        queue.async { [self] in
+            searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .team)
+        }
+    }
     func setReadDeviceInfo(_ on: Bool) { queue.async { [self] in model.setReadDeviceInfo(on); publish() } }
     func runQueryDetails(srcId: Int, done: @escaping @Sendable (String) -> Void) {
         queue.async { [self] in done(model.queryDetails(srcId: srcId)) }
@@ -1897,36 +1927,10 @@ public final class BtrxDeskPodCenter: ObservableObject {
     public func dismissScanWarning() { central.dismissScanWarning() }
     /// Active Bluetooth scanning. Default on. Persisted under `btrx.activeScan`.
     public func setActiveScan(_ on: Bool) { central.setActiveScan(on) }
-    public func setShowSearchers(_ on: Bool) {
-        central.queue.async { [central] in central.searcher.setShowSearchers(on) }
-    }
-    public func sweepLaunchIcp() {
-        central.queue.async { [central] in
-            guard let snap = central.bearing.currentSnapshot() else { return }
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            let sources = snap.sources.map { s in
-                BtrxSearcherClassifier.SourceIn(
-                    key: s.key, srcId: s.srcId, logicalId: s.logicalId, label: s.uiName, rgb: Int(s.rgb),
-                    fingerprint: .init(companyId: s.companyId, make: s.make, modelKind: s.modelKind, model: s.model, addrType: s.addrType, devClass: s.devClass),
-                    estimate: s.estimate, lastRssiDbm: s.lastRssiDbm, maxRssiDbm: s.maxRssiDbm,
-                    lastHeardMs: now, firstHeardMs: now, effectiveReports: s.effectiveReports,
-                    launch: s.launch, ignored: s.ignored, superseded: s.superseded, provisional: s.provisional,
-                    muted: s.muted, ownSuspect: s.ownSuspect, ownCleared: s.ownCleared, linkState: s.linkState)
-            }
-            _ = central.searcher.classifier.sweepNow(.init(nowMs: now, sources: sources, context: central.searcher.context.snapshot(nowMs: now), airborne: central.bearing.airborne))
-        }
-    }
-    public func markSearcherSubject(_ src: BtrxBearingSource) {
-        central.queue.async { [central] in
-            central.searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .subject)
-            central.model.queueSessionRemove(src.srcId)
-        }
-    }
-    public func markSearcherTeam(_ src: BtrxBearingSource) {
-        central.queue.async { [central] in
-            central.searcher.setOverride(srcId: src.srcId, logicalId: src.logicalId, override: .team)
-        }
-    }
+    public func setShowSearchers(_ on: Bool) { central.setShowSearchers(on) }
+    public func sweepLaunchIcp() { central.sweepLaunchIcp() }
+    public func markSearcherSubject(_ src: BtrxBearingSource) { central.markSearcherSubject(src) }
+    public func markSearcherTeam(_ src: BtrxBearingSource) { central.markSearcherTeam(src) }
     public func setSearcherFiltering(_ on: Bool) {
         searcherFiltering = on
         defaults.set(on, forKey: "btrx.searcher_filtering")

@@ -418,8 +418,8 @@ public enum BtrxRc37Wire {
     }
 
     public static func encodeSessionIgnore(op: Int, batchSeq: Int, ttlMin: Int, ids: [Int]) throws -> [UInt8] {
-        if ids.count > sessMaxIds { throw BtrxProtocol.PayloadError("SESSION_IGNORE count \(ids.count) > \(sessMaxIds)") }
-        if op == sessOpClear && !ids.isEmpty { throw BtrxProtocol.PayloadError("SESSION_IGNORE CLEAR requires count 0") }
+        if ids.count > sessMaxIds { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE count \(ids.count) > \(sessMaxIds)") }
+        if op == sessOpClear && !ids.isEmpty { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE CLEAR requires count 0") }
         var p = [UInt8](repeating: 0, count: 5 + 2 * ids.count)
         p[0] = UInt8(sessVersion)
         p[1] = UInt8(truncatingIfNeeded: op)
@@ -435,7 +435,7 @@ public enum BtrxRc37Wire {
     }
 
     public static func parseSessionIgnoreAck(_ p: [UInt8]) throws -> SessionIgnoreAck {
-        if p.count < sessAckLen { throw BtrxProtocol.PayloadError("SESSION_IGNORE_ACK too short (\(p.count) < \(sessAckLen))") }
+        if p.count < sessAckLen { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE_ACK too short (\(p.count) < \(sessAckLen))") }
         func u16(_ i: Int) -> Int { Int(p[i]) | (Int(p[i + 1]) << 8) }
         return SessionIgnoreAck(version: Int(p[0]), op: Int(p[1]), batchSeq: Int(p[2]), ok: Int(p[3]),
                                 applied: Int(p[4]), skipped: Int(p[5]), total: u16(6), crc16: u16(8), sessGen: u16(10))

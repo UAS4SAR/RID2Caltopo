@@ -228,7 +228,8 @@ public final class CaltopoSearcherContext: @unchecked Sendable {
     }
 
     private func ingestTrack(_ id: String, _ props: [String: Any], _ feature: [String: Any], _ receivedAtMs: Int64) {
-        guard let coord = Self.lastCoordinate(feature["geometry"] as? [String: Any]) else { return }
+        guard let last = Self.lastCoordinate(feature["geometry"] as? [String: Any]) else { return }
+        let coord = Coord(lat: last.lat, lon: last.lon, ts: last.ts)
         let ts = Self.updatedTs(coord, props, receivedAtMs)
         let sample = TrackSample(trackId: id, lat: coord.lat, lon: coord.lon, updatedTs: ts)
         var buf = tracks[id] ?? TrackBuf(title: props["title"] as? String ?? id, samples: [], lastReceivedMs: receivedAtMs)
@@ -404,17 +405,6 @@ public final class CaltopoSearcherContext: @unchecked Sendable {
         return chosen > receivedAtMs + 60_000 ? receivedAtMs : chosen
     }
 
-    private static func lastCoordinate(_ geometry: [String: Any]?) -> Coord? {
-        guard let geometry else { return nil }
-        switch geometry["type"] as? String ?? "" {
-        case "Point": return point(geometry["coordinates"])
-        case "LineString": return lastOfLine(geometry["coordinates"])
-        case "MultiLineString":
-            guard let lines = geometry["coordinates"] as? [Any], let last = lines.last else { return nil }
-            return lastOfLine(last)
-        default: return nil
-        }
-    }
 
     private static func plausibleEpochMs(_ v: Int64) -> Bool { v > 1_000_000_000_000 && v < 10_000_000_000_000 }
 
