@@ -114,6 +114,71 @@ final class BtrxRc473Tests: XCTestCase {
         XCTAssertTrue(step.frames.allSatisfy { $0.op == BtrxProtocol.MUTE_ADD && $0.prio == BtrxPodMuteSync.prioTemp })
     }
 
+    func testCloseUsesMuteClearWhenItBeatsPerIdRemoves() {
+        let none = closeFrames(userCount: 0, tempCount: 4)
+        XCTAssertEqual(none.map(\.op), [BtrxProtocol.MUTE_CLEAR])
+        XCTAssertEqual(none.first?.srcId, 0)
+
+        let some = closeFrames(userCount: 2, tempCount: 5)
+        XCTAssertEqual(some.first?.op, BtrxProtocol.MUTE_CLEAR)
+        XCTAssertEqual(Set(some.filter { $0.op == BtrxProtocol.MUTE_ADD }.map(\.srcId)), Set([1, 2]))
+        XCTAssertFalse(some.contains { $0.op == BtrxProtocol.MUTE_REMOVE })
+
+        let fallback = closeFrames(userCount: 2, tempCount: 3)
+        XCTAssertFalse(fallback.contains { $0.op == BtrxProtocol.MUTE_CLEAR })
+        XCTAssertEqual(fallback.filter { $0.op == BtrxProtocol.MUTE_REMOVE }.count, 3)
+    }
+
+    func testCloseClearsTemporaryMuteUiState() {
+        var p = BtrxPodMutePlanner()
+        p.notePod(podId: 1, buildHash: 0x0110)
+        let sources = [src(1, nil)] + (2...6).map { src($0, nil, rssi: -$0) }
+        p.armPinpointTemp(target: 1)
+        _ = p.push(nowMs: 0, sources: sources)
+        let temps = p.tempSrcIds()
+        XCTAssertFalse(temps.isEmpty)
+        let acks = BtrxMuteAckTrack()
+        for id in temps {
+            _ = acks.onAck(.init(op: BtrxProtocol.MUTE_ADD, srcId: id, result: 0, evicted: 0, muteCount: temps.count))
+        }
+        _ = p.endPinpointTemp(reason: BtrxPodMuteSync.reasonClosed, nowMs: 2_000, send: true)
+        XCTAssertFalse(p.tempActive)
+        XCTAssertTrue(p.tempSrcIds().isEmpty)
+        XCTAssertTrue(p.keptIds().isEmpty)
+        for id in temps where !p.keptIds().contains(id) { acks.markNotHeld(id) }
+        XCTAssertTrue(acks.heldIds().isDisjoint(with: temps))
+    }
+
+    private func closeFrames(userCount: Int, tempCount: Int) -> [BtrxPodMuteSync.Send] {
+        var p = BtrxPodMutePlanner()
+        p.notePod(podId: 1, buildHash: 0x0110)
+        let users = (1...max(userCount, 1)).prefix(userCount).map { src($0, BtrxPodMuteSync.prioUser, first: Int64($0)) }
+        let target = 100
+        let temps = (1...tempCount).map { src(200 + $0, nil, rssi: -$0, first: Int64(200 + $0)) }
+        let sources = Array(users) + [src(target, nil)] + temps
+        if userCount > 0 { _ = p.push(nowMs: 0, sources: sources) }
+        p.armPinpointTemp(target: target)
+        _ = p.push(nowMs: 0, sources: sources)
+        var now: Int64 = 1_000
+        while p.desiredIds().filter({ $0 >= 200 }).count < tempCount && now < 20_000 {
+            _ = p.push(nowMs: now, sources: sources)
+            _ = p.drainDue(nowMs: now)
+            now += 1_000
+        }
+        XCTAssertEqual(tempCount, p.desiredIds().filter({ $0 >= 200 }).count)
+        for _ in 0..<4 {
+            _ = p.drainDue(nowMs: now)
+            now += 1_000
+        }
+        var frames = p.endPinpointTemp(reason: BtrxPodMuteSync.reasonClosed, nowMs: now, send: true).frames
+        now += 1_000
+        for _ in 0..<12 {
+            frames.append(contentsOf: p.drainDue(nowMs: now).frames)
+            now += 1_000
+        }
+        return frames
+    }
+
     func testReconnectAndNextLaunchLeakNothing() {
         let sources = [src(1, BtrxPodMuteSync.prioUser), src(2, nil), src(3, nil, rssi: -22)]
         var p = BtrxPodMutePlanner()

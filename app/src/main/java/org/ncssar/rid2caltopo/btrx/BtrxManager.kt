@@ -1272,6 +1272,11 @@ object BtrxManager {
         refreshQuiet(bearing.snapshot.value, null, rebase = false)
         syncSessionMutes()
         _pinpointOthersMuted.value = model.pinpointTempActive()
+        if (listGate.open) {
+            pickerOrder.reset()
+            refreshPinpointLists(bearing.snapshot.value, resort = true)
+        }
+        publishNearby(force = true)
     }
 
     private fun openPinpointNow(srcId: Int, key: Long) {

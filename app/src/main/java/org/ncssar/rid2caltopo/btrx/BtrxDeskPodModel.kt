@@ -2226,8 +2226,11 @@ class BtrxDeskPodModel(
     }
 
     private fun endPinpointTempLocked(reason: String) {
+        val temps = podMutes.tempSrcIds()
         val send = scanLinkReadyLocked() && reason != BtrxPodMuteSync.REASON_DISCONNECT
         emitMuteStepLocked(podMutes.endPinpointTemp(reason, clock(), send))
+        val kept = podMutes.keptIds()
+        for (id in temps) if (id !in kept) muteAcks.markNotHeld(id)
     }
 
     /** Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send. */

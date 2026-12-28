@@ -131,6 +131,72 @@ class BtrxRc473Test {
         assertTrue(step.frames.all { it.op == BtrxProtocol.MUTE_ADD && it.prio == BtrxPodMuteSync.PRIO_TEMP })
     }
 
+    @Test fun closeUsesMuteClearWhenItBeatsPerIdRemoves() {
+        val none = closeFrames(userCount = 0, tempCount = 4)
+        assertEquals(listOf(BtrxProtocol.MUTE_CLEAR), none.map { it.op })
+        assertEquals(0, none.single().srcId)
+
+        val some = closeFrames(userCount = 2, tempCount = 5)
+        assertEquals(BtrxProtocol.MUTE_CLEAR, some.first().op)
+        assertEquals(setOf(1, 2), some.filter { it.op == BtrxProtocol.MUTE_ADD }.map { it.srcId }.toSet())
+        assertTrue(some.none { it.op == BtrxProtocol.MUTE_REMOVE })
+
+        val fallback = closeFrames(userCount = 2, tempCount = 3)
+        assertTrue(fallback.none { it.op == BtrxProtocol.MUTE_CLEAR })
+        assertEquals(3, fallback.count { it.op == BtrxProtocol.MUTE_REMOVE })
+    }
+
+    @Test fun closeClearsTemporaryMuteUiState() {
+        val p = BtrxPodMutePlanner()
+        p.setPodCap(1L, 0x0110)
+        val sources = listOf(src(1, null)) + (2..6).map { src(it, null, rssi = -it) }
+        p.armPinpointTemp(1)
+        p.push(0L, sources)
+        val temps = p.tempSrcIds()
+        assertTrue(temps.isNotEmpty())
+        val acks = BtrxMuteAckTrack()
+        for (id in temps) {
+            acks.onAck(BtrxRc37Wire.MuteAck(BtrxProtocol.MUTE_ADD, id, 0, 0, temps.size))
+        }
+        p.endPinpointTemp(BtrxPodMuteSync.REASON_CLOSED, 2_000L, send = true)
+        assertFalse(p.tempActive)
+        assertTrue(p.tempSrcIds().isEmpty())
+        assertTrue(p.keptIds().isEmpty())
+        for (id in temps) if (id !in p.keptIds()) acks.markNotHeld(id)
+        assertTrue(acks.heldIds().intersect(temps).isEmpty())
+    }
+
+    private fun closeFrames(userCount: Int, tempCount: Int): List<BtrxPodMuteSync.Send> {
+        val p = BtrxPodMutePlanner()
+        p.setPodCap(1L, 0x0110)
+        val users = (1..userCount).map { src(it, BtrxPodMuteSync.PRIO_USER, first = it.toLong()) }
+        val target = 100
+        val temps = (1..tempCount).map { src(200 + it, null, rssi = -it, first = (200 + it).toLong()) }
+        val sources = users + src(target, null) + temps
+        if (userCount > 0) p.push(0L, sources)
+        p.armPinpointTemp(target)
+        p.push(0L, sources)
+        var now = 1_000L
+        while (p.desiredIds().count { it >= 200 } < tempCount && now < 20_000L) {
+            p.push(now, sources)
+            p.drainDue(now)
+            now += 1_000L
+        }
+        assertEquals(tempCount, p.desiredIds().count { it >= 200 })
+        repeat(4) {
+            p.drainDue(now)
+            now += 1_000L
+        }
+        val frames = ArrayList<BtrxPodMuteSync.Send>()
+        frames += p.endPinpointTemp(BtrxPodMuteSync.REASON_CLOSED, now, send = true).frames
+        now += 1_000L
+        repeat(12) {
+            frames += p.drainDue(now).frames
+            now += 1_000L
+        }
+        return frames
+    }
+
     @Test fun reconnectAndNextLaunchLeakNothing() {
         val sources = listOf(src(1, BtrxPodMuteSync.PRIO_USER), src(2, null), src(3, null, rssi = -22))
         val p = BtrxPodMutePlanner()

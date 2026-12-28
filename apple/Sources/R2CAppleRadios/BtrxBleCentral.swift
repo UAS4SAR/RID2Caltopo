@@ -551,7 +551,8 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 model.rebasePinpointExempt()
             }
             _ = model.setPinpointPanelOpen(false)
-            publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
+            publishPinpoint(view: nil, updateView: true, rebuild: model.pinpointListsOpen, resort: true)
+            publishNearby(force: true)
             publish()
         }
     }
@@ -1310,8 +1311,9 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
             model.endPinpointTemp(reason)
             refreshQuiet(bearing.currentSnapshot(), rebase: false)
             if reason != BtrxPodMuteSync.reasonDisconnect {
-                publishPinpoint(view: nil, updateView: true, rebuild: false, resort: false)
+                publishPinpoint(view: nil, updateView: true, rebuild: model.pinpointListsOpen, resort: true)
             }
+            publishNearby(force: true)
             publish()
         }
     }

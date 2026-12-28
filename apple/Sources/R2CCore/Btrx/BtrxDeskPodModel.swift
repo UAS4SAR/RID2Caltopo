@@ -2549,9 +2549,12 @@ public final class BtrxDeskPodModel {
     /// Pinpoint ended. Restores the user's mute set. Disconnect keeps the open source exempt.
     @discardableResult
     public func endPinpointTemp(_ reason: String) -> BtrxPodMuteSync.Step {
+        let temps = mutePlanner.tempSrcIds()
         let send = steerMuteLinkReady && reason != BtrxPodMuteSync.reasonDisconnect
         let step = mutePlanner.endPinpointTemp(reason: reason, nowMs: clock(), send: send)
         applyMuteStep(step)
+        let kept = mutePlanner.keptIds()
+        for (id in temps) where !kept.contains(id) { muteAcks.markNotHeld(id) }
         return step
     }
 

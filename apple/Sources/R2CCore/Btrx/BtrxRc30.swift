@@ -349,6 +349,12 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
         return finish(nowMs, &logs)
     }
 
+    /// Frames already queued, at most 4 per second.
+    public mutating func drainDue(nowMs: Int64) -> BtrxPodMuteSync.Step {
+        var logs: [String] = []
+        return finish(nowMs, &logs)
+    }
+
     /// Op 0 was just sent by Clear mutes. Forget the applied set and send the desired adds (`resend`).
     public mutating func onManualClear(nowMs: Int64) -> BtrxPodMuteSync.Step {
         applied.removeAll(); appliedOrder.removeAll(); pending.removeAll(); sentAt.removeAll()
@@ -532,7 +538,16 @@ public struct BtrxPodMutePlanner: Equatable, Sendable {
             pending.removeAll { $0.prio == BtrxPodMuteSync.prioTemp }
             return BtrxPodMuteSync.Step(frames: [], logs: logs, warnings: warnings())
         }
-        queueDiff()
+        // One MUTE_CLEAR plus re-adding the user's mutes beats dribbling a MUTE_REMOVE
+        // per temporary id at 4 frames/sec. Equal cost keeps the per-id removes.
+        if 1 + desired.count < beforeTemp.count {
+            pending.removeAll()
+            pending.append(BtrxPodMuteSync.Send(op: BtrxProtocol.MUTE_CLEAR, srcId: 0, label: "-", prio: "-", reason: reason))
+            for (s in desired) { pending.append(add(s, reason)) }
+            logs.append("BBMUTE pinpoint_temp clear temps=\(beforeTemp.count) user=\(desired.count)")
+        } else {
+            queueDiff()
+        }
         return finish(nowMs, &logs)
     }
 
