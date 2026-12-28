@@ -8375,7 +8375,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let suffix = searcher.enabled ? (searcher.byKey[s.key].map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: s.rgb, override: $0.override).suffix } ?? "") : ""
+            let suffix = searcher.enabled ? (searcher.byKey[s.key].map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: Int(s.rgb), override: $0.override).suffix } ?? "") : ""
             let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key)) + suffix
             ctx.saveGState()
             defer { ctx.restoreGState() }
@@ -8396,7 +8396,7 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                 let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
                 let thin = !focused
                 let view = searcher.enabled ? searcher.byKey[s.key] : nil
-                let paint = view.map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: s.rgb, override: $0.override) }
+                let paint = view.map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: Int(s.rgb), override: $0.override) }
                 let drawColor: UIColor
                 if let paint {
                     drawColor = UIColor(red: CGFloat((paint.rgb >> 16) & 0xFF) / 255, green: CGFloat((paint.rgb >> 8) & 0xFF) / 255,
