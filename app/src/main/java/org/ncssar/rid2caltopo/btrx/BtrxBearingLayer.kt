@@ -1271,7 +1271,7 @@ class BtrxBearingLayer(
                 BtrxRc35.EllipseBook.add(s.srcId, ray.apexLat, ray.apexLon, ray.centreTrueDeg.toDouble(), ray.tUs / 1000L)
             }
             val focused = s.key == snap.focusKey && snap.focusKey != 0L
-            val ell = BtrxRc35.searchEllipse(s, snap.tUs, BtrxRc35.Trend.UNKNOWN, focused, show = true) ?: continue
+            val ell = BtrxRc35.searchEllipse(s, snap.tUs, BtrxRc35.Trend.UNKNOWN, focused, show = true, displayGate = false) ?: continue
             val obs = BtrxRc35.EllipseBook.rays(s.srcId)
             val line = BtrxRc35.EllipseBook.bell(
                 s.srcId,

@@ -65,12 +65,12 @@ final class BtrxEllipseFloorTests: XCTestCase {
         let nonFinite = try XCTUnwrap(BtrxRayFit.provisionalEllipse(fit, apexLat: .nan, apexLon: apexLon))
         XCTAssertEqual(nonFinite.majorM, 10)
         XCTAssertEqual(nonFinite.minorM, 4)
-        let wide = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 161, minorM: 40, axisDeg: 15,
+        let wide = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 101, minorM: 40, axisDeg: 15,
                                       spreadDeg: 40, rays: 4, d2: 0)
         XCTAssertNil(BtrxRayFit.provisionalEllipse(wide, apexLat: nil, apexLon: nil))
-        let tight = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 160, minorM: 40, axisDeg: 15,
+        let tight = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 100, minorM: 40, axisDeg: 15,
                                        spreadDeg: 40, rays: 4, d2: 0)
-        XCTAssertEqual(BtrxRayFit.provisionalEllipse(tight, apexLat: nil, apexLon: nil)?.majorM, 160)
+        XCTAssertEqual(BtrxRayFit.provisionalEllipse(tight, apexLat: nil, apexLon: nil)?.majorM, 100)
     }
 
     func testBellCenterSitsAfterD2() {

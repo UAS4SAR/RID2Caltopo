@@ -102,8 +102,13 @@ public enum BtrxRc35 {
     public static let provisionalMinMajorM = 120.0
     public static let provisionalMinMinorM = 80.0
     public static let noRayRadiusM = 400.0
-    /// Provisional (non-engine) 2-sigma semi-major above this is not drawn. Same cap as engine est_max_axis_2s_m.
-    public static let ellipseMaxProvisionalMajorM = 160.0
+    /// Display cap for a drawn search ellipse or estimate ring, 2-sigma semi-major metres.
+    /// The engine may still publish an estimate up to `est_max_axis_2s_m` (160).
+    public static let ellipseMaxEstimateMajorM = 100.0
+    /// A drawn estimate stays visible until its 2-sigma semi-major exceeds this.
+    public static let ellipseEstimateHysteresisMajorM = 110.0
+    /// Provisional (non-engine) 2-sigma semi-major above this is not drawn.
+    public static let ellipseMaxProvisionalMajorM = ellipseMaxEstimateMajorM
     public static let shrinkFloor = 0.25
     public static let ellipseFillAlpha = 0.28
     public static let ellipseFaintFillAlpha = 0.08
@@ -399,7 +404,8 @@ public enum BtrxRc35 {
 
     /// `estimateMajorM` / `estimateMinorM` are 1σ semi-axes. The drawable ellipse is 2σ.
     /// A request with no engine estimate draws nothing: a single ray is a direction cue, not an area.
-    public static func searchEllipse(_ request: EllipseRequest) -> SearchEllipse? {
+    /// `displayCapM` is the 2-sigma semi-major above which an engine estimate is not drawn.
+    public static func searchEllipse(_ request: EllipseRequest, displayCapM: Double = ellipseMaxEstimateMajorM) -> SearchEllipse? {
         if !request.show && !request.focused { return nil }
         let ageMs = request.ageUs / 1_000
         if !request.focused && ageMs >= ellipseGoneMs { return nil }
@@ -407,7 +413,9 @@ public enum BtrxRc35 {
         let fill = faint ? ellipseFaintFillAlpha : ellipseFillAlpha
         if let lat = request.estimateLat, let lon = request.estimateLon,
            let major1 = request.estimateMajorM, let minor1 = request.estimateMinorM, major1 > 0, minor1 > 0 {
-            return SearchEllipse(lat: lat, lon: lon, majorM: 2 * major1, minorM: 2 * minor1,
+            let major2s = 2 * major1
+            guard major2s <= displayCapM else { return nil }
+            return SearchEllipse(lat: lat, lon: lon, majorM: major2s, minorM: 2 * minor1,
                                  axisDeg: request.estimateAxisDeg ?? 0, rgb: request.rgb, lines: request.lines,
                                  provisional: false, kind: "estimate", faint: faint, fillAlpha: fill)
         }
@@ -442,7 +450,7 @@ public enum BtrxRc35 {
         return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), reportsText]
     }
 
-    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool, name: String? = nil) -> SearchEllipse? {
+    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool, name: String? = nil, displayGate: Bool = true) -> SearchEllipse? {
         let rssi = source.lastRssiDbm.map { "\($0) dBm" } ?? ""
         let word: String
         switch trend {
@@ -455,14 +463,23 @@ public enum BtrxRc35 {
                      reportsLine(max(source.reportsIn, source.reportsUsed), nowUs: nowUs, lastHeardUs: source.lastHeardUs)]
         var request = EllipseRequest(show: show, focused: focused, ageUs: max(Int64(0), nowUs - source.lastHeardUs),
                                      reports: max(source.reportsIn, source.reportsUsed, 1), rgb: source.rgb, lines: lines)
+        var displayCapM = ellipseMaxEstimateMajorM
         if let e = source.estimate {
+            let major2s = Double(e.axisMajor1sM) * 2
+            if displayGate {
+                let previously = BtrxEstimateDisplayState.shared.previouslyShown(key: source.key)
+                guard BtrxEstimateDisplayState.shared.allows(key: source.key, plusMinus2sM: major2s) else { return nil }
+                displayCapM = BtrxEstimateDisplayGate.capM(previouslyShown: previously)
+            } else {
+                displayCapM = .infinity
+            }
             request.estimateLat = e.lat
             request.estimateLon = e.lon
             request.estimateMajorM = Double(e.axisMajor1sM)
             request.estimateMinorM = Double(e.axisMinor1sM)
             request.estimateAxisDeg = Double(e.axisMajorDeg)
         }
-        if let estimated = searchEllipse(request) { return estimated }
+        if let estimated = searchEllipse(request, displayCapM: displayCapM) { return estimated }
         guard source.estimate == nil, request.show || request.focused else { return nil }
         let ageMs = request.ageUs / 1_000
         if !request.focused && ageMs >= ellipseGoneMs { return nil }

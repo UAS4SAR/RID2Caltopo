@@ -48,6 +48,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,6 +82,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -693,6 +696,12 @@ internal fun SplitMapPane(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val uiScope = rememberCoroutineScope()
+    var lastQuietBtrxInvalidateAtMs by remember { mutableLongStateOf(0L) }
+    val lastManagedOverlayRebuildAtMs = remember { longArrayOf(0L) }
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(imeVisible) {
+        OperationalModalQuiet.setKeyboardVisible(imeVisible)
+    }
     val isInsetMode = presentationMode == MapPanePresentationMode.Inset
     val markerScale = mapPaneMarkerScale(presentationMode)
     val lineScale = mapPaneLineScale(presentationMode)
@@ -1081,13 +1090,21 @@ internal fun SplitMapPane(
                 }
                 btrxOverlay.show(snap, bmps?.first, bmps?.second)
                 val map = currentMapView
-                map?.invalidate()
+                if (OperationalModalQuiet.isQuiet) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastQuietBtrxInvalidateAtMs >= OperationalModalQuiet.QUIET_OVERLAY_INTERVAL_MS) {
+                        lastQuietBtrxInvalidateAtMs = now
+                        map?.invalidate()
+                    }
+                } else {
+                    map?.invalidate()
+                }
                 if (snap != null) map?.post { org.ncssar.rid2caltopo.btrx.BtrxManager.bearing.noteRendered(snap.seq) }
             }
         }
         // Step the latest-ray fade (5 s) a few times a second while one is visible.
         while (true) {
-            delay(250)
+            delay(if (OperationalModalQuiet.isQuiet) OperationalModalQuiet.QUIET_OVERLAY_INTERVAL_MS else OperationalModalQuiet.NORMAL_OVERLAY_INTERVAL_MS)
             if (btrxOverlay.hasFadingRay(android.os.SystemClock.elapsedRealtimeNanos() / 1000L)) currentMapView?.invalidate()
         }
     }
@@ -3858,6 +3875,16 @@ internal fun SplitMapPane(
                 contourTileMapProvider.setOfflineFirst(offlineFirstForVisibleTiles(tileNetworkActive))
                 contourTileMapProvider.setCacheLookupEnabled(true)
 
+                val overlayIntervalMs = if (OperationalModalQuiet.isQuiet) {
+                    OperationalModalQuiet.QUIET_OVERLAY_INTERVAL_MS
+                } else {
+                    OperationalModalQuiet.NORMAL_OVERLAY_INTERVAL_MS
+                }
+                val skipManagedOverlayRebuild = lastManagedOverlayRebuildAtMs[0] > 0L &&
+                    uiNowWallMsec - lastManagedOverlayRebuildAtMs[0] < overlayIntervalMs
+                if (!skipManagedOverlayRebuild) {
+                lastManagedOverlayRebuildAtMs[0] = uiNowWallMsec
+                val overlayRebuildStartedNs = System.nanoTime()
                 if (managedOverlays.isNotEmpty()) {
                     mapView.overlays.removeAll(managedOverlays)
                     managedOverlays.clear()
@@ -5053,6 +5080,11 @@ internal fun SplitMapPane(
                         }
                         lastInsetFollowAtMs = nowMs
                     }
+                }
+                ClueTerrainDiagnostics.noteMainWork(
+                    "map.annot",
+                    durationMs = (System.nanoTime() - overlayRebuildStartedNs) / 1_000_000.0,
+                )
                 }
                 mapView.invalidate()
             }

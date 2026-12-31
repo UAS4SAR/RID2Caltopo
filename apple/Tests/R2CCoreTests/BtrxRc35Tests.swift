@@ -104,6 +104,12 @@ final class BtrxRc35Tests: XCTestCase {
         let wide = BtrxRc35.EllipseRequest(show: true, ageUs: 0, reports: 2, estimateLat: 39.15, estimateLon: -121.13,
                                            estimateMajorM: 40, estimateMinorM: 20, estimateAxisDeg: 10)
         XCTAssertEqual(BtrxRc35.searchEllipse(wide)?.majorM ?? 0, 80, accuracy: 0.01)
+        let over = BtrxRc35.EllipseRequest(show: true, focused: true, ageUs: 0, reports: 8, estimateLat: 39.15, estimateLon: -121.13,
+                                           estimateMajorM: 55, estimateMinorM: 20, estimateAxisDeg: 10)
+        XCTAssertNil(BtrxRc35.searchEllipse(over))
+        let atCap = BtrxRc35.EllipseRequest(show: true, focused: true, ageUs: 0, reports: 8, estimateLat: 39.15, estimateLon: -121.13,
+                                            estimateMajorM: 50, estimateMinorM: 20, estimateAxisDeg: 10)
+        XCTAssertEqual(BtrxRc35.searchEllipse(atCap)?.majorM ?? 0, 100, accuracy: 0.01)
         tight.ageUs = 6_000_000
         XCTAssertEqual(BtrxRc35.searchEllipse(tight)?.faint, false)
         tight.ageUs = 9_000_000
@@ -395,8 +401,10 @@ final class BtrxRc35Tests: XCTestCase {
         let drawn = BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: false, show: true)
         XCTAssertEqual(drawn?.provisional, true)
         XCTAssertEqual(drawn?.majorM ?? 0, tight.majorM, accuracy: 0.01)
-        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: 161, minorM: 40, axisDeg: 0)])
+        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: 101, minorM: 40, axisDeg: 0)])
         XCTAssertNil(BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: false, show: true))
+        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: 100, minorM: 40, axisDeg: 0)])
+        XCTAssertEqual(BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: true, show: true)?.majorM ?? 0, 100, accuracy: 0.01)
         BtrxEllipseCache.shared.clear()
     }
 

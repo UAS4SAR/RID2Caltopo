@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### 2.7.0 — build 504 (December 31, 2026): Android `versionCode` 504; Apple `CURRENT_PROJECT_VERSION` 504 (Debug and Release). An engine estimate and its search ellipse draw only after the 2-sigma semi-major is 100 m or less, including the focused source, and hide again only above 110 m. Provisional fits use the same 100 m display cap. The engine cap stays 160 m. While Submit Clue or other text entry is open, video thumbnail refresh pauses and map overlay redraws slow to once a second.
+
 ### 2.7.0 — build 503 (December 31, 2026): Android `versionCode` 503; Apple `CURRENT_PROJECT_VERSION` 503 (Debug and Release). Provisional BTRX ellipses draw only after the ray-fit gates and only while the 2-sigma semi-major is at most 160 m. A source with no engine estimate and no gated fit shows a direction cue and no circle.
 
 ### 2.7.0 — build 502 (December 28, 2026): Android `versionCode` 502; Apple `CURRENT_PROJECT_VERSION` 502 (Debug and Release). Incident-map BTRX searcher filtering classifies sources into three tiers, can hide likely team signals, and can push a 15-minute session ignore to Drone Pod firmware 0x0120. Multi-drone LOB relay uses r2c-tracker only when an incident map is loaded and more than one BTRX peer is active. Standalone / no incident map keeps single-drone BTRX and does not send BTRX tracker traffic.

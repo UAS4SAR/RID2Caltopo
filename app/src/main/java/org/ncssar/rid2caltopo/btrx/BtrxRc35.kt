@@ -73,8 +73,15 @@ object BtrxRc35 {
     const val DETECT2_RAY_FRACTION = 0.5
     const val ELLIPSE_MIN_BASE_M = 50.0
     const val ELLIPSE_MIN_SPREAD_DEG = 20.0
-    /** Provisional (non-engine) 2-sigma semi-major above this is not drawn. Same cap as engine est_max_axis_2s_m. */
-    const val ELLIPSE_MAX_PROVISIONAL_MAJOR_M = 160.0
+    /**
+     * Display cap for a drawn search ellipse or estimate ring, 2-sigma semi-major metres.
+     * The engine may still publish an estimate up to est_max_axis_2s_m (160).
+     */
+    const val ELLIPSE_MAX_ESTIMATE_MAJOR_M = 100.0
+    /** A drawn estimate stays visible until its 2-sigma semi-major exceeds this. */
+    const val ELLIPSE_ESTIMATE_HYSTERESIS_MAJOR_M = 110.0
+    /** Provisional (non-engine) 2-sigma semi-major above this is not drawn. */
+    const val ELLIPSE_MAX_PROVISIONAL_MAJOR_M = ELLIPSE_MAX_ESTIMATE_MAJOR_M
     const val ELLIPSE_DIM_MS = 60_000L
     const val ELLIPSE_DROP_MS = 600_000L
     const val BELL_EVERY_MS = 5_000L
@@ -488,6 +495,7 @@ object BtrxRc35 {
         focused: Boolean,
         show: Boolean,
         name: String = source.uiName,
+        displayGate: Boolean = true,
     ): SearchEllipse? {
         if (!show || source.superseded || source.ignored) return null
         val age = BtrxRc34.ageMs(nowUs, source.lastHeardUs)
@@ -497,10 +505,12 @@ object BtrxRc35 {
         val lines = ellipseLines(name, trend, source.lastRssiDbm, reports, nowUs, source.lastHeardUs)
         val estimate = source.estimate
         if (estimate != null) {
+            val major2s = 2.0 * estimate.axisMajor1sM
+            if (displayGate && !BtrxEstimateDisplayState.allows(source.key, major2s)) return null
             return SearchEllipse(
                 lat = estimate.lat,
                 lon = estimate.lon,
-                majorM = 2.0 * estimate.axisMajor1sM,
+                majorM = major2s,
                 minorM = 2.0 * estimate.axisMinor1sM,
                 axisDeg = estimate.axisMajorDeg.toDouble(),
                 rgb = source.rgb,

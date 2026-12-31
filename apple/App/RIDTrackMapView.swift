@@ -5,6 +5,7 @@ import MapKit
 import R2CAppleRadios
 import R2CCore
 import SwiftUI
+import UIKit
 
 private let unresolvedAppleMapRegion = MKCoordinateRegion(
     center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
@@ -1459,6 +1460,15 @@ struct RIDTrackMapView: View {
             artifacts.configure(configuration)
         }
         .modifier(CalTopoArtifactRefreshLifecycleModifier(artifacts: artifacts))
+        .onChange(of: pendingSnapshot != nil) { _, open in
+            OperationalModalQuiet.setClueFormOpen(open)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            OperationalModalQuiet.setKeyboardVisible(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            OperationalModalQuiet.setKeyboardVisible(false)
+        }
         .onAppear {
             // Restore Download Map for a running download unless the operator hid it (Android keeps
             // the same shown/hidden state in its coordinator).
@@ -3865,6 +3875,7 @@ private struct ClueSubmissionView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", action: onCancel) }
             }
             .onAppear {
+                OperationalModalQuiet.setClueFormOpen(true)
                 DispatchQueue.main.async {
                     focusedField = gimbalFromSei ? .title : .gimbal
                 }
@@ -3883,6 +3894,9 @@ private struct ClueSubmissionView: View {
                     AppleLog.info("Clue", "Clue captured on an ignored flight remoteId=\(selectedAircraftID); asking to publish it")
                     showIgnoredFlightPrompt = true
                 }
+            }
+            .onDisappear {
+                OperationalModalQuiet.setClueFormOpen(false)
             }
             .onChange(of: focusedField) {
                 if focusedField == .gimbal {
@@ -6115,7 +6129,8 @@ private struct OperationalMKMapView: UIViewRepresentable {
             let annotationApplyDue = AircraftMapAnnotationUpdatePolicy.shouldApply(
                 now: ProcessInfo.processInfo.systemUptime,
                 lastAppliedAt: lastAircraftAnnotationApplyAt > 0 ? lastAircraftAnnotationApplyAt : nil,
-                structuralChange: structuralAnnotationChange
+                structuralChange: structuralAnnotationChange,
+                quiet: OperationalModalQuiet.isQuiet
             )
             // RID position ticks must not reconfigure every annotation on every MainActor pass.
             let aircraftChanged = structuralAnnotationChange || (annotationsChanged && annotationApplyDue)
@@ -6139,6 +6154,8 @@ private struct OperationalMKMapView: UIViewRepresentable {
             }
 
             if aircraftChanged {
+            let annotationApplyStarted = ProcessInfo.processInfo.systemUptime
+            var pendingAnnotationAdds: [AircraftAnnotation] = []
             let renderCoordinates = Dictionary(uniqueKeysWithValues: tracks.compactMap { track -> (String, CLLocationCoordinate2D)? in
                 guard let points = renderInputByAircraftID[track.aircraftID]?.points,
                       let latest = points.last else { return nil }
@@ -6293,24 +6310,32 @@ private struct OperationalMKMapView: UIViewRepresentable {
                             annotation.lastVisualKey,
                             nextVisual
                         )
-                    annotation.update(
-                        coordinate: aircraftCoordinate,
-                        title: display.title,
-                        heading: travelBearingDegrees,
-                        cameraFov: cameraFovByAircraftID[track.aircraftID],
-                        color: iconColor,
-                        inset: inset,
-                        labelSide: nextVisual.labelSide,
-                        statusText: nextVisual.statusText,
-                        labelLayout: labelLayouts[track.aircraftID],
-                        anchorScreen: MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y),
-                        focused: nextVisual.focused,
-                        positionIconAlpha: nextVisual.positionIconAlpha
-                    )
-                    annotation.lastVisualKey = nextVisual
-                    if aircraftAnnotationsByRemoteID[track.aircraftID] == nil {
+                    let alreadyOnMap = aircraftAnnotationsByRemoteID[track.aircraftID] != nil
+                    if alreadyOnMap && visuallyUnchanged {
+                        // Keep label placement current after a pan without touching the MapKit coordinate.
+                        annotation.cameraFov = cameraFovByAircraftID[track.aircraftID]
+                        annotation.labelLayout = labelLayouts[track.aircraftID]
+                        annotation.anchorScreen = MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y)
+                    } else {
+                        annotation.update(
+                            coordinate: aircraftCoordinate,
+                            title: display.title,
+                            heading: travelBearingDegrees,
+                            cameraFov: cameraFovByAircraftID[track.aircraftID],
+                            color: iconColor,
+                            inset: inset,
+                            labelSide: nextVisual.labelSide,
+                            statusText: nextVisual.statusText,
+                            labelLayout: labelLayouts[track.aircraftID],
+                            anchorScreen: MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y),
+                            focused: nextVisual.focused,
+                            positionIconAlpha: nextVisual.positionIconAlpha
+                        )
+                        annotation.lastVisualKey = nextVisual
+                    }
+                    if !alreadyOnMap {
                         aircraftAnnotationsByRemoteID[track.aircraftID] = annotation
-                        map.addAnnotation(annotation)
+                        pendingAnnotationAdds.append(annotation)
                     } else if !visuallyUnchanged,
                               let view = map.view(for: annotation) as? AircraftAnnotationView {
                         view.configure(annotation)
@@ -6318,29 +6343,38 @@ private struct OperationalMKMapView: UIViewRepresentable {
                     if let receivedAt = renderedPoints.last?.receivedAt,
                        positionTimingByAircraftID[track.aircraftID] != receivedAt {
                         positionTimingByAircraftID[track.aircraftID] = receivedAt
-                        if !visuallyUnchanged {
-                            ClueTerrainDiagnostics.noteMainWork("map.annot")
-                            if LogThrottle.shouldLog(key: "rid.annotation_update", intervalMs: 60_000) {
-                                let receivedMs = Int64(receivedAt.timeIntervalSince1970 * 1_000)
-                                AppleLog.debug(
-                                    "RIDTiming",
-                                    "stage=annotation_update aircraft=\(track.aircraftID) inset=\(inset) receivedMs=\(receivedMs) receiveToAnnotationMs=\(Int(Date().timeIntervalSince(receivedAt) * 1_000))"
-                                )
-                            }
+                        if !visuallyUnchanged,
+                           LogThrottle.shouldLog(key: "rid.annotation_update", intervalMs: 60_000) {
+                            let receivedMs = Int64(receivedAt.timeIntervalSince1970 * 1_000)
+                            AppleLog.debug(
+                                "RIDTiming",
+                                "stage=annotation_update aircraft=\(track.aircraftID) inset=\(inset) receivedMs=\(receivedMs) receiveToAnnotationMs=\(Int(Date().timeIntervalSince(receivedAt) * 1_000))"
+                            )
                         }
                     }
                     renderedAircraftIDs.insert(track.aircraftID)
                 }
             }
+            if !pendingAnnotationAdds.isEmpty {
+                map.addAnnotations(pendingAnnotationAdds)
+            }
             let retiredAircraftIDs = Set(aircraftAnnotationsByRemoteID.keys)
                 .subtracting(renderedAircraftIDs)
+            var pendingAnnotationRemoves: [AircraftAnnotation] = []
             for remoteID in retiredAircraftIDs {
                 positionTimingByAircraftID.removeValue(forKey: remoteID)
                 guard let annotation = aircraftAnnotationsByRemoteID.removeValue(forKey: remoteID) else {
                     continue
                 }
-                map.removeAnnotation(annotation)
+                pendingAnnotationRemoves.append(annotation)
             }
+            if !pendingAnnotationRemoves.isEmpty {
+                map.removeAnnotations(pendingAnnotationRemoves)
+            }
+            ClueTerrainDiagnostics.noteMainWork(
+                "map.annot",
+                durationMs: (ProcessInfo.processInfo.systemUptime - annotationApplyStarted) * 1_000
+            )
             }
 
             // Follow centering is independent of annotation Equatable so resume-epoch /
@@ -8173,6 +8207,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let nowUs: () -> Int64
     static let pinRadiusPt: CGFloat = 9
     private var display = BtrxBearingDisplay()
+    private var lastDisplayAt: TimeInterval = 0
+    private var displayScheduled = false
     private let labelHits = BtrxRc39Display.LabelHits()
     /// Display-only smoothing of the drawn estimate marker, its ellipses and its label.
     private let displaySmoother = BtrxDisplaySmoother()
@@ -8186,14 +8222,14 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let changed = display != self.display || !obstacles.elementsEqual(self.obstacles, by: MKMapRectEqualToRect)
         self.display = display; self.obstacles = obstacles
         lock.unlock()
-        if changed { setNeedsDisplay() }
+        if changed { requestDisplay() }
     }
 
     func setSearcher(_ state: BtrxSearcherUiState) {
         lock.lock()
         searcher = state
         lock.unlock()
-        setNeedsDisplay()
+        requestDisplay()
     }
 
     init(overlay: MKOverlay, nowUs: @escaping () -> Int64) {
@@ -8212,7 +8248,28 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         labelNames = names
         labelCategories = categories
         lock.unlock()
-        setNeedsDisplay()
+        requestDisplay()
+    }
+
+    /// Redraw now, or at most once a second while modal text entry is open.
+    private func requestDisplay() {
+        let quiet = OperationalModalQuiet.isQuiet
+        let interval = quiet ? OperationalModalQuiet.quietOverlayInterval : 0
+        let now = ProcessInfo.processInfo.systemUptime
+        if interval <= 0 || now - lastDisplayAt >= interval {
+            lastDisplayAt = now
+            setNeedsDisplay()
+            return
+        }
+        guard !displayScheduled else { return }
+        displayScheduled = true
+        let delay = max(0, interval - (now - lastDisplayAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.displayScheduled = false
+            self.lastDisplayAt = ProcessInfo.processInfo.systemUptime
+            self.setNeedsDisplay()
+        }
     }
 
     static func image(of snap: BtrxBearingSnapshot) -> CGImage? {
@@ -8816,7 +8873,10 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
     private func updateFadeTimer() {
         let fading = renderer?.hasFadingRay(nowUs: center?.bearing.nowUs() ?? 0) ?? false
         if fading, fadeTimer == nil {
-            fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            let interval = OperationalModalQuiet.isQuiet
+                ? OperationalModalQuiet.quietOverlayInterval
+                : OperationalModalQuiet.normalOverlayInterval
+            fadeTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.renderer?.setNeedsDisplay()

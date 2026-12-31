@@ -79,14 +79,17 @@ public enum AircraftMapAnnotationDiff {
 /// Ordinary position and status ticks coalesce to `minimumInterval`.
 public enum AircraftMapAnnotationUpdatePolicy {
     public static let minimumInterval: TimeInterval = 0.25
+    /// While Submit Clue or other modal text entry is open, ordinary ticks wait this long.
+    public static let quietInterval: TimeInterval = 1.0
 
     public static func shouldApply(
         now: TimeInterval,
         lastAppliedAt: TimeInterval?,
-        structuralChange: Bool
+        structuralChange: Bool,
+        quiet: Bool = false
     ) -> Bool {
         if structuralChange { return true }
         guard let lastAppliedAt else { return true }
-        return now - lastAppliedAt >= minimumInterval
+        return now - lastAppliedAt >= (quiet ? quietInterval : minimumInterval)
     }
 }

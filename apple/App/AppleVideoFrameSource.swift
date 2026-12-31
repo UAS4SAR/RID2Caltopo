@@ -1964,8 +1964,9 @@ final class AppleVideoFrameSource: ObservableObject {
         )
     }
 
-    /// Small catalog/LiveTrack preview JPEG. Encodes off Main at thumbnail size —
-    /// never use clue-quality full-frame encode for the refresh loop.
+    /// Small catalog/LiveTrack preview JPEG. The caller copies the current buffer;
+    /// scale and JPEG encode run off Main. Never use clue-quality full-frame encode
+    /// for the refresh loop.
     func captureCatalogThumbnail(maxEdge: Int = 320, quality: Double = 0.72) async -> Data? {
         guard let latestPixelBuffer else { return nil }
         let width = CVPixelBufferGetWidth(latestPixelBuffer)

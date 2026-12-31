@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +97,10 @@ fun ClueSubmissionSheet(
             newValue != SheetValue.Hidden
         }
     )
+    DisposableEffect(Unit) {
+        org.ncssar.rid2caltopo.video.OperationalModalQuiet.setClueFormOpen(true)
+        onDispose { org.ncssar.rid2caltopo.video.OperationalModalQuiet.setClueFormOpen(false) }
+    }
 
 
     ModalBottomSheet(

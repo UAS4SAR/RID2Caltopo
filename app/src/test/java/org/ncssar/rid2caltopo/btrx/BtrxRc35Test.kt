@@ -90,7 +90,7 @@ class BtrxRc35Test {
         assertTrue(stronger.primary.startsWith(BtrxRc35.GETTING_STRONGER))
     }
 
-    @Test fun provisionalEllipseGatesAndHidesAMajorOver160m() {
+    @Test fun provisionalEllipseGatesAndHidesAMajorOver100m() {
         val one = listOf(rayAt(0.0, 80.0, 0L))
         assertNull(BtrxRc35.provisionalEllipse(one, 0L, focused = false, rgb = 0, lines = emptyList()))
         val narrow = (0..2).map { i -> rayAt(i * 5.0, 200.0, i * 1_000L) }
@@ -105,7 +105,7 @@ class BtrxRc35Test {
         assertTrue(tight!!.majorM <= BtrxRc35.ELLIPSE_MAX_PROVISIONAL_MAJOR_M)
     }
 
-    @Test fun oneReportIsALargeProvisionalEllipseAndAWideEstimateIsNotGated() {
+    @Test fun oneReportIsALargeProvisionalEllipseAndAWideEstimateIsDisplayGated() {
         val one = source(reports = 1, ray = ray(168.5f, half = 3f, length = 400f))
         assertNull(BtrxRc35.searchEllipse(one, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
         val wideArc = (0..2).map { i -> rayAt(i * 20.0, 80.0, i * 1_000L) }
@@ -138,6 +138,17 @@ class BtrxRc35Test {
         )
         val still = BtrxRc35.searchEllipse(wide, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)
         assertEquals(80.0, still!!.majorM, 0.01)
+        BtrxEstimateDisplayState.reset()
+        val over = source(
+            reports = 8,
+            estimate = BtrxBearingEstimate(39.15, -121.13, 55f, 20f, 10f, false, 39.15, -121.13, 0f),
+        )
+        assertNull(BtrxRc35.searchEllipse(over, 0L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true))
+        val atCap = source(
+            reports = 8,
+            estimate = BtrxBearingEstimate(39.15, -121.13, 50f, 20f, 10f, false, 39.15, -121.13, 0f),
+        )
+        assertEquals(100.0, BtrxRc35.searchEllipse(atCap, 0L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true)!!.majorM, 0.01)
         assertNotNull(BtrxRc35.searchEllipse(wide, 9_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
         assertTrue(BtrxRc35.searchEllipse(wide, 61_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)!!.faint)
         assertNull(BtrxRc35.searchEllipse(wide, 601_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
