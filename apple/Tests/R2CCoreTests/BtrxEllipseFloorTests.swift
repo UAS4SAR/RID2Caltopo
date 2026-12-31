@@ -41,7 +41,7 @@ final class BtrxEllipseFloorTests: XCTestCase {
         XCTAssertEqual(below.minorM, 18)
     }
 
-    func testProvisionalEllipseFloorsFromTheLastRayAndSkipsAnUnknownRange() {
+    func testProvisionalEllipseFloorsFromTheLastRayAndSkipsAnUnknownRange() throws {
         let apexLat = 37.0
         let apexLon = -122.0
         let fixLat = apexLat + (100.0 / 6_371_008.8) * (180 / .pi)
