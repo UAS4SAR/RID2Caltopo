@@ -195,7 +195,7 @@ public final class BtrxLobRelay: @unchecked Sendable {
             obs.append(BtrxRayFit.Obs(lat: r.lob.lat, lon: r.lob.lng, bearingDeg: r.lob.brg, sigmaDeg: max(r.lob.hw, 10)))
         }
         guard crossingOk(localRays, remotes), let fit = BtrxRayFit.fit(obs) else { return nil }
-        let ell = BtrxRayFit.provisionalEllipse(fit, apexLat: localRays.last?.lat, apexLon: localRays.last?.lon)
+        guard let ell = BtrxRayFit.provisionalEllipse(fit, apexLat: localRays.last?.lat, apexLon: localRays.last?.lon) else { return nil }
         if behindAny(ell.lat, ell.lon, obs) { return nil }
         for ray in obs where BtrxSearcherGeo.metersBetween(ell.lat, ell.lon, ray.lat, ray.lon) > 3_000 { return nil }
         return FusedFix(srcId: srcId, lat: ell.lat, lon: ell.lon, major2sM: ell.majorM, minor2sM: ell.minorM,

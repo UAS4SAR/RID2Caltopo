@@ -1882,8 +1882,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,
                            major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est",
                            d2: extra.count, lat: e.lat, lon: e.lon, uncMs: unc, nowMs: nowMs)
-            } else if let fitted {
-                let drawn = BtrxRayFit.provisionalEllipse(fitted, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon)
+            } else if let fitted,
+                      let drawn = BtrxRayFit.provisionalEllipse(fitted, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon) {
                 fits[drawKey] = BtrxEllipseCache.Fit(lat: drawn.lat, lon: drawn.lon, majorM: drawn.majorM,
                                                      minorM: drawn.minorM, axisDeg: drawn.axisDeg)
                 logEllipse(src: s.srcId, rays: drawn.rays, spread: drawn.spreadDeg, major: drawn.majorM,

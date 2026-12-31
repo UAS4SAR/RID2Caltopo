@@ -73,6 +73,8 @@ object BtrxRc35 {
     const val DETECT2_RAY_FRACTION = 0.5
     const val ELLIPSE_MIN_BASE_M = 50.0
     const val ELLIPSE_MIN_SPREAD_DEG = 20.0
+    /** Provisional (non-engine) 2-sigma semi-major above this is not drawn. Same cap as engine est_max_axis_2s_m. */
+    const val ELLIPSE_MAX_PROVISIONAL_MAJOR_M = 160.0
     const val ELLIPSE_DIM_MS = 60_000L
     const val ELLIPSE_DROP_MS = 600_000L
     const val BELL_EVERY_MS = 5_000L
@@ -545,6 +547,7 @@ object BtrxRc35 {
         // Latest ray apex to the fix. A missing finite range applies no heading floor.
         val range = BtrxEllipseFloor.rangeM(apex.lat, apex.lon, fix.first, fix.second)
         val (major, minor) = BtrxEllipseFloor.floored2s(rawMajor, rawMinor, range)
+        if (major > ELLIPSE_MAX_PROVISIONAL_MAJOR_M) return null
         val faint = !focused && age > ELLIPSE_DIM_MS
         return SearchEllipse(
             lat = fix.first,

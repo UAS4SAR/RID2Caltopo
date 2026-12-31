@@ -49,7 +49,7 @@ final class BtrxEllipseFloorTests: XCTestCase {
                                      spreadDeg: 40, rays: 4, d2: 1)
         let range = try! XCTUnwrap(BtrxEllipseFloor.rangeM(apexLat: apexLat, apexLon: apexLon, fixLat: fixLat, fixLon: apexLon))
         XCTAssertEqual(range, 100, accuracy: 0.05)
-        let drawn = BtrxRayFit.provisionalEllipse(fit, apexLat: apexLat, apexLon: apexLon)
+        let drawn = try XCTUnwrap(BtrxRayFit.provisionalEllipse(fit, apexLat: apexLat, apexLon: apexLon))
         let floor = BtrxEllipseFloor.floorM(range)
         XCTAssertEqual(drawn.majorM, floor, accuracy: 1e-3)
         XCTAssertEqual(drawn.minorM, floor, accuracy: 1e-3)
@@ -59,12 +59,18 @@ final class BtrxEllipseFloorTests: XCTestCase {
         XCTAssertEqual(drawn.rays, 4)
         XCTAssertEqual(drawn.d2, 1)
 
-        let noRay = BtrxRayFit.provisionalEllipse(fit, apexLat: nil, apexLon: nil)
+        let noRay = try XCTUnwrap(BtrxRayFit.provisionalEllipse(fit, apexLat: nil, apexLon: nil))
         XCTAssertEqual(noRay.majorM, 10)
         XCTAssertEqual(noRay.minorM, 4)
-        let nonFinite = BtrxRayFit.provisionalEllipse(fit, apexLat: .nan, apexLon: apexLon)
+        let nonFinite = try XCTUnwrap(BtrxRayFit.provisionalEllipse(fit, apexLat: .nan, apexLon: apexLon))
         XCTAssertEqual(nonFinite.majorM, 10)
         XCTAssertEqual(nonFinite.minorM, 4)
+        let wide = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 161, minorM: 40, axisDeg: 15,
+                                      spreadDeg: 40, rays: 4, d2: 0)
+        XCTAssertNil(BtrxRayFit.provisionalEllipse(wide, apexLat: nil, apexLon: nil))
+        let tight = BtrxRayFit.Ellipse(lat: fixLat, lon: apexLon, majorM: 160, minorM: 40, axisDeg: 15,
+                                       spreadDeg: 40, rays: 4, d2: 0)
+        XCTAssertEqual(BtrxRayFit.provisionalEllipse(tight, apexLat: nil, apexLon: nil)?.majorM, 160)
     }
 
     func testBellCenterSitsAfterD2() {

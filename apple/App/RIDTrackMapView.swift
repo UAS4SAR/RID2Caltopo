@@ -8330,10 +8330,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             let area: Double
             if let e = s.estimate {
                 area = Double(e.axisMajor1sM) * Double(e.axisMinor1sM)
-            } else if let fit = BtrxEllipseCache.shared.get(s.key) {
+            } else if let fit = BtrxEllipseCache.shared.get(s.key), fit.majorM <= BtrxRc35.ellipseMaxProvisionalMajorM {
                 area = fit.majorM * fit.minorM
-            } else if s.latestRay != nil {
-                area = 400 * 400
             } else {
                 continue
             }
@@ -8382,16 +8380,8 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             ctx.setAlpha(CGFloat(presence))
             let color = UIColor(red: CGFloat((s.rgb >> 16) & 0xFF) / 255, green: CGFloat((s.rgb >> 8) & 0xFF) / 255,
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
-            let ageMs = max(Int64(0), (snap.tUs - s.lastHeardUs) / 1_000)
-            var search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
+            let search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
                                                  focused: focused, show: mode == .full || mode == .dim, name: names[s.key])
-            if s.estimate == nil, let fit = BtrxEllipseCache.shared.get(s.key), focused || ageMs < BtrxRc35.ellipseGoneMs {
-                let faint = ageMs > BtrxRc35.ellipseDimMs
-                search = BtrxRc35.SearchEllipse(lat: fit.lat, lon: fit.lon, majorM: fit.majorM, minorM: fit.minorM,
-                                               axisDeg: fit.axisDeg, rgb: s.rgb, lines: search?.lines ?? [],
-                                               provisional: true, kind: "provisional", faint: faint,
-                                               fillAlpha: faint ? BtrxRc35.ellipseFaintFillAlpha : BtrxRc35.ellipseFillAlpha)
-            }
             if let search, mode != .lastHeard {
                 let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
                 let thin = !focused

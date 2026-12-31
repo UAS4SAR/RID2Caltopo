@@ -12,6 +12,8 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### 2.7.0 — build 503 (December 31, 2026): Android `versionCode` 503; Apple `CURRENT_PROJECT_VERSION` 503 (Debug and Release). Provisional BTRX ellipses draw only after the ray-fit gates and only while the 2-sigma semi-major is at most 160 m. A source with no engine estimate and no gated fit shows a direction cue and no circle.
+
 ### 2.7.0 — build 502 (December 28, 2026): Android `versionCode` 502; Apple `CURRENT_PROJECT_VERSION` 502 (Debug and Release). Incident-map BTRX searcher filtering classifies sources into three tiers, can hide likely team signals, and can push a 15-minute session ignore to Drone Pod firmware 0x0120. Multi-drone LOB relay uses r2c-tracker only when an incident map is loaded and more than one BTRX peer is active. Standalone / no incident map keeps single-drone BTRX and does not send BTRX tracker traffic.
 
 ### Unreleased — build 484 (December 14, 2026): Android and Apple. The BTRX readiness strip and map status chip stay hidden until a Desk Pod is set up, detected, and accepted this session (Yes, or a USB debug link) or the link is READY (USB pause still counts as up). After that link has been READY and then drops, the desk_link fail reads "Desk Pod link lost. Reconnecting...". A Drone Pod HEALTH in the connect backlog still supplies the paired pod's build number. When that build is older than the bundled firmware, the Desk Pod screen, status sheet, and (when the strip is not already a fail) the map strip show "Drone Pod firmware 0xNNNN – update to 0xNNNN available". Nothing is downloaded or flashed.
