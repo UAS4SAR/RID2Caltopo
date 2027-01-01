@@ -876,14 +876,6 @@ public enum R2cNative {
         #endif
     }
 
-    public static func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String) -> String? {
-        #if canImport(R2CCoreFFI)
-        return R2CCoreFFI.clueShapeArchiveJson(shapeId: shapeId, title: title, folderId: folderId, updated: updated, coordinatesJson: coordinatesJson)
-        #else
-        return nil
-        #endif
-    }
-
     public static func clueFlightAlreadyStarted(publicationStarted: Bool, interruptedPresent: Bool) -> Bool? {
         #if canImport(R2CCoreFFI)
         return R2CCoreFFI.clueFlightAlreadyStarted(publicationStarted: publicationStarted, interruptedPresent: interruptedPresent)

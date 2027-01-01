@@ -195,6 +195,7 @@ These decisions override the open questions above for the migration work that fo
 - Build on top of the PR #19 branch `cursor/btrx-searcher-filtering-c3c8` (tip `ac9af63`, build 2.7.0 504). Do not push to that branch. Create a new branch from it and open a draft PR whose base is `cursor/btrx-searcher-filtering-c3c8`. PR #19 merges later.
 - Goal is identical behavior and UI on both platforms.
 - Keep every stage shippable behind its per-module flag (legacy path remains the default until a flag is turned on).
+- **Versioning (Ken, Jan 1 2027):** 2.7.0 (501) was the last public release. All private test builds stay at **2.7.0 (502)**. Android `versionName` / `versionCode` and Apple `MARKETING_VERSION` / `CFBundleVersion` (`CURRENT_PROJECT_VERSION`) stay 2.7.0 and 502. Do not bump the build number for test builds.
 - Ken is available about another week from Jan 1 2027. Stages that pass replay testing may be installed on tablets for flight tests. Until a stage is ready for that, keep going through replay.
 - **Standing parity rule:** whenever the Android and iPad implementations differ and Ken has not decided otherwise, port **Android's** behavior into the Rust core (Android has had the most field testing). Record each such choice in §7.
 - The six BTRX parity gaps are decided. Implement the winners in Stages 1–3. Do not keep both variants.
