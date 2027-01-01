@@ -124,7 +124,10 @@ namespace r2c_ffi {
     string clue_link_json(string link_id, string marker_id, string media_id, string title, string description, i64 created_ms, f64 lat, f64 lon);
     string clue_live_track_json(string live_track_id, string label, string? folder_id, string? description, string device_id, string? zone_id);
     string clue_folder_json(string title, boolean visible, boolean label_visible);
-    string clue_shape_archive_json(string shape_id, string title, string folder_id, string updated, string coordinates_json);
+    string clue_shape_archive_json(string shape_id, string title, string folder_id, string updated, string coordinates_json, i32 point_count, string? description);
+    string clue_awaiting_initial_decision(boolean map_nonempty, boolean automatic_blocked);
+    string clue_awaiting_cold_load_decision(string decision, boolean publication_started);
+    boolean clue_awaiting_can_bind_open_review(boolean finished, string decision, boolean map_empty, boolean ownership_review, boolean automatic_blocked, boolean connected_map_nonempty);
     boolean clue_archive_confirmed(string decision, boolean archive_confirmed, boolean has_archive_id);
     boolean clue_may_auto_archive(boolean confirmed, boolean remotely_deleted);
     boolean clue_shows_in_awaiting_inbox(string decision, boolean confirmed);

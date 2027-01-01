@@ -1624,8 +1624,41 @@ pub fn clue_shape_archive_json(
     folder_id: String,
     updated: String,
     coordinates_json: String,
+    point_count: i32,
+    description: Option<String>,
 ) -> String {
-    r2c_core::clues::shape_archive_json(&shape_id, &title, &folder_id, &updated, &coordinates_json)
+    r2c_core::clues::shape_archive_json(
+        &shape_id,
+        &title,
+        &folder_id,
+        &updated,
+        &coordinates_json,
+        point_count,
+        description.as_deref(),
+    )
+}
+pub fn clue_awaiting_initial_decision(map_nonempty: bool, automatic_blocked: bool) -> String {
+    r2c_core::clues::awaiting_initial_decision(map_nonempty, automatic_blocked).to_string()
+}
+pub fn clue_awaiting_cold_load_decision(decision: String, publication_started: bool) -> String {
+    r2c_core::clues::awaiting_cold_load_decision(&decision, publication_started)
+}
+pub fn clue_awaiting_can_bind_open_review(
+    finished: bool,
+    decision: String,
+    map_empty: bool,
+    ownership_review: bool,
+    automatic_blocked: bool,
+    connected_map_nonempty: bool,
+) -> bool {
+    r2c_core::clues::awaiting_can_bind_open_review(
+        finished,
+        &decision,
+        map_empty,
+        ownership_review,
+        automatic_blocked,
+        connected_map_nonempty,
+    )
 }
 pub fn clue_archive_confirmed(decision: String, archive_confirmed: bool, has_archive_id: bool) -> bool {
     r2c_core::clues::archive_confirmed(&decision, archive_confirmed, has_archive_id)

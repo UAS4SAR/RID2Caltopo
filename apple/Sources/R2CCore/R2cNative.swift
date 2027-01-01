@@ -907,4 +907,52 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String, pointCount: Int32, description: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueShapeArchiveJson(shapeId: shapeId, title: title, folderId: folderId, updated: updated, coordinatesJson: coordinatesJson, pointCount: pointCount, description: description)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAwaitingInitialDecision(mapNonempty: Bool, automaticBlocked: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAwaitingInitialDecision(mapNonempty: mapNonempty, automaticBlocked: automaticBlocked)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAwaitingColdLoadDecision(decision: String, publicationStarted: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAwaitingColdLoadDecision(decision: decision, publicationStarted: publicationStarted)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAwaitingCanBindOpenReview(finished: Bool, decision: String, mapEmpty: Bool, ownershipReview: Bool, automaticBlocked: Bool, connectedMapNonempty: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAwaitingCanBindOpenReview(finished: finished, decision: decision, mapEmpty: mapEmpty, ownershipReview: ownershipReview, automaticBlocked: automaticBlocked, connectedMapNonempty: connectedMapNonempty)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAwaitingFinishDecision(decision: String, mapNonempty: Bool, publicationStarted: Bool, ownershipReview: Bool, automaticBlocked: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAwaitingFinishDecision(decision: decision, mapNonempty: mapNonempty, publicationStarted: publicationStarted, ownershipReview: ownershipReview, automaticBlocked: automaticBlocked)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAwaitingOperatorDecision(_ mapPresent: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAwaitingOperatorDecision(mapPresent: mapPresent)
+        #else
+        return nil
+        #endif
+    }
 }

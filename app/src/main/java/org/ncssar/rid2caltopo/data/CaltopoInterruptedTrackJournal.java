@@ -468,6 +468,18 @@ public final class CaltopoInterruptedTrackJournal {
         feature.put("type", "Feature");
         feature.put("properties", properties);
         feature.put("geometry", geometry);
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String updated = properties.optString("updated");
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueShapeArchiveJson(
+                    liveTrackId,
+                    properties.optString("title"),
+                    archiveFolderId,
+                    updated,
+                    points.toString(),
+                    points.length(),
+                    description);
+            if (rust != null) return new JSONObject(rust);
+        }
         return feature;
     }
 

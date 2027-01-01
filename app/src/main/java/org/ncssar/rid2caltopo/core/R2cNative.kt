@@ -368,7 +368,16 @@ object R2cNative {
         call { uniffi.r2c_ffi.clueRestartUploadOnce(mayAutoPublish, requiresHold) }
     fun clueAwaitingFinishDecision(decision: String, mapNonempty: Boolean, publicationStarted: Boolean, ownershipReview: Boolean, automaticBlocked: Boolean): String? =
         call { uniffi.r2c_ffi.clueAwaitingFinishDecision(decision, mapNonempty, publicationStarted, ownershipReview, automaticBlocked) }
-    fun clueAwaitingOperatorDecision(mapPresent: Boolean): String? = call { uniffi.r2c_ffi.clueAwaitingOperatorDecision(mapPresent) }
+    fun clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String, pointCount: Int, description: String?): String? =
+        call { uniffi.r2c_ffi.clueShapeArchiveJson(shapeId, title, folderId, updated, coordinatesJson, pointCount, description) }
+    fun clueAwaitingInitialDecision(mapNonempty: Boolean, automaticBlocked: Boolean): String? =
+        call { uniffi.r2c_ffi.clueAwaitingInitialDecision(mapNonempty, automaticBlocked) }
+    fun clueAwaitingColdLoadDecision(decision: String, publicationStarted: Boolean): String? =
+        call { uniffi.r2c_ffi.clueAwaitingColdLoadDecision(decision, publicationStarted) }
+    fun clueAwaitingCanBindOpenReview(finished: Boolean, decision: String, mapEmpty: Boolean, ownershipReview: Boolean, automaticBlocked: Boolean, connectedMapNonempty: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueAwaitingCanBindOpenReview(finished, decision, mapEmpty, ownershipReview, automaticBlocked, connectedMapNonempty) }
+    fun clueAwaitingOperatorDecision(mapPresent: Boolean): String? =
+        call { uniffi.r2c_ffi.clueAwaitingOperatorDecision(mapPresent) }
 
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null

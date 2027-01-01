@@ -566,6 +566,26 @@ pub fn run_clue_vectors(path: &Path) -> Result<VectorResult, String> {
                 crate::clues::restart_should_recover(parts[1] == "1", parts[2].parse().unwrap_or(0), parts[3])
                     == (parts[4] == "1")
             }
+            Some("shape") if parts.len() >= 2 => crate::clues::shape_archive_json(
+                "s1", "Drone", "fold", "10", "[]", 0, None,
+            )
+            .contains(parts[1]),
+            Some("initial") if parts.len() >= 4 => {
+                crate::clues::awaiting_initial_decision(parts[1] == "1", parts[2] == "1") == parts[3]
+            }
+            Some("cold") if parts.len() >= 4 => {
+                crate::clues::awaiting_cold_load_decision(parts[1], parts[2] == "1") == parts[3]
+            }
+            Some("bind") if parts.len() >= 8 => {
+                crate::clues::awaiting_can_bind_open_review(
+                    parts[1] == "1",
+                    parts[2],
+                    parts[3] == "1",
+                    parts[4] == "1",
+                    parts[5] == "1",
+                    parts[6] == "1",
+                ) == (parts[7] == "1")
+            }
             Some("finish") if parts.len() >= 7 => {
                 crate::clues::awaiting_finish_decision(
                     parts[1],

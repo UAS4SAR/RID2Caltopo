@@ -304,20 +304,29 @@ pub fn folder_json(title: &str, visible: bool, label_visible: bool) -> String {
     )
 }
 
+/// Fresh Shape POST body. Callers pass copied fields; the live feature is left unchanged.
 pub fn shape_archive_json(
     shape_id: &str,
     title: &str,
     folder_id: &str,
     updated: &str,
     coordinates_json: &str,
+    point_count: i32,
+    description: Option<&str>,
 ) -> String {
-    format!(
-        "{{\"id\":{},\"type\":\"Feature\",\"properties\":{{\"stroke\":\"#ff00ff\",\"stroke-width\":2,\"stroke-opacity\":0.5,\"pattern\":\"solid\",\"folderId\":{},\"updated\":{},\"-updated-on\":{},\"class\":\"Shape\",\"title\":{}}},\"geometry\":{{\"type\":\"LineString\",\"coordinates\":{coordinates_json}}}}}",
-        escape(shape_id),
+    let mut properties = format!(
+        "\"class\":\"Shape\",\"title\":{},\"folderId\":{},\"stroke\":\"#ff00ff\",\"stroke-width\":2,\"stroke-opacity\":0.5,\"pattern\":\"solid\",\"updated\":{},\"-updated-on\":{}",
+        escape(title),
         escape(folder_id),
         escape(updated),
         escape(updated),
-        escape(title),
+    );
+    if let Some(description) = description.map(str::trim).filter(|s| !s.is_empty()) {
+        properties.push_str(&format!(",\"description\":{}", escape(description)));
+    }
+    format!(
+        "{{\"id\":{},\"type\":\"Feature\",\"properties\":{{{properties}}},\"geometry\":{{\"type\":\"LineString\",\"coordinates\":{coordinates_json},\"size\":{point_count}}}}}",
+        escape(shape_id),
     )
 }
 
@@ -381,6 +390,40 @@ pub fn awaiting_operator_decision(map_present: bool) -> &'static str {
     if map_present { "publish" } else { "local" }
 }
 
+pub fn awaiting_initial_decision(map_nonempty: bool, automatic_blocked: bool) -> &'static str {
+    if automatic_blocked || !map_nonempty {
+        "review"
+    } else {
+        "bound"
+    }
+}
+
+/// Cold load marks every saved row finished. A bound row that never started publication
+/// returns to review so it is not treated as a live publish.
+pub fn awaiting_cold_load_decision(decision: &str, publication_started: bool) -> String {
+    if decision == "bound" && !publication_started {
+        "review".into()
+    } else {
+        decision.to_string()
+    }
+}
+
+pub fn awaiting_can_bind_open_review(
+    finished: bool,
+    decision: &str,
+    map_empty: bool,
+    ownership_review: bool,
+    automatic_blocked: bool,
+    connected_map_nonempty: bool,
+) -> bool {
+    connected_map_nonempty
+        && !finished
+        && decision == "review"
+        && map_empty
+        && !ownership_review
+        && !automatic_blocked
+}
+
 pub fn awaiting_publication_id(decision: &str, map_matches: bool, flight_id: &str) -> Option<String> {
     if !map_matches {
         return Some(String::new());
@@ -415,6 +458,12 @@ mod tests {
             awaiting_finish_decision("bound", true, false, false, false),
             "publish"
         );
+        let shape = shape_archive_json("s1", "Drone", "fold", "10", "[[-75.0,39.0,-1000]]", 1, None);
+        assert!(shape.contains("\"class\":\"Shape\""));
+        assert!(shape.contains("\"size\":1"));
+        assert_eq!(awaiting_initial_decision(false, false), "review");
+        assert_eq!(awaiting_cold_load_decision("bound", false), "review");
+        assert!(awaiting_can_bind_open_review(false, "review", true, false, false, true));
         assert!(restart_should_recover(true, 65, "shape-1"));
         assert!(!restart_upload_once(true, true));
     }

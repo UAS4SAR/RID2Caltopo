@@ -582,9 +582,24 @@ RustBuffer uniffi_r2c_ffi_fn_func_clue_archive_folder_name(RustBuffer track_fold
 int32_t uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(int32_t jpeg_bytes, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_CAN_BIND_OPEN_REVIEW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_CAN_BIND_OPEN_REVIEW
+int8_t uniffi_r2c_ffi_fn_func_clue_awaiting_can_bind_open_review(int8_t finished, RustBuffer decision, int8_t map_empty, int8_t ownership_review, int8_t automatic_blocked, int8_t connected_map_nonempty, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_COLD_LOAD_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_COLD_LOAD_DECISION
+RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_cold_load_decision(RustBuffer decision, int8_t publication_started, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_FINISH_DECISION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_FINISH_DECISION
 RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(RustBuffer decision, int8_t map_nonempty, int8_t publication_started, int8_t ownership_review, int8_t automatic_blocked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_INITIAL_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_INITIAL_DECISION
+RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_initial_decision(int8_t map_nonempty, int8_t automatic_blocked, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_OPERATOR_DECISION
@@ -739,7 +754,7 @@ int8_t uniffi_r2c_ffi_fn_func_clue_restart_upload_once(int8_t may_auto_publish, 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ARCHIVE_JSON
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ARCHIVE_JSON
-RustBuffer uniffi_r2c_ffi_fn_func_clue_shape_archive_json(RustBuffer shape_id, RustBuffer title, RustBuffer folder_id, RustBuffer updated, RustBuffer coordinates_json, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_r2c_ffi_fn_func_clue_shape_archive_json(RustBuffer shape_id, RustBuffer title, RustBuffer folder_id, RustBuffer updated, RustBuffer coordinates_json, int32_t point_count, RustBuffer description, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ID_FOR_ARCHIVE
@@ -1559,9 +1574,27 @@ uint16_t uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_CAN_BIND_OPEN_REVIEW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_CAN_BIND_OPEN_REVIEW
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_can_bind_open_review(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_COLD_LOAD_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_COLD_LOAD_DECISION
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_cold_load_decision(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_FINISH_DECISION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_FINISH_DECISION
 uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_INITIAL_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_INITIAL_DECISION
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_initial_decision(void
     
 );
 #endif

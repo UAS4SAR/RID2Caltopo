@@ -2340,6 +2340,25 @@ public class CaltopoMap {
                 featureClassForArchive = featureClass;
             }
             final String archivedTrackId = trackId;
+            JSONObject sourceProps = feature.optJSONObject("properties");
+            if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                JSONObject geometry = feature.optJSONObject("geometry");
+                org.json.JSONArray coordinates = geometry == null ? null : geometry.optJSONArray("coordinates");
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueShapeArchiveJson(
+                        archivedTrackId,
+                        sourceProps == null ? "" : sourceProps.optString("title", ""),
+                        destinationFolderId,
+                        timeString,
+                        coordinates == null ? "[]" : coordinates.toString(),
+                        coordinates == null ? 0 : coordinates.length(),
+                        sourceProps == null ? "" : sourceProps.optString("description", ""));
+                if (rust != null) {
+                    feature = new JSONObject(rust);
+                }
+            }
+            if (!org.ncssar.rid2caltopo.core.CoreFlags.clues
+                    || feature.optJSONObject("properties") == null
+                    || !"Shape".equals(feature.optJSONObject("properties").optString("class"))) {
             JSONObject prop = feature.optJSONObject("properties");
             if (null == prop) {
                 prop = new JSONObject();
@@ -2353,6 +2372,7 @@ public class CaltopoMap {
             prop.put("updated", timeString);
             prop.put("-updated-on", timeString);
             prop.put("class", "Shape");  // convert from LiveTrack to shape.
+            }
             AtomicReference<CaltopoOp> deleteOp = new AtomicReference<>();
             CaltopoOp op = runtime.getCalTopoSessionGateway()
                     .editObjectOnMap(destinationMapId, "Shape", archivedTrackId, feature, archiveOp -> {

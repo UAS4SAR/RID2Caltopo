@@ -5496,6 +5496,26 @@ public func clueAttemptBudgetSeconds(jpegBytes: Int32) -> Int32 {
     )
 })
 }
+public func clueAwaitingCanBindOpenReview(finished: Bool, decision: String, mapEmpty: Bool, ownershipReview: Bool, automaticBlocked: Bool, connectedMapNonempty: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_can_bind_open_review(
+        FfiConverterBool.lower(finished),
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(mapEmpty),
+        FfiConverterBool.lower(ownershipReview),
+        FfiConverterBool.lower(automaticBlocked),
+        FfiConverterBool.lower(connectedMapNonempty),$0
+    )
+})
+}
+public func clueAwaitingColdLoadDecision(decision: String, publicationStarted: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_cold_load_decision(
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(publicationStarted),$0
+    )
+})
+}
 public func clueAwaitingFinishDecision(decision: String, mapNonempty: Bool, publicationStarted: Bool, ownershipReview: Bool, automaticBlocked: Bool) -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(
@@ -5503,6 +5523,14 @@ public func clueAwaitingFinishDecision(decision: String, mapNonempty: Bool, publ
         FfiConverterBool.lower(mapNonempty),
         FfiConverterBool.lower(publicationStarted),
         FfiConverterBool.lower(ownershipReview),
+        FfiConverterBool.lower(automaticBlocked),$0
+    )
+})
+}
+public func clueAwaitingInitialDecision(mapNonempty: Bool, automaticBlocked: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_initial_decision(
+        FfiConverterBool.lower(mapNonempty),
         FfiConverterBool.lower(automaticBlocked),$0
     )
 })
@@ -5760,14 +5788,16 @@ public func clueRestartUploadOnce(mayAutoPublish: Bool, requiresHold: Bool) -> B
     )
 })
 }
-public func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String) -> String {
+public func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String, pointCount: Int32, description: String?) -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_clue_shape_archive_json(
         FfiConverterString.lower(shapeId),
         FfiConverterString.lower(title),
         FfiConverterString.lower(folderId),
         FfiConverterString.lower(updated),
-        FfiConverterString.lower(coordinatesJson),$0
+        FfiConverterString.lower(coordinatesJson),
+        FfiConverterInt32.lower(pointCount),
+        FfiConverterOptionString.lower(description),$0
     )
 })
 }
@@ -6663,7 +6693,16 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds() != 30468) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_can_bind_open_review() != 62699) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_cold_load_decision() != 45778) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision() != 47250) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_initial_decision() != 8131) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision() != 51337) {
@@ -6756,7 +6795,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_clue_restart_upload_once() != 42018) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 2523) {
+    if (uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 49018) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive() != 21714) {

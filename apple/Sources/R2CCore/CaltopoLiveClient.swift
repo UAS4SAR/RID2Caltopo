@@ -1520,6 +1520,24 @@ public actor CaltopoLiveClient {
         if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             properties["description"] = description
         }
+        if CoreFlags.clues,
+           let coordinatesData = try? JSONSerialization.data(withJSONObject: coordinates),
+           let coordinatesJSON = String(data: coordinatesData, encoding: .utf8),
+           let payload = R2cNative.clueShapeArchiveJson(
+            shapeId: liveTrackID,
+            title: label,
+            folderId: folderID,
+            updated: String(updated),
+            coordinatesJson: coordinatesJSON,
+            pointCount: Int32(coordinates.count),
+            description: description
+           ) {
+            return try makeSignedPostPayload(
+                path: "/api/v1/map/\(configuration.mapID)/Shape/\(liveTrackID)",
+                payload: payload,
+                now: now
+            )
+        }
         return try makeSignedPostRequest(
             path: "/api/v1/map/\(configuration.mapID)/Shape/\(liveTrackID)",
             object: [

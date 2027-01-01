@@ -17,3 +17,7 @@ marker	{"id":"m1"
 live	"class":"LiveTrack"
 restart	1	65	shape-1	1
 finish	bound	1	0	0	0	publish
+shape	"class":"Shape"
+initial	0	0	review
+cold	bound	0	review
+bind	0	review	1	0	0	1	1

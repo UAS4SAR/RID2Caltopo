@@ -1196,6 +1196,12 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1302,7 +1308,13 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(`jpegBytes`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_can_bind_open_review(`finished`: Byte,`decision`: RustBuffer.ByValue,`mapEmpty`: Byte,`ownershipReview`: Byte,`automaticBlocked`: Byte,`connectedMapNonempty`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_cold_load_decision(`decision`: RustBuffer.ByValue,`publicationStarted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(`decision`: RustBuffer.ByValue,`mapNonempty`: Byte,`publicationStarted`: Byte,`ownershipReview`: Byte,`automaticBlocked`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_initial_decision(`mapNonempty`: Byte,`automaticBlocked`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_clue_awaiting_operator_decision(`mapPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1364,7 +1376,7 @@ internal interface UniffiLib : Library {
     ): Byte
     fun uniffi_r2c_ffi_fn_func_clue_restart_upload_once(`mayAutoPublish`: Byte,`requiresHold`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    fun uniffi_r2c_ffi_fn_func_clue_shape_archive_json(`shapeId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`folderId`: RustBuffer.ByValue,`updated`: RustBuffer.ByValue,`coordinatesJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_r2c_ffi_fn_func_clue_shape_archive_json(`shapeId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`folderId`: RustBuffer.ByValue,`updated`: RustBuffer.ByValue,`coordinatesJson`: RustBuffer.ByValue,`pointCount`: Int,`description`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_clue_shape_id_for_archive(`currentId`: RustBuffer.ByValue,`createdByThisTablet`: Byte,`alreadyArchived`: Byte,`minted`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1688,7 +1700,13 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_can_bind_open_review(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_cold_load_decision(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_initial_decision(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision(
     ): Short
@@ -2047,7 +2065,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds() != 30468.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_can_bind_open_review() != 62699.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_cold_load_decision() != 45778.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision() != 47250.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_initial_decision() != 8131.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision() != 51337.toShort()) {
@@ -2140,7 +2167,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_clue_restart_upload_once() != 42018.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 2523.toShort()) {
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 49018.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive() != 21714.toShort()) {
@@ -6625,11 +6652,38 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `clueAwaitingCanBindOpenReview`(`finished`: kotlin.Boolean, `decision`: kotlin.String, `mapEmpty`: kotlin.Boolean, `ownershipReview`: kotlin.Boolean, `automaticBlocked`: kotlin.Boolean, `connectedMapNonempty`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_can_bind_open_review(
+        FfiConverterBoolean.lower(`finished`),FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`mapEmpty`),FfiConverterBoolean.lower(`ownershipReview`),FfiConverterBoolean.lower(`automaticBlocked`),FfiConverterBoolean.lower(`connectedMapNonempty`),_status)
+}
+    )
+    }
+    
+ fun `clueAwaitingColdLoadDecision`(`decision`: kotlin.String, `publicationStarted`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_cold_load_decision(
+        FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`publicationStarted`),_status)
+}
+    )
+    }
+    
  fun `clueAwaitingFinishDecision`(`decision`: kotlin.String, `mapNonempty`: kotlin.Boolean, `publicationStarted`: kotlin.Boolean, `ownershipReview`: kotlin.Boolean, `automaticBlocked`: kotlin.Boolean): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(
         FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`mapNonempty`),FfiConverterBoolean.lower(`publicationStarted`),FfiConverterBoolean.lower(`ownershipReview`),FfiConverterBoolean.lower(`automaticBlocked`),_status)
+}
+    )
+    }
+    
+ fun `clueAwaitingInitialDecision`(`mapNonempty`: kotlin.Boolean, `automaticBlocked`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_initial_decision(
+        FfiConverterBoolean.lower(`mapNonempty`),FfiConverterBoolean.lower(`automaticBlocked`),_status)
 }
     )
     }
@@ -6904,11 +6958,11 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
- fun `clueShapeArchiveJson`(`shapeId`: kotlin.String, `title`: kotlin.String, `folderId`: kotlin.String, `updated`: kotlin.String, `coordinatesJson`: kotlin.String): kotlin.String {
+ fun `clueShapeArchiveJson`(`shapeId`: kotlin.String, `title`: kotlin.String, `folderId`: kotlin.String, `updated`: kotlin.String, `coordinatesJson`: kotlin.String, `pointCount`: kotlin.Int, `description`: kotlin.String?): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_shape_archive_json(
-        FfiConverterString.lower(`shapeId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`folderId`),FfiConverterString.lower(`updated`),FfiConverterString.lower(`coordinatesJson`),_status)
+        FfiConverterString.lower(`shapeId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`folderId`),FfiConverterString.lower(`updated`),FfiConverterString.lower(`coordinatesJson`),FfiConverterInt.lower(`pointCount`),FfiConverterOptionalString.lower(`description`),_status)
 }
     )
     }

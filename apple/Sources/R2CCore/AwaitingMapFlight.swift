@@ -133,7 +133,15 @@ public actor AwaitingMapFlightJournal {
                     return .loaded(try await disk.run {
                         return try Self.readSavedEntries(fileURL: fileURL).map { value in
                             var result = value; result.finished = true
-                            if result.decision == "bound" && result.publicationStarted != true { result.decision = "review" }
+                            if CoreFlags.clues,
+                               let decision = R2cNative.clueAwaitingColdLoadDecision(
+                                decision: result.decision,
+                                publicationStarted: result.publicationStarted == true
+                               ) {
+                                result.decision = decision
+                            } else if result.decision == "bound" && result.publicationStarted != true {
+                                result.decision = "review"
+                            }
                             return result
                         }
                     })
@@ -212,7 +220,17 @@ public actor AwaitingMapFlightJournal {
         } else {
             guard !finished, !next.contains(where: { $0.remoteID == remoteID && $0.firstTime == first.receivedAt }) else { return }
             var entry = AwaitingMapFlight(id: flightID, remoteID: remoteID, label: label, observations: observations, teamID: teamID)
-            if !mapID.isEmpty { entry.mapID = mapID; entry.decision = "bound" }
+            if CoreFlags.clues,
+               let decision = R2cNative.clueAwaitingInitialDecision(
+                mapNonempty: !mapID.isEmpty,
+                automaticBlocked: blockAutomaticPublication
+               ) {
+                entry.decision = decision
+                if decision == "bound" { entry.mapID = mapID }
+            } else if !mapID.isEmpty {
+                entry.mapID = mapID
+                entry.decision = "bound"
+            }
             entry.ownershipReviewPending = ownershipReviewPending
             entry.recordedPilot = recordedPilot.flatMap { $0.isEmpty ? nil : $0 }
             entry.claim = claim
@@ -254,7 +272,11 @@ public actor AwaitingMapFlightJournal {
         guard mapID == nil || next[index].ownershipReviewPending != true else { throw AwaitingMapFlightJournalError.ownershipReviewRequired }
         guard mapID == nil || next[index].automaticPublicationBlocked != true else { throw AwaitingMapFlightJournalError.ownershipReviewRequired }
         if let mapID { guard !mapID.isEmpty, !teamID.isEmpty else { throw CaltopoLiveClientError.invalidConfiguration } }
-        next[index].decision = mapID == nil ? "local" : "publish"
+        if CoreFlags.clues, let decision = R2cNative.clueAwaitingOperatorDecision(mapID != nil) {
+            next[index].decision = decision
+        } else {
+            next[index].decision = mapID == nil ? "local" : "publish"
+        }
         next[index].mapID = mapID ?? ""; next[index].teamID = teamID
         try await commit(next)
     }
@@ -269,7 +291,18 @@ public actor AwaitingMapFlightJournal {
         guard !mapID.isEmpty else { return nil }
         var next = entries
         guard let index = next.lastIndex(where: {
-            $0.remoteID == remoteID && !$0.finished && $0.decision == "review" && $0.mapID.isEmpty && $0.ownershipReviewPending != true && $0.automaticPublicationBlocked != true
+            if CoreFlags.clues,
+               let allowed = R2cNative.clueAwaitingCanBindOpenReview(
+                finished: $0.finished,
+                decision: $0.decision,
+                mapEmpty: $0.mapID.isEmpty,
+                ownershipReview: $0.ownershipReviewPending == true,
+                automaticBlocked: $0.automaticPublicationBlocked == true,
+                connectedMapNonempty: !mapID.isEmpty
+               ) {
+                return $0.remoteID == remoteID && allowed
+            }
+            return $0.remoteID == remoteID && !$0.finished && $0.decision == "review" && $0.mapID.isEmpty && $0.ownershipReviewPending != true && $0.automaticPublicationBlocked != true
         }) else { return nil }
         next[index].mapID = mapID
         next[index].teamID = teamID
