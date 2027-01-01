@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(R2CCoreFFI)
+import R2CCoreFFI
+#endif
 
 /// Pod session-ignore batching and sync (build 0x0120). Pure state machine.
 public final class BtrxSessionIgnoreSync {

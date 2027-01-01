@@ -45,3 +45,5 @@ swift test --package-path apple
 ```
 
 `R2CCore` imports `os`, so `swift test` cannot run on Linux. See `docs/shared-core-stage0.md`.
+
+On an existing clone, `core/scripts/build-apple.sh` clears stale `apple/.build` header copies. If `swift test` still reports a duplicate `module.modulemap`, remove `apple/.build/out/Products/*/include/module.modulemap` and `r2c_ffiFFI.h`.

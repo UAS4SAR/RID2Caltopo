@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(R2CCoreFFI)
+import R2CCoreFFI
+#endif
 
 /// Which app mutes the Drone Pod should hold (RC-30). Pure: the Desk Pod model sends the frames this plans.
 /// Priority, then first-heard order: own aircraft the user confirmed, then row ignores,

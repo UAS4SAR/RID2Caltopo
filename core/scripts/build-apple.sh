@@ -13,6 +13,13 @@ cargo build -p r2c-ffi --release --target aarch64-apple-ios-sim
 cargo build -p r2c-ffi --release --target aarch64-apple-darwin
 # Nest the module map so it does not collide with MediaMTXMobile.xcframework,
 # which also ships Headers/module.modulemap. Same layout as R2CMappingNative.
+# Wipe prior staging so an incremental build cannot keep flat headers from an
+# earlier layout and copy them into every xcframework slice.
+rm -rf "$OUT/headers" "$OUT/R2CCoreNative.xcframework"
+# Existing clones can keep stale header copies from an earlier flat layout.
+if [[ -d "$ROOT/apple/.build" ]]; then
+  find "$ROOT/apple/.build" \( -path '*/Products/*/include/module.modulemap' -o -path '*/Products/*/include/r2c_ffiFFI.h' -o -path '*/Products/*/include/r2c_ffiFFI/*' \) -exec rm -rf {} +
+fi
 mkdir -p "$OUT/headers/r2c_ffiFFI" "$OUT/device" "$OUT/sim" "$OUT/macos"
 # Headers come from the last generate-bindings run.
 if [[ -f "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" ]]; then
@@ -22,7 +29,6 @@ fi
 libtool -static -o "$OUT/device/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios/release/libr2c_ffi.a"
 libtool -static -o "$OUT/sim/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios-sim/release/libr2c_ffi.a"
 libtool -static -o "$OUT/macos/libr2c_ffi.a" "$CORE/target/aarch64-apple-darwin/release/libr2c_ffi.a"
-rm -rf "$OUT/R2CCoreNative.xcframework"
 xcodebuild -create-xcframework \
   -library "$OUT/device/libr2c_ffi.a" -headers "$OUT/headers" \
   -library "$OUT/sim/libr2c_ffi.a" -headers "$OUT/headers" \
