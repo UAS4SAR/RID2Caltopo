@@ -1,5 +1,5 @@
 use r2c_core::replay::{
-    legacy_display_allows, replay_bbv1_path, replay_framelog_path, run_display_gate_vectors,
+    legacy_display_allows, replay_bbv1_fits_path, replay_bbv1_path, replay_framelog_path, run_display_gate_vectors,
 };
 use std::env;
 use std::fs;
@@ -10,6 +10,7 @@ fn usage() -> ! {
     eprintln!(
         "usage:
   r2c-replay bbv1 <file.bbv1|Log_*.txt> [--json out.json]
+  r2c-replay fits <file.bbv1|Log_*.txt> [--json out.json]
   r2c-replay framelog <Log_*.txt|frames.log> [--json out.json]
   r2c-replay vectors <display-gate.tsv>
   r2c-replay diff-gate <display-gate.tsv>
@@ -58,6 +59,26 @@ fn main() -> ExitCode {
                 Ok(result) => {
                     write_json(json.as_deref(), &result);
                     if result.bad == 0 {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "fits" => {
+            let (rest, json) = take_json(&args[1..]);
+            if rest.len() != 1 {
+                usage();
+            }
+            match replay_bbv1_fits_path(Path::new(&rest[0])) {
+                Ok(result) => {
+                    write_json(json.as_deref(), &result);
+                    if result.unexpected_diffs == 0 {
                         ExitCode::SUCCESS
                     } else {
                         ExitCode::from(1)

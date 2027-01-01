@@ -39,6 +39,59 @@ pub fn bearing_abi_version() -> u32 {
 }
 
 #[derive(Clone, Debug)]
+pub struct FitRay {
+    pub lat: f64,
+    pub lon: f64,
+    pub bearing_deg: f64,
+    pub t_ms: i64,
+    pub sigma_deg: f64,
+    pub detect2: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProvisionalEllipse {
+    pub lat: f64,
+    pub lon: f64,
+    pub major_m: f64,
+    pub minor_m: f64,
+    pub axis_deg: f64,
+    pub spread_deg: f64,
+    pub rays: u32,
+}
+
+pub fn fit_provisional(
+    src_id: u32,
+    rays: Vec<FitRay>,
+    apex_lat: Option<f64>,
+    apex_lon: Option<f64>,
+    now_ms: i64,
+    focused: bool,
+) -> Option<ProvisionalEllipse> {
+    let native: Vec<r2c_core::fits::FitRay> = rays
+        .into_iter()
+        .map(|r| r2c_core::fits::FitRay {
+            lat: r.lat,
+            lon: r.lon,
+            bearing_deg: r.bearing_deg,
+            t_ms: r.t_ms,
+            sigma_deg: r.sigma_deg,
+            detect2: r.detect2,
+        })
+        .collect();
+    r2c_core::fits::provisional_fit(src_id, &native, apex_lat, apex_lon, now_ms, focused).map(|f| {
+        ProvisionalEllipse {
+            lat: f.lat,
+            lon: f.lon,
+            major_m: f.major_m,
+            minor_m: f.minor_m,
+            axis_deg: f.axis_deg,
+            spread_deg: f.spread_deg,
+            rays: f.rays,
+        }
+    })
+}
+
+#[derive(Clone, Debug)]
 pub struct ModuleFlags {
     pub ping: bool,
     pub btrx_display_gate: bool,

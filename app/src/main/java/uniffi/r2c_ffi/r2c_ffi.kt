@@ -902,6 +902,8 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -960,6 +962,8 @@ internal interface UniffiLib : Library {
     ): Byte
     fun uniffi_r2c_ffi_fn_func_estimate_display_cap_m(`previouslyShown`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
+    fun uniffi_r2c_ffi_fn_func_fit_provisional(`srcId`: Int,`rays`: RustBuffer.ByValue,`apexLat`: RustBuffer.ByValue,`apexLon`: RustBuffer.ByValue,`nowMs`: Long,`focused`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_core_version(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_ping(`nonce`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1084,6 +1088,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_estimate_display_cap_m(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_fit_provisional(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_core_version(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_ping(
@@ -1142,6 +1148,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_estimate_display_cap_m() != 63433.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_fit_provisional() != 16880.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462.toShort()) {
@@ -1853,6 +1862,54 @@ public object FfiConverterTypeCoreResult: FfiConverterRustBuffer<CoreResult> {
 
 
 
+data class FitRay (
+    var `lat`: kotlin.Double, 
+    var `lon`: kotlin.Double, 
+    var `bearingDeg`: kotlin.Double, 
+    var `tMs`: kotlin.Long, 
+    var `sigmaDeg`: kotlin.Double, 
+    var `detect2`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFitRay: FfiConverterRustBuffer<FitRay> {
+    override fun read(buf: ByteBuffer): FitRay {
+        return FitRay(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FitRay) = (
+            FfiConverterDouble.allocationSize(value.`lat`) +
+            FfiConverterDouble.allocationSize(value.`lon`) +
+            FfiConverterDouble.allocationSize(value.`bearingDeg`) +
+            FfiConverterLong.allocationSize(value.`tMs`) +
+            FfiConverterDouble.allocationSize(value.`sigmaDeg`) +
+            FfiConverterBoolean.allocationSize(value.`detect2`)
+    )
+
+    override fun write(value: FitRay, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`lat`, buf)
+            FfiConverterDouble.write(value.`lon`, buf)
+            FfiConverterDouble.write(value.`bearingDeg`, buf)
+            FfiConverterLong.write(value.`tMs`, buf)
+            FfiConverterDouble.write(value.`sigmaDeg`, buf)
+            FfiConverterBoolean.write(value.`detect2`, buf)
+    }
+}
+
+
+
 data class HttpHeader (
     var `name`: kotlin.String, 
     var `value`: kotlin.String
@@ -2016,6 +2073,58 @@ public object FfiConverterTypeModuleFlags: FfiConverterRustBuffer<ModuleFlags> {
             FfiConverterBoolean.write(value.`tileCache`, buf)
             FfiConverterBoolean.write(value.`tracker`, buf)
             FfiConverterBoolean.write(value.`clues`, buf)
+    }
+}
+
+
+
+data class ProvisionalEllipse (
+    var `lat`: kotlin.Double, 
+    var `lon`: kotlin.Double, 
+    var `majorM`: kotlin.Double, 
+    var `minorM`: kotlin.Double, 
+    var `axisDeg`: kotlin.Double, 
+    var `spreadDeg`: kotlin.Double, 
+    var `rays`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProvisionalEllipse: FfiConverterRustBuffer<ProvisionalEllipse> {
+    override fun read(buf: ByteBuffer): ProvisionalEllipse {
+        return ProvisionalEllipse(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProvisionalEllipse) = (
+            FfiConverterDouble.allocationSize(value.`lat`) +
+            FfiConverterDouble.allocationSize(value.`lon`) +
+            FfiConverterDouble.allocationSize(value.`majorM`) +
+            FfiConverterDouble.allocationSize(value.`minorM`) +
+            FfiConverterDouble.allocationSize(value.`axisDeg`) +
+            FfiConverterDouble.allocationSize(value.`spreadDeg`) +
+            FfiConverterUInt.allocationSize(value.`rays`)
+    )
+
+    override fun write(value: ProvisionalEllipse, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`lat`, buf)
+            FfiConverterDouble.write(value.`lon`, buf)
+            FfiConverterDouble.write(value.`majorM`, buf)
+            FfiConverterDouble.write(value.`minorM`, buf)
+            FfiConverterDouble.write(value.`axisDeg`, buf)
+            FfiConverterDouble.write(value.`spreadDeg`, buf)
+            FfiConverterUInt.write(value.`rays`, buf)
     }
 }
 
@@ -2694,6 +2803,38 @@ public object FfiConverterTypeR2cTransport: FfiConverterCallbackInterface<R2cTra
 /**
  * @suppress
  */
+public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
+    override fun read(buf: ByteBuffer): kotlin.Double? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterDouble.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Double?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Double?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
     override fun read(buf: ByteBuffer): kotlin.ByteArray? {
         if (buf.get().toInt() == 0) {
@@ -2726,6 +2867,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeProvisionalEllipse: FfiConverterRustBuffer<ProvisionalEllipse?> {
+    override fun read(buf: ByteBuffer): ProvisionalEllipse? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeProvisionalEllipse.read(buf)
+    }
+
+    override fun allocationSize(value: ProvisionalEllipse?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeProvisionalEllipse.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ProvisionalEllipse?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeProvisionalEllipse.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -2744,6 +2917,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFitRay: FfiConverterRustBuffer<List<FitRay>> {
+    override fun read(buf: ByteBuffer): List<FitRay> {
+        val len = buf.getInt()
+        return List<FitRay>(len) {
+            FfiConverterTypeFitRay.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FitRay>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFitRay.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FitRay>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFitRay.write(it, buf)
         }
     }
 }
@@ -2797,6 +2998,15 @@ public object FfiConverterSequenceTypeHttpHeader: FfiConverterRustBuffer<List<Ht
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_estimate_display_cap_m(
         FfiConverterBoolean.lower(`previouslyShown`),_status)
+}
+    )
+    }
+    
+ fun `fitProvisional`(`srcId`: kotlin.UInt, `rays`: List<FitRay>, `apexLat`: kotlin.Double?, `apexLon`: kotlin.Double?, `nowMs`: kotlin.Long, `focused`: kotlin.Boolean): ProvisionalEllipse? {
+            return FfiConverterOptionalTypeProvisionalEllipse.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_fit_provisional(
+        FfiConverterUInt.lower(`srcId`),FfiConverterSequenceTypeFitRay.lower(`rays`),FfiConverterOptionalDouble.lower(`apexLat`),FfiConverterOptionalDouble.lower(`apexLon`),FfiConverterLong.lower(`nowMs`),FfiConverterBoolean.lower(`focused`),_status)
 }
     )
     }

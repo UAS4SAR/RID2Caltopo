@@ -5,6 +5,26 @@ namespace r2c_ffi {
     f64 estimate_display_cap_m(boolean previously_shown);
     u32 bearing_abi_version();
     ModuleFlags shipping_flags();
+    ProvisionalEllipse? fit_provisional(u32 src_id, sequence<FitRay> rays, f64? apex_lat, f64? apex_lon, i64 now_ms, boolean focused);
+};
+
+dictionary FitRay {
+    f64 lat;
+    f64 lon;
+    f64 bearing_deg;
+    i64 t_ms;
+    f64 sigma_deg;
+    boolean detect2;
+};
+
+dictionary ProvisionalEllipse {
+    f64 lat;
+    f64 lon;
+    f64 major_m;
+    f64 minor_m;
+    f64 axis_deg;
+    f64 spread_deg;
+    u32 rays;
 };
 
 dictionary ModuleFlags {

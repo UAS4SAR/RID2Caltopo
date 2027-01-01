@@ -1,5 +1,8 @@
 import CBtrxBearing
 import Foundation
+#if canImport(R2CCoreFFI)
+import R2CCoreFFI
+#endif
 
 /// Fade settings and the rotation-confirmation window (spec section 2.4, RC-29): Developer Tools > BTRX,
 /// saved in the iPad settings. Same ranges, defaults and readouts as Android's BtrxBearingSettings.
@@ -1876,7 +1879,17 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 drawKey = s.key
             }
             let combined = steer + extra
-            let fitted = BtrxRayFit.fit(combined)
+            let fitted: BtrxRayFit.Ellipse?
+            if CoreFlags.btrxFits {
+                let obs = combined.map { FitRay(lat: $0.lat, lon: $0.lon, bearingDeg: $0.bearingDeg, tMs: 0, sigmaDeg: $0.sigmaDeg, detect2: $0.detect2) }
+                if let rust = R2cNative.fitProvisional(srcId: UInt32(max(s.srcId, 0)), rays: obs, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon, nowMs: nowMs, focused: true) {
+                    fitted = BtrxRayFit.Ellipse(lat: rust.lat, lon: rust.lon, majorM: rust.majorM, minorM: rust.minorM, axisDeg: rust.axisDeg, spreadDeg: rust.spreadDeg, rays: Int(rust.rays), d2: combined.filter(\.detect2).count)
+                } else {
+                    fitted = nil
+                }
+            } else {
+                fitted = BtrxRayFit.fit(combined)
+            }
             let unc = extra.isEmpty ? nil : uncBySrc[s.srcId]
             if let e = s.estimate {
                 logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,

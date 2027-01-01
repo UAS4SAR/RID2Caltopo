@@ -1,0 +1,10 @@
+{
+  "target_lat": 39.15,
+  "target_lon": -121.13,
+  "max_error_m": 1.0,
+  "cases": [
+    {"name": "three-ray-arc", "src_id": 60811, "radius_m": 200, "count": 3, "step_deg": 40},
+    {"name": "five-ray-arc", "src_id": 7, "radius_m": 120, "count": 5, "step_deg": 25},
+    {"name": "src-id-zero", "src_id": 0, "radius_m": 200, "count": 3, "step_deg": 40, "expect_fit": false}
+  ]
+}

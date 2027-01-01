@@ -461,6 +461,11 @@ int8_t uniffi_r2c_ffi_fn_func_estimate_display_allows(double plus_minus_2s_m, in
 double uniffi_r2c_ffi_fn_func_estimate_display_cap_m(int8_t previously_shown, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FIT_PROVISIONAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FIT_PROVISIONAL
+RustBuffer uniffi_r2c_ffi_fn_func_fit_provisional(uint32_t src_id, RustBuffer rays, RustBuffer apex_lat, RustBuffer apex_lon, int64_t now_ms, int8_t focused, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_status
@@ -773,6 +778,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_estimate_display_allows(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ESTIMATE_DISPLAY_CAP_M
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ESTIMATE_DISPLAY_CAP_M
 uint16_t uniffi_r2c_ffi_checksum_func_estimate_display_cap_m(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FIT_PROVISIONAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FIT_PROVISIONAL
+uint16_t uniffi_r2c_ffi_checksum_func_fit_provisional(void
     
 );
 #endif

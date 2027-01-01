@@ -70,7 +70,33 @@ extern "C" {
         source_count: *mut i32,
         pod_offset_ms: *mut i32,
     ) -> c_int;
+    fn r2c_bb_copy_rays(
+        wrap: *mut R2cBb,
+        cap: c_int,
+        keys: *mut u64,
+        src_ids: *mut u16,
+        ray_valid: *mut c_int,
+        apex_lat: *mut f64,
+        apex_lon: *mut f64,
+        bearing: *mut f32,
+        t_us: *mut i64,
+        estimate_valid: *mut c_int,
+        estimate_major_1s: *mut f32,
+    ) -> c_int;
     fn r2c_bb_abi_version() -> u32;
+}
+
+#[derive(Clone, Debug)]
+pub struct SnapshotRay {
+    pub key: u64,
+    pub src_id: u16,
+    pub ray_valid: bool,
+    pub apex_lat: f64,
+    pub apex_lon: f64,
+    pub bearing_deg: f32,
+    pub t_us: i64,
+    pub estimate_valid: bool,
+    pub estimate_major_1s: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -237,6 +263,50 @@ impl BearingEngine {
         } else {
             Ok(published != 0)
         }
+    }
+
+    pub fn copy_rays(&mut self) -> Vec<SnapshotRay> {
+        const CAP: usize = 32;
+        let mut keys = [0u64; CAP];
+        let mut src_ids = [0u16; CAP];
+        let mut ray_valid = [0i32; CAP];
+        let mut apex_lat = [0f64; CAP];
+        let mut apex_lon = [0f64; CAP];
+        let mut bearing = [0f32; CAP];
+        let mut t_us = [0i64; CAP];
+        let mut estimate_valid = [0i32; CAP];
+        let mut estimate_major = [0f32; CAP];
+        let n = unsafe {
+            r2c_bb_copy_rays(
+                self.raw,
+                CAP as i32,
+                keys.as_mut_ptr(),
+                src_ids.as_mut_ptr(),
+                ray_valid.as_mut_ptr(),
+                apex_lat.as_mut_ptr(),
+                apex_lon.as_mut_ptr(),
+                bearing.as_mut_ptr(),
+                t_us.as_mut_ptr(),
+                estimate_valid.as_mut_ptr(),
+                estimate_major.as_mut_ptr(),
+            )
+        };
+        if n <= 0 {
+            return Vec::new();
+        }
+        (0..n as usize)
+            .map(|i| SnapshotRay {
+                key: keys[i],
+                src_id: src_ids[i],
+                ray_valid: ray_valid[i] != 0,
+                apex_lat: apex_lat[i],
+                apex_lon: apex_lon[i],
+                bearing_deg: bearing[i],
+                t_us: t_us[i],
+                estimate_valid: estimate_valid[i] != 0,
+                estimate_major_1s: estimate_major[i],
+            })
+            .collect()
     }
 
     pub fn stats(&mut self) -> Result<BearingStats, i32> {

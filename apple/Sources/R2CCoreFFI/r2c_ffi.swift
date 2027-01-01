@@ -811,6 +811,104 @@ public func FfiConverterTypeCoreResult_lower(_ value: CoreResult) -> RustBuffer 
 }
 
 
+public struct FitRay {
+    public var lat: Double
+    public var lon: Double
+    public var bearingDeg: Double
+    public var tMs: Int64
+    public var sigmaDeg: Double
+    public var detect2: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lat: Double, lon: Double, bearingDeg: Double, tMs: Int64, sigmaDeg: Double, detect2: Bool) {
+        self.lat = lat
+        self.lon = lon
+        self.bearingDeg = bearingDeg
+        self.tMs = tMs
+        self.sigmaDeg = sigmaDeg
+        self.detect2 = detect2
+    }
+}
+
+
+
+extension FitRay: Equatable, Hashable {
+    public static func ==(lhs: FitRay, rhs: FitRay) -> Bool {
+        if lhs.lat != rhs.lat {
+            return false
+        }
+        if lhs.lon != rhs.lon {
+            return false
+        }
+        if lhs.bearingDeg != rhs.bearingDeg {
+            return false
+        }
+        if lhs.tMs != rhs.tMs {
+            return false
+        }
+        if lhs.sigmaDeg != rhs.sigmaDeg {
+            return false
+        }
+        if lhs.detect2 != rhs.detect2 {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(lat)
+        hasher.combine(lon)
+        hasher.combine(bearingDeg)
+        hasher.combine(tMs)
+        hasher.combine(sigmaDeg)
+        hasher.combine(detect2)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFitRay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FitRay {
+        return
+            try FitRay(
+                lat: FfiConverterDouble.read(from: &buf), 
+                lon: FfiConverterDouble.read(from: &buf), 
+                bearingDeg: FfiConverterDouble.read(from: &buf), 
+                tMs: FfiConverterInt64.read(from: &buf), 
+                sigmaDeg: FfiConverterDouble.read(from: &buf), 
+                detect2: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FitRay, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.lat, into: &buf)
+        FfiConverterDouble.write(value.lon, into: &buf)
+        FfiConverterDouble.write(value.bearingDeg, into: &buf)
+        FfiConverterInt64.write(value.tMs, into: &buf)
+        FfiConverterDouble.write(value.sigmaDeg, into: &buf)
+        FfiConverterBool.write(value.detect2, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFitRay_lift(_ buf: RustBuffer) throws -> FitRay {
+    return try FfiConverterTypeFitRay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFitRay_lower(_ value: FitRay) -> RustBuffer {
+    return FfiConverterTypeFitRay.lower(value)
+}
+
+
 public struct HttpHeader {
     public var name: String
     public var value: String
@@ -1152,6 +1250,112 @@ public func FfiConverterTypeModuleFlags_lift(_ buf: RustBuffer) throws -> Module
 #endif
 public func FfiConverterTypeModuleFlags_lower(_ value: ModuleFlags) -> RustBuffer {
     return FfiConverterTypeModuleFlags.lower(value)
+}
+
+
+public struct ProvisionalEllipse {
+    public var lat: Double
+    public var lon: Double
+    public var majorM: Double
+    public var minorM: Double
+    public var axisDeg: Double
+    public var spreadDeg: Double
+    public var rays: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lat: Double, lon: Double, majorM: Double, minorM: Double, axisDeg: Double, spreadDeg: Double, rays: UInt32) {
+        self.lat = lat
+        self.lon = lon
+        self.majorM = majorM
+        self.minorM = minorM
+        self.axisDeg = axisDeg
+        self.spreadDeg = spreadDeg
+        self.rays = rays
+    }
+}
+
+
+
+extension ProvisionalEllipse: Equatable, Hashable {
+    public static func ==(lhs: ProvisionalEllipse, rhs: ProvisionalEllipse) -> Bool {
+        if lhs.lat != rhs.lat {
+            return false
+        }
+        if lhs.lon != rhs.lon {
+            return false
+        }
+        if lhs.majorM != rhs.majorM {
+            return false
+        }
+        if lhs.minorM != rhs.minorM {
+            return false
+        }
+        if lhs.axisDeg != rhs.axisDeg {
+            return false
+        }
+        if lhs.spreadDeg != rhs.spreadDeg {
+            return false
+        }
+        if lhs.rays != rhs.rays {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(lat)
+        hasher.combine(lon)
+        hasher.combine(majorM)
+        hasher.combine(minorM)
+        hasher.combine(axisDeg)
+        hasher.combine(spreadDeg)
+        hasher.combine(rays)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProvisionalEllipse: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProvisionalEllipse {
+        return
+            try ProvisionalEllipse(
+                lat: FfiConverterDouble.read(from: &buf), 
+                lon: FfiConverterDouble.read(from: &buf), 
+                majorM: FfiConverterDouble.read(from: &buf), 
+                minorM: FfiConverterDouble.read(from: &buf), 
+                axisDeg: FfiConverterDouble.read(from: &buf), 
+                spreadDeg: FfiConverterDouble.read(from: &buf), 
+                rays: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProvisionalEllipse, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.lat, into: &buf)
+        FfiConverterDouble.write(value.lon, into: &buf)
+        FfiConverterDouble.write(value.majorM, into: &buf)
+        FfiConverterDouble.write(value.minorM, into: &buf)
+        FfiConverterDouble.write(value.axisDeg, into: &buf)
+        FfiConverterDouble.write(value.spreadDeg, into: &buf)
+        FfiConverterUInt32.write(value.rays, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProvisionalEllipse_lift(_ buf: RustBuffer) throws -> ProvisionalEllipse {
+    return try FfiConverterTypeProvisionalEllipse.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProvisionalEllipse_lower(_ value: ProvisionalEllipse) -> RustBuffer {
+    return FfiConverterTypeProvisionalEllipse.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -2102,6 +2306,30 @@ extension FfiConverterCallbackInterfaceR2cTransport : FfiConverter {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
     typealias SwiftType = Data?
 
@@ -2118,6 +2346,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeProvisionalEllipse: FfiConverterRustBuffer {
+    typealias SwiftType = ProvisionalEllipse?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProvisionalEllipse.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProvisionalEllipse.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2143,6 +2395,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFitRay: FfiConverterRustBuffer {
+    typealias SwiftType = [FitRay]
+
+    public static func write(_ value: [FitRay], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFitRay.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FitRay] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FitRay]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFitRay.read(from: &buf))
         }
         return seq
     }
@@ -2193,6 +2470,18 @@ public func estimateDisplayCapM(previouslyShown: Bool) -> Double {
     )
 })
 }
+public func fitProvisional(srcId: UInt32, rays: [FitRay], apexLat: Double?, apexLon: Double?, nowMs: Int64, focused: Bool) -> ProvisionalEllipse? {
+    return try!  FfiConverterOptionTypeProvisionalEllipse.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_fit_provisional(
+        FfiConverterUInt32.lower(srcId),
+        FfiConverterSequenceTypeFitRay.lower(rays),
+        FfiConverterOptionDouble.lower(apexLat),
+        FfiConverterOptionDouble.lower(apexLon),
+        FfiConverterInt64.lower(nowMs),
+        FfiConverterBool.lower(focused),$0
+    )
+})
+}
 public func r2cCoreVersion() -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_r2c_core_version($0
@@ -2235,6 +2524,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_estimate_display_cap_m() != 63433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_fit_provisional() != 16880) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462) {

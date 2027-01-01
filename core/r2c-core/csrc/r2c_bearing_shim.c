@@ -155,4 +155,28 @@ int r2c_bb_stats(r2c_bb_t *wrap, uint32_t *reports_in, uint32_t *used, uint32_t 
     return BTRX_BEARING_OK;
 }
 
+int r2c_bb_copy_rays(r2c_bb_t *wrap, int cap, uint64_t *keys, uint16_t *src_ids, int *ray_valid,
+                     double *apex_lat, double *apex_lon, float *bearing, int64_t *t_us,
+                     int *estimate_valid, float *estimate_major_1s) {
+    if (!wrap || !wrap->handle || cap < 0) return BTRX_BEARING_E_INVALID;
+    const btrx_bearing_snapshot_t *s = btrx_bearing_snapshot_acquire(wrap->handle);
+    if (!s) return 0;
+    int n = s->source_count;
+    if (n > cap) n = cap;
+    for (int i = 0; i < n; i++) {
+        const btrx_bearing_source_t *src = &s->sources[i];
+        if (keys) keys[i] = src->key;
+        if (src_ids) src_ids[i] = src->src_id;
+        if (ray_valid) ray_valid[i] = src->latest_ray.valid ? 1 : 0;
+        if (apex_lat) apex_lat[i] = src->latest_ray.apex_lat_deg;
+        if (apex_lon) apex_lon[i] = src->latest_ray.apex_lon_deg;
+        if (bearing) bearing[i] = src->latest_ray.centre_true_deg;
+        if (t_us) t_us[i] = src->latest_ray.t_us;
+        if (estimate_valid) estimate_valid[i] = src->estimate.valid ? 1 : 0;
+        if (estimate_major_1s) estimate_major_1s[i] = src->estimate.axis_major_1s_m;
+    }
+    btrx_bearing_snapshot_release(wrap->handle, s);
+    return n;
+}
+
 uint32_t r2c_bb_abi_version(void) { return btrx_bearing_abi_version(); }

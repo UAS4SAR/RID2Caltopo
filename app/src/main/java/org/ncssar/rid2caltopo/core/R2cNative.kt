@@ -23,6 +23,32 @@ object R2cNative {
         }
     }
 
+    fun fitProvisional(
+        srcId: Int,
+        rays: List<org.ncssar.rid2caltopo.btrx.BtrxRc35.RayObs>,
+        apexLat: Double?,
+        apexLon: Double?,
+        nowMs: Long,
+        focused: Boolean,
+    ): uniffi.r2c_ffi.ProvisionalEllipse? {
+        if (!available) return null
+        return try {
+            uniffi.r2c_ffi.fitProvisional(
+                srcId.toUInt(),
+                rays.map {
+                    uniffi.r2c_ffi.FitRay(it.lat, it.lon, it.bearingDeg, it.tMs, it.sigmaDeg, it.detect2)
+                },
+                apexLat,
+                apexLon,
+                nowMs,
+                focused,
+            )
+        } catch (_: Throwable) {
+            available = false
+            null
+        }
+    }
+
     fun estimateDisplayAllows(plusMinus2sM: Double, previouslyShown: Boolean): Boolean? {
         if (!available) return null
         return try {

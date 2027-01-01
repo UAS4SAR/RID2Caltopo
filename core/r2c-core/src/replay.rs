@@ -2,6 +2,7 @@
 
 use crate::bearing::{BearingEngine, BearingReportSource, BearingStats};
 use crate::display_gate::estimate_display_allows;
+use crate::fits::{fit_with_path, meters_between, FitPath, FitRay};
 use serde::Serialize;
 use std::fs;
 use std::path::Path;
@@ -33,6 +34,37 @@ pub struct VectorResult {
     pub passed: u64,
     pub failed: u64,
     pub failures: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FitSample {
+    pub src_id: u32,
+    pub key: u64,
+    pub rays: usize,
+    pub android_spread_deg: f64,
+    pub android: Option<FitOut>,
+    pub ipad: Option<FitOut>,
+    pub winner: Option<FitOut>,
+    pub winner_vs_android_m: Option<f64>,
+    pub winner_vs_ipad_m: Option<f64>,
+    pub expected: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FitOut {
+    pub lat: f64,
+    pub lon: f64,
+    pub major_m: f64,
+    pub minor_m: f64,
+    pub axis_deg: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FitReplay {
+    pub sources: Vec<FitSample>,
+    pub expected_diffs: u64,
+    pub unexpected_diffs: u64,
+    pub notes: Vec<String>,
 }
 
 pub fn replay_bbv1_path(path: &Path) -> Result<Bbv1Replay, String> {
@@ -95,6 +127,188 @@ pub fn replay_bbv1(text: &str) -> Result<Bbv1Replay, String> {
         source_count: stats.source_count,
         pod_offset_ms: stats.pod_offset_ms,
     })
+}
+
+pub fn replay_bbv1_fits_path(path: &Path) -> Result<FitReplay, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    replay_bbv1_fits(&text)
+}
+
+pub fn replay_bbv1_fits(text: &str) -> Result<FitReplay, String> {
+    let mut engine = BearingEngine::create(*b"replay\0\0\0\0\0\0\0\0\0\0", 600.0, 1.0)?;
+    let mut next_tick: Option<i64> = None;
+    let mut books: std::collections::BTreeMap<u32, Vec<FitRay>> = std::collections::BTreeMap::new();
+    let mut addr_books: std::collections::BTreeMap<u64, Vec<FitRay>> = std::collections::BTreeMap::new();
+    let mut last_src0: std::collections::BTreeMap<u64, u32> = std::collections::BTreeMap::new();
+    let mut estimate_now: std::collections::BTreeMap<u32, bool> = std::collections::BTreeMap::new();
+    let mut apex: std::collections::BTreeMap<u32, (f64, f64)> = std::collections::BTreeMap::new();
+
+    let mut ingest = |engine: &mut BearingEngine| {
+        for ray in engine.copy_rays() {
+            estimate_now.insert(ray.src_id as u32, ray.estimate_valid);
+            if !ray.ray_valid {
+                continue;
+            }
+            let obs = FitRay::steer(ray.apex_lat, ray.apex_lon, ray.bearing_deg as f64, ray.t_us / 1000);
+            apex.insert(ray.src_id as u32, (ray.apex_lat, ray.apex_lon));
+            if ray.src_id == 0 {
+                last_src0.insert(ray.key, 0);
+                push_ray(addr_books.entry(ray.key).or_default(), obs);
+            } else {
+                push_ray(books.entry(ray.src_id as u32).or_default(), obs);
+            }
+        }
+    };
+
+    for raw in text.lines() {
+        let Some(line) = extract_bbv1(raw) else { continue };
+        if line.len() < 7 {
+            continue;
+        }
+        let kind = line.as_bytes()[5] as char;
+        let payload = &line[7..];
+        let t = payload
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if next_tick.is_none() {
+            next_tick = Some(t);
+        }
+        if let Some(tick) = next_tick.as_mut() {
+            while *tick <= t {
+                if engine.tick(*tick).unwrap_or(false) {
+                    ingest(&mut engine);
+                }
+                *tick += 200_000;
+            }
+        }
+        let _ = apply_bbv1(&mut engine, kind, payload);
+    }
+    if let Some(mut tick) = next_tick {
+        for _ in 0..100 {
+            if engine.tick(tick).unwrap_or(false) {
+                ingest(&mut engine);
+            }
+            tick += 200_000;
+        }
+    }
+
+    let mut sources = Vec::new();
+    let mut expected_diffs = 0u64;
+    let mut unexpected_diffs = 0u64;
+    let now_ms = next_tick.unwrap_or(0) / 1000;
+
+    for (src_id, rays) in &books {
+        if estimate_now.get(src_id).copied().unwrap_or(false) {
+            continue;
+        }
+        let (alat, alon) = apex.get(src_id).copied().unwrap_or((f64::NAN, f64::NAN));
+        let sample = compare_fits(*src_id, 0, rays, Some(alat), Some(alon), now_ms);
+        expected_diffs += sample.expected.len() as u64;
+        if sample.expected.is_empty()
+            && (sample.android.is_some() != sample.winner.is_some()
+                || centers_differ(&sample.android, &sample.winner))
+        {
+            unexpected_diffs += 1;
+        }
+        sources.push(sample);
+    }
+    for (key, rays) in &addr_books {
+        let sample = compare_fits(0, *key, rays, None, None, now_ms);
+        expected_diffs += sample.expected.len() as u64;
+        sources.push(sample);
+    }
+
+    Ok(FitReplay {
+        sources,
+        expected_diffs,
+        unexpected_diffs,
+        notes: vec![
+            "Gap 1: winner center uses the iPad perpendicular normal, so Android legacy centers move.".into(),
+            "Gap 2: winner size stays on the Android 30-700 m rule; axis comes from the iPad fit.".into(),
+            "Gap 3: src_id 0 sources get no winner ellipse; iPad legacy may still fit them.".into(),
+            "Display gate stays 100 m / 110 m on every path.".into(),
+        ],
+    })
+}
+
+fn push_ray(book: &mut Vec<FitRay>, obs: FitRay) {
+    if let Some(last) = book.last() {
+        if last.t_ms == obs.t_ms && last.lat == obs.lat && last.lon == obs.lon && last.bearing_deg == obs.bearing_deg {
+            return;
+        }
+    }
+    book.push(obs);
+    if book.len() > 64 {
+        book.remove(0);
+    }
+}
+
+fn fit_out(path: FitPath, src_id: u32, rays: &[FitRay], apex_lat: Option<f64>, apex_lon: Option<f64>, now_ms: i64) -> Option<FitOut> {
+    fit_with_path(path, src_id, rays, apex_lat, apex_lon, now_ms, true).map(|f| FitOut {
+        lat: f.lat,
+        lon: f.lon,
+        major_m: f.major_m,
+        minor_m: f.minor_m,
+        axis_deg: f.axis_deg,
+    })
+}
+
+fn compare_fits(
+    src_id: u32,
+    key: u64,
+    rays: &[FitRay],
+    apex_lat: Option<f64>,
+    apex_lon: Option<f64>,
+    now_ms: i64,
+) -> FitSample {
+    let android = fit_out(FitPath::AndroidLegacy, src_id, rays, apex_lat, apex_lon, now_ms);
+    let ipad = fit_out(FitPath::IpadLegacy, src_id, rays, apex_lat, apex_lon, now_ms);
+    let winner = fit_out(FitPath::Winner, src_id, rays, apex_lat, apex_lon, now_ms);
+    let mut expected = Vec::new();
+    if src_id == 0 && winner.is_none() && ipad.is_some() {
+        expected.push("gap3: src_id 0 keeps no winner ellipse; iPad legacy fitted one".into());
+    }
+    if centers_differ(&android, &winner) {
+        expected.push("gap1: winner center follows the iPad perpendicular fit".into());
+    }
+    if axis_or_size_differ(&android, &winner) || axis_or_size_differ(&ipad, &winner) {
+        expected.push("gap2: winner size is Android's rule; axis is the iPad fitted axis".into());
+    }
+    FitSample {
+        src_id,
+        key,
+        rays: rays.len(),
+        android_spread_deg: crate::fits::android_spread(rays),
+        winner_vs_android_m: match (&android, &winner) {
+            (Some(a), Some(w)) => Some(meters_between(a.lat, a.lon, w.lat, w.lon)),
+            _ => None,
+        },
+        winner_vs_ipad_m: match (&ipad, &winner) {
+            (Some(a), Some(w)) => Some(meters_between(a.lat, a.lon, w.lat, w.lon)),
+            _ => None,
+        },
+        android,
+        ipad,
+        winner,
+        expected,
+    }
+}
+
+fn centers_differ(a: &Option<FitOut>, b: &Option<FitOut>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => meters_between(x.lat, x.lon, y.lat, y.lon) > 1.0,
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+fn axis_or_size_differ(a: &Option<FitOut>, b: &Option<FitOut>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => (x.major_m - y.major_m).abs() > 0.5 || (x.axis_deg - y.axis_deg).abs() > 1.0,
+        _ => false,
+    }
 }
 
 fn extract_bbv1(line: &str) -> Option<String> {

@@ -11,6 +11,7 @@ pub mod bearing;
 pub mod callbacks;
 pub mod display_gate;
 pub mod engine;
+pub mod fits;
 pub mod flags;
 pub mod replay;
 
