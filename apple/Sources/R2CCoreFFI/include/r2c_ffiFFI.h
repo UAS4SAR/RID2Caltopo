@@ -562,6 +562,36 @@ RustBuffer uniffi_r2c_ffi_fn_func_btrx_parse_health(RustBuffer payload, RustCall
 int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fresh_tier, RustBuffer links, RustBuffer previous, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_index(double lat, double lon, double origin_lat, double origin_lon, double cell_m, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CHOOSE_CELL_PX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CHOOSE_CELL_PX
+int32_t uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(int32_t grid_w, int32_t grid_h, int32_t max_dim, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CLAMP_VIEW_DEPTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CLAMP_VIEW_DEPTH
+double uniffi_r2c_ffi_fn_func_coverage_clamp_view_depth(double depth, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_GATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_GATE
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_gate(int8_t enabled, int8_t has_sei, double lat, double lon, double heading, double pitch, double hfov, RustBuffer agl, double pitch_gate, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_PIXELS_PER_FOOT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_PIXELS_PER_FOOT
+double uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(double slant_m, double hfov_deg, double image_width_px, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SECTOR_FOR_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SECTOR_FOR_HEADING
+int32_t uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(double heading, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_ACCEPT_POD_TRAFFIC
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_ACCEPT_POD_TRAFFIC
 RustBuffer uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(int8_t backlog, RustBuffer paired_node, uint32_t paired_pod_id, uint32_t from_node, uint32_t frame_pod_id, RustCallStatus *_Nonnull out_status
@@ -607,6 +637,16 @@ RustBuffer uniffi_r2c_ffi_fn_func_fit_provisional(uint32_t src_id, RustBuffer ra
 RustBuffer uniffi_r2c_ffi_fn_func_fuse_winner(uint32_t src_id, RustBuffer rays, int64_t now_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IMU_CAN_START
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IMU_CAN_START
+int8_t uniffi_r2c_ffi_fn_func_imu_can_start(int8_t busy, int8_t compass_blocks, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IMU_CAN_START_STARBOARD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IMU_CAN_START_STARBOARD
+int8_t uniffi_r2c_ffi_fn_func_imu_can_start_starboard(int8_t busy, int8_t compass_blocks, int8_t stbd_ready, int8_t failed_with_level, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IS_DRONE_FEATURE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IS_DRONE_FEATURE
 int8_t uniffi_r2c_ffi_fn_func_is_drone_feature(int8_t has_r2c_prop, RustBuffer folder_id, RustBuffer folder_title, RustBuffer own_folder_id, RustCallStatus *_Nonnull out_status
@@ -622,6 +662,36 @@ RustBuffer uniffi_r2c_ffi_fn_func_mute_desired(RustBuffer sources, uint32_t limi
 uint32_t uniffi_r2c_ffi_fn_func_mute_limit_for_build(RustBuffer build_hash, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_OTA_ORDERED_NODES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_OTA_ORDERED_NODES
+RustBuffer uniffi_r2c_ffi_fn_func_ota_ordered_nodes(RustBuffer nodes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_OTA_STARBOARD_BLOCKED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_OTA_STARBOARD_BLOCKED
+int8_t uniffi_r2c_ffi_fn_func_ota_starboard_blocked(RustBuffer nodes, RustBuffer port_build, uint16_t bundled, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_ARROW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_ARROW
+RustBuffer uniffi_r2c_ffi_fn_func_pinpoint_arrow(RustBuffer delta, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_BARS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_BARS
+int32_t uniffi_r2c_ffi_fn_func_pinpoint_bars(RustBuffer best, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_TEMP_SLOTS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_TEMP_SLOTS
+RustBuffer uniffi_r2c_ffi_fn_func_pinpoint_temp_slots(RustBuffer candidates, uint32_t free, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_TURN
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PINPOINT_TURN
+RustBuffer uniffi_r2c_ffi_fn_func_pinpoint_turn(RustBuffer oldest_yaw_x10, RustBuffer newest_yaw_x10, int8_t newest_ok, double dt_s, uint32_t samples, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_status
@@ -633,6 +703,11 @@ RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_ping(RustBuffer nonce, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_READINESS_EVALUATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_READINESS_EVALUATE
+RustBuffer uniffi_r2c_ffi_fn_func_readiness_evaluate(int8_t desk_ready, int8_t paired, int64_t paired_age_ms, RustBuffer drone_build, RustBuffer desk_build, RustBuffer steer_age_s, RustBuffer health_imu_ok, int8_t health_imu_missing, RustBuffer drone_health_age_s, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SEARCH_ELLIPSE_STYLE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SEARCH_ELLIPSE_STYLE
 RustBuffer uniffi_r2c_ffi_fn_func_search_ellipse_style(int8_t thin, int8_t faint, int8_t dim, float age_s, RustCallStatus *_Nonnull out_status
@@ -642,6 +717,21 @@ RustBuffer uniffi_r2c_ffi_fn_func_search_ellipse_style(int8_t thin, int8_t faint
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SHIPPING_FLAGS
 RustBuffer uniffi_r2c_ffi_fn_func_shipping_flags(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_DELTA_DB
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_DELTA_DB
+double uniffi_r2c_ffi_fn_func_steering_delta_db(int32_t rssi_port, int32_t rssi_stbd, int8_t roll_correction, int8_t imu_ok, int32_t roll_x2, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_LENGTH_FOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_LENGTH_FOR
+double uniffi_r2c_ffi_fn_func_steering_length_for(double sum_dbm, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_SIDE_CANDIDATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_SIDE_CANDIDATE
+RustBuffer uniffi_r2c_ffi_fn_func_steering_side_candidate(double delta, RustBuffer current, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_R2C_FFI_RUSTBUFFER_ALLOC
@@ -960,6 +1050,42 @@ uint16_t uniffi_r2c_ffi_checksum_func_carry_rotation_tier(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_INDEX
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_cell_index(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CHOOSE_CELL_PX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CHOOSE_CELL_PX
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CLAMP_VIEW_DEPTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CLAMP_VIEW_DEPTH
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_clamp_view_depth(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_GATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_GATE
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_gate(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_PIXELS_PER_FOOT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_PIXELS_PER_FOOT
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SECTOR_FOR_HEADING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SECTOR_FOR_HEADING
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_ACCEPT_POD_TRAFFIC
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_ACCEPT_POD_TRAFFIC
 uint16_t uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic(void
@@ -1014,6 +1140,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_fuse_winner(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IMU_CAN_START
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IMU_CAN_START
+uint16_t uniffi_r2c_ffi_checksum_func_imu_can_start(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IMU_CAN_START_STARBOARD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IMU_CAN_START_STARBOARD
+uint16_t uniffi_r2c_ffi_checksum_func_imu_can_start_starboard(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IS_DRONE_FEATURE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IS_DRONE_FEATURE
 uint16_t uniffi_r2c_ffi_checksum_func_is_drone_feature(void
@@ -1032,6 +1170,42 @@ uint16_t uniffi_r2c_ffi_checksum_func_mute_limit_for_build(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_OTA_ORDERED_NODES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_OTA_ORDERED_NODES
+uint16_t uniffi_r2c_ffi_checksum_func_ota_ordered_nodes(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_OTA_STARBOARD_BLOCKED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_OTA_STARBOARD_BLOCKED
+uint16_t uniffi_r2c_ffi_checksum_func_ota_starboard_blocked(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_ARROW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_ARROW
+uint16_t uniffi_r2c_ffi_checksum_func_pinpoint_arrow(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_BARS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_BARS
+uint16_t uniffi_r2c_ffi_checksum_func_pinpoint_bars(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_TEMP_SLOTS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_TEMP_SLOTS
+uint16_t uniffi_r2c_ffi_checksum_func_pinpoint_temp_slots(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_TURN
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PINPOINT_TURN
+uint16_t uniffi_r2c_ffi_checksum_func_pinpoint_turn(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 uint16_t uniffi_r2c_ffi_checksum_func_r2c_core_version(void
@@ -1044,6 +1218,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_r2c_ping(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_READINESS_EVALUATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_READINESS_EVALUATE
+uint16_t uniffi_r2c_ffi_checksum_func_readiness_evaluate(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SEARCH_ELLIPSE_STYLE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SEARCH_ELLIPSE_STYLE
 uint16_t uniffi_r2c_ffi_checksum_func_search_ellipse_style(void
@@ -1053,6 +1233,24 @@ uint16_t uniffi_r2c_ffi_checksum_func_search_ellipse_style(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SHIPPING_FLAGS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SHIPPING_FLAGS
 uint16_t uniffi_r2c_ffi_checksum_func_shipping_flags(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_DELTA_DB
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_DELTA_DB
+uint16_t uniffi_r2c_ffi_checksum_func_steering_delta_db(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_LENGTH_FOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_LENGTH_FOR
+uint16_t uniffi_r2c_ffi_checksum_func_steering_length_for(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_SIDE_CANDIDATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_SIDE_CANDIDATE
+uint16_t uniffi_r2c_ffi_checksum_func_steering_side_candidate(void
     
 );
 #endif

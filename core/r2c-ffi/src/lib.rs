@@ -726,3 +726,134 @@ impl R2cSessionIgnore {
         self.with(|s| s.held_ids())
     }
 }
+
+pub fn pinpoint_arrow(delta: Option<f64>) -> String {
+    r2c_core::pinpoint::arrow_of(delta).to_string()
+}
+
+pub fn pinpoint_bars(best: Option<f64>) -> i32 {
+    r2c_core::pinpoint::bars_of(best)
+}
+
+pub fn pinpoint_turn(
+    oldest_yaw_x10: Option<i32>,
+    newest_yaw_x10: Option<i32>,
+    newest_ok: bool,
+    dt_s: f64,
+    samples: u32,
+) -> String {
+    r2c_core::pinpoint::turn_of(oldest_yaw_x10, newest_yaw_x10, newest_ok, dt_s, samples).to_string()
+}
+
+pub fn pinpoint_temp_slots(candidates: Vec<MuteSource>, free: u32) -> Vec<i32> {
+    let rows: Vec<(i32, Option<i32>, i64)> = candidates
+        .into_iter()
+        .map(|c| (c.src_id, c.rssi_dbm, c.first_heard_us))
+        .collect();
+    r2c_core::pinpoint::temp_slots(&rows, free)
+}
+
+pub fn steering_delta_db(rssi_port: i32, rssi_stbd: i32, roll_correction: bool, imu_ok: bool, roll_x2: i32) -> f64 {
+    r2c_core::steering::delta_db(rssi_port, rssi_stbd, roll_correction, imu_ok, roll_x2)
+}
+
+pub fn steering_side_candidate(delta: f64, current: Option<String>) -> String {
+    r2c_core::steering::side_candidate(delta, current.as_deref()).to_string()
+}
+
+pub fn steering_length_for(sum_dbm: f64) -> f64 {
+    r2c_core::steering::length_for(sum_dbm)
+}
+
+#[derive(Clone, Debug)]
+pub struct ReadinessOut {
+    pub ready: bool,
+    pub fails: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn readiness_evaluate(
+    desk_ready: bool,
+    paired: bool,
+    paired_age_ms: i64,
+    drone_build: Option<u16>,
+    desk_build: Option<u16>,
+    steer_age_s: Option<f32>,
+    health_imu_ok: Option<bool>,
+    health_imu_missing: bool,
+    drone_health_age_s: Option<f32>,
+) -> ReadinessOut {
+    let out = r2c_core::readiness::evaluate(&r2c_core::readiness::ReadinessInput {
+        desk_ready,
+        paired,
+        paired_age_ms,
+        drone_build,
+        desk_build,
+        steer_age_s,
+        health_imu_ok,
+        health_imu_missing,
+        drone_health_age_s,
+    });
+    ReadinessOut {
+        ready: out.ready,
+        fails: out.fails,
+    }
+}
+
+pub fn imu_can_start(busy: bool, compass_blocks: bool) -> bool {
+    r2c_core::imu_cal::can_start(busy, compass_blocks)
+}
+
+pub fn imu_can_start_starboard(busy: bool, compass_blocks: bool, stbd_ready: bool, failed_with_level: bool) -> bool {
+    r2c_core::imu_cal::can_start_starboard(busy, compass_blocks, stbd_ready, failed_with_level)
+}
+
+pub fn ota_ordered_nodes(nodes: Vec<u8>) -> Vec<u8> {
+    r2c_core::ota::ordered_nodes(&nodes)
+}
+
+pub fn ota_starboard_blocked(nodes: Vec<u8>, port_build: Option<u16>, bundled: u16) -> bool {
+    r2c_core::ota::starboard_blocked_by_port(&nodes, port_build, bundled)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn coverage_gate(
+    enabled: bool,
+    has_sei: bool,
+    lat: f64,
+    lon: f64,
+    heading: f64,
+    pitch: f64,
+    hfov: f64,
+    agl: Option<f64>,
+    pitch_gate: f64,
+) -> String {
+    r2c_core::coverage::gate(enabled, has_sei, lat, lon, heading, pitch, hfov, agl, pitch_gate).to_string()
+}
+
+#[derive(Clone, Debug)]
+pub struct CellIndex {
+    pub ix: i32,
+    pub iy: i32,
+}
+
+pub fn coverage_cell_index(lat: f64, lon: f64, origin_lat: f64, origin_lon: f64, cell_m: f64) -> CellIndex {
+    let (ix, iy) = r2c_core::coverage::cell_index(lat, lon, origin_lat, origin_lon, cell_m);
+    CellIndex { ix, iy }
+}
+
+pub fn coverage_pixels_per_foot(slant_m: f64, hfov_deg: f64, image_width_px: f64) -> f64 {
+    r2c_core::coverage::pixels_per_foot(slant_m, hfov_deg, image_width_px)
+}
+
+pub fn coverage_choose_cell_px(grid_w: i32, grid_h: i32, max_dim: i32) -> i32 {
+    r2c_core::coverage::choose_cell_px(grid_w, grid_h, max_dim)
+}
+
+pub fn coverage_clamp_view_depth(depth: f64) -> f64 {
+    r2c_core::coverage::clamp_view_depth(depth)
+}
+
+pub fn coverage_sector_for_heading(heading: f64) -> i32 {
+    r2c_core::coverage::sector_for_heading(heading)
+}

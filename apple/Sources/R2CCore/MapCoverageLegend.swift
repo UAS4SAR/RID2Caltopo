@@ -105,6 +105,7 @@ public enum MapCoverageLegend {
 
     /// Picks an integer upscale so small grids become legible, keeping the image within `maxDim`.
     public static func chooseCellPx(gridW: Int, gridH: Int, maxDim: Int) -> Int {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageChooseCellPx(gridW: gridW, gridH: gridH, maxDim: maxDim) { return rust }
         var k = 1
         let largest = max(gridW, gridH)
         while k < maxCellPx && largest * (k + 1) <= targetGridPx { k += 1 }

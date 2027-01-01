@@ -1038,7 +1038,17 @@ public struct BtrxOtaUpdate: Sendable {
 
     /// Port (Pod B) before starboard (Pod A) before the Desk Pod. 0x0120 raises the inter-board cable baud.
     private static func ordered(_ items: [Item]) -> [Item] {
-        items.sorted { rank($0.node) < rank($1.node) }
+        if CoreFlags.btrxProtocol, let order = R2cNative.otaOrderedNodes(items.map { UInt8($0.node.rawValue) }) {
+            var left = items
+            var out: [Item] = []
+            for wire in order {
+                if let i = left.firstIndex(where: { UInt8($0.node.rawValue) == wire }) {
+                    out.append(left.remove(at: i))
+                }
+            }
+            return out
+        }
+        return items.sorted { rank($0.node) < rank($1.node) }
     }
 
     private static func rank(_ node: BtrxOtaNode) -> Int {
@@ -1051,6 +1061,9 @@ public struct BtrxOtaUpdate: Sendable {
 
     /// Starboard OTA is refused unless port is in this run or already at the bundled build.
     private func starboardBlockedByPort() -> Bool {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.otaStarboardBlocked(nodes: nodes.map { UInt8($0.node.rawValue) }, portBuild: health.portBuild.map { UInt16(truncatingIfNeeded: $0) }, bundled: UInt16(truncatingIfNeeded: bundled)) {
+            return rust
+        }
         if !nodes.contains(where: { $0.node == .starboard }) { return false }
         if nodes.contains(where: { $0.node == .port }) { return false }
         guard let port = health.portBuild else { return true }

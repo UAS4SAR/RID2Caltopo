@@ -176,7 +176,9 @@ class BtrxImuCal {
     /** "Calibrate" / "Start again": the level step. Null while another request, the countdown, or a compass session runs. */
     fun start(nowMs: Long): Request? {
         lastNowMs = nowMs
-        if (busy() || compassBlocksMount()) return null
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.imuCanStart(busy(), compassBlocksMount())?.let { if (!it) return null }
+        } else if (busy() || compassBlocksMount()) return null
         step = Step.LEVEL; message = HOLD_LEVEL; failedStatus = null; levelHeld = false
         return send(P.IMUCAL_OP_LEVEL, nowMs)
     }
@@ -184,7 +186,13 @@ class BtrxImuCal {
     /** "Start starboard step" / "Retry starboard step": begins the countdown. */
     fun startStarboard(nowMs: Long): Boolean {
         lastNowMs = nowMs
-        if (busy() || compassBlocksMount() || !(step == Step.STBD_READY || (step == Step.FAILED && levelHeld))) return false
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            val allowed = org.ncssar.rid2caltopo.core.R2cNative.imuCanStartStarboard(
+                busy(), compassBlocksMount(), step == Step.STBD_READY, step == Step.FAILED && levelHeld,
+            )
+            if (allowed == false) return false
+            if (allowed == null && (busy() || compassBlocksMount() || !(step == Step.STBD_READY || (step == Step.FAILED && levelHeld)))) return false
+        } else if (busy() || compassBlocksMount() || !(step == Step.STBD_READY || (step == Step.FAILED && levelHeld))) return false
         step = Step.STBD_COUNTDOWN; message = TIP_STBD; failedStatus = null
         countdownEndMs = nowMs + STBD_COUNTDOWN_MS
         return true

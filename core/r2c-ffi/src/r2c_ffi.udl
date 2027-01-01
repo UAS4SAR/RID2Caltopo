@@ -21,6 +21,34 @@ namespace r2c_ffi {
     boolean desk_from_desk(u32? local_node, u32 from_node);
     boolean desk_paired_quiet(i64 now_ms, i64 last_paired_heard_ms, i64 quiet_watch_since_ms);
     boolean desk_pair_request_stale(i64 now_ms, i64 last_request_ms);
+    string pinpoint_arrow(f64? delta);
+    i32 pinpoint_bars(f64? best);
+    string pinpoint_turn(i32? oldest_yaw_x10, i32? newest_yaw_x10, boolean newest_ok, f64 dt_s, u32 samples);
+    sequence<i32> pinpoint_temp_slots(sequence<MuteSource> candidates, u32 free);
+    f64 steering_delta_db(i32 rssi_port, i32 rssi_stbd, boolean roll_correction, boolean imu_ok, i32 roll_x2);
+    string steering_side_candidate(f64 delta, string? current);
+    f64 steering_length_for(f64 sum_dbm);
+    ReadinessOut readiness_evaluate(boolean desk_ready, boolean paired, i64 paired_age_ms, u16? drone_build, u16? desk_build, f32? steer_age_s, boolean? health_imu_ok, boolean health_imu_missing, f32? drone_health_age_s);
+    boolean imu_can_start(boolean busy, boolean compass_blocks);
+    boolean imu_can_start_starboard(boolean busy, boolean compass_blocks, boolean stbd_ready, boolean failed_with_level);
+    sequence<u8> ota_ordered_nodes(sequence<u8> nodes);
+    boolean ota_starboard_blocked(sequence<u8> nodes, u16? port_build, u16 bundled);
+    string coverage_gate(boolean enabled, boolean has_sei, f64 lat, f64 lon, f64 heading, f64 pitch, f64 hfov, f64? agl, f64 pitch_gate);
+    CellIndex coverage_cell_index(f64 lat, f64 lon, f64 origin_lat, f64 origin_lon, f64 cell_m);
+    f64 coverage_pixels_per_foot(f64 slant_m, f64 hfov_deg, f64 image_width_px);
+    i32 coverage_choose_cell_px(i32 grid_w, i32 grid_h, i32 max_dim);
+    f64 coverage_clamp_view_depth(f64 depth);
+    i32 coverage_sector_for_heading(f64 heading);
+};
+
+dictionary ReadinessOut {
+    boolean ready;
+    sequence<string> fails;
+};
+
+dictionary CellIndex {
+    i32 ix;
+    i32 iy;
 };
 
 dictionary DecodedFrame {

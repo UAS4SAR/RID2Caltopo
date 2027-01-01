@@ -133,4 +133,125 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func pinpointArrow(_ delta: Double?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.pinpointArrow(delta: delta)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func pinpointBars(_ best: Double?) -> Int? {
+        #if canImport(R2CCoreFFI)
+        return Int(R2CCoreFFI.pinpointBars(best: best))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func steeringDeltaDb(rssiPort: Int, rssiStbd: Int, rollCorrection: Bool, imuOk: Bool, rollX2: Int) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.steeringDeltaDb(rssiPort: Int32(rssiPort), rssiStbd: Int32(rssiStbd), rollCorrection: rollCorrection, imuOk: imuOk, rollX2: Int32(rollX2))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func steeringLengthFor(_ sumDbm: Double) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.steeringLengthFor(sumDbm: sumDbm)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func imuCanStart(busy: Bool, compassBlocks: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.imuCanStart(busy: busy, compassBlocks: compassBlocks)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func imuCanStartStarboard(busy: Bool, compassBlocks: Bool, stbdReady: Bool, failedWithLevel: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.imuCanStartStarboard(busy: busy, compassBlocks: compassBlocks, stbdReady: stbdReady, failedWithLevel: failedWithLevel)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func otaOrderedNodes(_ nodes: [UInt8]) -> [UInt8]? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.otaOrderedNodes(nodes: nodes)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func otaStarboardBlocked(nodes: [UInt8], portBuild: UInt16?, bundled: UInt16) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.otaStarboardBlocked(nodes: nodes, portBuild: portBuild, bundled: bundled)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageGate(enabled: Bool, hasSei: Bool, lat: Double, lon: Double, heading: Double, pitch: Double, hfov: Double, agl: Double?, pitchGate: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageGate(enabled: enabled, hasSei: hasSei, lat: lat, lon: lon, heading: heading, pitch: pitch, hfov: hfov, agl: agl, pitchGate: pitchGate)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageCellIndex(lat: Double, lon: Double, originLat: Double, originLon: Double, cellM: Double) -> (Int, Int)? {
+        #if canImport(R2CCoreFFI)
+        let c = R2CCoreFFI.coverageCellIndex(lat: lat, lon: lon, originLat: originLat, originLon: originLon, cellM: cellM)
+        return (Int(c.ix), Int(c.iy))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coveragePixelsPerFoot(slantM: Double, hfovDeg: Double, imageWidthPx: Double) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coveragePixelsPerFoot(slantM: slantM, hfovDeg: hfovDeg, imageWidthPx: imageWidthPx)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageChooseCellPx(gridW: Int, gridH: Int, maxDim: Int) -> Int? {
+        #if canImport(R2CCoreFFI)
+        return Int(R2CCoreFFI.coverageChooseCellPx(gridW: Int32(gridW), gridH: Int32(gridH), maxDim: Int32(maxDim)))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageClampViewDepth(_ depth: Double) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageClampViewDepth(depth: depth)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageSectorForHeading(_ heading: Double) -> Int? {
+        #if canImport(R2CCoreFFI)
+        return Int(R2CCoreFFI.coverageSectorForHeading(heading: heading))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func readinessEvaluate(deskReady: Bool, paired: Bool, pairedAgeMs: Int64, droneBuild: UInt16?, deskBuild: UInt16?, steerAgeS: Float?, healthImuOk: Bool?, healthImuMissing: Bool, droneHealthAgeS: Float?) -> ReadinessOut? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.readinessEvaluate(deskReady: deskReady, paired: paired, pairedAgeMs: pairedAgeMs, droneBuild: droneBuild, deskBuild: deskBuild, steerAgeS: steerAgeS, healthImuOk: healthImuOk, healthImuMissing: healthImuMissing, droneHealthAgeS: droneHealthAgeS)
+        #else
+        return nil
+        #endif
+    }
 }

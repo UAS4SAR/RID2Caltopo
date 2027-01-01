@@ -9,17 +9,23 @@
 
 pub mod bearing;
 pub mod callbacks;
+pub mod coverage;
 pub mod desk_pod;
 pub mod display;
 pub mod display_gate;
 pub mod engine;
 pub mod fits;
 pub mod flags;
+pub mod imu_cal;
 pub mod mute;
+pub mod ota;
+pub mod pinpoint;
 pub mod protocol;
+pub mod readiness;
 pub mod replay;
 pub mod searcher;
 pub mod session_ignore;
+pub mod steering;
 
 pub use callbacks::{
     HostClock, HostFilePaths, HostHttp, HostLog, HostScheduler, HostStorage, HostTransport, HttpRequest,

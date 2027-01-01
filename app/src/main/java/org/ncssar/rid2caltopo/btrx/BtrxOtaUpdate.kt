@@ -882,8 +882,16 @@ class BtrxOtaUpdate(
     )
 
     /** Port (Pod B) before starboard (Pod A) before the Desk Pod. 0x0120 raises the inter-board cable baud. */
-    private fun orderedNodes(nodes: List<Target>): List<Target> =
-        nodes.sortedBy { nodeRank(it.node) }
+    private fun orderedNodes(nodes: List<Target>): List<Target> {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            val order = org.ncssar.rid2caltopo.core.R2cNative.otaOrderedNodes(nodes.map { it.node.wire })
+            if (order != null) {
+                val byWire = nodes.associateBy { it.node.wire }
+                return order.mapNotNull { byWire[it] }
+            }
+        }
+        return nodes.sortedBy { nodeRank(it.node) }
+    }
 
     private fun nodeRank(node: BtrxFirmwareOffer.Node): Int = when (node) {
         BtrxFirmwareOffer.Node.PORT -> 0
@@ -896,6 +904,13 @@ class BtrxOtaUpdate(
      * Flashing starboard first would raise the cable baud and lock port out of OTA.
      */
     private fun starboardBlockedByPort(): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.otaStarboardBlocked(
+                items.map { it.node.wire },
+                knownBuild[BtrxFirmwareOffer.Node.PORT],
+                bundled,
+            )?.let { return it }
+        }
         if (items.none { it.node == BtrxFirmwareOffer.Node.STARBOARD }) return false
         if (items.any { it.node == BtrxFirmwareOffer.Node.PORT }) return false
         val port = knownBuild[BtrxFirmwareOffer.Node.PORT] ?: return true

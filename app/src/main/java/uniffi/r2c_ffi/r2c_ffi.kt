@@ -966,6 +966,42 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1064,6 +1100,18 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_carry_rotation_tier(`newSrc`: Int,`freshTier`: Int,`links`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_coverage_cell_index(`lat`: Double,`lon`: Double,`originLat`: Double,`originLon`: Double,`cellM`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(`gridW`: Int,`gridH`: Int,`maxDim`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_r2c_ffi_fn_func_coverage_clamp_view_depth(`depth`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    fun uniffi_r2c_ffi_fn_func_coverage_gate(`enabled`: Byte,`hasSei`: Byte,`lat`: Double,`lon`: Double,`heading`: Double,`pitch`: Double,`hfov`: Double,`agl`: RustBuffer.ByValue,`pitchGate`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(`slantM`: Double,`hfovDeg`: Double,`imageWidthPx`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    fun uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(`heading`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     fun uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(`backlog`: Byte,`pairedNode`: RustBuffer.ByValue,`pairedPodId`: Int,`fromNode`: Int,`framePodId`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_desk_from_desk(`localNode`: RustBuffer.ByValue,`fromNode`: Int,uniffi_out_err: UniffiRustCallStatus, 
@@ -1082,19 +1130,43 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_fuse_winner(`srcId`: Int,`rays`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_imu_can_start(`busy`: Byte,`compassBlocks`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_imu_can_start_starboard(`busy`: Byte,`compassBlocks`: Byte,`stbdReady`: Byte,`failedWithLevel`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_is_drone_feature(`hasR2cProp`: Byte,`folderId`: RustBuffer.ByValue,`folderTitle`: RustBuffer.ByValue,`ownFolderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_r2c_ffi_fn_func_mute_desired(`sources`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_mute_limit_for_build(`buildHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_ota_ordered_nodes(`nodes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_ota_starboard_blocked(`nodes`: RustBuffer.ByValue,`portBuild`: RustBuffer.ByValue,`bundled`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_pinpoint_arrow(`delta`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_pinpoint_bars(`best`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_r2c_ffi_fn_func_pinpoint_temp_slots(`candidates`: RustBuffer.ByValue,`free`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_pinpoint_turn(`oldestYawX10`: RustBuffer.ByValue,`newestYawX10`: RustBuffer.ByValue,`newestOk`: Byte,`dtS`: Double,`samples`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_core_version(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_ping(`nonce`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_readiness_evaluate(`deskReady`: Byte,`paired`: Byte,`pairedAgeMs`: Long,`droneBuild`: RustBuffer.ByValue,`deskBuild`: RustBuffer.ByValue,`steerAgeS`: RustBuffer.ByValue,`healthImuOk`: RustBuffer.ByValue,`healthImuMissing`: Byte,`droneHealthAgeS`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_search_ellipse_style(`thin`: Byte,`faint`: Byte,`dim`: Byte,`ageS`: Float,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_shipping_flags(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_steering_delta_db(`rssiPort`: Int,`rssiStbd`: Int,`rollCorrection`: Byte,`imuOk`: Byte,`rollX2`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    fun uniffi_r2c_ffi_fn_func_steering_length_for(`sumDbm`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    fun uniffi_r2c_ffi_fn_func_steering_side_candidate(`delta`: Double,`current`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun ffi_r2c_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1220,6 +1292,18 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_carry_rotation_tier(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_cell_index(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_clamp_view_depth(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_gate(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_desk_from_desk(
@@ -1238,19 +1322,43 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_fuse_winner(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_imu_can_start(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_imu_can_start_starboard(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_is_drone_feature(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_mute_desired(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_mute_limit_for_build(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_ota_ordered_nodes(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_ota_starboard_blocked(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_pinpoint_arrow(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_pinpoint_bars(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_pinpoint_temp_slots(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_pinpoint_turn(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_core_version(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_ping(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_readiness_evaluate(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_search_ellipse_style(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_shipping_flags(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_steering_delta_db(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_steering_length_for(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_steering_side_candidate(
     ): Short
     fun uniffi_r2c_ffi_checksum_method_r2ccore_flags(
     ): Short
@@ -1345,6 +1453,24 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px() != 3631.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_clamp_view_depth() != 21255.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_gate() != 48622.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot() != 17722.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading() != 8715.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic() != 54779.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1372,6 +1498,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_fuse_winner() != 26515.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_imu_can_start() != 55626.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_imu_can_start_starboard() != 7692.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1381,16 +1513,46 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_mute_limit_for_build() != 20891.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_ota_ordered_nodes() != 25268.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_ota_starboard_blocked() != 2779.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_pinpoint_arrow() != 57809.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_pinpoint_bars() != 28671.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_pinpoint_temp_slots() != 25110.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_pinpoint_turn() != 40179.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_ping() != 18188.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_readiness_evaluate() != 50214.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_search_ellipse_style() != 53945.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_shipping_flags() != 40242.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_steering_delta_db() != 24852.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_steering_length_for() != 23423.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_steering_side_candidate() != 39785.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_method_r2ccore_flags() != 44717.toShort()) {
@@ -2595,6 +2757,38 @@ public object FfiConverterTypeCarryTier: FfiConverterRustBuffer<CarryTier> {
 
 
 
+data class CellIndex (
+    var `ix`: kotlin.Int, 
+    var `iy`: kotlin.Int
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCellIndex: FfiConverterRustBuffer<CellIndex> {
+    override fun read(buf: ByteBuffer): CellIndex {
+        return CellIndex(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CellIndex) = (
+            FfiConverterInt.allocationSize(value.`ix`) +
+            FfiConverterInt.allocationSize(value.`iy`)
+    )
+
+    override fun write(value: CellIndex, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`ix`, buf)
+            FfiConverterInt.write(value.`iy`, buf)
+    }
+}
+
+
+
 data class CoreResult (
     var `kind`: kotlin.String, 
     var `text`: kotlin.String, 
@@ -3146,6 +3340,38 @@ public object FfiConverterTypeProvisionalEllipse: FfiConverterRustBuffer<Provisi
             FfiConverterDouble.write(value.`axisDeg`, buf)
             FfiConverterDouble.write(value.`spreadDeg`, buf)
             FfiConverterUInt.write(value.`rays`, buf)
+    }
+}
+
+
+
+data class ReadinessOut (
+    var `ready`: kotlin.Boolean, 
+    var `fails`: List<kotlin.String>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReadinessOut: FfiConverterRustBuffer<ReadinessOut> {
+    override fun read(buf: ByteBuffer): ReadinessOut {
+        return ReadinessOut(
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReadinessOut) = (
+            FfiConverterBoolean.allocationSize(value.`ready`) +
+            FfiConverterSequenceString.allocationSize(value.`fails`)
+    )
+
+    override fun write(value: ReadinessOut, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ready`, buf)
+            FfiConverterSequenceString.write(value.`fails`, buf)
     }
 }
 
@@ -3996,6 +4222,38 @@ public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalFloat: FfiConverterRustBuffer<kotlin.Float?> {
+    override fun read(buf: ByteBuffer): kotlin.Float? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterFloat.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Float?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterFloat.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Float?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterFloat.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
     override fun read(buf: ByteBuffer): kotlin.Double? {
         if (buf.get().toInt() == 0) {
@@ -4018,6 +4276,38 @@ public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?>
         } else {
             buf.put(1)
             FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
         }
     }
 }
@@ -4178,6 +4468,34 @@ public object FfiConverterOptionalTypeSessionIgnoreOut: FfiConverterRustBuffer<S
         } else {
             buf.put(1)
             FfiConverterTypeSessionIgnoreOut.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceUByte: FfiConverterRustBuffer<List<kotlin.UByte>> {
+    override fun read(buf: ByteBuffer): List<kotlin.UByte> {
+        val len = buf.getInt()
+        return List<kotlin.UByte>(len) {
+            FfiConverterUByte.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.UByte>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterUByte.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.UByte>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterUByte.write(it, buf)
         }
     }
 }
@@ -4458,6 +4776,60 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `coverageCellIndex`(`lat`: kotlin.Double, `lon`: kotlin.Double, `originLat`: kotlin.Double, `originLon`: kotlin.Double, `cellM`: kotlin.Double): CellIndex {
+            return FfiConverterTypeCellIndex.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_cell_index(
+        FfiConverterDouble.lower(`lat`),FfiConverterDouble.lower(`lon`),FfiConverterDouble.lower(`originLat`),FfiConverterDouble.lower(`originLon`),FfiConverterDouble.lower(`cellM`),_status)
+}
+    )
+    }
+    
+ fun `coverageChooseCellPx`(`gridW`: kotlin.Int, `gridH`: kotlin.Int, `maxDim`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(
+        FfiConverterInt.lower(`gridW`),FfiConverterInt.lower(`gridH`),FfiConverterInt.lower(`maxDim`),_status)
+}
+    )
+    }
+    
+ fun `coverageClampViewDepth`(`depth`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_clamp_view_depth(
+        FfiConverterDouble.lower(`depth`),_status)
+}
+    )
+    }
+    
+ fun `coverageGate`(`enabled`: kotlin.Boolean, `hasSei`: kotlin.Boolean, `lat`: kotlin.Double, `lon`: kotlin.Double, `heading`: kotlin.Double, `pitch`: kotlin.Double, `hfov`: kotlin.Double, `agl`: kotlin.Double?, `pitchGate`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_gate(
+        FfiConverterBoolean.lower(`enabled`),FfiConverterBoolean.lower(`hasSei`),FfiConverterDouble.lower(`lat`),FfiConverterDouble.lower(`lon`),FfiConverterDouble.lower(`heading`),FfiConverterDouble.lower(`pitch`),FfiConverterDouble.lower(`hfov`),FfiConverterOptionalDouble.lower(`agl`),FfiConverterDouble.lower(`pitchGate`),_status)
+}
+    )
+    }
+    
+ fun `coveragePixelsPerFoot`(`slantM`: kotlin.Double, `hfovDeg`: kotlin.Double, `imageWidthPx`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(
+        FfiConverterDouble.lower(`slantM`),FfiConverterDouble.lower(`hfovDeg`),FfiConverterDouble.lower(`imageWidthPx`),_status)
+}
+    )
+    }
+    
+ fun `coverageSectorForHeading`(`heading`: kotlin.Double): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(
+        FfiConverterDouble.lower(`heading`),_status)
+}
+    )
+    }
+    
  fun `deskAcceptPodTraffic`(`backlog`: kotlin.Boolean, `pairedNode`: kotlin.UInt?, `pairedPodId`: kotlin.UInt, `fromNode`: kotlin.UInt, `framePodId`: kotlin.UInt): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -4539,6 +4911,24 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `imuCanStart`(`busy`: kotlin.Boolean, `compassBlocks`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_imu_can_start(
+        FfiConverterBoolean.lower(`busy`),FfiConverterBoolean.lower(`compassBlocks`),_status)
+}
+    )
+    }
+    
+ fun `imuCanStartStarboard`(`busy`: kotlin.Boolean, `compassBlocks`: kotlin.Boolean, `stbdReady`: kotlin.Boolean, `failedWithLevel`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_imu_can_start_starboard(
+        FfiConverterBoolean.lower(`busy`),FfiConverterBoolean.lower(`compassBlocks`),FfiConverterBoolean.lower(`stbdReady`),FfiConverterBoolean.lower(`failedWithLevel`),_status)
+}
+    )
+    }
+    
  fun `isDroneFeature`(`hasR2cProp`: kotlin.Boolean, `folderId`: kotlin.String, `folderTitle`: kotlin.String, `ownFolderId`: kotlin.String?): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
@@ -4566,6 +4956,60 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `otaOrderedNodes`(`nodes`: List<kotlin.UByte>): List<kotlin.UByte> {
+            return FfiConverterSequenceUByte.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_ota_ordered_nodes(
+        FfiConverterSequenceUByte.lower(`nodes`),_status)
+}
+    )
+    }
+    
+ fun `otaStarboardBlocked`(`nodes`: List<kotlin.UByte>, `portBuild`: kotlin.UShort?, `bundled`: kotlin.UShort): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_ota_starboard_blocked(
+        FfiConverterSequenceUByte.lower(`nodes`),FfiConverterOptionalUShort.lower(`portBuild`),FfiConverterUShort.lower(`bundled`),_status)
+}
+    )
+    }
+    
+ fun `pinpointArrow`(`delta`: kotlin.Double?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_pinpoint_arrow(
+        FfiConverterOptionalDouble.lower(`delta`),_status)
+}
+    )
+    }
+    
+ fun `pinpointBars`(`best`: kotlin.Double?): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_pinpoint_bars(
+        FfiConverterOptionalDouble.lower(`best`),_status)
+}
+    )
+    }
+    
+ fun `pinpointTempSlots`(`candidates`: List<MuteSource>, `free`: kotlin.UInt): List<kotlin.Int> {
+            return FfiConverterSequenceInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_pinpoint_temp_slots(
+        FfiConverterSequenceTypeMuteSource.lower(`candidates`),FfiConverterUInt.lower(`free`),_status)
+}
+    )
+    }
+    
+ fun `pinpointTurn`(`oldestYawX10`: kotlin.Int?, `newestYawX10`: kotlin.Int?, `newestOk`: kotlin.Boolean, `dtS`: kotlin.Double, `samples`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_pinpoint_turn(
+        FfiConverterOptionalInt.lower(`oldestYawX10`),FfiConverterOptionalInt.lower(`newestYawX10`),FfiConverterBoolean.lower(`newestOk`),FfiConverterDouble.lower(`dtS`),FfiConverterUInt.lower(`samples`),_status)
+}
+    )
+    }
+    
  fun `r2cCoreVersion`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -4584,6 +5028,15 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `readinessEvaluate`(`deskReady`: kotlin.Boolean, `paired`: kotlin.Boolean, `pairedAgeMs`: kotlin.Long, `droneBuild`: kotlin.UShort?, `deskBuild`: kotlin.UShort?, `steerAgeS`: kotlin.Float?, `healthImuOk`: kotlin.Boolean?, `healthImuMissing`: kotlin.Boolean, `droneHealthAgeS`: kotlin.Float?): ReadinessOut {
+            return FfiConverterTypeReadinessOut.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_readiness_evaluate(
+        FfiConverterBoolean.lower(`deskReady`),FfiConverterBoolean.lower(`paired`),FfiConverterLong.lower(`pairedAgeMs`),FfiConverterOptionalUShort.lower(`droneBuild`),FfiConverterOptionalUShort.lower(`deskBuild`),FfiConverterOptionalFloat.lower(`steerAgeS`),FfiConverterOptionalBoolean.lower(`healthImuOk`),FfiConverterBoolean.lower(`healthImuMissing`),FfiConverterOptionalFloat.lower(`droneHealthAgeS`),_status)
+}
+    )
+    }
+    
  fun `searchEllipseStyle`(`thin`: kotlin.Boolean, `faint`: kotlin.Boolean, `dim`: kotlin.Boolean, `ageS`: kotlin.Float): EllipseStyle {
             return FfiConverterTypeEllipseStyle.lift(
     uniffiRustCall() { _status ->
@@ -4598,6 +5051,33 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_shipping_flags(
         _status)
+}
+    )
+    }
+    
+ fun `steeringDeltaDb`(`rssiPort`: kotlin.Int, `rssiStbd`: kotlin.Int, `rollCorrection`: kotlin.Boolean, `imuOk`: kotlin.Boolean, `rollX2`: kotlin.Int): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_steering_delta_db(
+        FfiConverterInt.lower(`rssiPort`),FfiConverterInt.lower(`rssiStbd`),FfiConverterBoolean.lower(`rollCorrection`),FfiConverterBoolean.lower(`imuOk`),FfiConverterInt.lower(`rollX2`),_status)
+}
+    )
+    }
+    
+ fun `steeringLengthFor`(`sumDbm`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_steering_length_for(
+        FfiConverterDouble.lower(`sumDbm`),_status)
+}
+    )
+    }
+    
+ fun `steeringSideCandidate`(`delta`: kotlin.Double, `current`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_steering_side_candidate(
+        FfiConverterDouble.lower(`delta`),FfiConverterOptionalString.lower(`current`),_status)
 }
     )
     }

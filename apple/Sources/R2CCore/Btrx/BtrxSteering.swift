@@ -352,7 +352,8 @@ public final class BtrxSteering {
 
     /// Unsmoothed arrow length for a sum signal: 0 at ``lengthNearDbm`` or stronger, 1 at ``lengthFarDbm`` or weaker.
     public static func lengthFor(_ sumDbm: Double) -> Double {
-        min(max((lengthNearDbm - sumDbm) / (lengthNearDbm - lengthFarDbm), 0), 1)
+        if CoreFlags.btrxProtocol, let rust = R2cNative.steeringLengthFor(sumDbm) { return rust }
+        return min(max((lengthNearDbm - sumDbm) / (lengthNearDbm - lengthFarDbm), 0), 1)
     }
 
     /// One section 17.2 smoothing step: EMA toward `target`, slew-limited over `dtS` seconds.
@@ -417,6 +418,9 @@ public final class BtrxSteering {
 
     /// Port minus starboard, roll-corrected when `rollCorrection` is on and the pod's IMU is OK.
     public static func deltaDb(_ s: BtrxSteerSample, rollCorrection: Bool = rollCorrectionDefault) -> Double {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.steeringDeltaDb(rssiPort: s.rssiPort, rssiStbd: s.rssiStbd, rollCorrection: rollCorrection, imuOk: s.imuOk, rollX2: s.rollX2) {
+            return rust
+        }
         let raw = Double(s.rssiPort - s.rssiStbd)
         return rollCorrection && s.imuOk ? raw + rollDbPerDeg * (Double(s.rollX2) / 2) : raw
     }

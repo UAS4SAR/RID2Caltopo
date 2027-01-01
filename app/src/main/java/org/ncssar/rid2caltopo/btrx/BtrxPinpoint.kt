@@ -167,15 +167,28 @@ object BtrxPinpoint {
         "BBPIN unmute src=${srcHex(srcId)} pod=${if (podSent) "sent" else "none"}"
 
     /** Positive Δ is port louder: the target is to port, so the arrow points left. */
-    fun arrowOf(delta: Double?): Arrow = when {
-        delta == null -> Arrow.UNKNOWN
-        delta >= AHEAD_DEADBAND_DB -> Arrow.LEFT
-        delta <= -AHEAD_DEADBAND_DB -> Arrow.RIGHT
-        else -> Arrow.AHEAD
+    fun arrowOf(delta: Double?): Arrow {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            when (org.ncssar.rid2caltopo.core.R2cNative.pinpointArrow(delta)) {
+                "LEFT" -> return Arrow.LEFT
+                "RIGHT" -> return Arrow.RIGHT
+                "AHEAD" -> return Arrow.AHEAD
+                "UNKNOWN" -> return Arrow.UNKNOWN
+            }
+        }
+        return when {
+            delta == null -> Arrow.UNKNOWN
+            delta >= AHEAD_DEADBAND_DB -> Arrow.LEFT
+            delta <= -AHEAD_DEADBAND_DB -> Arrow.RIGHT
+            else -> Arrow.AHEAD
+        }
     }
 
     /** Linear from [BARS_LO_DBM] (0) to [BARS_HI_DBM] (10), clamped. Null is 0 and not a measurement. */
     fun barsOf(best: Double?): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.pinpointBars(best)?.let { return it }
+        }
         if (best == null) return 0
         val raw = (best - BARS_LO_DBM) / (BARS_HI_DBM - BARS_LO_DBM) * BAR_COUNT
         return raw.roundToInt().coerceIn(0, BAR_COUNT)

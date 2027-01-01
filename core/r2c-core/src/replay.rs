@@ -510,6 +510,76 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_stage3b_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let ok = match parts.first().copied() {
+            Some("arrow") if parts.len() >= 3 => {
+                crate::pinpoint::arrow_of(parts[1].parse().ok()) == parts[2]
+            }
+            Some("bars") if parts.len() >= 3 => {
+                crate::pinpoint::bars_of(parts[1].parse().ok()) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("ota") if parts.len() >= 3 => {
+                let nodes: Vec<u8> = parts[1].split(',').filter_map(|s| s.parse().ok()).collect();
+                let got: Vec<String> = crate::ota::ordered_nodes(&nodes).iter().map(|n| n.to_string()).collect();
+                got.join(",") == parts[2]
+            }
+            Some("ota_block") if parts.len() >= 5 => {
+                let nodes: Vec<u8> = parts[1].split(',').filter_map(|s| s.parse().ok()).collect();
+                let port = u16::from_str_radix(parts[2], 16).ok();
+                let bundled = u16::from_str_radix(parts[3], 16).unwrap_or(0);
+                let blocked = crate::ota::starboard_blocked_by_port(&nodes, port, bundled);
+                blocked == (parts[4] == "1")
+            }
+            Some("gate") if parts.len() >= 6 => {
+                let has_sei = parts[2] == "1";
+                let pitch: f64 = parts[3].parse().unwrap_or(0.0);
+                let agl: f64 = parts[4].parse().unwrap_or(0.0);
+                crate::coverage::gate(true, has_sei, 39.0, -121.0, 0.0, pitch, 70.0, Some(agl), -20.0) == parts[5]
+            }
+            Some("cell") if parts.len() >= 8 => {
+                let (ix, iy) = crate::coverage::cell_index(
+                    parts[1].parse().unwrap_or(0.0),
+                    parts[2].parse().unwrap_or(0.0),
+                    parts[3].parse().unwrap_or(0.0),
+                    parts[4].parse().unwrap_or(0.0),
+                    parts[5].parse().unwrap_or(5.0),
+                );
+                ix == parts[6].parse().unwrap_or(-1) && iy == parts[7].parse().unwrap_or(-1)
+            }
+            Some("sector") if parts.len() >= 3 => {
+                crate::coverage::sector_for_heading(parts[1].parse().unwrap_or(0.0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("view") if parts.len() >= 3 => {
+                (crate::coverage::clamp_view_depth(parts[1].parse().unwrap_or(0.0)) - parts[2].parse::<f64>().unwrap_or(-1.0)).abs()
+                    < 1e-9
+            }
+            _ => false,
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_protocol_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

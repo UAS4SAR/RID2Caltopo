@@ -226,4 +226,6 @@ Standing rule: undecided Android/iPad differences take Android's behavior.
 | 2027-01-01 | BTRX desk-pod fromDesk | Missing local node | Android | `localNode == null` counts as Desk Pod traffic |
 | 2027-01-01 | BTRX session-ignore | Queue order, refuse, reconcile | Android | LinkedHashMap order; refused add stays HELD; near-expiry count slack |
 
-Stage 3 ports the protocol codec, desk-pod acceptance, mute/session-ignore sync, and the display model behind `core.btrx.protocol`. Flag off keeps shipping behavior on the legacy path.
+| 2027-01-01 | BTRX OTA port build | Starboard-before-port block | Android | Port build comes from the remembered port HEALTH, not only the latest Desk Pod health snapshot |
+
+Stage 3 ports the protocol codec, desk-pod acceptance, mute/session-ignore sync, pinpoint, steering, readiness checks, IMU cal start gates, firmware order, and the display model behind `core.btrx.protocol`. Stage 4 ports the map-coverage gate, cell index, pixels per foot, and legend scale behind `core.mapCoverage`. Flag off keeps shipping behavior on the legacy path.

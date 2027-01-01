@@ -74,6 +74,9 @@ object MapCoverageLegend {
 
     /** Picks an integer upscale so small grids become legible, keeping the image within [maxDim]. */
     fun chooseCellPx(gridW: Int, gridH: Int, maxDim: Int): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageChooseCellPx(gridW, gridH, maxDim)?.let { return it }
+        }
         var k = 1
         val largest = max(gridW, gridH)
         while (k < MAX_CELL_PX && largest * (k + 1) <= TARGET_GRID_PX) k++

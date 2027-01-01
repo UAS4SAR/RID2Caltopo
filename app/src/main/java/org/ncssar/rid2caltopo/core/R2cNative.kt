@@ -126,6 +126,43 @@ object R2cNative {
 
     fun newSessionIgnore(): uniffi.r2c_ffi.R2cSessionIgnore? = call { uniffi.r2c_ffi.R2cSessionIgnore() }
 
+    fun pinpointArrow(delta: Double?): String? = call { uniffi.r2c_ffi.pinpointArrow(delta) }
+    fun pinpointBars(best: Double?): Int? = call { uniffi.r2c_ffi.pinpointBars(best) }
+    fun steeringDeltaDb(rssiPort: Int, rssiStbd: Int, rollCorrection: Boolean, imuOk: Boolean, rollX2: Int): Double? =
+        call { uniffi.r2c_ffi.steeringDeltaDb(rssiPort, rssiStbd, rollCorrection, imuOk, rollX2) }
+    fun steeringLengthFor(sumDbm: Double): Double? = call { uniffi.r2c_ffi.steeringLengthFor(sumDbm) }
+    fun imuCanStart(busy: Boolean, compassBlocks: Boolean): Boolean? = call { uniffi.r2c_ffi.imuCanStart(busy, compassBlocks) }
+    fun imuCanStartStarboard(busy: Boolean, compassBlocks: Boolean, stbdReady: Boolean, failedWithLevel: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.imuCanStartStarboard(busy, compassBlocks, stbdReady, failedWithLevel) }
+    fun otaOrderedNodes(nodes: List<Int>): List<Int>? =
+        call { uniffi.r2c_ffi.otaOrderedNodes(nodes.map { it.toUByte() }).map { it.toInt() } }
+    fun otaStarboardBlocked(nodes: List<Int>, portBuild: Int?, bundled: Int): Boolean? =
+        call { uniffi.r2c_ffi.otaStarboardBlocked(nodes.map { it.toUByte() }, portBuild?.toUShort(), bundled.toUShort()) }
+    fun coverageGate(
+        enabled: Boolean, hasSei: Boolean, lat: Double, lon: Double, heading: Double, pitch: Double,
+        hfov: Double, agl: Double?, pitchGate: Double,
+    ): String? = call { uniffi.r2c_ffi.coverageGate(enabled, hasSei, lat, lon, heading, pitch, hfov, agl, pitchGate) }
+    fun coverageCellIndex(lat: Double, lon: Double, originLat: Double, originLon: Double, cellM: Double): Pair<Int, Int>? =
+        call {
+            val c = uniffi.r2c_ffi.coverageCellIndex(lat, lon, originLat, originLon, cellM)
+            c.ix to c.iy
+        }
+    fun coveragePixelsPerFoot(slantM: Double, hfovDeg: Double, imageWidthPx: Double): Double? =
+        call { uniffi.r2c_ffi.coveragePixelsPerFoot(slantM, hfovDeg, imageWidthPx) }
+    fun coverageChooseCellPx(gridW: Int, gridH: Int, maxDim: Int): Int? =
+        call { uniffi.r2c_ffi.coverageChooseCellPx(gridW, gridH, maxDim) }
+    fun coverageClampViewDepth(depth: Double): Double? = call { uniffi.r2c_ffi.coverageClampViewDepth(depth) }
+    fun coverageSectorForHeading(heading: Double): Int? = call { uniffi.r2c_ffi.coverageSectorForHeading(heading) }
+    fun readinessEvaluate(
+        deskReady: Boolean, paired: Boolean, pairedAgeMs: Long, droneBuild: Int?, deskBuild: Int?,
+        steerAgeS: Float?, healthImuOk: Boolean?, healthImuMissing: Boolean, droneHealthAgeS: Float?,
+    ): uniffi.r2c_ffi.ReadinessOut? = call {
+        uniffi.r2c_ffi.readinessEvaluate(
+            deskReady, paired, pairedAgeMs, droneBuild?.toUShort(), deskBuild?.toUShort(),
+            steerAgeS, healthImuOk, healthImuMissing, droneHealthAgeS,
+        )
+    }
+
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null
         return try {

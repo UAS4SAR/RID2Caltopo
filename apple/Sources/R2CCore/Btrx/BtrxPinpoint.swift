@@ -210,6 +210,14 @@ public enum BtrxPinpoint {
 
     /// Positive Δ is port louder: the target is to port, so the arrow points left.
     public static func arrowOf(_ delta: Double?) -> Arrow {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.pinpointArrow(delta) {
+            switch rust {
+            case "LEFT": return .left
+            case "RIGHT": return .right
+            case "AHEAD": return .ahead
+            default: return .unknown
+            }
+        }
         guard let delta else { return .unknown }
         if delta >= AHEAD_DEADBAND_DB { return .left }
         if delta <= -AHEAD_DEADBAND_DB { return .right }
@@ -218,6 +226,7 @@ public enum BtrxPinpoint {
 
     /// Linear from `BARS_LO_DBM` (0) to `BARS_HI_DBM` (10), clamped. Nil is 0 and not a measurement.
     public static func barsOf(_ best: Double?) -> Int {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.pinpointBars(best) { return rust }
         guard let best else { return 0 }
         let raw = (best - BARS_LO_DBM) / (BARS_HI_DBM - BARS_LO_DBM) * Double(BAR_COUNT)
         return min(BAR_COUNT, max(0, Int(raw.rounded())))

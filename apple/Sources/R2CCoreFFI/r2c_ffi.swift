@@ -1096,6 +1096,72 @@ public func FfiConverterTypeCarryTier_lower(_ value: CarryTier) -> RustBuffer {
 }
 
 
+public struct CellIndex {
+    public var ix: Int32
+    public var iy: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ix: Int32, iy: Int32) {
+        self.ix = ix
+        self.iy = iy
+    }
+}
+
+
+
+extension CellIndex: Equatable, Hashable {
+    public static func ==(lhs: CellIndex, rhs: CellIndex) -> Bool {
+        if lhs.ix != rhs.ix {
+            return false
+        }
+        if lhs.iy != rhs.iy {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ix)
+        hasher.combine(iy)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCellIndex: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CellIndex {
+        return
+            try CellIndex(
+                ix: FfiConverterInt32.read(from: &buf), 
+                iy: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CellIndex, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.ix, into: &buf)
+        FfiConverterInt32.write(value.iy, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCellIndex_lift(_ buf: RustBuffer) throws -> CellIndex {
+    return try FfiConverterTypeCellIndex.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCellIndex_lower(_ value: CellIndex) -> RustBuffer {
+    return FfiConverterTypeCellIndex.lower(value)
+}
+
+
 public struct CoreResult {
     public var kind: String
     public var text: String
@@ -2229,6 +2295,72 @@ public func FfiConverterTypeProvisionalEllipse_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeProvisionalEllipse_lower(_ value: ProvisionalEllipse) -> RustBuffer {
     return FfiConverterTypeProvisionalEllipse.lower(value)
+}
+
+
+public struct ReadinessOut {
+    public var ready: Bool
+    public var fails: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ready: Bool, fails: [String]) {
+        self.ready = ready
+        self.fails = fails
+    }
+}
+
+
+
+extension ReadinessOut: Equatable, Hashable {
+    public static func ==(lhs: ReadinessOut, rhs: ReadinessOut) -> Bool {
+        if lhs.ready != rhs.ready {
+            return false
+        }
+        if lhs.fails != rhs.fails {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ready)
+        hasher.combine(fails)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReadinessOut: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReadinessOut {
+        return
+            try ReadinessOut(
+                ready: FfiConverterBool.read(from: &buf), 
+                fails: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReadinessOut, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.ready, into: &buf)
+        FfiConverterSequenceString.write(value.fails, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadinessOut_lift(_ buf: RustBuffer) throws -> ReadinessOut {
+    return try FfiConverterTypeReadinessOut.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadinessOut_lower(_ value: ReadinessOut) -> RustBuffer {
+    return FfiConverterTypeReadinessOut.lower(value)
 }
 
 
@@ -3407,6 +3539,30 @@ fileprivate struct FfiConverterOptionInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionFloat: FfiConverterRustBuffer {
+    typealias SwiftType = Float?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterFloat.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterFloat.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
     typealias SwiftType = Double?
 
@@ -3423,6 +3579,30 @@ fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3545,6 +3725,31 @@ fileprivate struct FfiConverterOptionTypeSessionIgnoreOut: FfiConverterRustBuffe
         case 1: return try FfiConverterTypeSessionIgnoreOut.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceUInt8: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt8]
+
+    public static func write(_ value: [UInt8], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt8.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt8] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt8]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt8.read(from: &buf))
+        }
+        return seq
     }
 }
 
@@ -3795,6 +4000,64 @@ public func carryRotationTier(newSrc: Int32, freshTier: Int32, links: [RotationL
     )
 })
 }
+public func coverageCellIndex(lat: Double, lon: Double, originLat: Double, originLon: Double, cellM: Double) -> CellIndex {
+    return try!  FfiConverterTypeCellIndex.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_cell_index(
+        FfiConverterDouble.lower(lat),
+        FfiConverterDouble.lower(lon),
+        FfiConverterDouble.lower(originLat),
+        FfiConverterDouble.lower(originLon),
+        FfiConverterDouble.lower(cellM),$0
+    )
+})
+}
+public func coverageChooseCellPx(gridW: Int32, gridH: Int32, maxDim: Int32) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(
+        FfiConverterInt32.lower(gridW),
+        FfiConverterInt32.lower(gridH),
+        FfiConverterInt32.lower(maxDim),$0
+    )
+})
+}
+public func coverageClampViewDepth(depth: Double) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_clamp_view_depth(
+        FfiConverterDouble.lower(depth),$0
+    )
+})
+}
+public func coverageGate(enabled: Bool, hasSei: Bool, lat: Double, lon: Double, heading: Double, pitch: Double, hfov: Double, agl: Double?, pitchGate: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_gate(
+        FfiConverterBool.lower(enabled),
+        FfiConverterBool.lower(hasSei),
+        FfiConverterDouble.lower(lat),
+        FfiConverterDouble.lower(lon),
+        FfiConverterDouble.lower(heading),
+        FfiConverterDouble.lower(pitch),
+        FfiConverterDouble.lower(hfov),
+        FfiConverterOptionDouble.lower(agl),
+        FfiConverterDouble.lower(pitchGate),$0
+    )
+})
+}
+public func coveragePixelsPerFoot(slantM: Double, hfovDeg: Double, imageWidthPx: Double) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(
+        FfiConverterDouble.lower(slantM),
+        FfiConverterDouble.lower(hfovDeg),
+        FfiConverterDouble.lower(imageWidthPx),$0
+    )
+})
+}
+public func coverageSectorForHeading(heading: Double) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(
+        FfiConverterDouble.lower(heading),$0
+    )
+})
+}
 public func deskAcceptPodTraffic(backlog: Bool, pairedNode: UInt32?, pairedPodId: UInt32, fromNode: UInt32, framePodId: UInt32) -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(
@@ -3874,6 +4137,24 @@ public func fuseWinner(srcId: UInt32, rays: [FitRay], nowMs: Int64) -> Provision
     )
 })
 }
+public func imuCanStart(busy: Bool, compassBlocks: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_imu_can_start(
+        FfiConverterBool.lower(busy),
+        FfiConverterBool.lower(compassBlocks),$0
+    )
+})
+}
+public func imuCanStartStarboard(busy: Bool, compassBlocks: Bool, stbdReady: Bool, failedWithLevel: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_imu_can_start_starboard(
+        FfiConverterBool.lower(busy),
+        FfiConverterBool.lower(compassBlocks),
+        FfiConverterBool.lower(stbdReady),
+        FfiConverterBool.lower(failedWithLevel),$0
+    )
+})
+}
 public func isDroneFeature(hasR2cProp: Bool, folderId: String, folderTitle: String, ownFolderId: String?) -> Bool {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_is_drone_feature(
@@ -3899,6 +4180,55 @@ public func muteLimitForBuild(buildHash: UInt16?) -> UInt32 {
     )
 })
 }
+public func otaOrderedNodes(nodes: [UInt8]) -> [UInt8] {
+    return try!  FfiConverterSequenceUInt8.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_ota_ordered_nodes(
+        FfiConverterSequenceUInt8.lower(nodes),$0
+    )
+})
+}
+public func otaStarboardBlocked(nodes: [UInt8], portBuild: UInt16?, bundled: UInt16) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_ota_starboard_blocked(
+        FfiConverterSequenceUInt8.lower(nodes),
+        FfiConverterOptionUInt16.lower(portBuild),
+        FfiConverterUInt16.lower(bundled),$0
+    )
+})
+}
+public func pinpointArrow(delta: Double?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_pinpoint_arrow(
+        FfiConverterOptionDouble.lower(delta),$0
+    )
+})
+}
+public func pinpointBars(best: Double?) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_pinpoint_bars(
+        FfiConverterOptionDouble.lower(best),$0
+    )
+})
+}
+public func pinpointTempSlots(candidates: [MuteSource], free: UInt32) -> [Int32] {
+    return try!  FfiConverterSequenceInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_pinpoint_temp_slots(
+        FfiConverterSequenceTypeMuteSource.lower(candidates),
+        FfiConverterUInt32.lower(free),$0
+    )
+})
+}
+public func pinpointTurn(oldestYawX10: Int32?, newestYawX10: Int32?, newestOk: Bool, dtS: Double, samples: UInt32) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_pinpoint_turn(
+        FfiConverterOptionInt32.lower(oldestYawX10),
+        FfiConverterOptionInt32.lower(newestYawX10),
+        FfiConverterBool.lower(newestOk),
+        FfiConverterDouble.lower(dtS),
+        FfiConverterUInt32.lower(samples),$0
+    )
+})
+}
 public func r2cCoreVersion() -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_r2c_core_version($0
@@ -3909,6 +4239,21 @@ public func r2cPing(nonce: String) -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_r2c_ping(
         FfiConverterString.lower(nonce),$0
+    )
+})
+}
+public func readinessEvaluate(deskReady: Bool, paired: Bool, pairedAgeMs: Int64, droneBuild: UInt16?, deskBuild: UInt16?, steerAgeS: Float?, healthImuOk: Bool?, healthImuMissing: Bool, droneHealthAgeS: Float?) -> ReadinessOut {
+    return try!  FfiConverterTypeReadinessOut.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_readiness_evaluate(
+        FfiConverterBool.lower(deskReady),
+        FfiConverterBool.lower(paired),
+        FfiConverterInt64.lower(pairedAgeMs),
+        FfiConverterOptionUInt16.lower(droneBuild),
+        FfiConverterOptionUInt16.lower(deskBuild),
+        FfiConverterOptionFloat.lower(steerAgeS),
+        FfiConverterOptionBool.lower(healthImuOk),
+        FfiConverterBool.lower(healthImuMissing),
+        FfiConverterOptionFloat.lower(droneHealthAgeS),$0
     )
 })
 }
@@ -3925,6 +4270,32 @@ public func searchEllipseStyle(thin: Bool, faint: Bool, dim: Bool, ageS: Float) 
 public func shippingFlags() -> ModuleFlags {
     return try!  FfiConverterTypeModuleFlags.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_shipping_flags($0
+    )
+})
+}
+public func steeringDeltaDb(rssiPort: Int32, rssiStbd: Int32, rollCorrection: Bool, imuOk: Bool, rollX2: Int32) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_steering_delta_db(
+        FfiConverterInt32.lower(rssiPort),
+        FfiConverterInt32.lower(rssiStbd),
+        FfiConverterBool.lower(rollCorrection),
+        FfiConverterBool.lower(imuOk),
+        FfiConverterInt32.lower(rollX2),$0
+    )
+})
+}
+public func steeringLengthFor(sumDbm: Double) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_steering_length_for(
+        FfiConverterDouble.lower(sumDbm),$0
+    )
+})
+}
+public func steeringSideCandidate(delta: Double, current: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_steering_side_candidate(
+        FfiConverterDouble.lower(delta),
+        FfiConverterOptionString.lower(current),$0
     )
 })
 }
@@ -3962,6 +4333,24 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px() != 3631) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_clamp_view_depth() != 21255) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_gate() != 48622) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot() != 17722) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading() != 8715) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic() != 54779) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3989,6 +4378,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_fuse_winner() != 26515) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_imu_can_start() != 55626) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_imu_can_start_starboard() != 7692) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3998,16 +4393,46 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_mute_limit_for_build() != 20891) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_ota_ordered_nodes() != 25268) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_ota_starboard_blocked() != 2779) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_pinpoint_arrow() != 57809) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_pinpoint_bars() != 28671) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_pinpoint_temp_slots() != 25110) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_pinpoint_turn() != 40179) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_r2c_ping() != 18188) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_readiness_evaluate() != 50214) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_search_ellipse_style() != 53945) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_shipping_flags() != 40242) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_steering_delta_db() != 24852) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_steering_length_for() != 23423) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_steering_side_candidate() != 39785) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_method_r2ccore_flags() != 44717) {
