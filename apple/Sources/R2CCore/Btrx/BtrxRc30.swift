@@ -13,6 +13,7 @@ public enum BtrxPodMuteSync {
     public static let limit = POD_MUTE_LIMIT_LEGACY
 
     public static func muteLimit(buildHash: Int?) -> Int {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.muteLimitForBuild(buildHash) { return rust }
         guard let buildHash, buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */ else { return POD_MUTE_LIMIT_LEGACY }
         return POD_MUTE_LIMIT_MAX
     }
@@ -168,6 +169,16 @@ public enum BtrxPodMuteSync {
         var unique: [Source] = []
         for s in ranked where seen.insert(s.srcId).inserted { unique.append(s) }
         let kept = Array(unique.prefix(limit))
+        if CoreFlags.btrxProtocol {
+            let ffi = sources.map {
+                MuteSource(srcId: Int32($0.srcId), firstHeardUs: $0.firstHeardUs, prio: $0.prio, rssiDbm: Int32($0.rssiDbm))
+            }
+            if let rust = R2cNative.muteDesired(sources: ffi, limit: limit) {
+                let byId = Dictionary(uniqueKeysWithValues: unique.map { ($0.srcId, $0) })
+                let rustKept = rust.kept.compactMap { byId[Int($0)] }
+                return (rustKept, Int(rust.overflow))
+            }
+        }
         return (kept, max(0, unique.count - kept.count))
     }
 

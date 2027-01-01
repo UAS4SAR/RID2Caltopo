@@ -58,6 +58,26 @@ impl CoreEngine {
                 self.services
                     .log
                     .log(1, &format!("packet channel={channel} bytes={}", bytes.len()));
+                if self.flags.btrx_protocol {
+                    match crate::protocol::decode_frame(&bytes) {
+                        Ok(frame) => {
+                            return CoreResult {
+                                kind: "btrx_frame".into(),
+                                text: crate::protocol::type_name(frame.msg_type).into(),
+                                flag: true,
+                                number: frame.payload.len() as f64,
+                            };
+                        }
+                        Err(err) => {
+                            return CoreResult {
+                                kind: "btrx_reject".into(),
+                                text: err.reason.as_str().into(),
+                                flag: false,
+                                number: bytes.len() as f64,
+                            };
+                        }
+                    }
+                }
                 CoreResult {
                     kind: "packet".into(),
                     text: channel,

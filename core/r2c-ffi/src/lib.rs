@@ -453,3 +453,276 @@ impl R2cCore {
         }
     }
 }
+
+pub fn btrx_crc16(data: Vec<u8>) -> u16 {
+    r2c_core::protocol::crc16(&data)
+}
+
+pub fn btrx_encode_frame(msg_type: u8, seq: u8, pod_id: u32, flags: u8, payload: Vec<u8>) -> Option<Vec<u8>> {
+    r2c_core::protocol::encode_frame(msg_type, seq, pod_id, flags, &payload).ok()
+}
+
+#[derive(Clone, Debug)]
+pub struct DecodedFrame {
+    pub ok: bool,
+    pub rejection: String,
+    pub version: u8,
+    pub msg_type: u8,
+    pub seq: u8,
+    pub pod_id: u32,
+    pub flags: u8,
+    pub payload: Vec<u8>,
+    pub type_name: String,
+}
+
+pub fn btrx_decode_frame(buf: Vec<u8>) -> DecodedFrame {
+    match r2c_core::protocol::decode_frame(&buf) {
+        Ok(frame) => DecodedFrame {
+            ok: true,
+            rejection: String::new(),
+            version: frame.version,
+            msg_type: frame.msg_type,
+            seq: frame.seq,
+            pod_id: frame.pod_id,
+            flags: frame.flags,
+            type_name: r2c_core::protocol::type_name(frame.msg_type).to_string(),
+            payload: frame.payload,
+        },
+        Err(err) => DecodedFrame {
+            ok: false,
+            rejection: err.reason.as_str().to_string(),
+            version: err.version.unwrap_or(0),
+            msg_type: 0,
+            seq: 0,
+            pod_id: 0,
+            flags: 0,
+            payload: Vec::new(),
+            type_name: String::new(),
+        },
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ParsedHealth {
+    pub uptime_s: u32,
+    pub build_hash: u16,
+    pub role: u8,
+    pub source: u8,
+    pub confirmed: u8,
+    pub flags: u16,
+    pub phone_lost: Option<u32>,
+    pub port_build: Option<u16>,
+    pub sess_gen: Option<u16>,
+    pub sess_count: Option<u16>,
+    pub sess_crc: Option<u16>,
+}
+
+pub fn btrx_parse_health(payload: Vec<u8>) -> Option<ParsedHealth> {
+    r2c_core::protocol::parse_health(&payload).map(|h| ParsedHealth {
+        uptime_s: h.uptime_s,
+        build_hash: h.build_hash,
+        role: h.role,
+        source: h.source,
+        confirmed: h.confirmed,
+        flags: h.flags,
+        phone_lost: h.phone_lost,
+        port_build: h.port_build,
+        sess_gen: h.sess_gen,
+        sess_count: h.sess_count,
+        sess_crc: h.sess_crc,
+    })
+}
+
+pub fn display_presence(age_s: f32) -> f32 {
+    r2c_core::display::presence(age_s)
+}
+
+#[derive(Clone, Debug)]
+pub struct EllipseStyle {
+    pub presence: f32,
+    pub dim_mul: f32,
+    pub fill_alpha: f32,
+    pub stroke_alpha: f32,
+    pub stroke_width: f32,
+    pub dashed: bool,
+}
+
+pub fn search_ellipse_style(thin: bool, faint: bool, dim: bool, age_s: f32) -> EllipseStyle {
+    let s = r2c_core::display::search_ellipse_style(thin, faint, dim, age_s);
+    EllipseStyle {
+        presence: s.presence,
+        dim_mul: s.dim_mul,
+        fill_alpha: s.fill_alpha,
+        stroke_alpha: s.stroke_alpha,
+        stroke_width: s.stroke_width,
+        dashed: s.dashed,
+    }
+}
+
+pub fn mute_limit_for_build(build_hash: Option<u16>) -> u32 {
+    r2c_core::mute::limit_for_build(build_hash)
+}
+
+#[derive(Clone, Debug)]
+pub struct MuteSource {
+    pub src_id: i32,
+    pub first_heard_us: i64,
+    pub prio: Option<String>,
+    pub rssi_dbm: Option<i32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MuteDesired {
+    pub kept: Vec<i32>,
+    pub overflow: u32,
+}
+
+pub fn mute_desired(sources: Vec<MuteSource>, limit: u32) -> MuteDesired {
+    let native: Vec<r2c_core::mute::MuteSource> = sources
+        .into_iter()
+        .map(|s| r2c_core::mute::MuteSource {
+            src_id: s.src_id,
+            first_heard_us: s.first_heard_us,
+            prio: s.prio,
+            rssi_dbm: s.rssi_dbm,
+        })
+        .collect();
+    let got = r2c_core::mute::desired(&native, limit);
+    MuteDesired {
+        kept: got.kept,
+        overflow: got.overflow,
+    }
+}
+
+pub fn desk_accept_pod_traffic(
+    backlog: bool,
+    paired_node: Option<u32>,
+    paired_pod_id: u32,
+    from_node: u32,
+    frame_pod_id: u32,
+) -> String {
+    match r2c_core::desk_pod::accepts_pod_traffic(backlog, paired_node, paired_pod_id, from_node, frame_pod_id) {
+        r2c_core::desk_pod::AcceptKind::Accept => "ACCEPT".into(),
+        r2c_core::desk_pod::AcceptKind::Backlog => "BACKLOG".into(),
+        r2c_core::desk_pod::AcceptKind::Unpaired => "UNPAIRED".into(),
+        r2c_core::desk_pod::AcceptKind::OtherNode => "OTHER_NODE".into(),
+        r2c_core::desk_pod::AcceptKind::PodIdMismatch => "POD_ID_MISMATCH".into(),
+    }
+}
+
+pub fn desk_from_desk(local_node: Option<u32>, from_node: u32) -> bool {
+    r2c_core::desk_pod::from_desk(local_node, from_node)
+}
+
+pub fn desk_paired_quiet(now_ms: i64, last_paired_heard_ms: i64, quiet_watch_since_ms: i64) -> bool {
+    r2c_core::desk_pod::paired_quiet(now_ms, last_paired_heard_ms, quiet_watch_since_ms)
+}
+
+pub fn desk_pair_request_stale(now_ms: i64, last_request_ms: i64) -> bool {
+    r2c_core::desk_pod::pair_request_stale(now_ms, last_request_ms)
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionIgnoreOut {
+    pub op: u8,
+    pub batch_seq: u8,
+    pub ttl_min: u8,
+    pub ids: Vec<u16>,
+    pub vo_remove: bool,
+}
+
+pub struct R2cSessionIgnore {
+    inner: Mutex<r2c_core::session_ignore::SessionIgnoreSync>,
+}
+
+impl R2cSessionIgnore {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(r2c_core::session_ignore::SessionIgnoreSync::new()),
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut r2c_core::session_ignore::SessionIgnoreSync) -> T) -> T {
+        let mut guard = self.inner.lock().expect("session ignore lock");
+        f(&mut guard)
+    }
+
+    pub fn reset(&self) {
+        self.with(|s| s.reset());
+    }
+
+    pub fn note_build(&self, build_hash: Option<u16>, health_len: u32, port_build: Option<u16>) {
+        self.with(|s| s.note_build(build_hash, health_len as usize, port_build));
+    }
+
+    pub fn pod_sync(&self) -> String {
+        self.with(|s| s.pod_sync.as_str().to_string())
+    }
+
+    pub fn mismatch_text(&self) -> Option<String> {
+        self.with(|s| s.mismatch_text.clone())
+    }
+
+    pub fn queue_add(&self, src_id: u16, addr_type: u8, mac: Vec<u8>, now_ms: i64, remaining_ms: i64) {
+        let mut bytes = [0u8; 6];
+        for (i, b) in mac.iter().take(6).enumerate() {
+            bytes[i] = *b;
+        }
+        self.with(|s| {
+            s.queue_add(
+                src_id,
+                r2c_core::session_ignore::Addr {
+                    addr_type,
+                    mac: bytes,
+                },
+                now_ms,
+                remaining_ms,
+            )
+        });
+    }
+
+    pub fn queue_remove(&self, src_id: u16, vo: bool) {
+        self.with(|s| s.queue_remove(src_id, vo));
+    }
+
+    pub fn queue_clear(&self) {
+        self.with(|s| s.queue_clear());
+    }
+
+    pub fn note_heard(&self, src_id: u16, now_ms: i64) {
+        self.with(|s| s.note_heard(src_id, now_ms));
+    }
+
+    pub fn on_pod_restart(&self) {
+        self.with(|s| s.on_pod_restart());
+    }
+
+    pub fn on_health(&self, gen: u16, count: u16, crc: u16, now_ms: i64) {
+        self.with(|s| s.on_health(gen, count, crc, now_ms));
+    }
+
+    pub fn on_ack(&self, op: u8, batch_seq: u8, ok: u8, total: u16, crc: u16, sess_gen: u16, now_ms: i64) {
+        self.with(|s| s.on_ack(op, batch_seq, ok, total, crc, sess_gen, now_ms));
+    }
+
+    pub fn tick(&self, now_ms: i64, mute_frames_in_window: u32, max_ids: u32) -> Option<SessionIgnoreOut> {
+        self.with(|s| {
+            s.tick(now_ms, mute_frames_in_window as usize, max_ids as usize)
+                .map(|f| SessionIgnoreOut {
+                    op: f.op,
+                    batch_seq: f.batch_seq,
+                    ttl_min: f.ttl_min,
+                    ids: f.ids,
+                    vo_remove: f.vo_remove,
+                })
+        })
+    }
+
+    pub fn take_logs(&self) -> Vec<String> {
+        self.with(|s| s.take_logs())
+    }
+
+    pub fn held_ids(&self) -> Vec<u16> {
+        self.with(|s| s.held_ids())
+    }
+}

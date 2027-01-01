@@ -162,7 +162,7 @@ pub fn fit_with_path(
         lon,
         major_m: major,
         minor_m: minor,
-        axis_deg: axis_deg,
+        axis_deg,
         spread_deg: spread,
         rays: rays.len() as u32,
     })

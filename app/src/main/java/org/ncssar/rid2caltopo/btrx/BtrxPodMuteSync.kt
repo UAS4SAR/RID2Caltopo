@@ -20,8 +20,12 @@ object BtrxPodMuteSync {
     const val MUTE32_FIRST_BUILD = 0x0110
 
     /** 32 at [MUTE32_FIRST_BUILD] and later. 8 when the build is older or not known yet. */
-    fun limitForBuild(buildHash: Int?): Int =
-        if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
+    fun limitForBuild(buildHash: Int?): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.muteLimitForBuild(buildHash)?.let { return it }
+        }
+        return if (buildHash != null && buildHash >= MUTE32_FIRST_BUILD /* 0x0110 */) POD_MUTE_LIMIT_MAX else POD_MUTE_LIMIT_LEGACY
+    }
 
     /**
      * Number to show the user. 32 from 0x0110, 8 when the build is known and older,
@@ -156,6 +160,13 @@ object BtrxPodMuteSync {
         val unique = ArrayList<Source>()
         for (s in ranked) if (seen.add(s.srcId)) unique += s
         val kept = unique.take(limit.coerceAtLeast(0))
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.muteDesired(sources, limit)?.let { rust ->
+                val byId = unique.associateBy { it.srcId }
+                val rustKept = rust.kept.mapNotNull { byId[it] }
+                return Desired(rustKept, rust.overflow.toInt())
+            }
+        }
         return Desired(kept, (unique.size - kept.size).coerceAtLeast(0))
     }
 

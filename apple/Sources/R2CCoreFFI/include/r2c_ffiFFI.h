@@ -410,6 +410,92 @@ RustBuffer uniffi_r2c_ffi_fn_method_r2ccore_handle(void*_Nonnull ptr, RustBuffer
 void uniffi_r2c_ffi_fn_method_r2ccore_set_flags(void*_Nonnull ptr, RustBuffer flags, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_CLONE_R2CSESSIONIGNORE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_CLONE_R2CSESSIONIGNORE
+void*_Nonnull uniffi_r2c_ffi_fn_clone_r2csessionignore(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FREE_R2CSESSIONIGNORE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FREE_R2CSESSIONIGNORE
+void uniffi_r2c_ffi_fn_free_r2csessionignore(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_CONSTRUCTOR_R2CSESSIONIGNORE_NEW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_CONSTRUCTOR_R2CSESSIONIGNORE_NEW
+void*_Nonnull uniffi_r2c_ffi_fn_constructor_r2csessionignore_new(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_HELD_IDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_HELD_IDS
+RustBuffer uniffi_r2c_ffi_fn_method_r2csessionignore_held_ids(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_MISMATCH_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_MISMATCH_TEXT
+RustBuffer uniffi_r2c_ffi_fn_method_r2csessionignore_mismatch_text(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_NOTE_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_NOTE_BUILD
+void uniffi_r2c_ffi_fn_method_r2csessionignore_note_build(void*_Nonnull ptr, RustBuffer build_hash, uint32_t health_len, RustBuffer port_build, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_NOTE_HEARD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_NOTE_HEARD
+void uniffi_r2c_ffi_fn_method_r2csessionignore_note_heard(void*_Nonnull ptr, uint16_t src_id, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_ACK
+void uniffi_r2c_ffi_fn_method_r2csessionignore_on_ack(void*_Nonnull ptr, uint8_t op, uint8_t batch_seq, uint8_t ok, uint16_t total, uint16_t crc, uint16_t sess_gen, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_HEALTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_HEALTH
+void uniffi_r2c_ffi_fn_method_r2csessionignore_on_health(void*_Nonnull ptr, uint16_t gen, uint16_t count, uint16_t crc, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_POD_RESTART
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_ON_POD_RESTART
+void uniffi_r2c_ffi_fn_method_r2csessionignore_on_pod_restart(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_POD_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_POD_SYNC
+RustBuffer uniffi_r2c_ffi_fn_method_r2csessionignore_pod_sync(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_ADD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_ADD
+void uniffi_r2c_ffi_fn_method_r2csessionignore_queue_add(void*_Nonnull ptr, uint16_t src_id, uint8_t addr_type, RustBuffer mac, int64_t now_ms, int64_t remaining_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_CLEAR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_CLEAR
+void uniffi_r2c_ffi_fn_method_r2csessionignore_queue_clear(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_QUEUE_REMOVE
+void uniffi_r2c_ffi_fn_method_r2csessionignore_queue_remove(void*_Nonnull ptr, uint16_t src_id, int8_t vo, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_RESET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_RESET
+void uniffi_r2c_ffi_fn_method_r2csessionignore_reset(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_TAKE_LOGS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_TAKE_LOGS
+RustBuffer uniffi_r2c_ffi_fn_method_r2csessionignore_take_logs(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_TICK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_METHOD_R2CSESSIONIGNORE_TICK
+RustBuffer uniffi_r2c_ffi_fn_method_r2csessionignore_tick(void*_Nonnull ptr, int64_t now_ms, uint32_t mute_frames_in_window, uint32_t max_ids, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_INIT_CALLBACK_VTABLE_R2CCLOCK
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_INIT_CALLBACK_VTABLE_R2CCLOCK
 void uniffi_r2c_ffi_fn_init_callback_vtable_r2cclock(UniffiVTableCallbackInterfaceR2cClock* _Nonnull vtable
@@ -451,9 +537,54 @@ uint32_t uniffi_r2c_ffi_fn_func_bearing_abi_version(RustCallStatus *_Nonnull out
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_CRC16
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_CRC16
+uint16_t uniffi_r2c_ffi_fn_func_btrx_crc16(RustBuffer data, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_DECODE_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_DECODE_FRAME
+RustBuffer uniffi_r2c_ffi_fn_func_btrx_decode_frame(RustBuffer buf, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_ENCODE_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_ENCODE_FRAME
+RustBuffer uniffi_r2c_ffi_fn_func_btrx_encode_frame(uint8_t msg_type, uint8_t seq, uint32_t pod_id, uint8_t flags, RustBuffer payload, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_PARSE_HEALTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BTRX_PARSE_HEALTH
+RustBuffer uniffi_r2c_ffi_fn_func_btrx_parse_health(RustBuffer payload, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
 int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fresh_tier, RustBuffer links, RustBuffer previous, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_ACCEPT_POD_TRAFFIC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_ACCEPT_POD_TRAFFIC
+RustBuffer uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(int8_t backlog, RustBuffer paired_node, uint32_t paired_pod_id, uint32_t from_node, uint32_t frame_pod_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_FROM_DESK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_FROM_DESK
+int8_t uniffi_r2c_ffi_fn_func_desk_from_desk(RustBuffer local_node, uint32_t from_node, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_PAIR_REQUEST_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_PAIR_REQUEST_STALE
+int8_t uniffi_r2c_ffi_fn_func_desk_pair_request_stale(int64_t now_ms, int64_t last_request_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_PAIRED_QUIET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_PAIRED_QUIET
+int8_t uniffi_r2c_ffi_fn_func_desk_paired_quiet(int64_t now_ms, int64_t last_paired_heard_ms, int64_t quiet_watch_since_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DISPLAY_PRESENCE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DISPLAY_PRESENCE
+float uniffi_r2c_ffi_fn_func_display_presence(float age_s, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ESTIMATE_DISPLAY_ALLOWS
@@ -481,6 +612,16 @@ RustBuffer uniffi_r2c_ffi_fn_func_fuse_winner(uint32_t src_id, RustBuffer rays, 
 int8_t uniffi_r2c_ffi_fn_func_is_drone_feature(int8_t has_r2c_prop, RustBuffer folder_id, RustBuffer folder_title, RustBuffer own_folder_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_DESIRED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_DESIRED
+RustBuffer uniffi_r2c_ffi_fn_func_mute_desired(RustBuffer sources, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_LIMIT_FOR_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_LIMIT_FOR_BUILD
+uint32_t uniffi_r2c_ffi_fn_func_mute_limit_for_build(RustBuffer build_hash, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_status
@@ -490,6 +631,11 @@ RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_PING
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_PING
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_ping(RustBuffer nonce, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SEARCH_ELLIPSE_STYLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SEARCH_ELLIPSE_STYLE
+RustBuffer uniffi_r2c_ffi_fn_func_search_ellipse_style(int8_t thin, int8_t faint, int8_t dim, float age_s, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SHIPPING_FLAGS
@@ -784,9 +930,63 @@ uint16_t uniffi_r2c_ffi_checksum_func_bearing_abi_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_CRC16
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_CRC16
+uint16_t uniffi_r2c_ffi_checksum_func_btrx_crc16(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_DECODE_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_DECODE_FRAME
+uint16_t uniffi_r2c_ffi_checksum_func_btrx_decode_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_ENCODE_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_ENCODE_FRAME
+uint16_t uniffi_r2c_ffi_checksum_func_btrx_encode_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_PARSE_HEALTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_PARSE_HEALTH
+uint16_t uniffi_r2c_ffi_checksum_func_btrx_parse_health(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
 uint16_t uniffi_r2c_ffi_checksum_func_carry_rotation_tier(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_ACCEPT_POD_TRAFFIC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_ACCEPT_POD_TRAFFIC
+uint16_t uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_FROM_DESK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_FROM_DESK
+uint16_t uniffi_r2c_ffi_checksum_func_desk_from_desk(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_PAIR_REQUEST_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_PAIR_REQUEST_STALE
+uint16_t uniffi_r2c_ffi_checksum_func_desk_pair_request_stale(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_PAIRED_QUIET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DESK_PAIRED_QUIET
+uint16_t uniffi_r2c_ffi_checksum_func_desk_paired_quiet(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DISPLAY_PRESENCE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_DISPLAY_PRESENCE
+uint16_t uniffi_r2c_ffi_checksum_func_display_presence(void
     
 );
 #endif
@@ -820,6 +1020,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_is_drone_feature(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_DESIRED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_DESIRED
+uint16_t uniffi_r2c_ffi_checksum_func_mute_desired(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_LIMIT_FOR_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_LIMIT_FOR_BUILD
+uint16_t uniffi_r2c_ffi_checksum_func_mute_limit_for_build(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 uint16_t uniffi_r2c_ffi_checksum_func_r2c_core_version(void
@@ -829,6 +1041,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_r2c_core_version(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_PING
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_PING
 uint16_t uniffi_r2c_ffi_checksum_func_r2c_ping(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SEARCH_ELLIPSE_STYLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_SEARCH_ELLIPSE_STYLE
+uint16_t uniffi_r2c_ffi_checksum_func_search_ellipse_style(void
     
 );
 #endif
@@ -856,9 +1074,99 @@ uint16_t uniffi_r2c_ffi_checksum_method_r2ccore_set_flags(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_HELD_IDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_HELD_IDS
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_held_ids(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_MISMATCH_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_MISMATCH_TEXT
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_mismatch_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_NOTE_BUILD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_NOTE_BUILD
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_note_build(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_NOTE_HEARD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_NOTE_HEARD
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_note_heard(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_ACK
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_on_ack(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_HEALTH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_HEALTH
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_on_health(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_POD_RESTART
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_ON_POD_RESTART
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_on_pod_restart(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_POD_SYNC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_POD_SYNC
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_pod_sync(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_ADD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_ADD
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_add(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_CLEAR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_CLEAR
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_clear(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_QUEUE_REMOVE
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_remove(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_RESET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_RESET
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_reset(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_TAKE_LOGS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_TAKE_LOGS
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_take_logs(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_TICK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_METHOD_R2CSESSIONIGNORE_TICK
+uint16_t uniffi_r2c_ffi_checksum_method_r2csessionignore_tick(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_CONSTRUCTOR_R2CCORE_NEW
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_CONSTRUCTOR_R2CCORE_NEW
 uint16_t uniffi_r2c_ffi_checksum_constructor_r2ccore_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_CONSTRUCTOR_R2CSESSIONIGNORE_NEW
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_CONSTRUCTOR_R2CSESSIONIGNORE_NEW
+uint16_t uniffi_r2c_ffi_checksum_constructor_r2csessionignore_new(void
     
 );
 #endif

@@ -910,6 +910,62 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -948,6 +1004,40 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_method_r2ccore_set_flags(`ptr`: Pointer,`flags`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_r2c_ffi_fn_clone_r2csessionignore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_r2c_ffi_fn_free_r2csessionignore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_constructor_r2csessionignore_new(uniffi_out_err: UniffiRustCallStatus, 
+    ): Pointer
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_held_ids(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_mismatch_text(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_note_build(`ptr`: Pointer,`buildHash`: RustBuffer.ByValue,`healthLen`: Int,`portBuild`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_note_heard(`ptr`: Pointer,`srcId`: Short,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_on_ack(`ptr`: Pointer,`op`: Byte,`batchSeq`: Byte,`ok`: Byte,`total`: Short,`crc`: Short,`sessGen`: Short,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_on_health(`ptr`: Pointer,`gen`: Short,`count`: Short,`crc`: Short,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_on_pod_restart(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_pod_sync(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_queue_add(`ptr`: Pointer,`srcId`: Short,`addrType`: Byte,`mac`: RustBuffer.ByValue,`nowMs`: Long,`remainingMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_queue_clear(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_queue_remove(`ptr`: Pointer,`srcId`: Short,`vo`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_reset(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_take_logs(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_method_r2csessionignore_tick(`ptr`: Pointer,`nowMs`: Long,`muteFramesInWindow`: Int,`maxIds`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_init_callback_vtable_r2cclock(`vtable`: UniffiVTableCallbackInterfaceR2cClock,
     ): Unit
     fun uniffi_r2c_ffi_fn_init_callback_vtable_r2cfilepaths(`vtable`: UniffiVTableCallbackInterfaceR2cFilePaths,
@@ -964,8 +1054,26 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_r2c_ffi_fn_func_bearing_abi_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_btrx_crc16(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Short
+    fun uniffi_r2c_ffi_fn_func_btrx_decode_frame(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_btrx_encode_frame(`msgType`: Byte,`seq`: Byte,`podId`: Int,`flags`: Byte,`payload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_btrx_parse_health(`payload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_carry_rotation_tier(`newSrc`: Int,`freshTier`: Int,`links`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(`backlog`: Byte,`pairedNode`: RustBuffer.ByValue,`pairedPodId`: Int,`fromNode`: Int,`framePodId`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_desk_from_desk(`localNode`: RustBuffer.ByValue,`fromNode`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_desk_pair_request_stale(`nowMs`: Long,`lastRequestMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_desk_paired_quiet(`nowMs`: Long,`lastPairedHeardMs`: Long,`quietWatchSinceMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_display_presence(`ageS`: Float,uniffi_out_err: UniffiRustCallStatus, 
+    ): Float
     fun uniffi_r2c_ffi_fn_func_estimate_display_allows(`plusMinus2sM`: Double,`previouslyShown`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_r2c_ffi_fn_func_estimate_display_cap_m(`previouslyShown`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -976,9 +1084,15 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_is_drone_feature(`hasR2cProp`: Byte,`folderId`: RustBuffer.ByValue,`folderTitle`: RustBuffer.ByValue,`ownFolderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_r2c_ffi_fn_func_mute_desired(`sources`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_mute_limit_for_build(`buildHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     fun uniffi_r2c_ffi_fn_func_r2c_core_version(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_ping(`nonce`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_search_ellipse_style(`thin`: Byte,`faint`: Byte,`dim`: Byte,`ageS`: Float,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_shipping_flags(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1096,7 +1210,25 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_r2c_ffi_checksum_func_bearing_abi_version(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_btrx_crc16(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_btrx_decode_frame(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_btrx_encode_frame(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_btrx_parse_health(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_carry_rotation_tier(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_desk_from_desk(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_desk_pair_request_stale(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_desk_paired_quiet(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_display_presence(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_estimate_display_allows(
     ): Short
@@ -1108,9 +1240,15 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_is_drone_feature(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_mute_desired(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mute_limit_for_build(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_core_version(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_ping(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_search_ellipse_style(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_shipping_flags(
     ): Short
@@ -1120,7 +1258,37 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_method_r2ccore_set_flags(
     ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_held_ids(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_mismatch_text(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_note_build(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_note_heard(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_on_ack(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_on_health(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_on_pod_restart(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_pod_sync(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_add(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_clear(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_remove(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_reset(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_take_logs(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_method_r2csessionignore_tick(
+    ): Short
     fun uniffi_r2c_ffi_checksum_constructor_r2ccore_new(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_constructor_r2csessionignore_new(
     ): Short
     fun uniffi_r2c_ffi_checksum_method_r2cclock_monotonic_us(
     ): Short
@@ -1162,7 +1330,34 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_bearing_abi_version() != 12456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_btrx_crc16() != 22363.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_btrx_decode_frame() != 34466.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_btrx_encode_frame() != 52669.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_btrx_parse_health() != 35148.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic() != 54779.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_desk_from_desk() != 6489.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_desk_pair_request_stale() != 63643.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_desk_paired_quiet() != 45051.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_display_presence() != 8783.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_estimate_display_allows() != 37677.toShort()) {
@@ -1180,10 +1375,19 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_mute_desired() != 28021.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mute_limit_for_build() != 20891.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_ping() != 18188.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_search_ellipse_style() != 53945.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_shipping_flags() != 40242.toShort()) {
@@ -1198,7 +1402,52 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_method_r2ccore_set_flags() != 14702.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_held_ids() != 9027.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_mismatch_text() != 60994.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_note_build() != 37424.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_note_heard() != 11099.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_on_ack() != 6896.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_on_health() != 59460.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_on_pod_restart() != 60658.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_pod_sync() != 30341.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_add() != 60469.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_clear() != 5784.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_queue_remove() != 64406.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_reset() != 64058.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_take_logs() != 21784.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_method_r2csessionignore_tick() != 32230.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_constructor_r2ccore_new() != 2269.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_constructor_r2csessionignore_new() != 17270.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_method_r2cclock_monotonic_us() != 50918.toShort()) {
@@ -1277,6 +1526,52 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * @suppress
  * */
 object NoPointer
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
 
 /**
  * @suppress
@@ -1848,6 +2143,421 @@ public object FfiConverterTypeR2cCore: FfiConverter<R2cCore, Pointer> {
 }
 
 
+// This template implements a class for working with a Rust struct via a Pointer/Arc<T>
+// to the live Rust struct on the other side of the FFI.
+//
+// Each instance implements core operations for working with the Rust `Arc<T>` and the
+// Kotlin Pointer to work with the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque pointer to the underlying Rust struct.
+//     Method calls need to read this pointer from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its pointer should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the pointer, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the pointer, but is interrupted
+//      before it can pass the pointer over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read pointer value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+public interface R2cSessionIgnoreInterface {
+    
+    fun `heldIds`(): List<kotlin.UShort>
+    
+    fun `mismatchText`(): kotlin.String?
+    
+    fun `noteBuild`(`buildHash`: kotlin.UShort?, `healthLen`: kotlin.UInt, `portBuild`: kotlin.UShort?)
+    
+    fun `noteHeard`(`srcId`: kotlin.UShort, `nowMs`: kotlin.Long)
+    
+    fun `onAck`(`op`: kotlin.UByte, `batchSeq`: kotlin.UByte, `ok`: kotlin.UByte, `total`: kotlin.UShort, `crc`: kotlin.UShort, `sessGen`: kotlin.UShort, `nowMs`: kotlin.Long)
+    
+    fun `onHealth`(`gen`: kotlin.UShort, `count`: kotlin.UShort, `crc`: kotlin.UShort, `nowMs`: kotlin.Long)
+    
+    fun `onPodRestart`()
+    
+    fun `podSync`(): kotlin.String
+    
+    fun `queueAdd`(`srcId`: kotlin.UShort, `addrType`: kotlin.UByte, `mac`: kotlin.ByteArray, `nowMs`: kotlin.Long, `remainingMs`: kotlin.Long)
+    
+    fun `queueClear`()
+    
+    fun `queueRemove`(`srcId`: kotlin.UShort, `vo`: kotlin.Boolean)
+    
+    fun `reset`()
+    
+    fun `takeLogs`(): List<kotlin.String>
+    
+    fun `tick`(`nowMs`: kotlin.Long, `muteFramesInWindow`: kotlin.UInt, `maxIds`: kotlin.UInt): SessionIgnoreOut?
+    
+    companion object
+}
+
+open class R2cSessionIgnore: Disposable, AutoCloseable, R2cSessionIgnoreInterface {
+
+    constructor(pointer: Pointer) {
+        this.pointer = pointer
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+
+    /**
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noPointer: NoPointer) {
+        this.pointer = null
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(pointer))
+    }
+    constructor() :
+        this(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_constructor_r2csessionignore_new(
+        _status)
+}
+    )
+
+    protected val pointer: Pointer?
+    protected val cleanable: UniffiCleaner.Cleanable
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithPointer(block: (ptr: Pointer) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the pointer being freed concurrently.
+        try {
+            return block(this.uniffiClonePointer())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val pointer: Pointer?) : Runnable {
+        override fun run() {
+            pointer?.let { ptr ->
+                uniffiRustCall { status ->
+                    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_free_r2csessionignore(ptr, status)
+                }
+            }
+        }
+    }
+
+    fun uniffiClonePointer(): Pointer {
+        return uniffiRustCall() { status ->
+            UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_clone_r2csessionignore(pointer!!, status)
+        }
+    }
+
+    override fun `heldIds`(): List<kotlin.UShort> {
+            return FfiConverterSequenceUShort.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_held_ids(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `mismatchText`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_mismatch_text(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `noteBuild`(`buildHash`: kotlin.UShort?, `healthLen`: kotlin.UInt, `portBuild`: kotlin.UShort?)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_note_build(
+        it, FfiConverterOptionalUShort.lower(`buildHash`),FfiConverterUInt.lower(`healthLen`),FfiConverterOptionalUShort.lower(`portBuild`),_status)
+}
+    }
+    
+    
+
+    override fun `noteHeard`(`srcId`: kotlin.UShort, `nowMs`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_note_heard(
+        it, FfiConverterUShort.lower(`srcId`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    
+    
+
+    override fun `onAck`(`op`: kotlin.UByte, `batchSeq`: kotlin.UByte, `ok`: kotlin.UByte, `total`: kotlin.UShort, `crc`: kotlin.UShort, `sessGen`: kotlin.UShort, `nowMs`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_on_ack(
+        it, FfiConverterUByte.lower(`op`),FfiConverterUByte.lower(`batchSeq`),FfiConverterUByte.lower(`ok`),FfiConverterUShort.lower(`total`),FfiConverterUShort.lower(`crc`),FfiConverterUShort.lower(`sessGen`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    
+    
+
+    override fun `onHealth`(`gen`: kotlin.UShort, `count`: kotlin.UShort, `crc`: kotlin.UShort, `nowMs`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_on_health(
+        it, FfiConverterUShort.lower(`gen`),FfiConverterUShort.lower(`count`),FfiConverterUShort.lower(`crc`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    }
+    
+    
+
+    override fun `onPodRestart`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_on_pod_restart(
+        it, _status)
+}
+    }
+    
+    
+
+    override fun `podSync`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_pod_sync(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `queueAdd`(`srcId`: kotlin.UShort, `addrType`: kotlin.UByte, `mac`: kotlin.ByteArray, `nowMs`: kotlin.Long, `remainingMs`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_queue_add(
+        it, FfiConverterUShort.lower(`srcId`),FfiConverterUByte.lower(`addrType`),FfiConverterByteArray.lower(`mac`),FfiConverterLong.lower(`nowMs`),FfiConverterLong.lower(`remainingMs`),_status)
+}
+    }
+    
+    
+
+    override fun `queueClear`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_queue_clear(
+        it, _status)
+}
+    }
+    
+    
+
+    override fun `queueRemove`(`srcId`: kotlin.UShort, `vo`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_queue_remove(
+        it, FfiConverterUShort.lower(`srcId`),FfiConverterBoolean.lower(`vo`),_status)
+}
+    }
+    
+    
+
+    override fun `reset`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_reset(
+        it, _status)
+}
+    }
+    
+    
+
+    override fun `takeLogs`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_take_logs(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `tick`(`nowMs`: kotlin.Long, `muteFramesInWindow`: kotlin.UInt, `maxIds`: kotlin.UInt): SessionIgnoreOut? {
+            return FfiConverterOptionalTypeSessionIgnoreOut.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_method_r2csessionignore_tick(
+        it, FfiConverterLong.lower(`nowMs`),FfiConverterUInt.lower(`muteFramesInWindow`),FfiConverterUInt.lower(`maxIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+    
+    companion object
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeR2cSessionIgnore: FfiConverter<R2cSessionIgnore, Pointer> {
+
+    override fun lower(value: R2cSessionIgnore): Pointer {
+        return value.uniffiClonePointer()
+    }
+
+    override fun lift(value: Pointer): R2cSessionIgnore {
+        return R2cSessionIgnore(value)
+    }
+
+    override fun read(buf: ByteBuffer): R2cSessionIgnore {
+        // The Rust code always writes pointers as 8 bytes, and will
+        // fail to compile if they don't fit.
+        return lift(Pointer(buf.getLong()))
+    }
+
+    override fun allocationSize(value: R2cSessionIgnore) = 8UL
+
+    override fun write(value: R2cSessionIgnore, buf: ByteBuffer) {
+        // The Rust code always expects pointers written as 8 bytes,
+        // and will fail to compile if they don't fit.
+        buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
 
 data class CarryTier (
     var `srcId`: kotlin.Int, 
@@ -1920,6 +2630,114 @@ public object FfiConverterTypeCoreResult: FfiConverterRustBuffer<CoreResult> {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterBoolean.write(value.`flag`, buf)
             FfiConverterDouble.write(value.`number`, buf)
+    }
+}
+
+
+
+data class DecodedFrame (
+    var `ok`: kotlin.Boolean, 
+    var `rejection`: kotlin.String, 
+    var `version`: kotlin.UByte, 
+    var `msgType`: kotlin.UByte, 
+    var `seq`: kotlin.UByte, 
+    var `podId`: kotlin.UInt, 
+    var `flags`: kotlin.UByte, 
+    var `payload`: kotlin.ByteArray, 
+    var `typeName`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDecodedFrame: FfiConverterRustBuffer<DecodedFrame> {
+    override fun read(buf: ByteBuffer): DecodedFrame {
+        return DecodedFrame(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DecodedFrame) = (
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterString.allocationSize(value.`rejection`) +
+            FfiConverterUByte.allocationSize(value.`version`) +
+            FfiConverterUByte.allocationSize(value.`msgType`) +
+            FfiConverterUByte.allocationSize(value.`seq`) +
+            FfiConverterUInt.allocationSize(value.`podId`) +
+            FfiConverterUByte.allocationSize(value.`flags`) +
+            FfiConverterByteArray.allocationSize(value.`payload`) +
+            FfiConverterString.allocationSize(value.`typeName`)
+    )
+
+    override fun write(value: DecodedFrame, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterString.write(value.`rejection`, buf)
+            FfiConverterUByte.write(value.`version`, buf)
+            FfiConverterUByte.write(value.`msgType`, buf)
+            FfiConverterUByte.write(value.`seq`, buf)
+            FfiConverterUInt.write(value.`podId`, buf)
+            FfiConverterUByte.write(value.`flags`, buf)
+            FfiConverterByteArray.write(value.`payload`, buf)
+            FfiConverterString.write(value.`typeName`, buf)
+    }
+}
+
+
+
+data class EllipseStyle (
+    var `presence`: kotlin.Float, 
+    var `dimMul`: kotlin.Float, 
+    var `fillAlpha`: kotlin.Float, 
+    var `strokeAlpha`: kotlin.Float, 
+    var `strokeWidth`: kotlin.Float, 
+    var `dashed`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEllipseStyle: FfiConverterRustBuffer<EllipseStyle> {
+    override fun read(buf: ByteBuffer): EllipseStyle {
+        return EllipseStyle(
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EllipseStyle) = (
+            FfiConverterFloat.allocationSize(value.`presence`) +
+            FfiConverterFloat.allocationSize(value.`dimMul`) +
+            FfiConverterFloat.allocationSize(value.`fillAlpha`) +
+            FfiConverterFloat.allocationSize(value.`strokeAlpha`) +
+            FfiConverterFloat.allocationSize(value.`strokeWidth`) +
+            FfiConverterBoolean.allocationSize(value.`dashed`)
+    )
+
+    override fun write(value: EllipseStyle, buf: ByteBuffer) {
+            FfiConverterFloat.write(value.`presence`, buf)
+            FfiConverterFloat.write(value.`dimMul`, buf)
+            FfiConverterFloat.write(value.`fillAlpha`, buf)
+            FfiConverterFloat.write(value.`strokeAlpha`, buf)
+            FfiConverterFloat.write(value.`strokeWidth`, buf)
+            FfiConverterBoolean.write(value.`dashed`, buf)
     }
 }
 
@@ -2141,6 +2959,146 @@ public object FfiConverterTypeModuleFlags: FfiConverterRustBuffer<ModuleFlags> {
 
 
 
+data class MuteDesired (
+    var `kept`: List<kotlin.Int>, 
+    var `overflow`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMuteDesired: FfiConverterRustBuffer<MuteDesired> {
+    override fun read(buf: ByteBuffer): MuteDesired {
+        return MuteDesired(
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MuteDesired) = (
+            FfiConverterSequenceInt.allocationSize(value.`kept`) +
+            FfiConverterUInt.allocationSize(value.`overflow`)
+    )
+
+    override fun write(value: MuteDesired, buf: ByteBuffer) {
+            FfiConverterSequenceInt.write(value.`kept`, buf)
+            FfiConverterUInt.write(value.`overflow`, buf)
+    }
+}
+
+
+
+data class MuteSource (
+    var `srcId`: kotlin.Int, 
+    var `firstHeardUs`: kotlin.Long, 
+    var `prio`: kotlin.String?, 
+    var `rssiDbm`: kotlin.Int?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMuteSource: FfiConverterRustBuffer<MuteSource> {
+    override fun read(buf: ByteBuffer): MuteSource {
+        return MuteSource(
+            FfiConverterInt.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MuteSource) = (
+            FfiConverterInt.allocationSize(value.`srcId`) +
+            FfiConverterLong.allocationSize(value.`firstHeardUs`) +
+            FfiConverterOptionalString.allocationSize(value.`prio`) +
+            FfiConverterOptionalInt.allocationSize(value.`rssiDbm`)
+    )
+
+    override fun write(value: MuteSource, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`srcId`, buf)
+            FfiConverterLong.write(value.`firstHeardUs`, buf)
+            FfiConverterOptionalString.write(value.`prio`, buf)
+            FfiConverterOptionalInt.write(value.`rssiDbm`, buf)
+    }
+}
+
+
+
+data class ParsedHealth (
+    var `uptimeS`: kotlin.UInt, 
+    var `buildHash`: kotlin.UShort, 
+    var `role`: kotlin.UByte, 
+    var `source`: kotlin.UByte, 
+    var `confirmed`: kotlin.UByte, 
+    var `flags`: kotlin.UShort, 
+    var `phoneLost`: kotlin.UInt?, 
+    var `portBuild`: kotlin.UShort?, 
+    var `sessGen`: kotlin.UShort?, 
+    var `sessCount`: kotlin.UShort?, 
+    var `sessCrc`: kotlin.UShort?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeParsedHealth: FfiConverterRustBuffer<ParsedHealth> {
+    override fun read(buf: ByteBuffer): ParsedHealth {
+        return ParsedHealth(
+            FfiConverterUInt.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalUShort.read(buf),
+            FfiConverterOptionalUShort.read(buf),
+            FfiConverterOptionalUShort.read(buf),
+            FfiConverterOptionalUShort.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ParsedHealth) = (
+            FfiConverterUInt.allocationSize(value.`uptimeS`) +
+            FfiConverterUShort.allocationSize(value.`buildHash`) +
+            FfiConverterUByte.allocationSize(value.`role`) +
+            FfiConverterUByte.allocationSize(value.`source`) +
+            FfiConverterUByte.allocationSize(value.`confirmed`) +
+            FfiConverterUShort.allocationSize(value.`flags`) +
+            FfiConverterOptionalUInt.allocationSize(value.`phoneLost`) +
+            FfiConverterOptionalUShort.allocationSize(value.`portBuild`) +
+            FfiConverterOptionalUShort.allocationSize(value.`sessGen`) +
+            FfiConverterOptionalUShort.allocationSize(value.`sessCount`) +
+            FfiConverterOptionalUShort.allocationSize(value.`sessCrc`)
+    )
+
+    override fun write(value: ParsedHealth, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`uptimeS`, buf)
+            FfiConverterUShort.write(value.`buildHash`, buf)
+            FfiConverterUByte.write(value.`role`, buf)
+            FfiConverterUByte.write(value.`source`, buf)
+            FfiConverterUByte.write(value.`confirmed`, buf)
+            FfiConverterUShort.write(value.`flags`, buf)
+            FfiConverterOptionalUInt.write(value.`phoneLost`, buf)
+            FfiConverterOptionalUShort.write(value.`portBuild`, buf)
+            FfiConverterOptionalUShort.write(value.`sessGen`, buf)
+            FfiConverterOptionalUShort.write(value.`sessCount`, buf)
+            FfiConverterOptionalUShort.write(value.`sessCrc`, buf)
+    }
+}
+
+
+
 data class ProvisionalEllipse (
     var `lat`: kotlin.Double, 
     var `lon`: kotlin.Double, 
@@ -2220,6 +3178,50 @@ public object FfiConverterTypeRotationLink: FfiConverterRustBuffer<RotationLink>
     override fun write(value: RotationLink, buf: ByteBuffer) {
             FfiConverterInt.write(value.`newSrc`, buf)
             FfiConverterInt.write(value.`oldSrc`, buf)
+    }
+}
+
+
+
+data class SessionIgnoreOut (
+    var `op`: kotlin.UByte, 
+    var `batchSeq`: kotlin.UByte, 
+    var `ttlMin`: kotlin.UByte, 
+    var `ids`: List<kotlin.UShort>, 
+    var `voRemove`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSessionIgnoreOut: FfiConverterRustBuffer<SessionIgnoreOut> {
+    override fun read(buf: ByteBuffer): SessionIgnoreOut {
+        return SessionIgnoreOut(
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterSequenceUShort.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SessionIgnoreOut) = (
+            FfiConverterUByte.allocationSize(value.`op`) +
+            FfiConverterUByte.allocationSize(value.`batchSeq`) +
+            FfiConverterUByte.allocationSize(value.`ttlMin`) +
+            FfiConverterSequenceUShort.allocationSize(value.`ids`) +
+            FfiConverterBoolean.allocationSize(value.`voRemove`)
+    )
+
+    override fun write(value: SessionIgnoreOut, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`op`, buf)
+            FfiConverterUByte.write(value.`batchSeq`, buf)
+            FfiConverterUByte.write(value.`ttlMin`, buf)
+            FfiConverterSequenceUShort.write(value.`ids`, buf)
+            FfiConverterBoolean.write(value.`voRemove`, buf)
     }
 }
 
@@ -2898,6 +3900,102 @@ public object FfiConverterTypeR2cTransport: FfiConverterCallbackInterface<R2cTra
 /**
  * @suppress
  */
+public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?> {
+    override fun read(buf: ByteBuffer): kotlin.UShort? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUShort.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UShort?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUShort.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UShort?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUShort.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?> {
     override fun read(buf: ByteBuffer): kotlin.Double? {
         if (buf.get().toInt() == 0) {
@@ -2994,6 +4092,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeParsedHealth: FfiConverterRustBuffer<ParsedHealth?> {
+    override fun read(buf: ByteBuffer): ParsedHealth? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeParsedHealth.read(buf)
+    }
+
+    override fun allocationSize(value: ParsedHealth?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeParsedHealth.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ParsedHealth?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeParsedHealth.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeProvisionalEllipse: FfiConverterRustBuffer<ProvisionalEllipse?> {
     override fun read(buf: ByteBuffer): ProvisionalEllipse? {
         if (buf.get().toInt() == 0) {
@@ -3016,6 +4146,94 @@ public object FfiConverterOptionalTypeProvisionalEllipse: FfiConverterRustBuffer
         } else {
             buf.put(1)
             FfiConverterTypeProvisionalEllipse.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSessionIgnoreOut: FfiConverterRustBuffer<SessionIgnoreOut?> {
+    override fun read(buf: ByteBuffer): SessionIgnoreOut? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSessionIgnoreOut.read(buf)
+    }
+
+    override fun allocationSize(value: SessionIgnoreOut?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSessionIgnoreOut.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SessionIgnoreOut?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSessionIgnoreOut.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceUShort: FfiConverterRustBuffer<List<kotlin.UShort>> {
+    override fun read(buf: ByteBuffer): List<kotlin.UShort> {
+        val len = buf.getInt()
+        return List<kotlin.UShort>(len) {
+            FfiConverterUShort.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.UShort>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterUShort.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.UShort>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterUShort.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Int> {
+        val len = buf.getInt()
+        return List<kotlin.Int>(len) {
+            FfiConverterInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Int>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterInt.write(it, buf)
         }
     }
 }
@@ -3138,6 +4356,34 @@ public object FfiConverterSequenceTypeHttpHeader: FfiConverterRustBuffer<List<Ht
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeMuteSource: FfiConverterRustBuffer<List<MuteSource>> {
+    override fun read(buf: ByteBuffer): List<MuteSource> {
+        val len = buf.getInt()
+        return List<MuteSource>(len) {
+            FfiConverterTypeMuteSource.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MuteSource>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMuteSource.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MuteSource>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMuteSource.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<RotationLink>> {
     override fun read(buf: ByteBuffer): List<RotationLink> {
         val len = buf.getInt()
@@ -3167,11 +4413,92 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `btrxCrc16`(`data`: kotlin.ByteArray): kotlin.UShort {
+            return FfiConverterUShort.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_btrx_crc16(
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    )
+    }
+    
+ fun `btrxDecodeFrame`(`buf`: kotlin.ByteArray): DecodedFrame {
+            return FfiConverterTypeDecodedFrame.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_btrx_decode_frame(
+        FfiConverterByteArray.lower(`buf`),_status)
+}
+    )
+    }
+    
+ fun `btrxEncodeFrame`(`msgType`: kotlin.UByte, `seq`: kotlin.UByte, `podId`: kotlin.UInt, `flags`: kotlin.UByte, `payload`: kotlin.ByteArray): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_btrx_encode_frame(
+        FfiConverterUByte.lower(`msgType`),FfiConverterUByte.lower(`seq`),FfiConverterUInt.lower(`podId`),FfiConverterUByte.lower(`flags`),FfiConverterByteArray.lower(`payload`),_status)
+}
+    )
+    }
+    
+ fun `btrxParseHealth`(`payload`: kotlin.ByteArray): ParsedHealth? {
+            return FfiConverterOptionalTypeParsedHealth.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_btrx_parse_health(
+        FfiConverterByteArray.lower(`payload`),_status)
+}
+    )
+    }
+    
  fun `carryRotationTier`(`newSrc`: kotlin.Int, `freshTier`: kotlin.Int, `links`: List<RotationLink>, `previous`: List<CarryTier>): kotlin.Int {
             return FfiConverterInt.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_carry_rotation_tier(
         FfiConverterInt.lower(`newSrc`),FfiConverterInt.lower(`freshTier`),FfiConverterSequenceTypeRotationLink.lower(`links`),FfiConverterSequenceTypeCarryTier.lower(`previous`),_status)
+}
+    )
+    }
+    
+ fun `deskAcceptPodTraffic`(`backlog`: kotlin.Boolean, `pairedNode`: kotlin.UInt?, `pairedPodId`: kotlin.UInt, `fromNode`: kotlin.UInt, `framePodId`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_desk_accept_pod_traffic(
+        FfiConverterBoolean.lower(`backlog`),FfiConverterOptionalUInt.lower(`pairedNode`),FfiConverterUInt.lower(`pairedPodId`),FfiConverterUInt.lower(`fromNode`),FfiConverterUInt.lower(`framePodId`),_status)
+}
+    )
+    }
+    
+ fun `deskFromDesk`(`localNode`: kotlin.UInt?, `fromNode`: kotlin.UInt): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_desk_from_desk(
+        FfiConverterOptionalUInt.lower(`localNode`),FfiConverterUInt.lower(`fromNode`),_status)
+}
+    )
+    }
+    
+ fun `deskPairRequestStale`(`nowMs`: kotlin.Long, `lastRequestMs`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_desk_pair_request_stale(
+        FfiConverterLong.lower(`nowMs`),FfiConverterLong.lower(`lastRequestMs`),_status)
+}
+    )
+    }
+    
+ fun `deskPairedQuiet`(`nowMs`: kotlin.Long, `lastPairedHeardMs`: kotlin.Long, `quietWatchSinceMs`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_desk_paired_quiet(
+        FfiConverterLong.lower(`nowMs`),FfiConverterLong.lower(`lastPairedHeardMs`),FfiConverterLong.lower(`quietWatchSinceMs`),_status)
+}
+    )
+    }
+    
+ fun `displayPresence`(`ageS`: kotlin.Float): kotlin.Float {
+            return FfiConverterFloat.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_display_presence(
+        FfiConverterFloat.lower(`ageS`),_status)
 }
     )
     }
@@ -3221,6 +4548,24 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `muteDesired`(`sources`: List<MuteSource>, `limit`: kotlin.UInt): MuteDesired {
+            return FfiConverterTypeMuteDesired.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mute_desired(
+        FfiConverterSequenceTypeMuteSource.lower(`sources`),FfiConverterUInt.lower(`limit`),_status)
+}
+    )
+    }
+    
+ fun `muteLimitForBuild`(`buildHash`: kotlin.UShort?): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mute_limit_for_build(
+        FfiConverterOptionalUShort.lower(`buildHash`),_status)
+}
+    )
+    }
+    
  fun `r2cCoreVersion`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -3235,6 +4580,15 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_r2c_ping(
         FfiConverterString.lower(`nonce`),_status)
+}
+    )
+    }
+    
+ fun `searchEllipseStyle`(`thin`: kotlin.Boolean, `faint`: kotlin.Boolean, `dim`: kotlin.Boolean, `ageS`: kotlin.Float): EllipseStyle {
+            return FfiConverterTypeEllipseStyle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_search_ellipse_style(
+        FfiConverterBoolean.lower(`thin`),FfiConverterBoolean.lower(`faint`),FfiConverterBoolean.lower(`dim`),FfiConverterFloat.lower(`ageS`),_status)
 }
     )
     }

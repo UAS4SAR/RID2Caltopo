@@ -910,7 +910,12 @@ class BtrxDeskPodModel(
     private fun handleFrame(frame: P.Frame, meta: BtrxClient.RadioMeta) {
         val counts = if (meta.backlog) backlogCounts else liveCounts
         counts[frame.typeName] = (counts[frame.typeName] ?: 0) + 1
-        val fromDesk = localNode == null || meta.fromNode == localNode
+        val fromDesk = if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.deskFromDesk(localNode, meta.fromNode)
+                ?: (localNode == null || meta.fromNode == localNode)
+        } else {
+            localNode == null || meta.fromNode == localNode
+        }
         try {
             when (frame.type) {
                 P.DESK_PAIR -> if (fromDesk) onDeskPair(frame, meta)
@@ -958,6 +963,37 @@ class BtrxDeskPodModel(
 
     /** Live frames only; once paired, the LoRa sender must be the paired node, and pod_id 0 or pod A's id. */
     private fun acceptsPodTraffic(frame: P.Frame, meta: BtrxClient.RadioMeta): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            val kind = org.ncssar.rid2caltopo.core.R2cNative.deskAcceptPodTraffic(
+                meta.backlog, pairedPod?.node, pairedPod?.podId ?: 0L, meta.fromNode, frame.podId,
+            )
+            if (kind != null) {
+                when (kind) {
+                    "ACCEPT" -> {
+                        lastPairedHeardMs = meta.arrivalMs
+                        return true
+                    }
+                    "BACKLOG", "UNPAIRED" -> {
+                        if (kind == "UNPAIRED" && pairing.step in ACTIVE_STEPS) noteWaitNodFromFrame(frame, meta)
+                        return false
+                    }
+                    "OTHER_NODE" -> {
+                        noteOtherPod(frame, meta)
+                        if (pairing.step in ACTIVE_STEPS) noteWaitNodFromFrame(frame, meta)
+                        return false
+                    }
+                    else -> {
+                        podIdMismatches++
+                        if (frame.podId != lastMismatchPodId || podIdMismatches % MISMATCH_LOG_EVERY == 0) {
+                            log.warn("paired node ${BtrxClient.nodeName(pairedPod?.node ?: 0L)} sending pod_id %08x (paired as %08x, %d frame(s) refused); re-pair"
+                                .format(frame.podId, pairedPod?.podId ?: 0L, podIdMismatches))
+                        }
+                        lastMismatchPodId = frame.podId
+                        return false
+                    }
+                }
+            }
+        }
         if (meta.backlog) return false
         // Nothing paired: an unpaired Channel-0 pod's status, health, calibration and signals are
         // not processed or shown. During an active pairing its HEALTH only feeds the nod feedback.
@@ -2798,6 +2834,9 @@ class BtrxDeskPodModel(
         val pod = pairedPod ?: return false
         if (link.phase != LinkPhase.READY || sender == null) return false
         // Any accepted live frame from this node (HEALTH, STEER, DETECT, …) counts, not only HEALTH.
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.deskPairedQuiet(now, lastPairedHeardMs, quietWatchSinceMs)?.let { return it }
+        }
         return now - maxOf(lastPairedHeardMs, quietWatchSinceMs) > PAIRED_QUIET_MS
     }
 

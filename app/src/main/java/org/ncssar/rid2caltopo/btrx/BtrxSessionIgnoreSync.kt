@@ -45,10 +45,25 @@ class BtrxSessionIgnoreSync {
         val voRemove: Boolean,
     )
 
+    private var rust: uniffi.r2c_ffi.R2cSessionIgnore? = null
+
+    private fun rustOrNull(): uniffi.r2c_ffi.R2cSessionIgnore? {
+        if (!org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) return null
+        if (rust == null) rust = org.ncssar.rid2caltopo.core.R2cNative.newSessionIgnore()
+        return rust
+    }
+
     var podSync: PodSync = PodSync.APP_ONLY
         private set
+        get() = when (rustOrNull()?.podSync()) {
+            "SUPPORTED" -> PodSync.SUPPORTED
+            "PORT_MISMATCH" -> PodSync.PORT_MISMATCH
+            "APP_ONLY" -> PodSync.APP_ONLY
+            else -> field
+        }
     var mismatchText: String? = null
         private set
+        get() = rustOrNull()?.mismatchText() ?: field
 
     private val desired = LinkedHashMap<Int, Entry>()
     private val held = LinkedHashMap<Int, Entry>()
@@ -66,6 +81,7 @@ class BtrxSessionIgnoreSync {
     private var lastSessFrameMs = 0L
 
     fun reset() {
+        rustOrNull()?.reset()
         desired.clear(); held.clear(); inflight = null
         nextSeq = 1; lastAddQueuedMs = 0; backoffUntilMs = 0
         sessGen = 0; lastSessCount = 0; lastSessCrc = 0xFFFF
@@ -76,6 +92,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun noteBuild(buildHash: Int?, healthLen: Int, portBuild: Int?) {
+        rustOrNull()?.let {
+            it.noteBuild(buildHash?.toUShort(), healthLen.toUInt(), portBuild?.toUShort())
+            return
+        }
         val supported = BtrxProtocol.sessionIgnoreSupported(buildHash) && healthLen >= BtrxProtocol.HEALTH_SESS_LEN
         val mismatch = supported && portBuild != null && portBuild != 0 && portBuild < BtrxProtocol.BUILD_SESSION_IGNORE
         podSync = when {
@@ -87,6 +107,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun queueAdd(srcId: Int, addr: Addr, nowMs: Long, remainingMs: Long = TTL_MS) {
+        rustOrNull()?.let {
+            it.queueAdd(srcId.toUShort(), addr.type.toUByte(), addr.mac, nowMs, remainingMs)
+            return
+        }
         if (srcId == 0) return
         val existing = desired[srcId]
         if (existing?.state == EntryState.PENDING_REMOVE) {
@@ -98,6 +122,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun queueRemove(srcId: Int, vo: Boolean = false) {
+        rustOrNull()?.let {
+            it.queueRemove(srcId.toUShort(), vo)
+            return
+        }
         if (srcId == 0) return
         val addr = desired[srcId]?.addr ?: held[srcId]?.addr ?: Addr(0, ByteArray(6))
         desired[srcId] = Entry(srcId, addr, 0L, EntryState.PENDING_REMOVE)
@@ -105,11 +133,19 @@ class BtrxSessionIgnoreSync {
     }
 
     fun queueClear() {
+        rustOrNull()?.let {
+            it.queueClear()
+            return
+        }
         desired.clear()
         pendingClear = true
     }
 
     fun noteHeard(srcId: Int, nowMs: Long) {
+        rustOrNull()?.let {
+            it.noteHeard(srcId.toUShort(), nowMs)
+            return
+        }
         val d = desired[srcId] ?: return
         if (d.state == EntryState.AWAIT_HEARD) {
             d.state = EntryState.PENDING_ADD
@@ -127,6 +163,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun onPodRestart() {
+        rustOrNull()?.let {
+            it.onPodRestart()
+            return
+        }
         held.clear()
         inflight = null
         for (e in desired.values) {
@@ -138,6 +178,11 @@ class BtrxSessionIgnoreSync {
     }
 
     fun onHealth(session: BtrxProtocol.HealthSession?, nowMs: Long) {
+        rustOrNull()?.let { core ->
+            if (session == null) return
+            core.onHealth(session.gen.toUShort(), session.count.toUShort(), session.crc.toUShort(), nowMs)
+            return
+        }
         if (session == null) return
         if (!sawHealth) {
             sawHealth = true
@@ -156,6 +201,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun onAck(ack: BtrxRc37Wire.SessionIgnoreAck, nowMs: Long) {
+        rustOrNull()?.let {
+            it.onAck(ack.op.toUByte(), ack.batchSeq.toUByte(), ack.ok.toUByte(), ack.total.toUShort(), ack.crc16.toUShort(), ack.sessGen.toUShort(), nowMs)
+            return
+        }
         val batch = inflight ?: return
         if (ack.batchSeq != batch.batchSeq || ack.op != batch.op) return
         inflight = null
@@ -192,6 +241,10 @@ class BtrxSessionIgnoreSync {
     }
 
     fun tick(nowMs: Long, muteFramesInWindow: Int, maxIds: Int = BtrxRc37Wire.SESS_MAX_IDS): OutFrame? {
+        rustOrNull()?.let { core ->
+            val frame = core.tick(nowMs, muteFramesInWindow.toUInt(), maxIds.toUInt()) ?: return null
+            return OutFrame(frame.op.toInt(), frame.batchSeq.toInt(), frame.ttlMin.toInt(), frame.ids.map { it.toInt() }, frame.voRemove)
+        }
         dropExpired(nowMs)
         retryOrTimeout(nowMs)
         takeResend()?.let { return it }
@@ -211,12 +264,13 @@ class BtrxSessionIgnoreSync {
     }
 
     fun takeLogs(): List<String> {
+        rustOrNull()?.let { return it.takeLogs() }
         val out = logs.toList()
         logs.clear()
         return out
     }
 
-    fun heldIds(): Set<Int> = held.keys.toSet()
+    fun heldIds(): Set<Int> = rustOrNull()?.heldIds()?.map { it.toInt() }?.toSet() ?: held.keys.toSet()
     fun inflightBatch(): Batch? = inflight
 
     private var pendingClear = false

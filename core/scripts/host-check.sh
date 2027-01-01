@@ -8,6 +8,7 @@ REPLAY="$ROOT/core/target/release/r2c-replay"
 "$REPLAY" ping stage0 | grep -qx 'r2c-core:stage0'
 "$REPLAY" vectors "$ROOT/test-fixtures/core/display-gate/vectors.tsv"
 "$REPLAY" diff-gate "$ROOT/test-fixtures/core/display-gate/vectors.tsv"
+"$REPLAY" protocol "$ROOT/test-fixtures/core/btrx-protocol/vectors.tsv"
 "$REPLAY" bbv1 "$ROOT/test-fixtures/btrx/nov20-backdeck.bbv1" --json /tmp/r2c-bbv1.json
 python3 - <<'PY'
 import json

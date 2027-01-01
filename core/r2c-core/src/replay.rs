@@ -510,6 +510,101 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_protocol_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let ok = match parts.first().copied() {
+            Some("crc") if parts.len() >= 3 => {
+                let got = crate::protocol::crc16(parts[1].as_bytes());
+                u16::from_str_radix(parts[2], 16).ok() == Some(got)
+            }
+            Some("frame") if parts.len() >= 3 => {
+                let Some(raw) = crate::protocol::from_hex(parts[2]) else {
+                    failures.push(format!("line {}: bad hex", lineno + 1));
+                    failed += 1;
+                    continue;
+                };
+                match crate::protocol::decode_frame(&raw) {
+                    Ok(frame) => {
+                        let again = crate::protocol::encode_frame(
+                            frame.msg_type,
+                            frame.seq,
+                            frame.pod_id,
+                            frame.flags,
+                            &frame.payload,
+                        )
+                        .ok();
+                        crate::protocol::type_name(frame.msg_type) == parts[1]
+                            && again.as_deref() == Some(raw.as_slice())
+                    }
+                    Err(_) => false,
+                }
+            }
+            Some("presence") if parts.len() >= 3 => {
+                let age: f32 = parts[1].parse().unwrap_or(f32::NAN);
+                let expect: f32 = parts[2].parse().unwrap_or(f32::NAN);
+                (crate::display::presence(age) - expect).abs() < 1e-5
+            }
+            Some("mute_limit") if parts.len() >= 3 => {
+                let build = if parts[1] == "none" {
+                    None
+                } else {
+                    u16::from_str_radix(parts[1], 16).ok()
+                };
+                crate::mute::limit_for_build(build) == parts[2].parse().unwrap_or(0)
+            }
+            Some("accept") if parts.len() >= 7 => {
+                let backlog = parts[1] == "1";
+                let paired = if parts[2] == "none" {
+                    None
+                } else {
+                    parts[2].parse().ok()
+                };
+                let kind = crate::desk_pod::accepts_pod_traffic(
+                    backlog,
+                    paired,
+                    parts[3].parse().unwrap_or(0),
+                    parts[4].parse().unwrap_or(0),
+                    parts[5].parse().unwrap_or(0),
+                );
+                let name = match kind {
+                    crate::desk_pod::AcceptKind::Accept => "ACCEPT",
+                    crate::desk_pod::AcceptKind::Backlog => "BACKLOG",
+                    crate::desk_pod::AcceptKind::Unpaired => "UNPAIRED",
+                    crate::desk_pod::AcceptKind::OtherNode => "OTHER_NODE",
+                    crate::desk_pod::AcceptKind::PodIdMismatch => "POD_ID_MISMATCH",
+                };
+                name == parts[6]
+            }
+            _ => {
+                failures.push(format!("line {}: unrecognized vector", lineno + 1));
+                failed += 1;
+                continue;
+            }
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_display_gate_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

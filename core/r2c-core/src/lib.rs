@@ -9,12 +9,17 @@
 
 pub mod bearing;
 pub mod callbacks;
+pub mod desk_pod;
+pub mod display;
 pub mod display_gate;
 pub mod engine;
 pub mod fits;
 pub mod flags;
+pub mod mute;
+pub mod protocol;
 pub mod replay;
 pub mod searcher;
+pub mod session_ignore;
 
 pub use callbacks::{
     HostClock, HostFilePaths, HostHttp, HostLog, HostScheduler, HostStorage, HostTransport, HttpRequest,

@@ -222,5 +222,8 @@ Standing rule: undecided Android/iPad differences take Android's behavior.
 | 2027-01-01 | BTRX gap 4 | rotationLinks into searcher | Android | Classification survives confirmed rotation |
 | 2027-01-01 | BTRX gap 5 | Drone-track folder match | Ken | Folder ID of this tablet **and** titles starting with `"Drone Tracks"` |
 | 2027-01-01 | BTRX gap 6 | Fade/dim drawing | iPad | 25–60 s presence fade; non-focused ellipses at 45% |
+| 2027-01-01 | BTRX mute priority | Rule vs user mute rank | Android | Rules ahead of user mutes |
+| 2027-01-01 | BTRX desk-pod fromDesk | Missing local node | Android | `localNode == null` counts as Desk Pod traffic |
+| 2027-01-01 | BTRX session-ignore | Queue order, refuse, reconcile | Android | LinkedHashMap order; refused add stays HELD; near-expiry count slack |
 
-No other Android/iPad logic differences have been ported yet. Stage 0 keeps shipping behavior on the legacy path.
+Stage 3 ports the protocol codec, desk-pod acceptance, mute/session-ignore sync, and the display model behind `core.btrx.protocol`. Flag off keeps shipping behavior on the legacy path.

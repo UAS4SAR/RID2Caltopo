@@ -331,7 +331,10 @@ public enum BtrxStaleness {
     public static func ageS(nowUs: Int64, thenUs: Int64) -> Float { Float(max(nowUs - thenUs, 0)) / 1e6 }
 
     /// 1 up to ``fadeStartS``, then linear to 0 at ``hideS`` (the engine's btrx_bearing_presence).
-    public static func presence(ageS: Float) -> Float { btrx_bearing_presence(fadeStartS, hideS, ageS) }
+    public static func presence(ageS: Float) -> Float {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.displayPresence(ageS: ageS) { return rust }
+        return btrx_bearing_presence(fadeStartS, hideS, ageS)
+    }
 
     public static func presence(_ s: BtrxBearingSource, nowUs: Int64) -> Float { presence(ageS: ageS(nowUs: nowUs, thenUs: s.lastHeardUs)) }
 

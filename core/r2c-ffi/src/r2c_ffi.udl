@@ -9,6 +9,91 @@ namespace r2c_ffi {
     boolean is_drone_feature(boolean has_r2c_prop, string folder_id, string folder_title, string? own_folder_id);
     i32 carry_rotation_tier(i32 new_src, i32 fresh_tier, sequence<RotationLink> links, sequence<CarryTier> previous);
     ProvisionalEllipse? fuse_winner(u32 src_id, sequence<FitRay> rays, i64 now_ms);
+    u16 btrx_crc16(bytes data);
+    bytes? btrx_encode_frame(u8 msg_type, u8 seq, u32 pod_id, u8 flags, bytes payload);
+    DecodedFrame btrx_decode_frame(bytes buf);
+    ParsedHealth? btrx_parse_health(bytes payload);
+    f32 display_presence(f32 age_s);
+    EllipseStyle search_ellipse_style(boolean thin, boolean faint, boolean dim, f32 age_s);
+    u32 mute_limit_for_build(u16? build_hash);
+    MuteDesired mute_desired(sequence<MuteSource> sources, u32 limit);
+    string desk_accept_pod_traffic(boolean backlog, u32? paired_node, u32 paired_pod_id, u32 from_node, u32 frame_pod_id);
+    boolean desk_from_desk(u32? local_node, u32 from_node);
+    boolean desk_paired_quiet(i64 now_ms, i64 last_paired_heard_ms, i64 quiet_watch_since_ms);
+    boolean desk_pair_request_stale(i64 now_ms, i64 last_request_ms);
+};
+
+dictionary DecodedFrame {
+    boolean ok;
+    string rejection;
+    u8 version;
+    u8 msg_type;
+    u8 seq;
+    u32 pod_id;
+    u8 flags;
+    bytes payload;
+    string type_name;
+};
+
+dictionary ParsedHealth {
+    u32 uptime_s;
+    u16 build_hash;
+    u8 role;
+    u8 source;
+    u8 confirmed;
+    u16 flags;
+    u32? phone_lost;
+    u16? port_build;
+    u16? sess_gen;
+    u16? sess_count;
+    u16? sess_crc;
+};
+
+dictionary EllipseStyle {
+    f32 presence;
+    f32 dim_mul;
+    f32 fill_alpha;
+    f32 stroke_alpha;
+    f32 stroke_width;
+    boolean dashed;
+};
+
+dictionary MuteSource {
+    i32 src_id;
+    i64 first_heard_us;
+    string? prio;
+    i32? rssi_dbm;
+};
+
+dictionary MuteDesired {
+    sequence<i32> kept;
+    u32 overflow;
+};
+
+dictionary SessionIgnoreOut {
+    u8 op;
+    u8 batch_seq;
+    u8 ttl_min;
+    sequence<u16> ids;
+    boolean vo_remove;
+};
+
+interface R2cSessionIgnore {
+    constructor();
+    void reset();
+    void note_build(u16? build_hash, u32 health_len, u16? port_build);
+    string pod_sync();
+    string? mismatch_text();
+    void queue_add(u16 src_id, u8 addr_type, bytes mac, i64 now_ms, i64 remaining_ms);
+    void queue_remove(u16 src_id, boolean vo);
+    void queue_clear();
+    void note_heard(u16 src_id, i64 now_ms);
+    void on_pod_restart();
+    void on_health(u16 gen, u16 count, u16 crc, i64 now_ms);
+    void on_ack(u8 op, u8 batch_seq, u8 ok, u16 total, u16 crc, u16 sess_gen, i64 now_ms);
+    SessionIgnoreOut? tick(i64 now_ms, u32 mute_frames_in_window, u32 max_ids);
+    sequence<string> take_logs();
+    sequence<u16> held_ids();
 };
 
 dictionary RotationLink {
