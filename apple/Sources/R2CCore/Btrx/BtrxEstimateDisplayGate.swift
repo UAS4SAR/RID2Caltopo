@@ -8,6 +8,9 @@ public enum BtrxEstimateDisplayGate {
         let limit = previouslyShown
             ? BtrxRc35.ellipseEstimateHysteresisMajorM
             : BtrxRc35.ellipseMaxEstimateMajorM
+        if CoreFlags.btrxDisplayGate, let rust = R2cNative.estimateDisplayAllows(plusMinus2sM: plusMinus2sM, previouslyShown: previouslyShown) {
+            return rust
+        }
         return plusMinus2sM.isFinite && plusMinus2sM <= limit
     }
 

@@ -516,6 +516,9 @@ dependencies {
     // MQTT peer coordination (replaces WsPipe/VPN-based R2CPeer)
     implementation(libs.paho.mqtt)
     // USB CDC-ACM serial for the btrx Desk Pod (MIT licence).
+    // UniFFI Kotlin bindings load libr2c_ffi through JNA.
+    implementation("net.java.dev.jna:jna:5.15.0@aar")
+    testImplementation("net.java.dev.jna:jna:5.15.0")
     implementation("com.github.mik3y:usb-serial-for-android:3.11.0")
     // Legacy Nordic DFU (Adafruit nRF52 bootloader 0.4.4) for btrx pod firmware updates.
     // Its published Kotlin 2.4 stdlib and Gson would override this app's versions.
@@ -888,3 +891,34 @@ tasks.register("verifyMappingSurfaceJniSymbols") {
     }
 }
 tasks.named("check").configure { dependsOn("verifyMappingSurfaceJniSymbols") }
+
+def r2cCoreDir = rootProject.file("core")
+def r2cHostLib = r2cCoreDir.toPath().resolve("target/release").toFile()
+def buildR2cCoreHost = tasks.register("buildR2cCoreHost", Exec) {
+    workingDir r2cCoreDir
+    commandLine "cargo", "build", "-p", "r2c-ffi", "--release"
+    inputs.dir r2cCoreDir
+    outputs.dir r2cHostLib
+}
+def buildR2cCoreAndroid = tasks.register("buildR2cCoreAndroid", Exec) {
+    dependsOn(buildR2cCoreHost)
+    workingDir rootProject.projectDir
+    commandLine "bash", rootProject.file("core/scripts/build-android.sh").absolutePath
+    environment "ANDROID_HOME", (System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: rootProject.file("local.properties").with { f ->
+        f.exists() ? new Properties().with { p -> f.withInputStream { p.load(it) }; p.getProperty("sdk.dir") } : ""
+    })
+    environment "ANDROID_NDK_HOME", (System.getenv("ANDROID_NDK_HOME") ?: "")
+    inputs.dir r2cCoreDir
+    outputs.file rootProject.file("app/src/main/jniLibs/arm64-v8a/libr2c_ffi.so")
+}
+tasks.matching { it.name.startsWith("compile") && it.name.endsWith("Kotlin") }.configureEach {
+    dependsOn(buildR2cCoreHost)
+}
+tasks.matching { it.name == "mergeDebugJniLibFolders" || it.name == "mergeReleaseJniLibFolders" }.configureEach {
+    dependsOn(buildR2cCoreAndroid)
+}
+tasks.withType(Test).configureEach {
+    dependsOn(buildR2cCoreHost)
+    systemProperty "jna.library.path", r2cHostLib.absolutePath
+    systemProperty "uniffi.component.r2c_ffi.libraryOverride", "r2c_ffi"
+}

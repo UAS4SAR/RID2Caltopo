@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT/core"
+cargo test --workspace
+cargo build -p r2c-replay --release
+REPLAY="$ROOT/core/target/release/r2c-replay"
+"$REPLAY" ping stage0 | grep -qx 'r2c-core:stage0'
+"$REPLAY" vectors "$ROOT/test-fixtures/core/display-gate/vectors.tsv"
+"$REPLAY" diff-gate "$ROOT/test-fixtures/core/display-gate/vectors.tsv"
+"$REPLAY" bbv1 "$ROOT/test-fixtures/btrx/nov20-backdeck.bbv1" --json /tmp/r2c-bbv1.json
+python3 - <<'PY'
+import json
+p=json.load(open("/tmp/r2c-bbv1.json"))
+assert p["bad"]==0, p
+assert p["lines"]>0, p
+print("bbv1 replay", p)
+PY
+echo "host-check passed"

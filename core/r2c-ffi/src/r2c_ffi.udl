@@ -1,0 +1,110 @@
+namespace r2c_ffi {
+    string r2c_ping(string nonce);
+    string r2c_core_version();
+    boolean estimate_display_allows(f64 plus_minus_2s_m, boolean previously_shown);
+    f64 estimate_display_cap_m(boolean previously_shown);
+    u32 bearing_abi_version();
+    ModuleFlags shipping_flags();
+};
+
+dictionary ModuleFlags {
+    boolean ping;
+    boolean btrx_display_gate;
+    boolean btrx_fits;
+    boolean btrx_searcher;
+    boolean btrx_protocol;
+    boolean map_coverage;
+    boolean tile_cache;
+    boolean tracker;
+    boolean clues;
+};
+
+dictionary HttpHeader {
+    string name;
+    string value;
+};
+
+dictionary HttpRequest {
+    string method;
+    string url;
+    sequence<HttpHeader> headers;
+    bytes body;
+};
+
+dictionary HttpResponse {
+    i32 status;
+    sequence<HttpHeader> headers;
+    bytes body;
+};
+
+callback interface R2cClock {
+    i64 monotonic_us();
+    i64 wall_ms();
+};
+
+callback interface R2cLog {
+    void log(i32 level, string message);
+};
+
+callback interface R2cFilePaths {
+    string path_for(string key);
+};
+
+callback interface R2cTransport {
+    [Throws=R2cError]
+    void send(string channel, bytes payload);
+};
+
+callback interface R2cHttp {
+    [Throws=R2cError]
+    HttpResponse request(HttpRequest request);
+};
+
+callback interface R2cStorage {
+    [Throws=R2cError]
+    bytes? read(string key);
+    [Throws=R2cError]
+    void write(string key, bytes payload);
+    [Throws=R2cError]
+    sequence<string> list(string prefix);
+};
+
+callback interface R2cScheduler {
+    void schedule_tick(u64 delay_ms);
+};
+
+[Enum]
+interface CoreEvent {
+    Ping(string nonce);
+    PacketArrived(string channel, bytes payload);
+    Position(i64 t_us, f64 lat, f64 lon, f32 agl_m, f32 yaw_deg);
+    TimerTick(i64 now_us);
+    DisplayGate(f64 plus_minus_2s_m, boolean previously_shown);
+};
+
+dictionary CoreResult {
+    string kind;
+    string text;
+    boolean flag;
+    f64 number;
+};
+
+interface R2cCore {
+    constructor(
+        R2cClock clock,
+        R2cLog log,
+        R2cFilePaths paths,
+        R2cTransport transport,
+        R2cHttp http,
+        R2cStorage storage,
+        R2cScheduler scheduler
+    );
+    void set_flags(ModuleFlags flags);
+    ModuleFlags flags();
+    CoreResult handle(CoreEvent event);
+};
+
+[Error]
+enum R2cError {
+    "Failed",
+};

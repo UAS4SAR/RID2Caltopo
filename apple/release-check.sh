@@ -94,6 +94,11 @@ land_catalog_args=()
 $force_land_catalog_refresh && land_catalog_args+=(--force)
 python3 "$repo_root/tools/protected_land_catalog/refresh_catalog.py" "${land_catalog_args[@]}"
 
+echo "[2b/10] Shared Rust core"
+"$repo_root/core/scripts/generate-bindings.sh"
+"$repo_root/core/scripts/build-apple.sh"
+"$repo_root/core/scripts/host-check.sh"
+
 echo "[3/10] Native Apple dependencies"
 python3 -m unittest discover -s "$repo_root/tools/apple_native" -p 'test_*.py'
 case "$native_mode" in

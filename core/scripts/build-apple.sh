@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build the shared-core xcframework. Run on a Mac with Xcode and the Rust iOS targets:
+#   rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+CORE="$ROOT/core"
+OUT="$ROOT/apple/Build/R2CCore"
+cd "$CORE"
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin >/dev/null
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+cargo build -p r2c-ffi --release --target aarch64-apple-ios
+cargo build -p r2c-ffi --release --target aarch64-apple-ios-sim
+cargo build -p r2c-ffi --release --target aarch64-apple-darwin
+mkdir -p "$OUT/headers" "$OUT/device" "$OUT/sim" "$OUT/macos"
+# Headers come from the last generate-bindings run.
+if [[ -f "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" ]]; then
+  cp "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" "$OUT/headers/"
+  cp "$ROOT/apple/Sources/R2CCoreFFI/include/module.modulemap" "$OUT/headers/"
+fi
+libtool -static -o "$OUT/device/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios/release/libr2c_ffi.a"
+libtool -static -o "$OUT/sim/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios-sim/release/libr2c_ffi.a"
+libtool -static -o "$OUT/macos/libr2c_ffi.a" "$CORE/target/aarch64-apple-darwin/release/libr2c_ffi.a"
+rm -rf "$OUT/R2CCoreNative.xcframework"
+xcodebuild -create-xcframework \
+  -library "$OUT/device/libr2c_ffi.a" -headers "$OUT/headers" \
+  -library "$OUT/sim/libr2c_ffi.a" -headers "$OUT/headers" \
+  -library "$OUT/macos/libr2c_ffi.a" -headers "$OUT/headers" \
+  -output "$OUT/R2CCoreNative.xcframework"
+echo "Wrote $OUT/R2CCoreNative.xcframework"

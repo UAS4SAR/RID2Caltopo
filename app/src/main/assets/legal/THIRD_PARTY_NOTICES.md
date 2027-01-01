@@ -176,6 +176,16 @@ calib3d and flann, plus Ceres Solver and Eigen from OpenMVG revision
 
 This software is based in part on the work of the Independent JPEG Group.
 
+## Shared Rust core
+
+The Stage 0 shared core links these crates (see `core/Cargo.lock`):
+
+- UniFFI 0.28.3, Mozilla Public License 2.0. Source: https://github.com/mozilla/uniffi-rs
+- serde, serde_json, thiserror, and their dependencies, MIT or Apache-2.0
+- JNA 5.15.0 on Android, Apache-2.0 or LGPL-2.1. Source: https://github.com/java-native-access/jna
+
+The existing C BTRX bearing engine is compiled into the Rust library and is not relicensed.
+
 ## Bluetooth SIG assigned numbers
 
 Company identifiers, 16-bit service UUIDs, and member UUIDs bundled in sig_tables.txt are Bluetooth SIG public assigned numbers, copy dated 2026-12-05. The app decodes them locally. The pod sends only raw values.
