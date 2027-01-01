@@ -22,6 +22,8 @@ import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkKind
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkPhase
 import org.ncssar.rid2caltopo.btrx.BtrxDeskPodModel.LinkStatus
 import org.ncssar.rid2caltopo.data.CaltopoClient
+import org.ncssar.rid2caltopo.data.CaltopoMap
+import org.ncssar.rid2caltopo.data.TrackerPeerCoordinator
 
 /**
  * Owns the Desk Pod link and the [BtrxDeskPodModel] behind the Desk Pod screen.
@@ -68,6 +70,7 @@ object BtrxManager {
     private const val KEY_BEARING_LAG_TRACE = "bearing_lag_trace"
     private const val KEY_BEARING_MAX_PM = "bearing_max_plus_minus_m"
     private const val KEY_BEARING_MIN_REPORTS = "bearing_min_reports"
+    private const val KEY_SEARCHER_FILTER = "searcher_filtering"
     /** Time the Desk Pod takes to advertise again after a clean USB close. */
     private const val BLE_RESUME_AFTER_USB_MS = 3_000L
 
@@ -94,6 +97,12 @@ object BtrxManager {
     init {
         BtrxYawLog.sink = { logger.debug(it) }
     }
+
+    val searcher = BtrxSearcherRuntime(
+        post = { work -> worker.execute(work) },
+        log = { logger.debug(it) },
+    )
+    val searcherState get() = searcher.state
 
     val model = BtrxDeskPodModel(
         logger,
@@ -157,6 +166,9 @@ object BtrxManager {
             android.os.Handler(android.os.Looper.getMainLooper()).post { CaltopoClient.ShowToast(text) }
         }
         bearing.onDeviceLink = { op, srcId -> model.carryDeviceLink(op, srcId) }
+        bearing.onFingerprintLink = { newId, oldId -> searcher.noteFingerprint(newId, oldId) }
+        bearing.onSrcRemapped = { srcId -> searcher.noteRemap(srcId); model.queueSessionRemove(srcId) }
+        bearing.onGroundRssi = { srcId, rssi -> searcher.noteGroundRssi(srcId, rssi) }
         model.enginePicksTarget = true
         model.onOwnOp3 = { srcId -> bearing.noteOwnOp3(srcId) }
         bearing.djiOwnPath = {
@@ -206,6 +218,33 @@ object BtrxManager {
             refreshQuiet(snap, decision, rebase = false)
             publishMutes(snap, decision)
             bearing.setStatusNotices(emptyList())
+            val nowMs = System.currentTimeMillis()
+            searcher.noteSrcReport(nowMs)
+            val scan = listen.ui.value.mode == BtrxRc35.ListenMode.SCAN
+            val cont = emptyList<Pair<Int, Int>>()
+            val rot = BtrxRc34.confirmedLinks(snap.sources, snap.tUs).map { it.newSrc to it.oldSrc }
+            val result = searcher.onPublished(
+                snap, nowMs, snap.tUs, bearing.airborne, scan, bearing.pinpoint.srcId,
+                cont, rot, null, null, model.sessionIgnore.podSync,
+            ) { id -> bearing.signalMapping(id) }
+            model.applySearcherIntents(result.pendingAdds, result.pendingRemoves, nowMs) { id -> bearing.signalMapping(id) }
+            val incident = BtrxIncidentScope.hasIncidentMap(CaltopoMap.GetMapId())
+            val active = incident && searcher.btrxActive(bearing.isRunning, bearing.airborne, scan, nowMs)
+            val tracker = TrackerPeerCoordinator.getInstance()
+            tracker.noteBtrxActive(active)
+            val relayOn = BtrxIncidentScope.relayEnabled(CaltopoMap.GetMapId(), active, tracker.onlinePeerBtrxCount())
+            val digest = searcher.relay.maybeDigest(
+                nowMs, snap.tUs, snap.sources,
+                result.byKey.mapValues { it.value.tier },
+                { s -> s.ignored || s.superseded || s.srcId == 0 },
+                bearing.ownSrcIds().toList(),
+                bearing.steeringDesignator,
+                relayOn,
+                false,
+            )
+            if (digest != null && incident) {
+                tracker.sendBtrxLobDigest(searcher.relay.encode(digest, CaltopoMap.GetMapId(), tracker.coordinationGuid()))
+            }
         }
     }
     private val _bearingOn = MutableStateFlow(false)
@@ -250,6 +289,8 @@ object BtrxManager {
                 _bearingOn.value = false
                 return
             }
+            searcher.setFilteringEnabled(prefs().getBoolean(KEY_SEARCHER_FILTER, true))
+            searcher.start()
             BtrxBearingFeed.sink = bearing
             org.ncssar.rid2caltopo.data.CaltopoLiveTrack.AddLocalTrackListener(bearingTrackListener)
             if (bearingTick == null) {
@@ -268,7 +309,54 @@ object BtrxManager {
             BtrxBearingFeed.sink = null
             org.ncssar.rid2caltopo.data.CaltopoLiveTrack.RemoveLocalTrackListener(bearingTrackListener)
             bearing.stop()
+            searcher.stop()
+            model.clearSessionIgnore()
         }
+    }
+
+    fun setSearcherFiltering(on: Boolean) = worker.execute {
+        prefs().edit().putBoolean(KEY_SEARCHER_FILTER, on).apply()
+        searcher.setFilteringEnabled(on)
+        if (!on) model.clearSessionIgnore()
+    }
+
+    fun searcherFilteringEnabled(): Boolean = prefs().getBoolean(KEY_SEARCHER_FILTER, true)
+
+    fun notePeerLob(jo: org.json.JSONObject) = worker.execute {
+        searcher.relay.ingestPeer(jo, System.currentTimeMillis())
+    }
+
+    fun dropPeerLobs(zoneId: String) = worker.execute { searcher.relay.dropPeer(zoneId) }
+
+    fun markSearcherSubject(src: BtrxBearingSource) = worker.execute {
+        searcher.setOverride(src.srcId, src.logicalId, BtrxSearcherClassifier.Override.SUBJECT)
+        model.queueSessionRemove(src.srcId)
+    }
+
+    fun markSearcherTeam(src: BtrxBearingSource) = worker.execute {
+        searcher.setOverride(src.srcId, src.logicalId, BtrxSearcherClassifier.Override.TEAM)
+        bearing.signalMapping(src.srcId)?.let { addr ->
+            model.applySearcherIntents(listOf(src.srcId), emptyList(), System.currentTimeMillis()) { id ->
+                if (id == src.srcId) addr else bearing.signalMapping(id)
+            }
+        }
+        if (bearing.snapshot.value?.focusKey == src.key) bearing.clearFocus()
+    }
+
+    fun clearSearcherOverride(src: BtrxBearingSource) = worker.execute {
+        searcher.setOverride(src.srcId, src.logicalId, BtrxSearcherClassifier.Override.NONE)
+    }
+
+    fun sweepLaunchIcp() = worker.execute {
+        val snap = bearing.snapshot.value ?: return@execute
+        val nowMs = System.currentTimeMillis()
+        searcher.onPublished(
+            snap, nowMs, snap.tUs, bearing.airborne, listen.ui.value.mode == BtrxRc35.ListenMode.SCAN,
+            bearing.pinpoint.srcId, emptyList(), emptyList(), null, null, model.sessionIgnore.podSync,
+        ) { id -> bearing.signalMapping(id) }
+        searcher.classifier.sweepNow(
+            BtrxSearcherClassifier.Input(nowMs, emptyList(), searcher.context.snapshot(nowMs)),
+        )
     }
 
     /**
@@ -1184,6 +1272,11 @@ object BtrxManager {
         refreshQuiet(bearing.snapshot.value, null, rebase = false)
         syncSessionMutes()
         _pinpointOthersMuted.value = model.pinpointTempActive()
+        if (listGate.open) {
+            pickerOrder.reset()
+            refreshPinpointLists(bearing.snapshot.value, resort = true)
+        }
+        publishNearby(force = true)
     }
 
     private fun openPinpointNow(srcId: Int, key: Long) {

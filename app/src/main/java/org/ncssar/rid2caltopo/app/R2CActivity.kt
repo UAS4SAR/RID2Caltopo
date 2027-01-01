@@ -3537,6 +3537,9 @@ class R2CActivity :
         advertisements: List<ManagedVideoStreamAdvertisement>,
         forceDesignators: Set<String> = emptySet(),
     ) {
+        if (org.ncssar.rid2caltopo.video.OperationalModalQuiet.isQuiet || streamsViewModel.pendingClue != null) {
+            return
+        }
         val activeRemoteSessionId = activeRemoteVideoRequest?.streamSessionId
         val candidates = ManagedVideoStreamPresence.thumbnailCaptureCandidates(
             advertisements = advertisements,

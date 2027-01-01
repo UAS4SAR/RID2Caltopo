@@ -2739,6 +2739,7 @@ enum ClueTerrainDiagnostics {
         let uptime: TimeInterval
         let tag: String
         let bytes: Int
+        let durationMs: Double
     }
 
     private final class State: @unchecked Sendable {
@@ -2772,10 +2773,10 @@ enum ClueTerrainDiagnostics {
     }
 
     /// Tag recent MainActor work so hitch source logs can attribute stalls.
-    static func noteMainWork(_ tag: String, bytes: Int = 0) {
+    static func noteMainWork(_ tag: String, bytes: Int = 0, durationMs: Double = 0) {
         let now = ProcessInfo.processInfo.systemUptime
         state.lock.lock()
-        state.recentMainWork.append(RecentWork(uptime: now, tag: tag, bytes: bytes))
+        state.recentMainWork.append(RecentWork(uptime: now, tag: tag, bytes: bytes, durationMs: durationMs))
         if state.recentMainWork.count > 32 {
             state.recentMainWork.removeFirst(state.recentMainWork.count - 32)
         }
@@ -2839,8 +2840,9 @@ enum ClueTerrainDiagnostics {
             let age = now - item.uptime
             guard age >= 0, age <= maxAge else { return nil }
             let ageMs = Int(age * 1_000)
-            if item.bytes > 0 { return "\(item.tag)@\(ageMs)ms/\(item.bytes)B" }
-            return "\(item.tag)@\(ageMs)ms"
+            let took = item.durationMs > 0 ? String(format: "/%.1fms", locale: Locale(identifier: "en_US_POSIX"), item.durationMs) : ""
+            if item.bytes > 0 { return "\(item.tag)@\(ageMs)ms\(took)/\(item.bytes)B" }
+            return "\(item.tag)@\(ageMs)ms\(took)"
         }
     }
 
@@ -2850,7 +2852,7 @@ enum ClueTerrainDiagnostics {
         state.lastMapOverlayRebuildMs = elapsedMs
         state.lastMapOverlayPointCount = pointCount
         state.lock.unlock()
-        noteMainWork("map.overlay", bytes: pointCount)
+        noteMainWork("map.overlay", bytes: pointCount, durationMs: elapsedMs)
     }
 
     private static func snapshot() -> (tasks: Int, hitches: UInt64, mapRebuilds: UInt64) {

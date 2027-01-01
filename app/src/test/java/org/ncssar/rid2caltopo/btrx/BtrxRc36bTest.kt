@@ -143,7 +143,7 @@ class BtrxRc36bTest {
     }
 
     @Test fun detect2OnlyEllipseShrinksAndSteerIsTighter() {
-        val steer = (0..2).map { i -> rayAt(i * 20.0, 80.0, i * 1_000L, detect2 = false, sigma = BtrxRc35.STEER_RAY_SIGMA_DEG) }
+        val steer = (0 until 8).map { i -> rayAt(i * 45.0, 40.0, i * 1_000L, detect2 = false, sigma = BtrxRc35.STEER_RAY_SIGMA_DEG) }
         val smear = steer.flatMap { r ->
             listOf(r.copy(sigmaDeg = 25.0, detect2 = true), r.copy(tMs = r.tMs + 10, sigmaDeg = 25.0, detect2 = true))
         }
@@ -155,9 +155,9 @@ class BtrxRc36bTest {
         assertNull(BtrxRc35.provisionalEllipse((0 until 5).map { i ->
             rayAt(i * 8.0, 80.0, i.toLong(), detect2 = true, sigma = 25.0)
         }, 4L, false, 0, emptyList()))
-        val narrow = (0 until 6).map { i -> rayAt((i % 3) * 20.0, 80.0, i * 1_000L, detect2 = true, sigma = 25.0) }
-        val first = BtrxRc35.provisionalEllipse(narrow, 5_000L, false, 1, emptyList())
-        val around = narrow + (0 until 6).map { i -> rayAt(i * 30.0, 120.0, 20_000L + i, detect2 = true, sigma = 25.0) }
+        val narrow = (0 until 8).map { i -> rayAt(i * 45.0, 40.0, i * 1_000L, detect2 = true, sigma = 25.0) }
+        val first = BtrxRc35.provisionalEllipse(narrow, 7_000L, false, 1, emptyList())
+        val around = narrow + (0 until 12).map { i -> rayAt(i * 30.0, 40.0, 20_000L + i, detect2 = true, sigma = 25.0) }
         val second = BtrxRc35.provisionalEllipse(around, 21_000L, false, 1, emptyList())
         assertNotNull(first)
         assertNotNull(second)

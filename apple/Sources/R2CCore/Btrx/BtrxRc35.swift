@@ -102,6 +102,13 @@ public enum BtrxRc35 {
     public static let provisionalMinMajorM = 120.0
     public static let provisionalMinMinorM = 80.0
     public static let noRayRadiusM = 400.0
+    /// Display cap for a drawn search ellipse or estimate ring, 2-sigma semi-major metres.
+    /// The engine may still publish an estimate up to `est_max_axis_2s_m` (160).
+    public static let ellipseMaxEstimateMajorM = 100.0
+    /// A drawn estimate stays visible until its 2-sigma semi-major exceeds this.
+    public static let ellipseEstimateHysteresisMajorM = 110.0
+    /// Provisional (non-engine) 2-sigma semi-major above this is not drawn.
+    public static let ellipseMaxProvisionalMajorM = ellipseMaxEstimateMajorM
     public static let shrinkFloor = 0.25
     public static let ellipseFillAlpha = 0.28
     public static let ellipseFaintFillAlpha = 0.08
@@ -396,39 +403,21 @@ public enum BtrxRc35 {
     }
 
     /// `estimateMajorM` / `estimateMinorM` are 1σ semi-axes. The drawable ellipse is 2σ.
-    /// Provisional: major = max(120 m, along-ray metres) × shrink, minor = max(80 m, the half-width chord) × shrink.
-    public static func searchEllipse(_ request: EllipseRequest) -> SearchEllipse? {
+    /// A request with no engine estimate draws nothing: a single ray is a direction cue, not an area.
+    /// `displayCapM` is the 2-sigma semi-major above which an engine estimate is not drawn.
+    public static func searchEllipse(_ request: EllipseRequest, displayCapM: Double = ellipseMaxEstimateMajorM) -> SearchEllipse? {
         if !request.show && !request.focused { return nil }
         let ageMs = request.ageUs / 1_000
         if !request.focused && ageMs >= ellipseGoneMs { return nil }
         let faint = ageMs > ellipseDimMs
         let fill = faint ? ellipseFaintFillAlpha : ellipseFillAlpha
-        let reports = max(request.reports, 1)
-        let scale = shrink(reports: reports)
         if let lat = request.estimateLat, let lon = request.estimateLon,
            let major1 = request.estimateMajorM, let minor1 = request.estimateMinorM, major1 > 0, minor1 > 0 {
-            return SearchEllipse(lat: lat, lon: lon, majorM: 2 * major1, minorM: 2 * minor1,
+            let major2s = 2 * major1
+            guard major2s <= displayCapM else { return nil }
+            return SearchEllipse(lat: lat, lon: lon, majorM: major2s, minorM: 2 * minor1,
                                  axisDeg: request.estimateAxisDeg ?? 0, rgb: request.rgb, lines: request.lines,
                                  provisional: false, kind: "estimate", faint: faint, fillAlpha: fill)
-        }
-        if let lat = request.rayLat, let lon = request.rayLon, let bearing = request.rayBearingDeg,
-           let rawLength = request.rayLengthM, rawLength > 1, bearing.isFinite {
-            let length = max(rawLength, 1)
-            let along = max(1, length)
-            let major = max(provisionalMinMajorM, along) * scale
-            let lateral = 2 * along * abs(sin((request.rayHalfWidthDeg ?? 0) * .pi / 180))
-            let minor = max(provisionalMinMinorM, lateral) * scale
-            let mid = destination(lat: lat, lon: lon, bearingDeg: bearing, meters: along / 2)
-            let kind = major >= 200 ? "provisional large" : "provisional"
-            return SearchEllipse(lat: mid.lat, lon: mid.lon, majorM: major, minorM: minor, axisDeg: bearing,
-                                 rgb: request.rgb, lines: request.lines, provisional: true, kind: kind,
-                                 faint: faint, fillAlpha: fill)
-        }
-        if let lat = request.fallbackLat, let lon = request.fallbackLon {
-            let radius = noRayRadiusM * scale
-            let kind = radius >= 200 ? "provisional large" : "provisional"
-            return SearchEllipse(lat: lat, lon: lon, majorM: radius, minorM: radius, axisDeg: 0, rgb: request.rgb,
-                                 lines: request.lines, provisional: true, kind: kind, faint: faint, fillAlpha: fill)
         }
         return nil
     }
@@ -461,7 +450,7 @@ public enum BtrxRc35 {
         return [name, "\(word) \(rssiBit)".trimmingCharacters(in: .whitespaces), reportsText]
     }
 
-    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool, name: String? = nil) -> SearchEllipse? {
+    public static func searchEllipse(_ source: BtrxBearingSource, nowUs: Int64, trend: BtrxTrend, focused: Bool, show: Bool, name: String? = nil, displayGate: Bool = true) -> SearchEllipse? {
         let rssi = source.lastRssiDbm.map { "\($0) dBm" } ?? ""
         let word: String
         switch trend {
@@ -474,25 +463,33 @@ public enum BtrxRc35 {
                      reportsLine(max(source.reportsIn, source.reportsUsed), nowUs: nowUs, lastHeardUs: source.lastHeardUs)]
         var request = EllipseRequest(show: show, focused: focused, ageUs: max(Int64(0), nowUs - source.lastHeardUs),
                                      reports: max(source.reportsIn, source.reportsUsed, 1), rgb: source.rgb, lines: lines)
+        var displayCapM = ellipseMaxEstimateMajorM
         if let e = source.estimate {
+            let major2s = Double(e.axisMajor1sM) * 2
+            if displayGate {
+                let previously = BtrxEstimateDisplayState.shared.previouslyShown(key: source.key)
+                guard BtrxEstimateDisplayState.shared.allows(key: source.key, plusMinus2sM: major2s) else { return nil }
+                displayCapM = BtrxEstimateDisplayGate.capM(previouslyShown: previously)
+            } else {
+                displayCapM = .infinity
+            }
             request.estimateLat = e.lat
             request.estimateLon = e.lon
             request.estimateMajorM = Double(e.axisMajor1sM)
             request.estimateMinorM = Double(e.axisMinor1sM)
             request.estimateAxisDeg = Double(e.axisMajorDeg)
         }
-        if let ray = source.latestRay {
-            let length = Double(ray.lengthM)
-            let range = ray.rangeM.map(Double.init).flatMap { $0 > 0 ? $0 : nil } ?? length
-            request.rayLat = ray.apexLat
-            request.rayLon = ray.apexLon
-            request.rayBearingDeg = Double(ray.centreTrueDeg)
-            request.rayLengthM = min(max(range, 1), max(length, 1))
-            request.rayHalfWidthDeg = Double(ray.halfWidthDeg)
-        }
-        request.fallbackLat = source.labelLat ?? source.strongestLat
-        request.fallbackLon = source.labelLon ?? source.strongestLon
-        return searchEllipse(request)
+        if let estimated = searchEllipse(request, displayCapM: displayCapM) { return estimated }
+        guard source.estimate == nil, request.show || request.focused else { return nil }
+        let ageMs = request.ageUs / 1_000
+        if !request.focused && ageMs >= ellipseGoneMs { return nil }
+        guard let fit = BtrxEllipseCache.shared.get(source.key),
+              fit.majorM <= ellipseMaxProvisionalMajorM else { return nil }
+        let faint = ageMs > ellipseDimMs
+        return SearchEllipse(lat: fit.lat, lon: fit.lon, majorM: fit.majorM, minorM: fit.minorM,
+                             axisDeg: fit.axisDeg, rgb: source.rgb, lines: lines, provisional: true,
+                             kind: "provisional", faint: faint,
+                             fillAlpha: faint ? ellipseFaintFillAlpha : ellipseFillAlpha)
     }
 }
 
@@ -1144,7 +1141,7 @@ public enum BtrxRayFit {
 
     /// Fitted ellipse after the heading-error floor. `apexLat`/`apexLon` are the latest ray apex.
     /// Range is the great-circle distance from that apex to the fix. No apex, or a non-finite range, leaves the axes unchanged.
-    public static func provisionalEllipse(_ fit: Ellipse, apexLat: Double?, apexLon: Double?) -> Ellipse {
+    public static func provisionalEllipse(_ fit: Ellipse, apexLat: Double?, apexLon: Double?) -> Ellipse? {
         let range: Double?
         if let apexLat, let apexLon {
             range = BtrxEllipseFloor.rangeM(apexLat: apexLat, apexLon: apexLon, fixLat: fit.lat, fixLon: fit.lon)
@@ -1152,6 +1149,7 @@ public enum BtrxRayFit {
             range = nil
         }
         let axes = BtrxEllipseFloor.apply(majorM: fit.majorM, minorM: fit.minorM, rangeM: range)
+        guard axes.majorM <= BtrxRc35.ellipseMaxProvisionalMajorM else { return nil }
         var out = fit
         out.majorM = axes.majorM
         out.minorM = axes.minorM

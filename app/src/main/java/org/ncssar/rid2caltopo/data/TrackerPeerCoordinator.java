@@ -1164,7 +1164,53 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
                 ownerByRemoteId.isEmpty() &&
                 pendingConfirmationsByRemoteId.isEmpty() &&
                 activeTrackerInteractionRequestIds.isEmpty() &&
-                !hasLiveManagedVideoStream();
+                !hasLiveManagedVideoStream() &&
+                !btrxRelayHold();
+    }
+
+    private boolean btrxRelayHold() {
+        if (!hasIncidentMap()) return false;
+        if (btrxActive) return true;
+        for (R2CMqttManager.PeerState ps : peers.values()) {
+            if (ps.online && ps.btrxActive) return true;
+        }
+        return false;
+    }
+
+    private volatile boolean btrxActive;
+    private volatile boolean pendingBtrxHeartbeat;
+
+    @NonNull public String coordinationGuid() {
+        return myGuid == null ? "" : myGuid;
+    }
+
+    private boolean hasIncidentMap() {
+        String id = mapId == null ? "" : mapId.trim();
+        return !id.isEmpty() && !id.regionMatches(true, 0, "Standalone_", 0, "Standalone_".length());
+    }
+
+    public void noteBtrxActive(boolean active) {
+        boolean next = active && hasIncidentMap();
+        if (btrxActive == next) return;
+        btrxActive = next;
+        pendingBtrxHeartbeat = true;
+        if (next) wakeForCoordinationActivity("btrx");
+        if (hasIncidentMap()) requestHeartbeat("btrx");
+    }
+
+    public void sendBtrxLobDigest(@NonNull JSONObject digest) {
+        if (!started || !isConnected() || !hasIncidentMap()) return;
+        sendJson(digest);
+    }
+
+    public int onlinePeerBtrxCount() {
+        int n = 0;
+        for (R2CMqttManager.PeerState ps : peers.values()) if (ps.online && ps.btrxActive) n++;
+        return n;
+    }
+
+    private void BtrxManagerDropPeer(String zoneGuid) {
+        org.ncssar.rid2caltopo.btrx.BtrxManager.INSTANCE.dropPeerLobs(zoneGuid);
     }
 
     private void beginTrackerInteraction(@NonNull String requestId) {
@@ -1542,6 +1588,7 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
             jo.put("appVersionCode", BuildConfig.VERSION_CODE);
             jo.put("trackerFunctionalityRelease", BuildConfig.TRACKER_FUNCTIONALITY_RELEASE);
             jo.put("caltopoRttMs", myCaltopoRttMs);
+            if (hasIncidentMap()) jo.put("btrxActive", btrxActive);
             CTDebug(TAG, String.format(Locale.US,
                     "sendHello(): mapId=%s zoneId=%s rttMs=%d",
                     mapId, myGuid, myCaltopoRttMs));
@@ -1564,9 +1611,10 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         JSONObject jo = new JSONObject();
         try {
             heartbeatSendQueued = false;
-            if (shouldSkipIntervalHeartbeat()) {
+            if (shouldSkipIntervalHeartbeat() && !pendingBtrxHeartbeat) {
                 return;
             }
+            pendingBtrxHeartbeat = false;
             if (lastHeartbeatSeqSent > lastHeartbeatSeqAcked) {
                 long ackAgeMs = nowMs() - lastHeartbeatSentAtMs;
                 if (ackAgeMs > TrackerReconnectPolicy.HEARTBEAT_ACK_TIMEOUT_MS) {
@@ -1587,6 +1635,7 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
             putFinite(jo, "lat", myLat);
             putFinite(jo, "lng", myLon);
             jo.put("caltopoRttMs", myCaltopoRttMs);
+            if (hasIncidentMap()) jo.put("btrxActive", btrxActive);
             // Coarse presence only — never log precise coordinates.
             String hbMsg = String.format(Locale.US,
                     "sendHeartbeat(): mapId=%s zoneId=%s hasFix=%s rttMs=%d",
@@ -1606,7 +1655,11 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         if (suppressScheduledHeartbeatRequestsForTesting) return;
         if (!started || !isConnected()) return;
         if ("position".equals(reason) && isIdleEligible()) return;
-        if (heartbeatSendQueued) return;
+        if (heartbeatSendQueued && !"btrx".equals(reason)) return;
+        if ("btrx".equals(reason) && lastHeartbeatSeqSent > lastHeartbeatSeqAcked) {
+            pendingBtrxHeartbeat = true;
+            return;
+        }
 
         long nowMs = nowMs();
         long gapMs = nowMs - lastHeartbeatSentAtMs;
@@ -1905,6 +1958,9 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
                     break;
                 case "peer_traffic_position":
                     onPeerTrafficShadow(jo);
+                    break;
+                case "peer_btrx_lob_digest":
+                    org.ncssar.rid2caltopo.btrx.BtrxManager.INSTANCE.notePeerLob(jo);
                     break;
                 case "traffic_schedule":
                     onTrafficSchedule(jo);
@@ -2438,6 +2494,8 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
                 ps.caltopoRttMs = zone.optLong("caltopoRttMs", 2_000L);
                 ps.lastSeenMs = zone.optLong("lastSeenMs", nowMs());
                 ps.online = zone.optBoolean("online", true);
+                ps.btrxActive = zone.optBoolean("btrxActive", false);
+                if (!ps.btrxActive) BtrxManagerDropPeer(zoneGuid);
                 onlinePeer |= ps.online;
                 peers.put(zoneGuid, ps);
             }

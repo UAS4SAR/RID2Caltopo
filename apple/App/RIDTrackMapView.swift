@@ -5,6 +5,7 @@ import MapKit
 import R2CAppleRadios
 import R2CCore
 import SwiftUI
+import UIKit
 
 private let unresolvedAppleMapRegion = MKCoordinateRegion(
     center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
@@ -350,6 +351,7 @@ private final class AppleMapArtifactModel: ObservableObject {
         Self.visibilityPreferences.prepareLegacyMigration(domainAndPort: configuration.domainAndPort)
         configurationFingerprint = fingerprint
         configuredMapID = configuration.mapID
+        BtrxSearcherHub.noteMapId(configuration.mapID)
         configuredVisibilityScope = scope
         configuredSource = configuration
         refreshTask?.cancel()
@@ -362,6 +364,7 @@ private final class AppleMapArtifactModel: ObservableObject {
             hiddenItemIDs = []
             snapshot = CaltopoArtifactSnapshot()
             featureStore = CaltopoArtifactFeatureStore()
+            BtrxSearcherHub.clear?()
             lastSuccessfulCursorMilliseconds = 0
             fullReloadRequested = false
         }
@@ -550,6 +553,12 @@ private final class AppleMapArtifactModel: ObservableObject {
             let (updatedStore, value) = try await Task.detached(priority: .userInitiated) {
                 var updatedStore = previousStore
                 updatedStore.apply(changes, replacing: fullReconciliation)
+                let nowMs = Int64(requestStartedAt.timeIntervalSince1970 * 1_000)
+                if fullReconciliation {
+                    BtrxSearcherHub.apply?(updatedStore.featuresByID, [], true, nowMs)
+                } else {
+                    BtrxSearcherHub.apply?(changes.featuresByID, Array(changes.deletedFeatureIDs), false, nowMs)
+                }
                 return (updatedStore, try updatedStore.snapshot())
             }.value
             guard !Task.isCancelled, mapID == configuredMapID else { return }
@@ -1451,6 +1460,15 @@ struct RIDTrackMapView: View {
             artifacts.configure(configuration)
         }
         .modifier(CalTopoArtifactRefreshLifecycleModifier(artifacts: artifacts))
+        .onChange(of: pendingSnapshot != nil) { _, open in
+            OperationalModalQuiet.setClueFormOpen(open)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            OperationalModalQuiet.setKeyboardVisible(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            OperationalModalQuiet.setKeyboardVisible(false)
+        }
         .onAppear {
             // Restore Download Map for a running download unless the operator hid it (Android keeps
             // the same shown/hidden state in its coordinator).
@@ -1985,6 +2003,10 @@ struct RIDTrackMapView: View {
                         if sessionMuted { center.bearing.releaseSessionMute(src.key) }
                         center.bearing.setMuted([src.key], muted: !actionMuted)
                         btrxSourceAction = nil
+                    }
+                    if btrxCenter?.searcher.enabled == true, let src = btrxActionSource {
+                        Button("Mark Subject") { btrxCenter?.markSearcherSubject(src); btrxSourceAction = nil }
+                        Button("Mark Team") { btrxCenter?.markSearcherTeam(src); btrxSourceAction = nil }
                     }
                     Button(btrxActionFocused ? BtrxRc39Display.unfocus : BtrxRc39Display.focus) {
                         if btrxActionFocused {
@@ -3853,6 +3875,7 @@ private struct ClueSubmissionView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", action: onCancel) }
             }
             .onAppear {
+                OperationalModalQuiet.setClueFormOpen(true)
                 DispatchQueue.main.async {
                     focusedField = gimbalFromSei ? .title : .gimbal
                 }
@@ -3871,6 +3894,9 @@ private struct ClueSubmissionView: View {
                     AppleLog.info("Clue", "Clue captured on an ignored flight remoteId=\(selectedAircraftID); asking to publish it")
                     showIgnoredFlightPrompt = true
                 }
+            }
+            .onDisappear {
+                OperationalModalQuiet.setClueFormOpen(false)
             }
             .onChange(of: focusedField) {
                 if focusedField == .gimbal {
@@ -6103,7 +6129,8 @@ private struct OperationalMKMapView: UIViewRepresentable {
             let annotationApplyDue = AircraftMapAnnotationUpdatePolicy.shouldApply(
                 now: ProcessInfo.processInfo.systemUptime,
                 lastAppliedAt: lastAircraftAnnotationApplyAt > 0 ? lastAircraftAnnotationApplyAt : nil,
-                structuralChange: structuralAnnotationChange
+                structuralChange: structuralAnnotationChange,
+                quiet: OperationalModalQuiet.isQuiet
             )
             // RID position ticks must not reconfigure every annotation on every MainActor pass.
             let aircraftChanged = structuralAnnotationChange || (annotationsChanged && annotationApplyDue)
@@ -6127,6 +6154,8 @@ private struct OperationalMKMapView: UIViewRepresentable {
             }
 
             if aircraftChanged {
+            let annotationApplyStarted = ProcessInfo.processInfo.systemUptime
+            var pendingAnnotationAdds: [AircraftAnnotation] = []
             let renderCoordinates = Dictionary(uniqueKeysWithValues: tracks.compactMap { track -> (String, CLLocationCoordinate2D)? in
                 guard let points = renderInputByAircraftID[track.aircraftID]?.points,
                       let latest = points.last else { return nil }
@@ -6281,24 +6310,32 @@ private struct OperationalMKMapView: UIViewRepresentable {
                             annotation.lastVisualKey,
                             nextVisual
                         )
-                    annotation.update(
-                        coordinate: aircraftCoordinate,
-                        title: display.title,
-                        heading: travelBearingDegrees,
-                        cameraFov: cameraFovByAircraftID[track.aircraftID],
-                        color: iconColor,
-                        inset: inset,
-                        labelSide: nextVisual.labelSide,
-                        statusText: nextVisual.statusText,
-                        labelLayout: labelLayouts[track.aircraftID],
-                        anchorScreen: MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y),
-                        focused: nextVisual.focused,
-                        positionIconAlpha: nextVisual.positionIconAlpha
-                    )
-                    annotation.lastVisualKey = nextVisual
-                    if aircraftAnnotationsByRemoteID[track.aircraftID] == nil {
+                    let alreadyOnMap = aircraftAnnotationsByRemoteID[track.aircraftID] != nil
+                    if alreadyOnMap && visuallyUnchanged {
+                        // Keep label placement current after a pan without touching the MapKit coordinate.
+                        annotation.cameraFov = cameraFovByAircraftID[track.aircraftID]
+                        annotation.labelLayout = labelLayouts[track.aircraftID]
+                        annotation.anchorScreen = MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y)
+                    } else {
+                        annotation.update(
+                            coordinate: aircraftCoordinate,
+                            title: display.title,
+                            heading: travelBearingDegrees,
+                            cameraFov: cameraFovByAircraftID[track.aircraftID],
+                            color: iconColor,
+                            inset: inset,
+                            labelSide: nextVisual.labelSide,
+                            statusText: nextVisual.statusText,
+                            labelLayout: labelLayouts[track.aircraftID],
+                            anchorScreen: MapScreenPoint(x: anchorPoint.x, y: anchorPoint.y),
+                            focused: nextVisual.focused,
+                            positionIconAlpha: nextVisual.positionIconAlpha
+                        )
+                        annotation.lastVisualKey = nextVisual
+                    }
+                    if !alreadyOnMap {
                         aircraftAnnotationsByRemoteID[track.aircraftID] = annotation
-                        map.addAnnotation(annotation)
+                        pendingAnnotationAdds.append(annotation)
                     } else if !visuallyUnchanged,
                               let view = map.view(for: annotation) as? AircraftAnnotationView {
                         view.configure(annotation)
@@ -6306,29 +6343,38 @@ private struct OperationalMKMapView: UIViewRepresentable {
                     if let receivedAt = renderedPoints.last?.receivedAt,
                        positionTimingByAircraftID[track.aircraftID] != receivedAt {
                         positionTimingByAircraftID[track.aircraftID] = receivedAt
-                        if !visuallyUnchanged {
-                            ClueTerrainDiagnostics.noteMainWork("map.annot")
-                            if LogThrottle.shouldLog(key: "rid.annotation_update", intervalMs: 60_000) {
-                                let receivedMs = Int64(receivedAt.timeIntervalSince1970 * 1_000)
-                                AppleLog.debug(
-                                    "RIDTiming",
-                                    "stage=annotation_update aircraft=\(track.aircraftID) inset=\(inset) receivedMs=\(receivedMs) receiveToAnnotationMs=\(Int(Date().timeIntervalSince(receivedAt) * 1_000))"
-                                )
-                            }
+                        if !visuallyUnchanged,
+                           LogThrottle.shouldLog(key: "rid.annotation_update", intervalMs: 60_000) {
+                            let receivedMs = Int64(receivedAt.timeIntervalSince1970 * 1_000)
+                            AppleLog.debug(
+                                "RIDTiming",
+                                "stage=annotation_update aircraft=\(track.aircraftID) inset=\(inset) receivedMs=\(receivedMs) receiveToAnnotationMs=\(Int(Date().timeIntervalSince(receivedAt) * 1_000))"
+                            )
                         }
                     }
                     renderedAircraftIDs.insert(track.aircraftID)
                 }
             }
+            if !pendingAnnotationAdds.isEmpty {
+                map.addAnnotations(pendingAnnotationAdds)
+            }
             let retiredAircraftIDs = Set(aircraftAnnotationsByRemoteID.keys)
                 .subtracting(renderedAircraftIDs)
+            var pendingAnnotationRemoves: [AircraftAnnotation] = []
             for remoteID in retiredAircraftIDs {
                 positionTimingByAircraftID.removeValue(forKey: remoteID)
                 guard let annotation = aircraftAnnotationsByRemoteID.removeValue(forKey: remoteID) else {
                     continue
                 }
-                map.removeAnnotation(annotation)
+                pendingAnnotationRemoves.append(annotation)
             }
+            if !pendingAnnotationRemoves.isEmpty {
+                map.removeAnnotations(pendingAnnotationRemoves)
+            }
+            ClueTerrainDiagnostics.noteMainWork(
+                "map.annot",
+                durationMs: (ProcessInfo.processInfo.systemUptime - annotationApplyStarted) * 1_000
+            )
             }
 
             // Follow centering is independent of annotation Equatable so resume-epoch /
@@ -8161,11 +8207,14 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let nowUs: () -> Int64
     static let pinRadiusPt: CGFloat = 9
     private var display = BtrxBearingDisplay()
+    private var lastDisplayAt: TimeInterval = 0
+    private var displayScheduled = false
     private let labelHits = BtrxRc39Display.LabelHits()
     /// Display-only smoothing of the drawn estimate marker, its ellipses and its label.
     private let displaySmoother = BtrxDisplaySmoother()
     /// Drone name/telemetry label boxes as map rects (main thread sets; draw reads).
     private var obstacles: [MKMapRect] = []
+    private var searcher = BtrxSearcherUiState()
 
     /// Main thread: Developer Tools thresholds and the drone label boxes; redraws.
     func setLayout(display: BtrxBearingDisplay, obstacles: [MKMapRect]) {
@@ -8173,7 +8222,14 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         let changed = display != self.display || !obstacles.elementsEqual(self.obstacles, by: MKMapRectEqualToRect)
         self.display = display; self.obstacles = obstacles
         lock.unlock()
-        if changed { setNeedsDisplay() }
+        if changed { requestDisplay() }
+    }
+
+    func setSearcher(_ state: BtrxSearcherUiState) {
+        lock.lock()
+        searcher = state
+        lock.unlock()
+        requestDisplay()
     }
 
     init(overlay: MKOverlay, nowUs: @escaping () -> Int64) {
@@ -8192,7 +8248,28 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         labelNames = names
         labelCategories = categories
         lock.unlock()
-        setNeedsDisplay()
+        requestDisplay()
+    }
+
+    /// Redraw now, or at most once a second while modal text entry is open.
+    private func requestDisplay() {
+        let quiet = OperationalModalQuiet.isQuiet
+        let interval = quiet ? OperationalModalQuiet.quietOverlayInterval : 0
+        let now = ProcessInfo.processInfo.systemUptime
+        if interval <= 0 || now - lastDisplayAt >= interval {
+            lastDisplayAt = now
+            setNeedsDisplay()
+            return
+        }
+        guard !displayScheduled else { return }
+        displayScheduled = true
+        let delay = max(0, interval - (now - lastDisplayAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.displayScheduled = false
+            self.lastDisplayAt = ProcessInfo.processInfo.systemUptime
+            self.setNeedsDisplay()
+        }
     }
 
     static func image(of snap: BtrxBearingSnapshot) -> CGImage? {
@@ -8305,32 +8382,44 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden || mode == .lastHeard { continue }
+            if searcher.enabled, let view = searcher.byKey[s.key], BtrxTierStyle.hiddenFromMap(tier: view.tier, showSearchers: searcher.showSearchers) { continue }
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
             let area: Double
             if let e = s.estimate {
                 area = Double(e.axisMajor1sM) * Double(e.axisMinor1sM)
-            } else if let fit = BtrxEllipseCache.shared.get(s.key) {
+            } else if let fit = BtrxEllipseCache.shared.get(s.key), fit.majorM <= BtrxRc35.ellipseMaxProvisionalMajorM {
                 area = fit.majorM * fit.minorM
-            } else if s.latestRay != nil {
-                area = 400 * 400
             } else {
                 continue
             }
             ellipseAreas.append((s.key, area, focused))
         }
-        let ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
-            .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
+        let ellipseLabels: Set<UInt64>
+        if searcher.enabled {
+            ellipseLabels = BtrxTierStyle.ellipseLabelKeys(candidates: ellipseAreas.map { key, area, focused in
+                let view = searcher.byKey[key]
+                return .init(key: key, tier: view?.tier ?? .t1Priority, labelShown: true, area: area, focused: focused)
+            }, showSearchers: searcher.showSearchers)
+        } else {
+            ellipseLabels = Set(ellipseAreas.filter { $0.2 }.map { $0.0 })
+                .union(ellipseAreas.filter { !$0.2 }.sorted { $0.1 < $1.1 }.prefix(3).map { $0.0 })
+        }
         func addLabel(_ s: BtrxBearingSource, _ text: String, _ a: CGPoint, estimate: Bool, ellipseOnly: Bool, plusMinus: Float) {
             let size = Self.labelSize(text, px: px, icon: true)
             let id = Int64(bitPattern: s.key)
             items.append(BtrxLabelLayout.Item(id: id, anchorX: Float(a.x), anchorY: Float(a.y), width: Float(size.width),
-                                              height: Float(size.height), priority: BtrxBearingView.labelPriority(s, snap, category: categories[s.key] ?? BtrxCategory.unknown)))
+                                              height: Float(size.height), priority: {
+                                                  let base = BtrxBearingView.labelPriority(s, snap, category: categories[s.key] ?? BtrxCategory.unknown)
+                                                  guard searcher.enabled, let view = searcher.byKey[s.key] else { return base }
+                                                  return BtrxTierStyle.labelPriority(base: base, tier: view.tier, override: view.override, focused: BtrxBearingView.keyFocused(s, focusKey: snap.focusKey))
+                                              }()))
             labelMeta[id] = LabelMeta(text: text, category: categories[s.key] ?? BtrxCategory.unknown, rgb: s.rgb, anchor: a,
                                       estimate: estimate, ellipseOnly: ellipseOnly, plusMinus: plusMinus)
         }
         for s in snap.sources {
             let mode = BtrxBearingView.drawMode(s, snap, listen: listen)
             if mode == .hidden { continue }
+            if searcher.enabled, let view = searcher.byKey[s.key], BtrxTierStyle.hiddenFromMap(tier: view.tier, showSearchers: searcher.showSearchers) { continue }
             if mode == .lastHeard {
                 drawLastHeard(s, snap: snap, px: px, name: names[s.key], in: ctx) { source, text, at in
                     addLabel(source, text, at, estimate: false, ellipseOnly: false, plusMinus: .nan)
@@ -8341,32 +8430,38 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
             // Nov 23: not heard for 25 s fades out by 60 s (the engine fades the shading alike).
             let presence = BtrxStaleness.presence(s, nowUs: snap.tUs)
             let focused = BtrxBearingView.keyFocused(s, focusKey: snap.focusKey)
-            let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key))
+            let suffix = searcher.enabled ? (searcher.byKey[s.key].map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: Int(s.rgb), override: $0.override).suffix } ?? "") : ""
+            let labelText = BtrxRc477.mapLabelText(name: names[s.key] ?? s.uiName, rssiDbm: s.lastRssiDbm, trend: BtrxTrendCache.shared.get(s.key)) + suffix
             ctx.saveGState()
             defer { ctx.restoreGState() }
             ctx.setAlpha(CGFloat(presence))
             let color = UIColor(red: CGFloat((s.rgb >> 16) & 0xFF) / 255, green: CGFloat((s.rgb >> 8) & 0xFF) / 255,
                                 blue: CGFloat(s.rgb & 0xFF) / 255, alpha: 1)
-            let ageMs = max(Int64(0), (snap.tUs - s.lastHeardUs) / 1_000)
-            var search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
+            let search = BtrxRc35.searchEllipse(s, nowUs: snap.tUs, trend: BtrxTrendCache.shared.get(s.key),
                                                  focused: focused, show: mode == .full || mode == .dim, name: names[s.key])
-            if s.estimate == nil, let fit = BtrxEllipseCache.shared.get(s.key), focused || ageMs < BtrxRc35.ellipseGoneMs {
-                let faint = ageMs > BtrxRc35.ellipseDimMs
-                search = BtrxRc35.SearchEllipse(lat: fit.lat, lon: fit.lon, majorM: fit.majorM, minorM: fit.minorM,
-                                               axisDeg: fit.axisDeg, rgb: s.rgb, lines: search?.lines ?? [],
-                                               provisional: true, kind: "provisional", faint: faint,
-                                               fillAlpha: faint ? BtrxRc35.ellipseFaintFillAlpha : BtrxRc35.ellipseFillAlpha)
-            }
             if let search, mode != .lastHeard {
                 let path = ellipsePath(search.lat, search.lon, Float(search.majorM), Float(search.minorM), Float(search.axisDeg))
                 let thin = !focused
+                let view = searcher.enabled ? searcher.byKey[s.key] : nil
+                let paint = view.map { BtrxTierStyle.paint(tier: $0.tier, sourceRgb: Int(s.rgb), override: $0.override) }
+                let drawColor: UIColor
+                if let paint {
+                    drawColor = UIColor(red: CGFloat((paint.rgb >> 16) & 0xFF) / 255, green: CGFloat((paint.rgb >> 8) & 0xFF) / 255,
+                                        blue: CGFloat(paint.rgb & 0xFF) / 255, alpha: 1)
+                } else {
+                    drawColor = color
+                }
                 ctx.addPath(path)
-                ctx.setFillColor(color.withAlphaComponent(search.fillAlpha * (thin ? 0.55 : 1) * (dim ? 0.45 : 1)).cgColor)
+                let fill = paint.map { CGFloat($0.fillAlpha) / 255 } ?? (search.fillAlpha * (thin ? 0.55 : 1))
+                ctx.setFillColor(drawColor.withAlphaComponent(fill * (dim ? 0.45 : 1)).cgColor)
                 ctx.fillPath()
                 ctx.addPath(path)
-                ctx.setStrokeColor(color.withAlphaComponent((search.faint ? 0.35 : (thin ? 0.55 : 0.9)) * (dim ? 0.45 : 1)).cgColor)
-                ctx.setLineWidth((thin ? 1.5 : 2.5) * px)
+                let stroke = paint.map { CGFloat($0.strokeAlpha) / 255 } ?? ((search.faint ? 0.35 : (thin ? 0.55 : 0.9)))
+                ctx.setStrokeColor(drawColor.withAlphaComponent(stroke * (dim ? 0.45 : 1)).cgColor)
+                ctx.setLineWidth(CGFloat(paint?.strokeWidthPt ?? (thin ? 1.5 : 2.5)) * px)
+                if paint?.dashed == true { ctx.setLineDash(phase: 0, lengths: [4 * px, 4 * px]) }
                 ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
             }
             if BtrxRc39Display.showBearingRays, BtrxBearingDrawLog.included(s, focusKey: snap.focusKey, nowUs: now, listen: listen), let ray = s.latestRay {
                 let age = now - ray.tUs
@@ -8748,6 +8843,7 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
         renderer?.setLayout(display: center?.bearingDisplay ?? BtrxBearingDisplay(), obstacles: droneLabelRects(map))
         let maps = labelMaps(snap)
         renderer?.show(snap, names: maps.names, categories: maps.categories)
+        if let center { renderer?.setSearcher(center.searcher) }
         center?.bearing.noteRendered(snap.seq)
         updateFadeTimer()
     }
@@ -8777,7 +8873,10 @@ final class BtrxBearingMapController: NSObject, UIGestureRecognizerDelegate {
     private func updateFadeTimer() {
         let fading = renderer?.hasFadingRay(nowUs: center?.bearing.nowUs() ?? 0) ?? false
         if fading, fadeTimer == nil {
-            fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            let interval = OperationalModalQuiet.isQuiet
+                ? OperationalModalQuiet.quietOverlayInterval
+                : OperationalModalQuiet.normalOverlayInterval
+            fadeTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.renderer?.setNeedsDisplay()

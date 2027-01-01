@@ -99,6 +99,10 @@ object BtrxBearingNative : BtrxBearingEngine {
     const val META_FINE_NORTH = 12
     const val META_STATS = 16
     const val META_TRAIL_COUNT = 112
+    /** Wrapper-only: C snapshot launch point. ABI 8 unchanged. */
+    const val META_LAUNCH_VALID = 105
+    const val META_LAUNCH_LAT = 106
+    const val META_LAUNCH_LON = 107
     /** ABI 3: bits 1 = focus active, 2 = hide others; then the class mask and company id (-1 none). */
     const val META_FOCUS_BITS = 113
     const val META_FOCUS_CLASS_MASK = 114

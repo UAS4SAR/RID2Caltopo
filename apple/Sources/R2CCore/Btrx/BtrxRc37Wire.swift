@@ -401,4 +401,74 @@ public enum BtrxRc37Wire {
         }
         return best
     }
+
+    public static let sessVersion = 1
+    public static let sessOpClear = 0
+    public static let sessOpAdd = 1
+    public static let sessOpRemove = 2
+    public static let sessOpReplace = 3
+    public static let sessMaxIds = 100
+    public static let sessAckLen = 12
+    public static let sessTtlMin = 15
+    public static let sessTableMax = 512
+
+    public struct SessionIgnoreAck: Equatable, Sendable {
+        public var version: Int, op: Int, batchSeq: Int, ok: Int
+        public var applied: Int, skipped: Int, total: Int, crc16: Int, sessGen: Int
+    }
+
+    public static func encodeSessionIgnore(op: Int, batchSeq: Int, ttlMin: Int, ids: [Int]) throws -> [UInt8] {
+        if ids.count > sessMaxIds { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE count \(ids.count) > \(sessMaxIds)") }
+        if op == sessOpClear && !ids.isEmpty { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE CLEAR requires count 0") }
+        var p = [UInt8](repeating: 0, count: 5 + 2 * ids.count)
+        p[0] = UInt8(sessVersion)
+        p[1] = UInt8(truncatingIfNeeded: op)
+        p[2] = UInt8(truncatingIfNeeded: batchSeq)
+        p[3] = UInt8(truncatingIfNeeded: ttlMin)
+        p[4] = UInt8(ids.count)
+        for i in ids.indices {
+            let id = ids[i] & 0xFFFF
+            p[5 + 2 * i] = UInt8(id & 0xFF)
+            p[6 + 2 * i] = UInt8((id >> 8) & 0xFF)
+        }
+        return p
+    }
+
+    public static func parseSessionIgnoreAck(_ p: [UInt8]) throws -> SessionIgnoreAck {
+        if p.count < sessAckLen { throw BtrxProtocol.PayloadError(message: "SESSION_IGNORE_ACK too short (\(p.count) < \(sessAckLen))") }
+        func u16(_ i: Int) -> Int { Int(p[i]) | (Int(p[i + 1]) << 8) }
+        return SessionIgnoreAck(version: Int(p[0]), op: Int(p[1]), batchSeq: Int(p[2]), ok: Int(p[3]),
+                                applied: Int(p[4]), skipped: Int(p[5]), total: u16(6), crc16: u16(8), sessGen: u16(10))
+    }
+
+    public static func sessionTableCrc(_ entries: [(Int, [UInt8])]) -> Int {
+        if entries.isEmpty { return 0xFFFF }
+        let rows = entries.map { type, mac -> [UInt8] in
+            var row = [UInt8](repeating: 0, count: 7)
+            row[0] = UInt8(truncatingIfNeeded: type)
+            for i in 0..<6 { row[1 + i] = i < mac.count ? mac[i] : 0 }
+            return row
+        }.sorted { a, b in
+            for i in 0..<7 where a[i] != b[i] { return a[i] < b[i] }
+            return false
+        }
+        var buf: [UInt8] = []
+        buf.reserveCapacity(rows.count * 7)
+        for row in rows { buf.append(contentsOf: row) }
+        return BtrxProtocol.crc16(buf)
+    }
+
+    public static func maxSessionIgnoreIds(channel: Int = 1) -> Int {
+        var best = 0
+        for n in 0...sessMaxIds {
+            let ids = n == 0 ? [Int]() : Array(1...n)
+            let frame = BtrxProtocol.sessionIgnoreFrame(seq: 1, podId: 1, op: sessOpAdd, batchSeq: 1, ttlMin: sessTtlMin, ids: ids)
+            if frame.count > BtrxClient.maxSendFrame { break }
+            let radio = MeshtasticPhoneAPI.toRadioPacket(to: 1, packetId: 1, portnum: BtrxProtocol.privateAppPort,
+                                                         payload: frame, channel: channel, hopLimit: 0)
+            if radio.count > BtrxClient.maxToRadioBLE { break }
+            best = n
+        }
+        return best
+    }
 }

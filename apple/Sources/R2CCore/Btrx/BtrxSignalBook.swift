@@ -52,6 +52,11 @@ public final class BtrxSignalBook {
         public let remapped: [Int]
         public let links: [Link]
         public let log: String
+        /// Fingerprint matches even when the old id has no Decision. `(newId, oldId)`.
+        public let fingerprintLinks: [(Int, Int)]
+        public init(have: [BtrxRc37Wire.SignalPair], remapped: [Int], links: [Link], log: String, fingerprintLinks: [(Int, Int)] = []) {
+            self.have = have; self.remapped = remapped; self.links = links; self.log = log; self.fingerprintLinks = fingerprintLinks
+        }
     }
 
     private struct MapRow {
@@ -119,6 +124,7 @@ public final class BtrxSignalBook {
         var have: [BtrxRc37Wire.SignalPair] = []
         var remapped: [Int] = []
         var links: [Link] = []
+        var fingerprintLinks: [(Int, Int)] = []
         var parts: [String] = []
         for e in frame.entries {
             let addr = Addr(mac: e.mac, type: e.addrType)
@@ -144,9 +150,12 @@ public final class BtrxSignalBook {
                     let old = idByFingerprint[fp]
                     fingerprintOf[e.srcId] = fp
                     idByFingerprint[fp] = e.srcId
-                    if let old, old != e.srcId, let d = decisionById[old] {
-                        decisionById[e.srcId] = d
-                        links.append(Link(newId: e.srcId, oldId: old, decision: d))
+                    if let old, old != e.srcId {
+                        fingerprintLinks.append((e.srcId, old))
+                        if let d = decisionById[old] {
+                            decisionById[e.srcId] = d
+                            links.append(Link(newId: e.srcId, oldId: old, decision: d))
+                        }
                     }
                 }
             }
@@ -155,7 +164,8 @@ public final class BtrxSignalBook {
         }
         let bad = frame.badTags > 0 ? " badTags=\(frame.badTags)" : " badTags=0"
         return Result(have: have, remapped: remapped, links: links,
-                      log: "NEW_SIGNAL n=\(frame.entries.count)\(bad) recs=[\(parts.joined(separator: ", "))]")
+                      log: "NEW_SIGNAL n=\(frame.entries.count)\(bad) recs=[\(parts.joined(separator: ", "))]",
+                      fingerprintLinks: fingerprintLinks)
     }
 
     /// Ids seen in SRC_REPORT with no mapping. Op 1 goes out only after ``unmappedMs``

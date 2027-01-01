@@ -70,13 +70,16 @@ class BtrxBearingViewTest {
 
     @Test
     fun thresholdsHideWideEstimatesAndThinLabels() {
+        BtrxEstimateDisplayState.reset()
         val d = BtrxBearingDisplay()
         assertEquals(50, d.maxPlusMinusM); assertEquals(5, d.minReports)
         assertTrue(BtrxBearingView.estimateShown(src(1, pm = 50f), d, 0L))
         assertFalse(BtrxBearingView.estimateShown(src(1, pm = 51f), d, 0L))
-        assertTrue(BtrxBearingView.estimateShown(src(1, pm = 90f), d, 1L))                  // focused: always
+        assertTrue(BtrxBearingView.estimateShown(src(1, pm = 90f), d, 1L))                  // focused, inside the 100 m gate
         assertTrue(BtrxBearingView.estimateShown(src(1, pm = 90f), d.copy(maxPlusMinusM = 0), 0L)) // no limit
         assertFalse(BtrxBearingView.estimateShown(src(1, pm = null), d, 0L))
+        assertFalse(BtrxBearingView.estimateShown(src(2, pm = 101f), d, 2L))
+        assertFalse(BtrxBearingView.estimateShown(src(2, pm = 101f), d.copy(maxPlusMinusM = 0), 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 5), d, 0L))
         assertFalse(BtrxBearingView.labelShown(src(1, reports = 4), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 1, pinned = true), d, 0L))
@@ -90,6 +93,7 @@ class BtrxBearingViewTest {
         // An estimate wider than the limit is not drawn, so its unfocused label is not drawn either.
         assertFalse(BtrxBearingView.labelShown(src(1, reports = 25, pm = 90f), d, 0L))
         assertTrue(BtrxBearingView.labelShown(src(1, reports = 25, pm = 90f), d, 1L))
+        assertTrue(BtrxBearingView.labelShown(src(3, reports = 1, pm = 120f), d, 3L))
         assertEquals(BtrxBearingDisplay(0, 1), BtrxBearingDisplay(-3, 0).clamped())
         assertEquals(BtrxBearingDisplay(100, 30), BtrxBearingDisplay(400, 99).clamped())
         assertEquals(BtrxBearingDisplay(10, 5), BtrxBearingDisplay(4, 5).clamped())
@@ -98,6 +102,23 @@ class BtrxBearingViewTest {
         assertEquals(110f, BtrxBearingView.sliderFromMaxPm(0))
         assertEquals("no limit", BtrxBearingView.maxPlusMinusText(0))
         assertEquals("±50 m", BtrxBearingView.maxPlusMinusText(50))
+    }
+
+    @Test
+    fun estimateDisplayGateHidesAbove100mAndHoldsUntil110m() {
+        BtrxEstimateDisplayState.reset()
+        assertEquals(100.0, BtrxRc35.ELLIPSE_MAX_ESTIMATE_MAJOR_M, 0.0)
+        assertEquals(110.0, BtrxRc35.ELLIPSE_ESTIMATE_HYSTERESIS_MAJOR_M, 0.0)
+        assertEquals(BtrxRc35.ELLIPSE_MAX_ESTIMATE_MAJOR_M, BtrxRc35.ELLIPSE_MAX_PROVISIONAL_MAJOR_M, 0.0)
+        val open = BtrxBearingDisplay(maxPlusMinusM = 0)
+        assertFalse(BtrxBearingView.estimateShown(src(9, pm = 101f), open, 9L))
+        assertTrue(BtrxBearingView.estimateShown(src(9, pm = 100f), open, 9L))
+        assertTrue(BtrxBearingView.estimateShown(src(9, pm = 105f), open, 9L))
+        assertTrue(BtrxBearingView.estimateShown(src(9, pm = 110f), open, 9L))
+        assertFalse(BtrxBearingView.estimateShown(src(9, pm = 111f), open, 9L))
+        assertFalse(BtrxBearingView.estimateShown(src(9, pm = 105f), open, 9L))
+        assertTrue(BtrxBearingView.estimateShown(src(9, pm = 100f), open, 0L))
+        BtrxEstimateDisplayState.reset()
     }
 
     @Test

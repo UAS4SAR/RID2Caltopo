@@ -368,7 +368,16 @@ class BtrxPodMutePlanner {
             for (p in keep) pending += p
             return BtrxPodMuteSync.Step(emptyList(), logs, warnings())
         }
-        queueDiff()
+        // One MUTE_CLEAR plus re-adding the user's mutes beats dribbling a MUTE_REMOVE
+        // per temporary id at 4 frames/sec. Equal cost keeps the per-id removes.
+        if (1 + desired.size < beforeTemp.size) {
+            pending.clear()
+            pending += BtrxPodMuteSync.Send(BtrxProtocol.MUTE_CLEAR, 0, "-", "-", reason)
+            for (s in desired) pending += sendAdd(s, reason)
+            logs += "BBMUTE pinpoint_temp clear temps=${beforeTemp.size} user=${desired.size}"
+        } else {
+            queueDiff()
+        }
         return finish(nowMs, logs)
     }
 

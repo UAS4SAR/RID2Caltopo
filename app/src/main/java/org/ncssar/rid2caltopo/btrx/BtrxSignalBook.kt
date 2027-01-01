@@ -41,6 +41,8 @@ class BtrxSignalBook {
         val remapped: List<Int>,
         val links: List<Link>,
         val log: String,
+        /** Fingerprint matches even when the old id has no Decision. newId to oldId. */
+        val fingerprintLinks: List<Pair<Int, Int>> = emptyList(),
     )
 
     private class MapRow(val addr: Addr, val pdu: Int, val coded: Boolean, var infoHash: Int, var full: Boolean)
@@ -97,6 +99,7 @@ class BtrxSignalBook {
         val have = ArrayList<BtrxRc37Wire.SignalPair>(frame.entries.size)
         val remapped = ArrayList<Int>()
         val links = ArrayList<Link>()
+        val fingerprintLinks = ArrayList<Pair<Int, Int>>()
         val parts = ArrayList<String>()
         for (e in frame.entries) {
             val addr = Addr(e.mac.copyOf(), e.addrType)
@@ -123,6 +126,7 @@ class BtrxSignalBook {
                     fingerprintOf[e.srcId] = fp
                     idByFingerprint[fp] = e.srcId
                     if (old != null && old != e.srcId) {
+                        fingerprintLinks += e.srcId to old
                         decisionById[old]?.let { d ->
                             decisionById[e.srcId] = d
                             links += Link(e.srcId, old, d)
@@ -134,7 +138,7 @@ class BtrxSignalBook {
             parts += entryLog(e)
         }
         val bad = if (frame.badTags > 0) " badTags=${frame.badTags}" else " badTags=0"
-        return Result(have, remapped, links, "NEW_SIGNAL n=${frame.entries.size}$bad recs=[${parts.joinToString(", ")}]")
+        return Result(have, remapped, links, "NEW_SIGNAL n=${frame.entries.size}$bad recs=[${parts.joinToString(", ")}]", fingerprintLinks)
     }
 
     /**

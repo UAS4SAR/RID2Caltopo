@@ -573,6 +573,7 @@ class BtrxClient(
         const val DROPPED_LOG_LIMIT = 5
         val ALWAYS_LOGGED = setOf(
             P.SRC_REPORT, P.NEW_SIGNAL, P.MUTE_ACK, P.GATTQ_CFG,
+            P.SESSION_IGNORE, P.SESSION_IGNORE_ACK,
             P.PAIR_REQ, P.PAIR_ACK, P.KEY_ACK, P.DESK_PAIR, P.ROLE_REPORT, P.IMU_CAL_ACK, P.CONFIRM_REQ, P.POD_KEYS,
             P.TIME_PING, P.TIME_PONG, P.CTRL_ACK,
         )

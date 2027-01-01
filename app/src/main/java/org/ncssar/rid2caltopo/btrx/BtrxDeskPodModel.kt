@@ -414,6 +414,8 @@ class BtrxDeskPodModel(
     private var ignoreWarning: String? = null
     private var ignoreWarningKind = BtrxIgnoreWarning.KIND_NONE
     private var ignoreWarningSrc = 0
+    val sessionIgnore = BtrxSessionIgnoreSync()
+    private var muteFramesWindow = ArrayDeque<Long>()
     private var activeScanRequested = initialActiveScan
     private var podScanMode = BtrxScanMode.UNKNOWN
     private var scanWarning: String? = null
@@ -1016,8 +1018,13 @@ class BtrxDeskPodModel(
                 val prevUp = lastHealth?.takeIf { it.node == meta.fromNode }?.health?.uptimeS
                 if (prevUp != null && h.uptimeS < prevUp && pairedPod != null) {
                     muteSessionResetLocked(BtrxPodMuteSync.TRIGGER_HEALTH)
+                    sessionIgnore.onPodRestart()
                 }
                 lastHealth = HealthReading(meta.fromNode, meta.arrivalMs, meta.rxRssi, meta.rxSnr, h)
+                if (pairedPod != null && srcReportPodLocked()) {
+                    sessionIgnore.noteBuild(h.buildHash, frame.payload.size, h.portBuild)
+                    sessionIgnore.onHealth(h.session, meta.arrivalMs)
+                }
                 backlogPortBuild = null
                 backlogStarboardScanning = null
                 refreshWaitNodMessageLocked()
@@ -1046,6 +1053,7 @@ class BtrxDeskPodModel(
             }
             P.NEW_SIGNAL -> if (pairedPod != null) podBuild.onSrcReportOrNewSignal(meta.arrivalMs)
             P.MUTE_ACK -> if (pairedPod != null && srcReportPodLocked()) onMuteAckLocked(frame)
+            P.SESSION_IGNORE_ACK -> if (pairedPod != null && srcReportPodLocked()) onSessionIgnoreAckLocked(frame)
             P.GATTQ_CFG -> if (pairedPod != null && (frame.payload.size == BtrxRc37Wire.GATTQ_ACK_LEN || frame.payload.size >= BtrxRc37Wire.GATTQ_ACK_WITH_ID)) {
                 val ack = runCatching { P.parseGattqCfgAck(frame.payload) }.getOrNull()
                 if (ack != null) log.debug("GATTQ_CFG ack on=${ack.on} min_rssi=${ack.minRssi} per_min=${ack.perMin} flags=0x%02x ok=${ack.ok} ${BtrxRc37Wire.protectLog(ack.protectId)}".format(ack.flags))
@@ -1368,6 +1376,7 @@ class BtrxDeskPodModel(
         val sends = synchronized(this) {
             tickLocked()
             imuCal.tick(clock())?.let { queueImuCal(it) }
+            flushSessionIgnoreLocked()
             imuCal.takeTimeoutNotice()?.let { log.warn("imu cal: $it") }
             takeOutbox()
         }
@@ -2217,8 +2226,11 @@ class BtrxDeskPodModel(
     }
 
     private fun endPinpointTempLocked(reason: String) {
+        val temps = podMutes.tempSrcIds()
         val send = scanLinkReadyLocked() && reason != BtrxPodMuteSync.REASON_DISCONNECT
         emitMuteStepLocked(podMutes.endPinpointTemp(reason, clock(), send))
+        val kept = podMutes.keptIds()
+        for (id in temps) if (id !in kept) muteAcks.markNotHeld(id)
     }
 
     /** Queue MUTE_REMOVE for the exempt source from the last mute set, when the link can send. */
@@ -2589,6 +2601,7 @@ class BtrxDeskPodModel(
         if (!srcReportPodLocked() || !scanLinkReadyLocked()) return
         enqueue(pod.node, channel0 = false) { seq -> P.steerMuteFrame(seq, pod.podId, op, srcId) }
         muteAcks.noteSend(op, srcId, clock())
+        muteFramesWindow.addLast(clock())
     }
 
     private fun notePodMuteSrcLocked(sample: BtrxSteerSample, report: BtrxRc37Wire.SrcReport) {
@@ -3214,6 +3227,44 @@ class BtrxDeskPodModel(
 
     private fun trimDetects(now: Long) {
         while (detectTimes.isNotEmpty() && now - detectTimes.first() > DETECT_WINDOW_MS) detectTimes.removeFirst()
+    }
+
+    fun applySearcherIntents(
+        adds: List<Int>,
+        removes: List<Int>,
+        nowMs: Long,
+        mapping: (Int) -> BtrxSignalBook.Addr?,
+    ) = synchronized(this) {
+        for (id in removes) sessionIgnore.queueRemove(id, vo = true)
+        for (id in adds) {
+            val addr = mapping(id) ?: continue
+            sessionIgnore.queueAdd(id, BtrxSessionIgnoreSync.Addr(addr.type, addr.mac), nowMs)
+        }
+    }
+
+    fun queueSessionRemove(srcId: Int) = synchronized(this) { sessionIgnore.queueRemove(srcId, vo = true) }
+
+    fun clearSessionIgnore() = synchronized(this) {
+        sessionIgnore.queueClear()
+    }
+
+    private fun onSessionIgnoreAckLocked(frame: P.Frame) {
+        val ack = runCatching { P.parseSessionIgnoreAck(frame.payload) }.getOrNull() ?: return
+        sessionIgnore.onAck(ack, clock())
+        sessionIgnore.takeLogs().forEach { log.debug(it) }
+    }
+
+    private fun flushSessionIgnoreLocked() {
+        val now = clock()
+        while (muteFramesWindow.isNotEmpty() && now - muteFramesWindow.first() >= 1_000L) muteFramesWindow.removeFirst()
+        val frame = sessionIgnore.tick(now, muteFramesWindow.size) ?: return
+        val pod = pairedPod ?: return
+        if (!srcReportPodLocked() || !scanLinkReadyLocked()) return
+        enqueue(pod.node, channel0 = false) { seq ->
+            P.sessionIgnoreFrame(seq, pod.podId, frame.op, frame.batchSeq, frame.ttlMin, frame.ids)
+        }
+        muteFramesWindow.addLast(now)
+        sessionIgnore.takeLogs().forEach { log.debug(it) }
     }
 
     companion object {

@@ -97,6 +97,7 @@ public enum BtrxScanIgnoreClear {
 /// IMU_CAL goes to the paired pod's node like STEER_MUTE, and only that pod's live
 /// IMU_CAL_ACK (same filter as other pod traffic) answers it. STEER bit 6 feeds "Calibrated".
 public final class BtrxDeskPodModel {
+    public let sessionIgnore = BtrxSessionIgnoreSync()
     public enum LinkKind: Sendable { case none, bluetooth, usb }
     public enum LinkPhase: Sendable { case off, unavailable, noPermission, scanning, bonding, connecting, configuring, ready, retryWait, awaitingChoice, declined, pausedForUSB }
 
@@ -1194,6 +1195,11 @@ public final class BtrxDeskPodModel {
             }
             if pairedPod != nil, let previous = dronePodUptimeS, h.uptimeS < previous {
                 noteMuteSession(BtrxPodMuteSync.triggerHealth)
+                sessionIgnore.onPodRestart()
+            }
+            if pairedPod != nil {
+                sessionIgnore.noteBuild(buildHash: h.buildHash, healthLen: frame.payload.count, portBuild: h.portBuild)
+                sessionIgnore.onHealth(h.session, nowMs: meta.arrivalMs)
             }
             if pairedPod != nil { dronePodUptimeS = h.uptimeS }
             lastHealth = HealthReading(node: meta.fromNode, arrivalMs: meta.arrivalMs, rxRssi: meta.rxRssi, rxSnr: meta.rxSnr, health: h)
@@ -1223,6 +1229,10 @@ public final class BtrxDeskPodModel {
             if pairedPod != nil { podBuild.onSrcReportOrNewSignal(nowMs: meta.arrivalMs) }
         case BtrxProtocol.MUTE_ACK:
             if pairedPod != nil && srcReportPod() { onMuteAck(frame) }
+        case BtrxProtocol.SESSION_IGNORE_ACK:
+            if pairedPod != nil && srcReportPod(), let ack = try? BtrxProtocol.parseSessionIgnoreAck(frame.payload) {
+                sessionIgnore.onAck(ack, nowMs: clock())
+            }
         case BtrxProtocol.GATTQ_CFG:
             if pairedPod != nil, frame.payload.count == BtrxRc37Wire.gattqAckLen || frame.payload.count >= BtrxRc37Wire.gattqAckWithId,
                let ack = try? BtrxProtocol.parseGattqCfgAck(frame.payload) {
@@ -1577,6 +1587,7 @@ public final class BtrxDeskPodModel {
         default: break
         }
         if Self.activeSteps.contains(pairing.step) { pairing.windowSecondsLeft = window.secondsLeft(nowMs: now) }
+        flushSessionIgnore()
         let expired = pendingFilters.filter { now - $0.sentMs > Self.filterAckTimeoutMs }
         for pf in expired {
             log.warn(String(format: "own aircraft (saved): no FILTER_ACK for %@ src=0x%04x within %d s", BtrxProtocol.muteOpName(pf.op), pf.srcId, Int(Self.filterAckTimeoutMs / 1000)))
@@ -1628,6 +1639,24 @@ public final class BtrxDeskPodModel {
     public func setButtonPanelAvailable(_ available: Bool) {
         if available != buttonPanelAvailable { log.info("desk button: panel \(available ? "available" : "not available (app not in front)")") }
         buttonPanelAvailable = available
+    }
+
+    public func applySearcherIntents(adds: [Int], removes: [Int], nowMs: Int64, mapping: (Int) -> BtrxSignalBook.Addr?) {
+        for id in removes { sessionIgnore.queueRemove(srcId: id, vo: true) }
+        for id in adds {
+            guard let addr = mapping(id) else { continue }
+            sessionIgnore.queueAdd(srcId: id, addr: .init(type: addr.type, mac: addr.mac), nowMs: nowMs)
+        }
+    }
+
+    public func queueSessionRemove(_ srcId: Int) { sessionIgnore.queueRemove(srcId: srcId, vo: true) }
+
+    public func clearSessionIgnore() { sessionIgnore.queueClear() }
+
+    private func flushSessionIgnore() {
+        guard let frame = sessionIgnore.tick(nowMs: clock(), muteFramesInWindow: 0) else { return }
+        guard let pod = pairedPod, srcReportPod(), link.phase == .ready, let s = sender, s.isReady else { return }
+        s.sendFrame(to: pod.node, frame: BtrxProtocol.sessionIgnoreFrame(seq: s.nextSeq(), podId: pod.podId, op: frame.op, batchSeq: frame.batchSeq, ttlMin: frame.ttlMin, ids: frame.ids), channel: channel(for: pod.node))
     }
 
     private func sendToDesk(_ frame: (Int) -> [UInt8]) {
@@ -2520,9 +2549,12 @@ public final class BtrxDeskPodModel {
     /// Pinpoint ended. Restores the user's mute set. Disconnect keeps the open source exempt.
     @discardableResult
     public func endPinpointTemp(_ reason: String) -> BtrxPodMuteSync.Step {
+        let temps = mutePlanner.tempSrcIds()
         let send = steerMuteLinkReady && reason != BtrxPodMuteSync.reasonDisconnect
         let step = mutePlanner.endPinpointTemp(reason: reason, nowMs: clock(), send: send)
         applyMuteStep(step)
+        let kept = mutePlanner.keptIds()
+        for id in temps where !kept.contains(id) { muteAcks.markNotHeld(id) }
         return step
     }
 

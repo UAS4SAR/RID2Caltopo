@@ -865,6 +865,18 @@ import Testing
         lastAppliedAt: 10,
         structuralChange: true
     ))
+    #expect(!AircraftMapAnnotationUpdatePolicy.shouldApply(
+        now: 10.4,
+        lastAppliedAt: 10,
+        structuralChange: false,
+        quiet: true
+    ))
+    #expect(AircraftMapAnnotationUpdatePolicy.shouldApply(
+        now: 11.0,
+        lastAppliedAt: 10,
+        structuralChange: false,
+        quiet: true
+    ))
 }
 
 @Test func liveFramePresentationDoesNotWaitOnTheMainActor() {

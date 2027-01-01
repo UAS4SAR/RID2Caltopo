@@ -214,6 +214,9 @@ public struct BtrxBearingSnapshot: Sendable, Equatable {
     public var focusFilter = BtrxBearingFocusFilter()
     /// A focus (key or filter) is active: ``BtrxBearingSource/focusMatch`` says who is in it.
     public var focusActive: Bool = false
+    /// C snapshot launch point. Nil when the engine has none. Wrapper-only; ABI 8 unchanged.
+    public var launchLat: Double? = nil
+    public var launchLon: Double? = nil
 }
 
 /// Why the layer draws nothing (field test, Nov 13): `line` is the short map status, nil
@@ -360,6 +363,11 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     public var onPodRestart: (() -> Void)?
     public var onSrcSample: ((BtrxSteerSample, BtrxRc37Wire.SrcReport, Int64) -> Void)?
     public var onDeviceLink: ((Int, Int) -> Void)?
+    /// Fingerprint match even when the old id has no Decision. `(newId, oldId)`.
+    public var onFingerprintLink: ((Int, Int) -> Void)?
+    public var onSrcRemapped: ((Int) -> Void)?
+    /// Pre-takeoff RSSI while listen mode is Ignore (`feedPinpoint` still runs).
+    public var onGroundRssi: ((Int, Int) -> Void)?
     /// A live NEW_SIGNAL src id. Pinpoint's temporary mute uses it. Nil RSSI.
     public var onFreshSrcId: ((Int) -> Void)?
     /// Live (not backlog) NEW_SIGNAL entries, for the targeted Query Details result.
@@ -367,6 +375,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
     /// Sends SIGNAL_ACK (op, pairs). True when it went out.
     public var sendSignalAck: (Int, [BtrxRc37Wire.SignalPair]) -> Bool = { _, _ in false }
     private var ownOp3 = Set<Int>()
+    public func ownSrcIds() -> Set<Int> { ownOp3 }
+    public func signalMapping(_ srcId: Int) -> BtrxSignalBook.Addr? { signals.mapping(srcId) }
     private var appIgnored = Set<Int>()
     /// Test hook. The app leaves this nil. Called with each advert about to be pushed, name included.
     var onPushAdvert: ((btrx_bearing_advert_t) -> Void)?
@@ -787,6 +797,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
             rayObs.removeValue(forKey: id)
             stateLock.unlock()
             deviceInfo.drop(srcId: id)
+            onSrcRemapped?(id)
             log(String(format: "BBSIG id=0x%04x remapped: old address gone, per-id state cleared", id))
         }
         for link in result.links {
@@ -797,6 +808,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 onDeviceLink?(op, link.newId)
             }
         }
+        for link in result.fingerprintLinks { onFingerprintLink?(link.0, link.1) }
         refreshSignalDecisions()
         for e in msg.entries where e.full {
             let advBytes = e.adv ?? []
@@ -1466,7 +1478,9 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                                    focusKey: s.focus_key, fine: fine, trail: trail,
                                    focusFilter: BtrxBearingFocusFilter(classMask: Int(s.focus_class_mask), companyId: Int(s.focus_company_id),
                                                                        hideOthers: s.focus_hide_others),
-                                   focusActive: s.focus_active)
+                                   focusActive: s.focus_active,
+                                   launchLat: s.launch_valid ? s.launch_lat_deg : nil,
+                                   launchLon: s.launch_valid ? s.launch_lon_deg : nil)
     }
 
     private func stampLabels(_ snap: BtrxBearingSnapshot) -> BtrxBearingSnapshot {
@@ -1759,6 +1773,7 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 let peak = [r.rssiPort, r.rssiStbd].compactMap { $0 }.max()
                 deviceInfo.updateSignal(srcId: r.srcId, rssiPortDbm: r.rssiPort, rssiStbdDbm: r.rssiStbd,
                                         peakRssiDbm: peak, hits: r.nPort + r.nStbd, nowMs: now, live: true)
+                if let peak, !airborne { onGroundRssi?(r.srcId, peak) }
             }
         }
         let fed = pinpoint.ingest(BtrxPinpoint.Report(st), nowMs: now, live: live)
@@ -1867,8 +1882,8 @@ public final class BtrxBearingLayer: @unchecked Sendable {
                 logEllipse(src: s.srcId, rays: max(combined.count, 1), spread: fitted?.spreadDeg ?? 0,
                            major: Double(e.axisMajor1sM) * 2, minor: Double(e.axisMinor1sM) * 2, kind: "est",
                            d2: extra.count, lat: e.lat, lon: e.lon, uncMs: unc, nowMs: nowMs)
-            } else if let fitted {
-                let drawn = BtrxRayFit.provisionalEllipse(fitted, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon)
+            } else if let fitted,
+                      let drawn = BtrxRayFit.provisionalEllipse(fitted, apexLat: s.latestRay?.apexLat, apexLon: s.latestRay?.apexLon) {
                 fits[drawKey] = BtrxEllipseCache.Fit(lat: drawn.lat, lon: drawn.lon, majorM: drawn.majorM,
                                                      minorM: drawn.minorM, axisDeg: drawn.axisDeg)
                 logEllipse(src: s.srcId, rays: drawn.rays, spread: drawn.spreadDeg, major: drawn.majorM,

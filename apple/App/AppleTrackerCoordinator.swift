@@ -741,6 +741,14 @@ final class AppleTrackerCoordinator: ObservableObject {
         zoneName = AppleDeviceIdentity.displayName
         client = Self.makeClient(mapID: "", zoneID: zoneID, zoneName: zoneName)
         protocolState = TrackerCoordinationProtocolState(localZoneID: zoneID)
+        BtrxSearcherHub.zoneId = zoneID
+        BtrxSearcherHub.sendDigest = { [weak self] payload in
+            Task { @MainActor in
+                guard let self, BtrxIncidentScope.hasIncidentMap(self.mapID), self.connected else { return }
+                guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+                self.send(data)
+            }
+        }
     }
 
     deinit {
@@ -1195,7 +1203,8 @@ final class AppleTrackerCoordinator: ObservableObject {
             pendingConfirmations: pendingConfirmations.count,
             hasLiveVideo: hasLiveManagedVideoStream,
             activeMediaConnections: mediaPeersByRequestID.count,
-            activeTrackerInteractions: activeTrackerInteractions
+            activeTrackerInteractions: activeTrackerInteractions,
+            btrxRelayHold: BtrxIncidentScope.hasIncidentMap(mapID) && (TrackerCoordinationWire.btrxActive || peers.contains(where: { $0.btrxActive && $0.online }))
         )
     }
 
@@ -1510,8 +1519,18 @@ final class AppleTrackerCoordinator: ObservableObject {
                 case let .heartbeatAcknowledged(sequence, _):
                     heartbeatAcknowledgedAtMilliseconds = Self.nowMilliseconds
                     heartbeatSequenceAcknowledged = sequence
+                case let .peerBtrxLobDigest(fromZoneID, payload):
+                    if BtrxIncidentScope.hasIncidentMap(mapID),
+                       let obj = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] {
+                        BtrxSearcherHub.runtime?.relay.ingestPeer(obj, nowMs: Self.nowMilliseconds)
+                    }
+                    _ = fromZoneID
                 case let .peersUpdated(updatedPeers):
                     peers = updatedPeers
+                    BtrxSearcherHub.onlinePeerBtrxCount = updatedPeers.filter { $0.online && $0.btrxActive }.count
+                    for peer in updatedPeers where !peer.btrxActive {
+                        BtrxSearcherHub.runtime?.relay.dropPeer(peer.zoneID)
+                    }
                     peerPresenceRevision &+= 1
                     let presenceRevision = peerPresenceRevision
                     onlineIncidentPeer = nil
@@ -2171,6 +2190,11 @@ final class AppleTrackerCoordinator: ObservableObject {
     }
 
     private func refreshManagedVideoThumbnails(forceSessionIDs: Set<String> = []) {
+        // Submit Clue and other modal text entry keep the main thread for typing.
+        // Existing thumbnails stay on screen until the form closes.
+        if OperationalModalQuiet.isQuiet {
+            return
+        }
         // Automatic catalog previews must not compete with a live flight for VideoToolbox,
         // storage or CPU. Existing thumbnails stay usable until idle work can resume.
         if hasLiveManagedVideoStream {
@@ -2225,31 +2249,40 @@ final class AppleTrackerCoordinator: ObservableObject {
                     source = self.managedVideoSourcesBySessionID[sessionID]
                 }
                 // Encode a small catalog JPEG off Main — never full clue-quality captureSnapshot.
+                let encodeStarted = ProcessInfo.processInfo.systemUptime
                 guard let jpeg = await source?.captureCatalogThumbnail(),
                       !jpeg.isEmpty,
                       jpeg.count <= 256 * 1024
                 else { return }
+                let encodeMs = (ProcessInfo.processInfo.systemUptime - encodeStarted) * 1_000
                 guard !Task.isCancelled,
+                      !OperationalModalQuiet.isQuiet,
                       self.managedVideoThumbnailAttempts[sessionID] == attemptID
                 else { return }
-                ClueTerrainDiagnostics.noteMainWork("thumb.await")
+                ClueTerrainDiagnostics.noteMainWork("thumb.await", bytes: jpeg.count, durationMs: encodeMs)
                 // Keep JPEG as Data; base64 only when presence packaging includes it.
                 let packaged = await Task.detached(priority: .utility) {
                     let revision = String(Int64(Date().timeIntervalSince1970 * 1_000))
                     return (revision: revision, jpeg: jpeg)
                 }.value
                 guard !Task.isCancelled,
+                      !OperationalModalQuiet.isQuiet,
                       self.managedVideoThumbnailAttempts[sessionID] == attemptID,
                       let index = self.managedVideoStreams.firstIndex(where: {
                           $0.sessionId == sessionID
                       })
                 else { return }
-                ClueTerrainDiagnostics.noteMainWork("thumb.apply", bytes: packaged.jpeg.count)
+                let applyStarted = ProcessInfo.processInfo.systemUptime
                 self.managedVideoStreams[index] = self.managedVideoStreams[index]
                     .withThumbnail(
                         revision: packaged.revision,
                         jpegData: packaged.jpeg
                     )
+                ClueTerrainDiagnostics.noteMainWork(
+                    "thumb.apply",
+                    bytes: packaged.jpeg.count,
+                    durationMs: (ProcessInfo.processInfo.systemUptime - applyStarted) * 1_000
+                )
                 let droneDesignator = self.managedVideoStreams[index].droneDesignator
                 let now = Date()
                 if now.timeIntervalSince(self.lastManagedThumbnailLogAt) >= 60 {

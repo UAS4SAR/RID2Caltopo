@@ -62,6 +62,7 @@ final class BtrxBearingViewTests: XCTestCase {
     }
 
     func testThresholdsHideWideEstimatesAndThinLabels() {
+        BtrxEstimateDisplayState.shared.reset()
         let d = BtrxBearingDisplay()
         XCTAssertEqual(d.maxPlusMinusM, 50); XCTAssertEqual(d.minReports, 5)
         XCTAssertTrue(BtrxBearingView.estimateShown(src(1, pm: 50), d, focusKey: 0))
@@ -69,6 +70,8 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertTrue(BtrxBearingView.estimateShown(src(1, pm: 90), d, focusKey: 1))
         XCTAssertTrue(BtrxBearingView.estimateShown(src(1, pm: 90), BtrxBearingDisplay(maxPlusMinusM: 0), focusKey: 0))
         XCTAssertFalse(BtrxBearingView.estimateShown(src(1, pm: nil), d, focusKey: 0))
+        XCTAssertFalse(BtrxBearingView.estimateShown(src(2, pm: 101), d, focusKey: 2))
+        XCTAssertFalse(BtrxBearingView.estimateShown(src(2, pm: 101), BtrxBearingDisplay(maxPlusMinusM: 0), focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 5), d, focusKey: 0))
         XCTAssertFalse(BtrxBearingView.labelShown(src(1, reports: 4), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 1, pinned: true), d, focusKey: 0))
@@ -82,6 +85,7 @@ final class BtrxBearingViewTests: XCTestCase {
         // An estimate wider than the limit is not drawn, so its unfocused label is not drawn either.
         XCTAssertFalse(BtrxBearingView.labelShown(src(1, reports: 25, pm: 90), d, focusKey: 0))
         XCTAssertTrue(BtrxBearingView.labelShown(src(1, reports: 25, pm: 90), d, focusKey: 1))
+        XCTAssertTrue(BtrxBearingView.labelShown(src(3, reports: 1, pm: 120), d, focusKey: 3))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: -3, minReports: 0).clamped(),
                        BtrxBearingDisplay(maxPlusMinusM: 0, minReports: 1))
         XCTAssertEqual(BtrxBearingDisplay(maxPlusMinusM: 400, minReports: 99).clamped(), BtrxBearingDisplay(maxPlusMinusM: 100, minReports: 30))
@@ -91,6 +95,22 @@ final class BtrxBearingViewTests: XCTestCase {
         XCTAssertEqual(BtrxBearingView.sliderFromMaxPm(0), 110)
         XCTAssertEqual(BtrxBearingView.maxPlusMinusText(0), "no limit")
         XCTAssertEqual(BtrxBearingView.maxPlusMinusText(50), "±50 m")
+    }
+
+    func testEstimateDisplayGateHidesAbove100mAndHoldsUntil110m() {
+        BtrxEstimateDisplayState.shared.reset()
+        XCTAssertEqual(BtrxRc35.ellipseMaxEstimateMajorM, 100)
+        XCTAssertEqual(BtrxRc35.ellipseEstimateHysteresisMajorM, 110)
+        XCTAssertEqual(BtrxRc35.ellipseMaxProvisionalMajorM, BtrxRc35.ellipseMaxEstimateMajorM)
+        let open = BtrxBearingDisplay(maxPlusMinusM: 0)
+        XCTAssertFalse(BtrxBearingView.estimateShown(src(9, pm: 101), open, focusKey: 9))
+        XCTAssertTrue(BtrxBearingView.estimateShown(src(9, pm: 100), open, focusKey: 9))
+        XCTAssertTrue(BtrxBearingView.estimateShown(src(9, pm: 105), open, focusKey: 9))
+        XCTAssertTrue(BtrxBearingView.estimateShown(src(9, pm: 110), open, focusKey: 9))
+        XCTAssertFalse(BtrxBearingView.estimateShown(src(9, pm: 111), open, focusKey: 9))
+        XCTAssertFalse(BtrxBearingView.estimateShown(src(9, pm: 105), open, focusKey: 9))
+        XCTAssertTrue(BtrxBearingView.estimateShown(src(9, pm: 100), open, focusKey: 0))
+        BtrxEstimateDisplayState.shared.reset()
     }
 
     func testLabelPriorityOrdersFocusPinnedEstimateReports() {

@@ -67,6 +67,7 @@ class BtrxBearingMapOverlay(
     @Volatile var tapsEnabled = true
     /** Developer Tools thresholds (hide wide estimates, thin labels). */
     @Volatile var display = BtrxBearingDisplay()
+    @Volatile var searcher = org.ncssar.rid2caltopo.btrx.BtrxSearcherUiState()
     private val labelItems = ArrayList<BtrxLabelLayout.Item>()
     private val labelMeta = HashMap<Long, LabelMeta>()
     private val ellipseLabels = ArrayList<LabelMeta>()
@@ -170,6 +171,10 @@ class BtrxBearingMapOverlay(
         for (s in snap.sources) {
             val mode = BtrxBearingView.drawMode(s, snap)
             if (ignoring || mode == BtrxBearingDrawMode.HIDDEN || s.key in follow) continue
+            val tierView = searcher.byKey[s.key]
+            if (searcher.enabled && tierView != null &&
+                org.ncssar.rid2caltopo.btrx.BtrxTierStyle.hiddenFromMap(tierView.tier, searcher.showSearchers)
+            ) continue
             if (mode == BtrxBearingDrawMode.LAST_HEARD) {
                 drawLastHeard(c, proj, s, snap, shownName[s.key] ?: s.uiName, shownCategory[s.key] ?: org.ncssar.rid2caltopo.btrx.BtrxCategory.UNKNOWN)
                 continue
@@ -264,18 +269,34 @@ class BtrxBearingMapOverlay(
             )
             if (meta.ellipseOnly) ellipseLabels += meta else addLabel(meta)
         }
-        val labelKeys = ellipses
-            .filter { (s, _) -> !BtrxBearingView.keyFocused(s, snap.focusKey) }
-            .sortedBy { (_, ell) -> ell.majorM * ell.minorM }
-            .take(3)
-            .map { it.first.key }
-            .toSet()
+        val labelKeys = if (searcher.enabled) {
+            org.ncssar.rid2caltopo.btrx.BtrxTierStyle.ellipseLabelKeys(
+                ellipses.map { (s, ell) ->
+                    val view = searcher.byKey[s.key]
+                    org.ncssar.rid2caltopo.btrx.BtrxTierStyle.Candidate(
+                        s.key,
+                        view?.tier ?: org.ncssar.rid2caltopo.btrx.BtrxSearcherClassifier.Tier.T1_PRIORITY,
+                        true,
+                        ell.majorM * ell.minorM,
+                        BtrxBearingView.keyFocused(s, snap.focusKey),
+                    )
+                },
+                searcher.showSearchers,
+            )
+        } else {
+            ellipses
+                .filter { (s, _) -> !BtrxBearingView.keyFocused(s, snap.focusKey) }
+                .sortedBy { (_, ell) -> ell.majorM * ell.minorM }
+                .take(3)
+                .map { it.first.key }
+                .toSet()
+        }
         for (meta in ellipseLabels) {
             if (meta.focused || meta.key in labelKeys) addLabel(meta)
         }
         for ((s, ell) in ellipses) {
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
-            drawSearchEllipse(c, proj, ell, thin = !focused)
+            drawSearchEllipse(c, proj, ell, thin = !focused, key = s.key)
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
@@ -395,23 +416,30 @@ class BtrxBearingMapOverlay(
         proj: org.osmdroid.views.Projection,
         ell: BtrxRc35.SearchEllipse,
         thin: Boolean,
+        key: Long = 0L,
     ) {
         ellipsePath(proj, ell.lat, ell.lon, ell.majorM.toFloat(), ell.minorM.toFloat(), ell.axisDeg.toFloat())
-        val rgb = ell.rgb
-        val fillA = when {
+        val view = searcher.byKey[key]
+        val paint = if (searcher.enabled && view != null) {
+            org.ncssar.rid2caltopo.btrx.BtrxTierStyle.paint(view.tier, ell.rgb, view.override)
+        } else null
+        val rgb = paint?.rgb ?: ell.rgb
+        val fillA = paint?.fillAlpha ?: when {
             thin && ell.faint -> 16
             thin -> 40
             ell.faint -> 28
             else -> 64
         }
-        val strokeA = when {
+        val strokeA = paint?.strokeAlpha ?: when {
             thin && ell.faint -> 48
             thin -> 120
             ell.faint -> 80
             else -> 210
         }
         val previous = searchStroke.strokeWidth
-        searchStroke.strokeWidth = (if (thin) 1.5f else 2.5f) * density
+        searchStroke.strokeWidth = (paint?.strokeWidthDp ?: if (thin) 1.5f else 2.5f) * density
+        if (paint?.dashed == true) searchStroke.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        else searchStroke.pathEffect = null
         searchFill.color = android.graphics.Color.argb(fillA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         searchStroke.color = android.graphics.Color.argb(strokeA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
         c.drawPath(path, searchFill)

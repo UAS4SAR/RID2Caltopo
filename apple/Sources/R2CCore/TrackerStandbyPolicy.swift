@@ -12,7 +12,8 @@ public enum TrackerStandbyPolicy {
         pendingConfirmations: Int,
         hasLiveVideo: Bool,
         activeMediaConnections: Int,
-        activeTrackerInteractions: Int = 0
+        activeTrackerInteractions: Int = 0,
+        btrxRelayHold: Bool = false
     ) -> Bool {
         standalone
             && connected
@@ -23,5 +24,6 @@ public enum TrackerStandbyPolicy {
             && !hasLiveVideo
             && activeMediaConnections == 0
             && activeTrackerInteractions == 0
+            && !btrxRelayHold
     }
 }

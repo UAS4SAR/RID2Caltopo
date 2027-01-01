@@ -90,22 +90,40 @@ class BtrxRc35Test {
         assertTrue(stronger.primary.startsWith(BtrxRc35.GETTING_STRONGER))
     }
 
-    @Test fun oneReportIsALargeProvisionalEllipseAndAWideEstimateIsNotGated() {
+    @Test fun provisionalEllipseGatesAndHidesAMajorOver100m() {
+        val one = listOf(rayAt(0.0, 80.0, 0L))
+        assertNull(BtrxRc35.provisionalEllipse(one, 0L, focused = false, rgb = 0, lines = emptyList()))
+        val narrow = (0..2).map { i -> rayAt(i * 5.0, 200.0, i * 1_000L) }
+        assertTrue(BtrxRc35.bearingSpreadDeg(narrow) < BtrxRc35.ELLIPSE_MIN_SPREAD_DEG)
+        assertNull(BtrxRc35.provisionalEllipse(narrow, 2_000L, focused = false, rgb = 0, lines = emptyList()))
+        val loose = (0..2).map { i -> rayAt(i * 12.0, 400.0, i * 1_000L) }
+        val looseFit = BtrxRc35.provisionalEllipse(loose, 2_000L, focused = false, rgb = 0, lines = emptyList())
+        if (looseFit != null) assertTrue(looseFit.majorM <= BtrxRc35.ELLIPSE_MAX_PROVISIONAL_MAJOR_M)
+        val tightRays = (0 until 8).map { i -> rayAt(i * 45.0, 40.0, i * 1_000L) }
+        val tight = BtrxRc35.provisionalEllipse(tightRays, 8_000L, focused = false, rgb = 0, lines = emptyList())
+        assertNotNull(tight)
+        assertTrue(tight!!.majorM <= BtrxRc35.ELLIPSE_MAX_PROVISIONAL_MAJOR_M)
+    }
+
+    @Test fun oneReportIsALargeProvisionalEllipseAndAWideEstimateIsDisplayGated() {
         val one = source(reports = 1, ray = ray(168.5f, half = 3f, length = 400f))
         assertNull(BtrxRc35.searchEllipse(one, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
-        val arc = (0..2).map { i -> rayAt(i * 20.0, 80.0, i * 1_000L) }
-        val partial = BtrxRc35.provisionalEllipse(arc, 2_000L, focused = false, rgb = 0xE65100, lines = listOf("arc"))
+        val wideArc = (0..2).map { i -> rayAt(i * 20.0, 80.0, i * 1_000L) }
+        assertNull(BtrxRc35.provisionalEllipse(wideArc, 2_000L, focused = false, rgb = 0xE65100, lines = listOf("arc")))
+        val arc = (0 until 8).map { i -> rayAt(i * 45.0, 40.0, i * 1_000L) }
+        val partial = BtrxRc35.provisionalEllipse(arc, 7_000L, focused = false, rgb = 0xE65100, lines = listOf("arc"))
         assertNotNull(partial)
         assertTrue(partial!!.provisional)
+        assertTrue(partial.majorM <= BtrxRc35.ELLIPSE_MAX_PROVISIONAL_MAJOR_M)
         assertFalse(partial.faint)
-        val around = (0 until 8).map { i -> rayAt(i * 45.0, 80.0, i * 1_000L) }
+        val around = (0 until 12).map { i -> rayAt(i * 30.0, 40.0, i * 1_000L) }
         val tightArc = BtrxRc35.provisionalEllipse(around, 8_000L, focused = false, rgb = 0xE65100, lines = listOf("around"))
         assertNotNull(tightArc)
         assertTrue(tightArc!!.majorM < partial.majorM)
-        assertNotNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 9_000L, focused = false, rgb = 0, lines = emptyList()))
-        assertTrue(BtrxRc35.provisionalEllipse(arc, 2_000L + 61_000L, focused = false, rgb = 0, lines = emptyList())!!.faint)
-        assertNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 600_001L, focused = false, rgb = 0, lines = emptyList()))
-        assertNotNull(BtrxRc35.provisionalEllipse(arc, 2_000L + 600_001L, focused = true, rgb = 0, lines = emptyList()))
+        assertNotNull(BtrxRc35.provisionalEllipse(arc, 7_000L + 9_000L, focused = false, rgb = 0, lines = emptyList()))
+        assertTrue(BtrxRc35.provisionalEllipse(arc, 7_000L + 61_000L, focused = false, rgb = 0, lines = emptyList())!!.faint)
+        assertNull(BtrxRc35.provisionalEllipse(arc, 7_000L + 600_001L, focused = false, rgb = 0, lines = emptyList()))
+        assertNotNull(BtrxRc35.provisionalEllipse(arc, 7_000L + 600_001L, focused = true, rgb = 0, lines = emptyList()))
         val many = source(
             reports = 16,
             estimate = BtrxBearingEstimate(39.15, -121.13, 10f, 6f, 20f, false, 39.15, -121.13, 0f),
@@ -120,6 +138,17 @@ class BtrxRc35Test {
         )
         val still = BtrxRc35.searchEllipse(wide, 0L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)
         assertEquals(80.0, still!!.majorM, 0.01)
+        BtrxEstimateDisplayState.reset()
+        val over = source(
+            reports = 8,
+            estimate = BtrxBearingEstimate(39.15, -121.13, 55f, 20f, 10f, false, 39.15, -121.13, 0f),
+        )
+        assertNull(BtrxRc35.searchEllipse(over, 0L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true))
+        val atCap = source(
+            reports = 8,
+            estimate = BtrxBearingEstimate(39.15, -121.13, 50f, 20f, 10f, false, 39.15, -121.13, 0f),
+        )
+        assertEquals(100.0, BtrxRc35.searchEllipse(atCap, 0L, BtrxRc35.Trend.UNKNOWN, focused = true, show = true)!!.majorM, 0.01)
         assertNotNull(BtrxRc35.searchEllipse(wide, 9_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))
         assertTrue(BtrxRc35.searchEllipse(wide, 61_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true)!!.faint)
         assertNull(BtrxRc35.searchEllipse(wide, 601_000_000L, BtrxRc35.Trend.UNKNOWN, focused = false, show = true))

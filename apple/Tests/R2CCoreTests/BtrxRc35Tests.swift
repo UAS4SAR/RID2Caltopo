@@ -95,18 +95,21 @@ final class BtrxRc35Tests: XCTestCase {
 
     func testSearchEllipseStartsLargeAndUsesAWideEstimate() {
         let one = BtrxRc35.searchEllipse(ray(reports: 1, length: 400, half: 3))
-        XCTAssertEqual(one?.kind, "provisional large")
-        XCTAssertGreaterThanOrEqual(one?.majorM ?? 0, 200)
-        XCTAssertEqual(one?.faint, false)
+        XCTAssertNil(one)
         var tight = BtrxRc35.EllipseRequest(show: true, ageUs: 0, reports: 16, estimateLat: 39.15, estimateLon: -121.13,
                                             estimateMajorM: 10, estimateMinorM: 6, estimateAxisDeg: 20)
         let est = BtrxRc35.searchEllipse(tight)
         XCTAssertEqual(est?.kind, "estimate")
         XCTAssertEqual(est?.majorM ?? 0, 20, accuracy: 0.01)
-        XCTAssertLessThan(est?.majorM ?? 999, one?.majorM ?? 0)
         let wide = BtrxRc35.EllipseRequest(show: true, ageUs: 0, reports: 2, estimateLat: 39.15, estimateLon: -121.13,
                                            estimateMajorM: 40, estimateMinorM: 20, estimateAxisDeg: 10)
         XCTAssertEqual(BtrxRc35.searchEllipse(wide)?.majorM ?? 0, 80, accuracy: 0.01)
+        let over = BtrxRc35.EllipseRequest(show: true, focused: true, ageUs: 0, reports: 8, estimateLat: 39.15, estimateLon: -121.13,
+                                           estimateMajorM: 55, estimateMinorM: 20, estimateAxisDeg: 10)
+        XCTAssertNil(BtrxRc35.searchEllipse(over))
+        let atCap = BtrxRc35.EllipseRequest(show: true, focused: true, ageUs: 0, reports: 8, estimateLat: 39.15, estimateLon: -121.13,
+                                            estimateMajorM: 50, estimateMinorM: 20, estimateAxisDeg: 10)
+        XCTAssertEqual(BtrxRc35.searchEllipse(atCap)?.majorM ?? 0, 100, accuracy: 0.01)
         tight.ageUs = 6_000_000
         XCTAssertEqual(BtrxRc35.searchEllipse(tight)?.faint, false)
         tight.ageUs = 9_000_000
@@ -203,8 +206,8 @@ final class BtrxRc35Tests: XCTestCase {
         XCTAssertEqual(a[0].headingSrc, "dji_sei_cam")
         XCTAssertFalse(a[0].primaryCue.contains("Direction:"))
         XCTAssertEqual(a[0].primaryCue, "Heard, watching strength · -87 dBm")
-        XCTAssertTrue(a[0].provisionalLarge)
-        XCTAssertGreaterThanOrEqual(a[0].ellipseMajor ?? 0, 200)
+        XCTAssertFalse(a[0].provisionalLarge)
+        XCTAssertNil(a[0].ellipseMajor)
         XCTAssertEqual(a[0].distance, "17.4 m from the drone")
         XCTAssertTrue(a[0].listShown)
         XCTAssertFalse(a[0].podMuted)
@@ -215,7 +218,8 @@ final class BtrxRc35Tests: XCTestCase {
         XCTAssertFalse(a[2].cueSuppressed)
         XCTAssertTrue(a[2].primaryCue.hasPrefix("Getting stronger"))
         XCTAssertEqual(a[2].headingSrc, "dji_sei_cam")
-        XCTAssertTrue(a[2].provisionalLarge)
+        XCTAssertFalse(a[2].provisionalLarge)
+        XCTAssertNil(a[2].ellipseMajor)
 
         // 09:26:38 during Ignore, then Scan, then the 09:34 report. Not hidden for having been heard in Ignore.
         var early = burst(0, rssi: -92, reports: 1, distance: 43.6)
@@ -237,7 +241,8 @@ final class BtrxRc35Tests: XCTestCase {
         XCTAssertFalse(b[2].cueSuppressed)
         XCTAssertTrue(b[2].panelVisible)
         XCTAssertTrue(b[2].listShown)
-        XCTAssertTrue(b[2].provisionalLarge)
+        XCTAssertFalse(b[2].provisionalLarge)
+        XCTAssertNil(b[2].ellipseMajor)
         XCTAssertFalse(b[2].podMuted)
 
         // RC-34 15:45:33 PT Dec 5: src 60811, peak −77, bit 5, mute table full, the app did not ask.
@@ -335,18 +340,72 @@ final class BtrxRc35Tests: XCTestCase {
         }
         XCTAssertNil(BtrxRayFit.fit(Array(arc(3, radius: 200, stepDeg: 15).prefix(2))))
         XCTAssertNil(BtrxRayFit.fit(arc(3, radius: 10, stepDeg: 40)))
+        XCTAssertNil(BtrxRayFit.fit(arc(3, radius: 200, stepDeg: 5)))
         let wide = BtrxRayFit.fit(arc(3, radius: 200, stepDeg: 15))
         let tight = BtrxRayFit.fit(arc(8, radius: 120, stepDeg: 45))
         XCTAssertNotNil(wide)
         XCTAssertNotNil(tight)
         XCTAssertGreaterThan(wide?.majorM ?? 0, tight?.majorM ?? 0)
+        if let wide {
+            let drawn = BtrxRayFit.provisionalEllipse(wide, apexLat: nil, apexLon: nil)
+            if wide.majorM > BtrxRc35.ellipseMaxProvisionalMajorM {
+                XCTAssertNil(drawn)
+            } else {
+                XCTAssertNotNil(drawn)
+            }
+        }
+        if let tight {
+            XCTAssertLessThanOrEqual(tight.majorM, BtrxRc35.ellipseMaxProvisionalMajorM)
+            XCTAssertNotNil(BtrxRayFit.provisionalEllipse(tight, apexLat: nil, apexLon: nil))
+        }
         var aged = BtrxRc35.EllipseRequest(show: true, ageUs: 9_000_000, reports: 4, rayLat: 37, rayLon: -122,
                                            rayBearingDeg: 10, rayLengthM: 400, rayHalfWidthDeg: 20)
+        XCTAssertNil(BtrxRc35.searchEllipse(aged))
+        aged.estimateLat = 37
+        aged.estimateLon = -122
+        aged.estimateMajorM = 10
+        aged.estimateMinorM = 6
         XCTAssertNotNil(BtrxRc35.searchEllipse(aged))
         aged.ageUs = 61_000_000
         XCTAssertEqual(BtrxRc35.searchEllipse(aged)?.faint, true)
         aged.ageUs = 601_000_000
         XCTAssertNil(BtrxRc35.searchEllipse(aged))
+    }
+
+    func testProvisionalEllipseParityGatesAndMajorCap() {
+        func at(_ east: Double, _ north: Double, _ bearing: Double) -> BtrxRayFit.Obs {
+            BtrxRayFit.Obs(lat: 37.0 + north / 111_320,
+                           lon: -122.0 + east / (111_320 * cos(37.0 * .pi / 180)),
+                           bearingDeg: bearing)
+        }
+        func arc(_ count: Int, radius: Double, stepDeg: Double) -> [BtrxRayFit.Obs] {
+            (0..<count).map { i in
+                let phi = Double(i) * stepDeg * .pi / 180
+                return at(radius * sin(phi), radius * cos(phi), Double(i) * stepDeg + 180)
+            }
+        }
+        XCTAssertNil(BtrxRayFit.fit([at(0, 80, 180)]))
+        XCTAssertNil(BtrxRayFit.fit(arc(3, radius: 200, stepDeg: 5)))
+        let loose = BtrxRayFit.fit(arc(3, radius: 400, stepDeg: 12))
+        if let loose, loose.majorM > BtrxRc35.ellipseMaxProvisionalMajorM {
+            XCTAssertNil(BtrxRayFit.provisionalEllipse(loose, apexLat: nil, apexLon: nil))
+        }
+        let tight = try! XCTUnwrap(BtrxRayFit.fit(arc(8, radius: 80, stepDeg: 45)))
+        XCTAssertLessThanOrEqual(tight.majorM, BtrxRc35.ellipseMaxProvisionalMajorM)
+        XCTAssertNotNil(BtrxRayFit.provisionalEllipse(tight, apexLat: nil, apexLon: nil))
+        BtrxEllipseCache.shared.clear()
+        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: tight.majorM, minorM: tight.minorM, axisDeg: tight.axisDeg)])
+        let source = BtrxBearingSource(index: 0, key: 7, shortID: "aa", provisional: false, devClass: 0, rgb: 1, flags: 0,
+                                       firstHeardUs: 0, lastHeardUs: 0, reportsIn: 8, reportsUsed: 8, reportsInWindow: 8,
+                                       peakAlpha: 1, estimate: nil, latestRay: nil)
+        let drawn = BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: false, show: true)
+        XCTAssertEqual(drawn?.provisional, true)
+        XCTAssertEqual(drawn?.majorM ?? 0, tight.majorM, accuracy: 0.01)
+        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: 101, minorM: 40, axisDeg: 0)])
+        XCTAssertNil(BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: false, show: true))
+        BtrxEllipseCache.shared.replace([7: .init(lat: tight.lat, lon: tight.lon, majorM: 100, minorM: 40, axisDeg: 0)])
+        XCTAssertEqual(BtrxRc35.searchEllipse(source, nowUs: 0, trend: .unknown, focused: true, show: true)?.majorM ?? 0, 100, accuracy: 0.01)
+        BtrxEllipseCache.shared.clear()
     }
 
     /// 09:34 burst, Scan on, roll distrusted, bit 5 set, mute table full, app did not ask. Ray 168.5° is a bad direction.

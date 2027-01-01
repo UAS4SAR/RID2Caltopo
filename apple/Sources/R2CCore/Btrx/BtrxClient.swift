@@ -161,6 +161,7 @@ public final class BtrxClient: BtrxFrameSender {
     /// Dropped (non-btrx) packets logged per session; all are counted.
     public static let droppedLogLimit = 5
     public static let alwaysLogged: Set<Int> = [BtrxProtocol.SRC_REPORT, BtrxProtocol.NEW_SIGNAL, BtrxProtocol.MUTE_ACK, BtrxProtocol.GATTQ_CFG,
+                                                BtrxProtocol.SESSION_IGNORE, BtrxProtocol.SESSION_IGNORE_ACK,
                                                 BtrxProtocol.TIME_PING, BtrxProtocol.TIME_PONG, BtrxProtocol.CTRL_ACK,
                                                 BtrxProtocol.PAIR_REQ, BtrxProtocol.PAIR_ACK,
                                                 BtrxProtocol.KEY_ACK, BtrxProtocol.DESK_PAIR, BtrxProtocol.ROLE_REPORT,

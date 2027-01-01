@@ -206,9 +206,24 @@ class BtrxOta485Test {
         assertFalse(h.machine.logs.any { it.contains("lat=") || it.contains("lon=") })
     }
 
+    @Test fun reversedNodesStillFlashPortBeforeStarboard() {
+        val h = harness()
+        h.start(starboard(), port(), desk(), starboardScanning = 1, deskScanning = 1, settle = false)
+        assertEquals(listOf("BBOTA start nodes=port,starboard,desk bundled=0x0119", "BBOTA sha256 ok"), h.machine.logs.take(2))
+        assertEquals("Stopping Drone Pod scanning for Port (1 of 3).", h.machine.step)
+    }
+
+    @Test fun starboardAloneIsRefusedWhilePortIsOlder() {
+        val h = harness()
+        h.start(starboard(), knownPort = 0x0115)
+        assertEquals(BtrxOtaUpdate.Phase.FAILED, h.machine.phase)
+        assertEquals(BtrxOtaText.PORT_BEFORE_STARBOARD, h.machine.message)
+        assertEquals(0, h.transport.arms())
+    }
+
     @Test fun singleNode() {
         val h = harness()
-        h.start(starboard(), starboardScanning = 0)
+        h.start(starboard(), starboardScanning = 0, knownPort = 0x0119)
         finishNode(h, P.DFU_T_STARBOARD, "starboard", portBuild = 0, starboardBuild = 0x0119)
         assertEquals(BtrxOtaUpdate.Phase.DONE, h.machine.phase)
         assertTrue(h.machine.logs.contains("BBOTA done ok=starboard"))
@@ -504,10 +519,12 @@ class BtrxOta485Test {
             portScanning: Int? = null,
             deskScanning: Int? = 0,
             settle: Boolean = true,
+            knownPort: Int? = 0x0119,
         ) {
             machine.start(
                 t, nodes.toList(), 0x0119, BtrxOtaUpdate.ZipSha { zipOk },
                 listenWasIgnore = false, starboardScanning, portScanning, deskScanning,
+                knownBuilds = mapOf(BtrxFirmwareOffer.Node.PORT to knownPort),
             )
             if (settle && machine.phase == BtrxOtaUpdate.Phase.STOP_SCAN) tick(t + BtrxOtaUpdate.STOP_SETTLE_MS)
         }

@@ -177,6 +177,23 @@ final class BtrxOtaUpdateTests: XCTestCase {
         XCTAssertEqual(rig.m.sheet.lines.first, "No answer from the Port.")
     }
 
+    func testReversedRowsStillFlashPortBeforeStarboard() {
+        var rig = Rig(rows: [.update(.starboard, 0x0115), .update(.port, 0x0115), .update(.desk, 0x0116)])
+        _ = rig.m.setGround(true)
+        let started = rig.m.start(nowMs: rig.now, health: rig.health)
+        XCTAssertTrue(logs(started).contains("BBOTA start nodes=port,starboard,desk bundled=0x0119"))
+    }
+
+    func testStarboardAloneIsRefusedWhilePortIsOlder() {
+        var rig = Rig(rows: [.update(.starboard, 0x0115)])
+        rig.health.portBuild = 0x0115
+        _ = rig.m.setGround(true)
+        let started = rig.m.start(nowMs: rig.now, health: rig.health)
+        XCTAssertTrue(logs(started).contains("BBOTA start refused: port before starboard"))
+        XCTAssertEqual(rig.m.sheet.lines.first, BtrxOtaText.portBeforeStarboard)
+        XCTAssertFalse(started.contains(.sendDfu(target: 2, op: 1, token: 0)))
+    }
+
     func testHappyPathThreeNodesAndSingleNode() {
         var rig = Rig(rows: [.update(.port, 0x0115), .usb(.starboard, 0x0100), .update(.desk, 0x0116)])
         XCTAssertEqual(rig.m.sheet.lines.count, 3)
@@ -574,6 +591,7 @@ private struct Rig {
         health.starboardScanning = 0
         health.deskScanning = 0
         health.deskLinkReady = true
+        health.portBuild = 0x0119
         health.droneHealthAtMs = 100
         health.deskHealthAtMs = 100
         _ = run(m.open(rows: rows.map(\.row), bundled: 0x0119, airborne: false))

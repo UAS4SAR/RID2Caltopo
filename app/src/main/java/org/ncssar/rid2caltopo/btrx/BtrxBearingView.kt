@@ -27,7 +27,9 @@ data class BtrxBearingFocusFilter(val classMask: Int = 0, val companyId: Int = -
 /**
  * Map display thresholds (Developer Tools > BTRX > Bearing map layer, Nov 20): estimates wider
  * than ±[maxPlusMinusM] (2 sigma; 0 = no limit) are not drawn, nor labels of sources with fewer
- * than [minReports] reports in the fade window. The focused source always shows. Same as the iPad.
+ * than [minReports] reports in the fade window. The focused source ignores that slider.
+ * Every source, focused included, still hides an estimate wider than the 100 m display gate.
+ * Same as the iPad.
  */
 data class BtrxBearingDisplay(
     val maxPlusMinusM: Int = DEFAULT_MAX_PLUS_MINUS_M,
@@ -119,9 +121,15 @@ object BtrxBearingView {
     fun keyFocused(s: BtrxBearingSource, focusKey: Long): Boolean =
         focusKey != 0L && (s.key == focusKey || s.focusMatch)
 
-    /** The estimate (dot, ellipses, pin) is drawn: not wider than the limit, unless this is the focused source. */
+    /**
+     * The estimate (dot, ellipses, pin) is drawn only while its 2-sigma semi-major is inside
+     * the display gate (100 m to appear, 110 m to stay). Focus does not bypass that gate.
+     * An unfocused estimate must also sit inside the Developer Tools width, unless that
+     * slider is "no limit".
+     */
     fun estimateShown(s: BtrxBearingSource, d: BtrxBearingDisplay, focusKey: Long): Boolean {
         val e = s.estimate ?: return false
+        if (!BtrxEstimateDisplayState.allows(s.key, e.plusMinus2sM.toDouble())) return false
         if (keyFocused(s, focusKey)) return true
         return d.maxPlusMinusM <= 0 || e.plusMinus2sM <= d.maxPlusMinusM
     }

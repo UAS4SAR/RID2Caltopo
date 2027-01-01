@@ -154,8 +154,13 @@ class BtrxOtaUpdate(
         recoverAny = false
         rememberBuilds(knownBuilds)
         items.clear()
-        nodes.forEach { items += Item(it.node, it.build) }
+        orderedNodes(nodes).forEach { items += Item(it.node, it.build) }
         index = 0
+        if (starboardBlockedByPort()) {
+            log("BBOTA start refused: port before starboard")
+            failEarly(BtrxOtaText.PORT_BEFORE_STARBOARD)
+            return
+        }
         alreadyAda.clear()
         alreadyAda.putAll(alreadyAdvertising)
         this.starboardScanning = starboardScanning
@@ -876,6 +881,27 @@ class BtrxOtaUpdate(
         BtrxFirmwareOffer.Node.DESK,
     )
 
+    /** Port (Pod B) before starboard (Pod A) before the Desk Pod. 0x0120 raises the inter-board cable baud. */
+    private fun orderedNodes(nodes: List<Target>): List<Target> =
+        nodes.sortedBy { nodeRank(it.node) }
+
+    private fun nodeRank(node: BtrxFirmwareOffer.Node): Int = when (node) {
+        BtrxFirmwareOffer.Node.PORT -> 0
+        BtrxFirmwareOffer.Node.STARBOARD -> 1
+        BtrxFirmwareOffer.Node.DESK -> 2
+    }
+
+    /**
+     * Starboard OTA is refused unless port is in this run or already at the bundled build.
+     * Flashing starboard first would raise the cable baud and lock port out of OTA.
+     */
+    private fun starboardBlockedByPort(): Boolean {
+        if (items.none { it.node == BtrxFirmwareOffer.Node.STARBOARD }) return false
+        if (items.any { it.node == BtrxFirmwareOffer.Node.PORT }) return false
+        val port = knownBuild[BtrxFirmwareOffer.Node.PORT] ?: return true
+        return port < bundled
+    }
+
     private fun resultLines(): List<String> = items.map { item ->
         val title = if (recoverAny) "A board" else item.node.title
         when {
@@ -958,6 +984,7 @@ object BtrxOtaText {
     const val STOP_FAIL = "Could not stop Drone Pod scanning. Update not started."
     const val CANCELLED = "Update cancelled."
     const val PORT_SILENT = "The starboard board cannot hear the port board."
+    const val PORT_BEFORE_STARBOARD = "Update the Port board before Starboard. Starboard first would leave Port unreachable over the air."
     const val ADVICE_ADA = "Use Finish update if it stays in update mode. Power-cycle it if it does not come back. Flash over USB if Finish update does not work."
     const val RECOVERY = "A board is in update mode (AdaDFU)."
     const val FINISH = "Finish update"
