@@ -215,6 +215,10 @@ public struct OperationalOverzoomTile: Sendable, Equatable {
         requestedY: Int,
         sourceMaximumZoom: Int
     ) -> Self? {
+        if CoreFlags.tileCache, let rust = R2cNative.tileOverzoom(requestedZoom: requestedZoom, requestedX: requestedX, requestedY: requestedY, sourceMaxZoom: sourceMaximumZoom) {
+            return Self(sourceZoom: rust.sourceZoom, sourceX: rust.sourceX, sourceY: rust.sourceY, zoomDelta: rust.zoomDelta, childX: rust.childX, childY: rust.childY)
+        }
+        if CoreFlags.tileCache, R2cNative.tileCacheAgeDays(30) != nil { return nil }
         guard requestedZoom > sourceMaximumZoom,
               sourceMaximumZoom >= 0,
               requestedX >= 0,

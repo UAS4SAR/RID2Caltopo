@@ -66,6 +66,7 @@ public enum MapCoveragePublisher {
     /// Repeatable name-based UUID (v3 / MD5) per device + map + sensor mode; Visual and IR ids differ, and neither is
     /// the R2C device marker id. Same algorithm as Android.
     public static func deterministicSheetID(deviceID: String, mapID: String, mode: CoverageSensorMode) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherDeterministicSheetId(deviceId: deviceID, mapId: mapID, mode: mode.key) { return rust }
         var b = Array(Insecure.MD5.hash(data: Data("rid2caltopo:coverage-sheet:\(deviceID):\(mapID):\(mode.key)".utf8)))
         b[6] = (b[6] & 0x0F) | 0x30
         b[8] = (b[8] & 0x3F) | 0x80
@@ -84,6 +85,9 @@ public enum MapCoveragePublisher {
 
     /// "<ddMMM> <deviceName> Visual Coverage" / "<ddMMM> <deviceName> IR Coverage". Idempotent: an existing day prefix is replaced.
     public static func datedSheetTitle(deviceName: String?, mode: CoverageSensorMode, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherDatedSheetTitle(deviceName: deviceName, mode: mode.key, dayPrefix: dayPrefix(now: now, timeZone: timeZone)) {
+            return rust
+        }
         let n = (deviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // Already a dated sheet title: replace its day prefix rather than appending "<mode> Coverage" again.
         if let r = n.range(of: #"^\d{2}[A-Z][a-z]{2} "#, options: .regularExpression), n.hasSuffix(" Coverage") {
@@ -97,6 +101,7 @@ public enum MapCoveragePublisher {
     /// Repeatable sheet id per device + map + sensor mode + local day ("ddMMM"), so each day's sheet is separate
     /// and same-day republishes update that day's sheet.
     public static func datedDeterministicSheetID(deviceID: String, mapID: String, mode: CoverageSensorMode, dayPrefix: String) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherDatedSheetId(deviceId: deviceID, mapId: mapID, mode: mode.key, dayPrefix: dayPrefix) { return rust }
         var b = Array(Insecure.MD5.hash(data: Data("rid2caltopo:coverage-sheet:\(deviceID):\(mapID):\(mode.key):\(dayPrefix)".utf8)))
         b[6] = (b[6] & 0x0F) | 0x30
         b[8] = (b[8] & 0x3F) | 0x80
@@ -114,6 +119,7 @@ public enum MapCoveragePublisher {
 
     /// "<deviceName> Visual Coverage" / "<deviceName> IR Coverage" (fallback "RID2Caltopo Visual Coverage" / "RID2Caltopo IR Coverage").
     public static func sheetTitle(deviceName: String?, mode: CoverageSensorMode) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherSheetTitle(deviceName: deviceName, mode: mode.key) { return rust }
         let n = (deviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let base = (n.isEmpty || n == "<unknown>") ? "RID2Caltopo" : n
         return "\(base) \(mode.displayName) Coverage"
@@ -127,6 +133,9 @@ public enum MapCoveragePublisher {
 
     /// Deterministic id match, else a stored published id still on the map, else a sheet titled like ours.
     public static func matchExistingSheet(_ sheets: [MapSheet], deterministicID: String, storedID: String?, title: String) -> String? {
+        if CoreFlags.mapCoverage, R2cNative.publisherSheetTitle(deviceName: nil, mode: "visual") != nil {
+            return R2cNative.publisherMatchSheet(sheets: sheets.map { ($0.id, $0.title) }, deterministicId: deterministicID, storedId: storedID, title: title)
+        }
         if let m = sheets.first(where: { $0.id.caseInsensitiveCompare(deterministicID) == .orderedSame }) { return m.id }
         if let stored = storedID?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty,
            let m = sheets.first(where: { $0.id.caseInsensitiveCompare(stored) == .orderedSame }) { return m.id }
@@ -171,6 +180,7 @@ public enum MapCoveragePublisher {
 
     /// True for the CalTopo paths a personal session may use for coverage publishing.
     public static func isCoveragePublishPath(_ path: String?) -> Bool {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherIsPublishPath(path) { return rust }
         guard let path else { return false }
         if path == renderGeoPath { return true }
         if isSheetIDPath(path) { return true }
@@ -211,6 +221,27 @@ public enum MapCoveragePublisher {
     }
 
     public static func parseProgress(_ result: [String: Any]?) -> Progress {
+        if CoreFlags.mapCoverage {
+            let image = result?["image"] as? [String: Any]
+            let props = image?["properties"] as? [String: Any]
+            if let parsed = R2cNative.publisherParseProgress(
+                present: result != nil,
+                state: (result?["state"] as? String) ?? "",
+                error: result?["error"] == nil ? nil : ((result?["error"] as? String) ?? ""),
+                imageId: image == nil ? nil : ((image?["id"] as? String) ?? ""),
+                maxZoom: intValue(props?["maxZoom"]).map { Int($0) },
+                downloadableSize: intValue(props?["downloadableSize"])
+            ) {
+                switch parsed.kind {
+                case "done":
+                    return .done(RenderedImage(backendImageID: parsed.backendImageId, maxZoom: parsed.maxZoom, downloadableSize: parsed.downloadableSize))
+                case "pending":
+                    return .pending
+                default:
+                    return .error(parsed.message)
+                }
+            }
+        }
         guard let result else { return .error("CalTopo returned no progress information.") }
         let state = ((result["state"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = state.lowercased()
@@ -232,6 +263,9 @@ public enum MapCoveragePublisher {
     }
 
     public static func mapGeoImageJSON(image: RenderedImage, title: String, folderID: String?, id: String? = nil) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.publisherMapGeoImageJson(backendImageId: image.backendImageID, title: title, folderId: folderID, id: id, maxZoom: image.maxZoom, downloadableSize: image.downloadableSize) {
+            return rust
+        }
         var props: [String: Any] = [
             "class": "MapGeoImage",
             "backendImageId": image.backendImageID,

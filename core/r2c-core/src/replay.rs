@@ -510,6 +510,70 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_stage45_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let ok = match parts.first().copied() {
+            Some("sheet") if parts.len() >= 4 => {
+                crate::publisher::sheet_title(Some(parts[1]), parts[2]) == parts[3]
+            }
+            Some("sheet_id") if parts.len() >= 5 => {
+                crate::publisher::deterministic_sheet_id(parts[1], parts[2], parts[3]) == parts[4]
+            }
+            Some("shade") if parts.len() >= 4 => {
+                let passes = [crate::coverage::CoveragePass {
+                    px_per_foot: parts[1].parse().unwrap_or(0.0),
+                    dwell_ms: Some(parts[2].parse().unwrap_or(0.0)),
+                }];
+                let shade = crate::coverage::cell_shade(parts[1].parse().unwrap_or(0.0), 0.0, 10.0, 5.0, 1.5, false, false, &passes);
+                shade.shaded == (parts[3] == "1")
+            }
+            Some("budget") if parts.len() >= 3 => {
+                crate::tile_cache::default_limit(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("offline") if parts.len() >= 4 => {
+                crate::tile_cache::allows_offline_download(parts[1], parts[2]) == (parts[3] == "1")
+            }
+            Some("overzoom") if parts.len() >= 6 => {
+                let got = crate::tile_cache::overzoom(
+                    parts[1].parse().unwrap_or(0),
+                    parts[2].parse().unwrap_or(0),
+                    parts[3].parse().unwrap_or(0),
+                    parts[4].parse().unwrap_or(0),
+                );
+                match got {
+                    Some(tile) => parts[5] == format!("{},{}", tile.source_x, tile.child_x),
+                    None => parts[5] == "none",
+                }
+            }
+            Some("age") if parts.len() >= 3 => {
+                crate::tile_cache::cache_age_days(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            _ => false,
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_stage3b_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

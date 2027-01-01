@@ -567,6 +567,16 @@ int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fres
 RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_index(double lat, double lon, double origin_lat, double origin_lon, double cell_m, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_SHADE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_SHADE
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_shade(double visible_ppf, double ir_ppf, double required_ppf, double required_ir_ppf, double min_dwell_seconds, int8_t bidirectional, int8_t bidirectional_covered, RustBuffer passes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_SIZE_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_SIZE_TEXT
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_size_text(double meters, int8_t imperial, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CHOOSE_CELL_PX
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CHOOSE_CELL_PX
 int32_t uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(int32_t grid_w, int32_t grid_h, int32_t max_dim, RustCallStatus *_Nonnull out_status
@@ -582,6 +592,16 @@ double uniffi_r2c_ffi_fn_func_coverage_clamp_view_depth(double depth, RustCallSt
 RustBuffer uniffi_r2c_ffi_fn_func_coverage_gate(int8_t enabled, int8_t has_sei, double lat, double lon, double heading, double pitch, double hfov, RustBuffer agl, double pitch_gate, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_LAT_TO_MERC_Y
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_LAT_TO_MERC_Y
+double uniffi_r2c_ffi_fn_func_coverage_lat_to_merc_y(double lat_deg, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_LON_TO_MERC_X
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_LON_TO_MERC_X
+double uniffi_r2c_ffi_fn_func_coverage_lon_to_merc_x(double lon_deg, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_PIXELS_PER_FOOT
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_PIXELS_PER_FOOT
 double uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(double slant_m, double hfov_deg, double image_width_px, RustCallStatus *_Nonnull out_status
@@ -590,6 +610,21 @@ double uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(double slant_m, double hf
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SECTOR_FOR_HEADING
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SECTOR_FOR_HEADING
 int32_t uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(double heading, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SENSOR_TARGET_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SENSOR_TARGET_TEXT
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_sensor_target_text(RustBuffer mode, RustBuffer target_name, double px_per_foot, int8_t imperial, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SOFTWARE_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_SOFTWARE_NAME
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_software_name(RustBuffer version, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_TIFF_DESCRIPTION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_TIFF_DESCRIPTION
+RustBuffer uniffi_r2c_ffi_fn_func_coverage_tiff_description(RustBuffer drones, RustBuffer pilots, RustBuffer start_stamp, RustBuffer finish_stamp, RustBuffer cell_size, int32_t cell_count, double pitch_gate, RustBuffer sensor_target, int8_t bidirectional, double min_dwell_seconds, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_DESK_ACCEPT_POD_TRAFFIC
@@ -692,6 +727,46 @@ RustBuffer uniffi_r2c_ffi_fn_func_pinpoint_temp_slots(RustBuffer candidates, uin
 RustBuffer uniffi_r2c_ffi_fn_func_pinpoint_turn(RustBuffer oldest_yaw_x10, RustBuffer newest_yaw_x10, int8_t newest_ok, double dt_s, uint32_t samples, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DATED_SHEET_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DATED_SHEET_ID
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_dated_sheet_id(RustBuffer device_id, RustBuffer map_id, RustBuffer mode, RustBuffer day_prefix, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DATED_SHEET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DATED_SHEET_TITLE
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_dated_sheet_title(RustBuffer device_name, RustBuffer mode, RustBuffer day_prefix, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DETERMINISTIC_SHEET_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_DETERMINISTIC_SHEET_ID
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_deterministic_sheet_id(RustBuffer device_id, RustBuffer map_id, RustBuffer mode, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_IS_PUBLISH_PATH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_IS_PUBLISH_PATH
+int8_t uniffi_r2c_ffi_fn_func_publisher_is_publish_path(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_MAP_GEO_IMAGE_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_MAP_GEO_IMAGE_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_map_geo_image_json(RustBuffer backend_image_id, RustBuffer title, RustBuffer folder_id, RustBuffer id, RustBuffer max_zoom, RustBuffer downloadable_size, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_MATCH_SHEET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_MATCH_SHEET
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_match_sheet(RustBuffer sheets, RustBuffer deterministic_id, RustBuffer stored_id, RustBuffer title, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_PARSE_PROGRESS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_PARSE_PROGRESS
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_parse_progress(int8_t present, RustBuffer state, RustBuffer error, RustBuffer image_id, RustBuffer max_zoom, RustBuffer downloadable_size, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_SHEET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_PUBLISHER_SHEET_TITLE
+RustBuffer uniffi_r2c_ffi_fn_func_publisher_sheet_title(RustBuffer device_name, RustBuffer mode, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
 RustBuffer uniffi_r2c_ffi_fn_func_r2c_core_version(RustCallStatus *_Nonnull out_status
@@ -732,6 +807,66 @@ double uniffi_r2c_ffi_fn_func_steering_length_for(double sum_dbm, RustCallStatus
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_SIDE_CANDIDATE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_STEERING_SIDE_CANDIDATE
 RustBuffer uniffi_r2c_ffi_fn_func_steering_side_candidate(double delta, RustBuffer current, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_ALLOWS_OFFLINE_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_ALLOWS_OFFLINE_DOWNLOAD
+int8_t uniffi_r2c_ffi_fn_func_tile_allows_offline_download(RustBuffer source_id, RustBuffer url, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_ALLOWS_PACKAGE_EXPORT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_ALLOWS_PACKAGE_EXPORT
+int8_t uniffi_r2c_ffi_fn_func_tile_allows_package_export(RustBuffer source_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_BUDGET_FITS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_BUDGET_FITS
+int8_t uniffi_r2c_ffi_fn_func_tile_budget_fits(int64_t used, int64_t reserved, int64_t incoming, int64_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_CACHE_AGE_DAYS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_CACHE_AGE_DAYS
+int64_t uniffi_r2c_ffi_fn_func_tile_cache_age_days(int64_t configured, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_CLAMP_ZOOM
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_CLAMP_ZOOM
+RustBuffer uniffi_r2c_ffi_fn_func_tile_clamp_zoom(RustBuffer source_id, int32_t min_zoom, int32_t max_zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_DEFAULT_LIMIT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_DEFAULT_LIMIT
+int64_t uniffi_r2c_ffi_fn_func_tile_default_limit(int64_t free, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_EVICT_VICTIMS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_EVICT_VICTIMS
+RustBuffer uniffi_r2c_ffi_fn_func_tile_evict_victims(RustBuffer entries, int64_t created_before_ms, int64_t trim_to_bytes, int64_t used_bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_FETCH_CONCURRENCY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_FETCH_CONCURRENCY
+int32_t uniffi_r2c_ffi_fn_func_tile_fetch_concurrency(RustBuffer source_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_HASH_BLOCKED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_HASH_BLOCKED
+int8_t uniffi_r2c_ffi_fn_func_tile_hash_blocked(RustBuffer hash, RustBuffer blocked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_OFFLINE_COUNT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_OFFLINE_COUNT
+int32_t uniffi_r2c_ffi_fn_func_tile_offline_count(double north, double south, double west, double east, int32_t min_zoom, int32_t max_zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_OVERZOOM
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_OVERZOOM
+RustBuffer uniffi_r2c_ffi_fn_func_tile_overzoom(int32_t requested_zoom, int32_t requested_x, int32_t requested_y, int32_t source_max_zoom, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_TRIM_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TILE_TRIM_BYTES
+int64_t uniffi_r2c_ffi_fn_func_tile_trim_bytes(int64_t max_bytes, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_R2C_FFI_RUSTBUFFER_ALLOC
@@ -1056,6 +1191,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_coverage_cell_index(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_SHADE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_SHADE
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_cell_shade(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_SIZE_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_SIZE_TEXT
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_cell_size_text(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CHOOSE_CELL_PX
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CHOOSE_CELL_PX
 uint16_t uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px(void
@@ -1074,6 +1221,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_coverage_gate(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_LAT_TO_MERC_Y
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_LAT_TO_MERC_Y
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_lat_to_merc_y(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_LON_TO_MERC_X
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_LON_TO_MERC_X
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_lon_to_merc_x(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_PIXELS_PER_FOOT
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_PIXELS_PER_FOOT
 uint16_t uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot(void
@@ -1083,6 +1242,24 @@ uint16_t uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SECTOR_FOR_HEADING
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SECTOR_FOR_HEADING
 uint16_t uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SENSOR_TARGET_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SENSOR_TARGET_TEXT
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_sensor_target_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SOFTWARE_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_SOFTWARE_NAME
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_software_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_TIFF_DESCRIPTION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_TIFF_DESCRIPTION
+uint16_t uniffi_r2c_ffi_checksum_func_coverage_tiff_description(void
     
 );
 #endif
@@ -1206,6 +1383,54 @@ uint16_t uniffi_r2c_ffi_checksum_func_pinpoint_turn(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DATED_SHEET_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DATED_SHEET_ID
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_dated_sheet_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DATED_SHEET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DATED_SHEET_TITLE
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_dated_sheet_title(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DETERMINISTIC_SHEET_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_DETERMINISTIC_SHEET_ID
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_deterministic_sheet_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_IS_PUBLISH_PATH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_IS_PUBLISH_PATH
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_is_publish_path(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_MAP_GEO_IMAGE_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_MAP_GEO_IMAGE_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_map_geo_image_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_MATCH_SHEET
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_MATCH_SHEET
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_match_sheet(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_PARSE_PROGRESS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_PARSE_PROGRESS
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_parse_progress(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_SHEET_TITLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_PUBLISHER_SHEET_TITLE
+uint16_t uniffi_r2c_ffi_checksum_func_publisher_sheet_title(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_R2C_CORE_VERSION
 uint16_t uniffi_r2c_ffi_checksum_func_r2c_core_version(void
@@ -1251,6 +1476,78 @@ uint16_t uniffi_r2c_ffi_checksum_func_steering_length_for(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_SIDE_CANDIDATE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_STEERING_SIDE_CANDIDATE
 uint16_t uniffi_r2c_ffi_checksum_func_steering_side_candidate(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_ALLOWS_OFFLINE_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_ALLOWS_OFFLINE_DOWNLOAD
+uint16_t uniffi_r2c_ffi_checksum_func_tile_allows_offline_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_ALLOWS_PACKAGE_EXPORT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_ALLOWS_PACKAGE_EXPORT
+uint16_t uniffi_r2c_ffi_checksum_func_tile_allows_package_export(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_BUDGET_FITS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_BUDGET_FITS
+uint16_t uniffi_r2c_ffi_checksum_func_tile_budget_fits(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_CACHE_AGE_DAYS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_CACHE_AGE_DAYS
+uint16_t uniffi_r2c_ffi_checksum_func_tile_cache_age_days(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_CLAMP_ZOOM
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_CLAMP_ZOOM
+uint16_t uniffi_r2c_ffi_checksum_func_tile_clamp_zoom(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_DEFAULT_LIMIT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_DEFAULT_LIMIT
+uint16_t uniffi_r2c_ffi_checksum_func_tile_default_limit(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_EVICT_VICTIMS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_EVICT_VICTIMS
+uint16_t uniffi_r2c_ffi_checksum_func_tile_evict_victims(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_FETCH_CONCURRENCY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_FETCH_CONCURRENCY
+uint16_t uniffi_r2c_ffi_checksum_func_tile_fetch_concurrency(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_HASH_BLOCKED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_HASH_BLOCKED
+uint16_t uniffi_r2c_ffi_checksum_func_tile_hash_blocked(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_OFFLINE_COUNT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_OFFLINE_COUNT
+uint16_t uniffi_r2c_ffi_checksum_func_tile_offline_count(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_OVERZOOM
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_OVERZOOM
+uint16_t uniffi_r2c_ffi_checksum_func_tile_overzoom(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_TRIM_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TILE_TRIM_BYTES
+uint16_t uniffi_r2c_ffi_checksum_func_tile_trim_bytes(void
     
 );
 #endif

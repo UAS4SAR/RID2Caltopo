@@ -153,6 +153,80 @@ object R2cNative {
         call { uniffi.r2c_ffi.coverageChooseCellPx(gridW, gridH, maxDim) }
     fun coverageClampViewDepth(depth: Double): Double? = call { uniffi.r2c_ffi.coverageClampViewDepth(depth) }
     fun coverageSectorForHeading(heading: Double): Int? = call { uniffi.r2c_ffi.coverageSectorForHeading(heading) }
+    fun coverageLonToMercX(lonDeg: Double): Double? = call { uniffi.r2c_ffi.coverageLonToMercX(lonDeg) }
+    fun coverageLatToMercY(latDeg: Double): Double? = call { uniffi.r2c_ffi.coverageLatToMercY(latDeg) }
+    fun coverageCellShade(
+        visiblePpf: Double, irPpf: Double, requiredPpf: Double, requiredIrPpf: Double,
+        minDwellSeconds: Double, bidirectional: Boolean, bidirectionalCovered: Boolean,
+        passes: List<Pair<Double, Double?>>,
+    ): uniffi.r2c_ffi.CellShade? = call {
+        uniffi.r2c_ffi.coverageCellShade(
+            visiblePpf, irPpf, requiredPpf, requiredIrPpf, minDwellSeconds, bidirectional, bidirectionalCovered,
+            passes.map { uniffi.r2c_ffi.CoveragePass(it.first, it.second) },
+        )
+    }
+    fun coverageTiffDescription(
+        drones: List<String>, pilots: List<String>, startStamp: String, finishStamp: String,
+        cellSize: String, cellCount: Int, pitchGate: Double, sensorTarget: String,
+        bidirectional: Boolean, minDwellSeconds: Double,
+    ): String? = call {
+        uniffi.r2c_ffi.coverageTiffDescription(
+            drones, pilots, startStamp, finishStamp, cellSize, cellCount, pitchGate, sensorTarget,
+            bidirectional, minDwellSeconds,
+        )
+    }
+    fun coverageCellSizeText(meters: Double, imperial: Boolean): String? =
+        call { uniffi.r2c_ffi.coverageCellSizeText(meters, imperial) }
+    fun coverageSensorTargetText(mode: String, targetName: String, pxPerFoot: Double, imperial: Boolean): String? =
+        call { uniffi.r2c_ffi.coverageSensorTargetText(mode, targetName, pxPerFoot, imperial) }
+    fun coverageSoftwareName(version: String): String? = call { uniffi.r2c_ffi.coverageSoftwareName(version) }
+    fun publisherSheetTitle(deviceName: String?, mode: String): String? =
+        call { uniffi.r2c_ffi.publisherSheetTitle(deviceName, mode) }
+    fun publisherDatedSheetTitle(deviceName: String?, mode: String, dayPrefix: String): String? =
+        call { uniffi.r2c_ffi.publisherDatedSheetTitle(deviceName, mode, dayPrefix) }
+    fun publisherDeterministicSheetId(deviceId: String, mapId: String, mode: String): String? =
+        call { uniffi.r2c_ffi.publisherDeterministicSheetId(deviceId, mapId, mode) }
+    fun publisherDatedSheetId(deviceId: String, mapId: String, mode: String, dayPrefix: String): String? =
+        call { uniffi.r2c_ffi.publisherDatedSheetId(deviceId, mapId, mode, dayPrefix) }
+    fun publisherMatchSheet(sheets: List<Pair<String, String>>, deterministicId: String, storedId: String?, title: String): String? =
+        call {
+            uniffi.r2c_ffi.publisherMatchSheet(
+                sheets.map { uniffi.r2c_ffi.PublisherSheet(it.first, it.second) },
+                deterministicId, storedId, title,
+            )
+        }
+    fun publisherIsPublishPath(path: String?): Boolean? = call { uniffi.r2c_ffi.publisherIsPublishPath(path) }
+    fun publisherParseProgress(
+        present: Boolean, state: String, error: String?, imageId: String?, maxZoom: Int?, downloadableSize: Long?,
+    ): uniffi.r2c_ffi.ProgressOut? = call {
+        uniffi.r2c_ffi.publisherParseProgress(present, state, error, imageId, maxZoom, downloadableSize)
+    }
+    fun publisherMapGeoImageJson(
+        backendImageId: String, title: String, folderId: String?, id: String?, maxZoom: Int?, downloadableSize: Long?,
+    ): String? = call {
+        uniffi.r2c_ffi.publisherMapGeoImageJson(backendImageId, title, folderId, id, maxZoom, downloadableSize)
+    }
+    fun tileDefaultLimit(free: Long): Long? = call { uniffi.r2c_ffi.tileDefaultLimit(free) }
+    fun tileBudgetFits(used: Long, reserved: Long, incoming: Long, limit: Long): Boolean? =
+        call { uniffi.r2c_ffi.tileBudgetFits(used, reserved, incoming, limit) }
+    fun tileTrimBytes(maxBytes: Long): Long? = call { uniffi.r2c_ffi.tileTrimBytes(maxBytes) }
+    fun tileCacheAgeDays(configured: Long): Long? = call { uniffi.r2c_ffi.tileCacheAgeDays(configured) }
+    fun tileFetchConcurrency(sourceId: String): Int? = call { uniffi.r2c_ffi.tileFetchConcurrency(sourceId) }
+    fun tileAllowsPackageExport(sourceId: String): Boolean? = call { uniffi.r2c_ffi.tileAllowsPackageExport(sourceId) }
+    fun tileAllowsOfflineDownload(sourceId: String, url: String): Boolean? =
+        call { uniffi.r2c_ffi.tileAllowsOfflineDownload(sourceId, url) }
+    fun tileClampZoom(sourceId: String, minZoom: Int, maxZoom: Int): Pair<Int, Int>? = call {
+        uniffi.r2c_ffi.tileClampZoom(sourceId, minZoom, maxZoom)?.let { it.minZoom to it.maxZoom }
+    }
+    fun tileOverzoom(requestedZoom: Int, requestedX: Int, requestedY: Int, sourceMaxZoom: Int): uniffi.r2c_ffi.OverzoomTile? =
+        call { uniffi.r2c_ffi.tileOverzoom(requestedZoom, requestedX, requestedY, sourceMaxZoom) }
+    fun tileHashBlocked(hash: String, blocked: List<String>): Boolean? =
+        call { uniffi.r2c_ffi.tileHashBlocked(hash, blocked) }
+    fun tileEvictVictims(
+        entries: List<uniffi.r2c_ffi.CacheEntry>, createdBeforeMs: Long, trimToBytes: Long, usedBytes: Long,
+    ): List<String>? = call { uniffi.r2c_ffi.tileEvictVictims(entries, createdBeforeMs, trimToBytes, usedBytes) }
+    fun tileOfflineCount(north: Double, south: Double, west: Double, east: Double, minZoom: Int, maxZoom: Int): Int? =
+        call { uniffi.r2c_ffi.tileOfflineCount(north, south, west, east, minZoom, maxZoom) }
     fun readinessEvaluate(
         deskReady: Boolean, paired: Boolean, pairedAgeMs: Long, droneBuild: Int?, deskBuild: Int?,
         steerAgeS: Float?, healthImuOk: Boolean?, healthImuMissing: Boolean, droneHealthAgeS: Float?,

@@ -39,6 +39,33 @@ namespace r2c_ffi {
     i32 coverage_choose_cell_px(i32 grid_w, i32 grid_h, i32 max_dim);
     f64 coverage_clamp_view_depth(f64 depth);
     i32 coverage_sector_for_heading(f64 heading);
+    f64 coverage_lon_to_merc_x(f64 lon_deg);
+    f64 coverage_lat_to_merc_y(f64 lat_deg);
+    CellShade coverage_cell_shade(f64 visible_ppf, f64 ir_ppf, f64 required_ppf, f64 required_ir_ppf, f64 min_dwell_seconds, boolean bidirectional, boolean bidirectional_covered, sequence<CoveragePass> passes);
+    string coverage_tiff_description(sequence<string> drones, sequence<string> pilots, string start_stamp, string finish_stamp, string cell_size, i32 cell_count, f64 pitch_gate, string sensor_target, boolean bidirectional, f64 min_dwell_seconds);
+    string coverage_cell_size_text(f64 meters, boolean imperial);
+    string coverage_sensor_target_text(string mode, string target_name, f64 px_per_foot, boolean imperial);
+    string coverage_software_name(string version);
+    string publisher_sheet_title(string? device_name, string mode);
+    string publisher_dated_sheet_title(string? device_name, string mode, string day_prefix);
+    string publisher_deterministic_sheet_id(string device_id, string map_id, string mode);
+    string publisher_dated_sheet_id(string device_id, string map_id, string mode, string day_prefix);
+    string? publisher_match_sheet(sequence<PublisherSheet> sheets, string deterministic_id, string? stored_id, string title);
+    boolean publisher_is_publish_path(string? path);
+    ProgressOut publisher_parse_progress(boolean present, string state, string? error, string? image_id, i32? max_zoom, i64? downloadable_size);
+    string publisher_map_geo_image_json(string backend_image_id, string title, string? folder_id, string? id, i32? max_zoom, i64? downloadable_size);
+    i64 tile_default_limit(i64 free);
+    boolean tile_budget_fits(i64 used, i64 reserved, i64 incoming, i64 limit);
+    i64 tile_trim_bytes(i64 max_bytes);
+    i64 tile_cache_age_days(i64 configured);
+    i32 tile_fetch_concurrency(string source_id);
+    boolean tile_allows_package_export(string source_id);
+    boolean tile_allows_offline_download(string source_id, string url);
+    ZoomRange? tile_clamp_zoom(string source_id, i32 min_zoom, i32 max_zoom);
+    OverzoomTile? tile_overzoom(i32 requested_zoom, i32 requested_x, i32 requested_y, i32 source_max_zoom);
+    boolean tile_hash_blocked(string hash, sequence<string> blocked);
+    sequence<string> tile_evict_victims(sequence<CacheEntry> entries, i64 created_before_ms, i64 trim_to_bytes, i64 used_bytes);
+    i32 tile_offline_count(f64 north, f64 south, f64 west, f64 east, i32 min_zoom, i32 max_zoom);
 };
 
 dictionary ReadinessOut {
@@ -49,6 +76,55 @@ dictionary ReadinessOut {
 dictionary CellIndex {
     i32 ix;
     i32 iy;
+};
+
+dictionary CoveragePass {
+    f64 px_per_foot;
+    f64? dwell_ms;
+};
+
+dictionary CellShade {
+    boolean shaded;
+    f64 ratio;
+    u8 r;
+    u8 g;
+    u8 b;
+    u8 a;
+};
+
+dictionary PublisherSheet {
+    string id;
+    string title;
+};
+
+dictionary ProgressOut {
+    string kind;
+    string message;
+    string backend_image_id;
+    i32? max_zoom;
+    i64? downloadable_size;
+};
+
+dictionary ZoomRange {
+    i32 min_zoom;
+    i32 max_zoom;
+};
+
+dictionary OverzoomTile {
+    i32 source_zoom;
+    i32 source_x;
+    i32 source_y;
+    i32 zoom_delta;
+    i32 child_x;
+    i32 child_y;
+};
+
+dictionary CacheEntry {
+    string key;
+    i64 size_bytes;
+    i64 accessed_at_ms;
+    i64 created_at_ms;
+    boolean reserved;
 };
 
 dictionary DecodedFrame {

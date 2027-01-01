@@ -87,6 +87,7 @@ public struct MapCoverageLegendInfo: Equatable, Sendable {
 public enum MapCoverageUnits {
     /// Cell size in preferred units, matching the app's length formatting (whole units), e.g. "16 ft" or "5 m".
     public static func cellSize(_ meters: Double, imperial: Bool) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageCellSizeText(meters: meters, imperial: imperial) { return rust }
         let v = imperial ? meters / 0.3048 : meters
         return "\(Int(v.rounded())) \(imperial ? "ft" : "m")"
     }

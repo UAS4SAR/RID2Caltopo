@@ -254,4 +254,224 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func coverageLonToMercX(_ lonDeg: Double) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageLonToMercX(lonDeg: lonDeg)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageLatToMercY(_ latDeg: Double) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageLatToMercY(latDeg: latDeg)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageCellShade(visiblePpf: Double, irPpf: Double, requiredPpf: Double, requiredIrPpf: Double, minDwellSeconds: Double, bidirectional: Bool, bidirectionalCovered: Bool, passes: [(Double, Double?)]) -> (shaded: Bool, ratio: Double, r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {
+        #if canImport(R2CCoreFFI)
+        let shade = R2CCoreFFI.coverageCellShade(visiblePpf: visiblePpf, irPpf: irPpf, requiredPpf: requiredPpf, requiredIrPpf: requiredIrPpf, minDwellSeconds: minDwellSeconds, bidirectional: bidirectional, bidirectionalCovered: bidirectionalCovered, passes: passes.map { CoveragePass(pxPerFoot: $0.0, dwellMs: $0.1) })
+        return (shade.shaded, shade.ratio, shade.r, shade.g, shade.b, shade.a)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageTiffDescription(drones: [String], pilots: [String], startStamp: String, finishStamp: String, cellSize: String, cellCount: Int, pitchGate: Double, sensorTarget: String, bidirectional: Bool, minDwellSeconds: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageTiffDescription(drones: drones, pilots: pilots, startStamp: startStamp, finishStamp: finishStamp, cellSize: cellSize, cellCount: Int32(cellCount), pitchGate: pitchGate, sensorTarget: sensorTarget, bidirectional: bidirectional, minDwellSeconds: minDwellSeconds)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageCellSizeText(meters: Double, imperial: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageCellSizeText(meters: meters, imperial: imperial)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageSensorTargetText(mode: String, targetName: String, pxPerFoot: Double, imperial: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageSensorTargetText(mode: mode, targetName: targetName, pxPerFoot: pxPerFoot, imperial: imperial)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func coverageSoftwareName(_ version: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.coverageSoftwareName(version: version)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherSheetTitle(deviceName: String?, mode: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherSheetTitle(deviceName: deviceName, mode: mode)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherDatedSheetTitle(deviceName: String?, mode: String, dayPrefix: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherDatedSheetTitle(deviceName: deviceName, mode: mode, dayPrefix: dayPrefix)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherDeterministicSheetId(deviceId: String, mapId: String, mode: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherDeterministicSheetId(deviceId: deviceId, mapId: mapId, mode: mode)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherDatedSheetId(deviceId: String, mapId: String, mode: String, dayPrefix: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherDatedSheetId(deviceId: deviceId, mapId: mapId, mode: mode, dayPrefix: dayPrefix)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherMatchSheet(sheets: [(String, String)], deterministicId: String, storedId: String?, title: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherMatchSheet(sheets: sheets.map { PublisherSheet(id: $0.0, title: $0.1) }, deterministicId: deterministicId, storedId: storedId, title: title)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherIsPublishPath(_ path: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherIsPublishPath(path: path)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherParseProgress(present: Bool, state: String, error: String?, imageId: String?, maxZoom: Int?, downloadableSize: Int64?) -> (kind: String, message: String, backendImageId: String, maxZoom: Int?, downloadableSize: Int64?)? {
+        #if canImport(R2CCoreFFI)
+        let out = R2CCoreFFI.publisherParseProgress(present: present, state: state, error: error, imageId: imageId, maxZoom: maxZoom.map { Int32($0) }, downloadableSize: downloadableSize)
+        return (out.kind, out.message, out.backendImageId, out.maxZoom.map { Int($0) }, out.downloadableSize)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func publisherMapGeoImageJson(backendImageId: String, title: String, folderId: String?, id: String?, maxZoom: Int?, downloadableSize: Int64?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.publisherMapGeoImageJson(backendImageId: backendImageId, title: title, folderId: folderId, id: id, maxZoom: maxZoom.map { Int32($0) }, downloadableSize: downloadableSize)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileDefaultLimit(_ free: Int64) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileDefaultLimit(free: free)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileBudgetFits(used: Int64, reserved: Int64, incoming: Int64, limit: Int64) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileBudgetFits(used: used, reserved: reserved, incoming: incoming, limit: limit)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileTrimBytes(_ maxBytes: Int64) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileTrimBytes(maxBytes: maxBytes)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileCacheAgeDays(_ configured: Int64) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileCacheAgeDays(configured: configured)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileFetchConcurrency(_ sourceId: String) -> Int? {
+        #if canImport(R2CCoreFFI)
+        return Int(R2CCoreFFI.tileFetchConcurrency(sourceId: sourceId))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileAllowsPackageExport(_ sourceId: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileAllowsPackageExport(sourceId: sourceId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileAllowsOfflineDownload(sourceId: String, url: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileAllowsOfflineDownload(sourceId: sourceId, url: url)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileClampZoom(sourceId: String, minZoom: Int, maxZoom: Int) -> (Int, Int)? {
+        #if canImport(R2CCoreFFI)
+        guard let range = R2CCoreFFI.tileClampZoom(sourceId: sourceId, minZoom: Int32(minZoom), maxZoom: Int32(maxZoom)) else { return nil }
+        return (Int(range.minZoom), Int(range.maxZoom))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileOverzoom(requestedZoom: Int, requestedX: Int, requestedY: Int, sourceMaxZoom: Int) -> (sourceZoom: Int, sourceX: Int, sourceY: Int, zoomDelta: Int, childX: Int, childY: Int)? {
+        #if canImport(R2CCoreFFI)
+        guard let tile = R2CCoreFFI.tileOverzoom(requestedZoom: Int32(requestedZoom), requestedX: Int32(requestedX), requestedY: Int32(requestedY), sourceMaxZoom: Int32(sourceMaxZoom)) else { return nil }
+        return (Int(tile.sourceZoom), Int(tile.sourceX), Int(tile.sourceY), Int(tile.zoomDelta), Int(tile.childX), Int(tile.childY))
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileHashBlocked(hash: String, blocked: [String]) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileHashBlocked(hash: hash, blocked: blocked)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileEvictVictims(entries: [(key: String, sizeBytes: Int64, accessedAtMs: Int64, createdAtMs: Int64, reserved: Bool)], createdBeforeMs: Int64, trimToBytes: Int64, usedBytes: Int64) -> [String]? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.tileEvictVictims(entries: entries.map { CacheEntry(key: $0.key, sizeBytes: $0.sizeBytes, accessedAtMs: $0.accessedAtMs, createdAtMs: $0.createdAtMs, reserved: $0.reserved) }, createdBeforeMs: createdBeforeMs, trimToBytes: trimToBytes, usedBytes: usedBytes)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func tileOfflineCount(north: Double, south: Double, west: Double, east: Double, minZoom: Int, maxZoom: Int) -> Int? {
+        #if canImport(R2CCoreFFI)
+        return Int(R2CCoreFFI.tileOfflineCount(north: north, south: south, west: west, east: east, minZoom: Int32(minZoom), maxZoom: Int32(maxZoom)))
+        #else
+        return nil
+        #endif
+    }
 }

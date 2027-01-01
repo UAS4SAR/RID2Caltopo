@@ -373,6 +373,9 @@ object MapCoverageUnits {
 
     /** Cell size in preferred units, matching the app's length formatting (whole units), e.g. "16 ft" or "5 m". */
     fun cellSize(meters: Double, imperial: Boolean): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageCellSizeText(meters, imperial)?.let { return it }
+        }
         val v = if (imperial) meters / 0.3048 else meters
         return "${Math.round(v)} ${if (imperial) "ft" else "m"}"
     }

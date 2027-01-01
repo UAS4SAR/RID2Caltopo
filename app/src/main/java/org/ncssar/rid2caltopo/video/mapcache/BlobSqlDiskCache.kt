@@ -164,6 +164,21 @@ internal class BlobSqlDiskCache(
     }
 
     override fun oldestEntries(): List<CacheEvictionEntry> = synchronized(lock) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val rows = db.query("entries", arrayOf("cache_key", "size_bytes", "accessed_at", "created_at"), null, null, null, null, null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(uniffi.r2c_ffi.CacheEntry(cursor.getString(0), cursor.getLong(1), cursor.getLong(2), cursor.getLong(3), false))
+                    }
+                }
+            }
+            val used = rows.sumOf { it.sizeBytes }
+            val order = org.ncssar.rid2caltopo.core.R2cNative.tileEvictVictims(rows, 0L, Long.MIN_VALUE, used)
+            if (order != null) {
+                val byKey = rows.associateBy { it.key }
+                return order.mapNotNull { key -> byKey[key]?.let { CacheEvictionEntry(it.key, it.sizeBytes, it.accessedAtMs) } }
+            }
+        }
         db.query("entries", arrayOf("cache_key", "size_bytes", "accessed_at"), null, null,
             null, null, "accessed_at ASC", "128").use { cursor ->
             buildList { while (cursor.moveToNext()) add(CacheEvictionEntry(cursor.getString(0), cursor.getLong(1), cursor.getLong(2))) }

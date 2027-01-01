@@ -1,3 +1,6 @@
+// UniFFI 0.28 emits a blank line after a doc comment in the generated scaffolding.
+#![allow(clippy::empty_line_after_doc_comments)]
+
 uniffi::include_scaffolding!("r2c_ffi");
 
 use r2c_core::callbacks::{
@@ -635,6 +638,12 @@ pub struct R2cSessionIgnore {
     inner: Mutex<r2c_core::session_ignore::SessionIgnoreSync>,
 }
 
+impl Default for R2cSessionIgnore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl R2cSessionIgnore {
     pub fn new() -> Self {
         Self {
@@ -701,6 +710,7 @@ impl R2cSessionIgnore {
         self.with(|s| s.on_health(gen, count, crc, now_ms));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn on_ack(&self, op: u8, batch_seq: u8, ok: u8, total: u16, crc: u16, sess_gen: u16, now_ms: i64) {
         self.with(|s| s.on_ack(op, batch_seq, ok, total, crc, sess_gen, now_ms));
     }
@@ -856,4 +866,302 @@ pub fn coverage_clamp_view_depth(depth: f64) -> f64 {
 
 pub fn coverage_sector_for_heading(heading: f64) -> i32 {
     r2c_core::coverage::sector_for_heading(heading)
+}
+
+pub fn coverage_lon_to_merc_x(lon_deg: f64) -> f64 {
+    r2c_core::coverage::lon_to_merc_x(lon_deg)
+}
+
+pub fn coverage_lat_to_merc_y(lat_deg: f64) -> f64 {
+    r2c_core::coverage::lat_to_merc_y(lat_deg)
+}
+
+#[derive(Clone, Debug)]
+pub struct CoveragePass {
+    pub px_per_foot: f64,
+    pub dwell_ms: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CellShade {
+    pub shaded: bool,
+    pub ratio: f64,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn coverage_cell_shade(
+    visible_ppf: f64,
+    ir_ppf: f64,
+    required_ppf: f64,
+    required_ir_ppf: f64,
+    min_dwell_seconds: f64,
+    bidirectional: bool,
+    bidirectional_covered: bool,
+    passes: Vec<CoveragePass>,
+) -> CellShade {
+    let native: Vec<r2c_core::coverage::CoveragePass> = passes
+        .into_iter()
+        .map(|p| r2c_core::coverage::CoveragePass {
+            px_per_foot: p.px_per_foot,
+            dwell_ms: p.dwell_ms,
+        })
+        .collect();
+    let shade = r2c_core::coverage::cell_shade(
+        visible_ppf,
+        ir_ppf,
+        required_ppf,
+        required_ir_ppf,
+        min_dwell_seconds,
+        bidirectional,
+        bidirectional_covered,
+        &native,
+    );
+    CellShade {
+        shaded: shade.shaded,
+        ratio: shade.ratio,
+        r: shade.r,
+        g: shade.g,
+        b: shade.b,
+        a: shade.a,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn coverage_tiff_description(
+    drones: Vec<String>,
+    pilots: Vec<String>,
+    start_stamp: String,
+    finish_stamp: String,
+    cell_size: String,
+    cell_count: i32,
+    pitch_gate: f64,
+    sensor_target: String,
+    bidirectional: bool,
+    min_dwell_seconds: f64,
+) -> String {
+    r2c_core::coverage::tiff_description(
+        &drones,
+        &pilots,
+        &start_stamp,
+        &finish_stamp,
+        &cell_size,
+        cell_count,
+        pitch_gate,
+        &sensor_target,
+        bidirectional,
+        min_dwell_seconds,
+    )
+}
+
+pub fn coverage_cell_size_text(meters: f64, imperial: bool) -> String {
+    r2c_core::coverage::cell_size_text(meters, imperial)
+}
+
+pub fn coverage_sensor_target_text(mode: String, target_name: String, px_per_foot: f64, imperial: bool) -> String {
+    r2c_core::coverage::sensor_target_text(&mode, &target_name, px_per_foot, imperial)
+}
+
+pub fn coverage_software_name(version: String) -> String {
+    r2c_core::coverage::software_name(&version)
+}
+
+pub fn publisher_sheet_title(device_name: Option<String>, mode: String) -> String {
+    r2c_core::publisher::sheet_title(device_name.as_deref(), &mode)
+}
+
+pub fn publisher_dated_sheet_title(device_name: Option<String>, mode: String, day_prefix: String) -> String {
+    r2c_core::publisher::dated_sheet_title(device_name.as_deref(), &mode, &day_prefix)
+}
+
+pub fn publisher_deterministic_sheet_id(device_id: String, map_id: String, mode: String) -> String {
+    r2c_core::publisher::deterministic_sheet_id(&device_id, &map_id, &mode)
+}
+
+pub fn publisher_dated_sheet_id(device_id: String, map_id: String, mode: String, day_prefix: String) -> String {
+    r2c_core::publisher::dated_deterministic_sheet_id(&device_id, &map_id, &mode, &day_prefix)
+}
+
+#[derive(Clone, Debug)]
+pub struct PublisherSheet {
+    pub id: String,
+    pub title: String,
+}
+
+pub fn publisher_match_sheet(
+    sheets: Vec<PublisherSheet>,
+    deterministic_id: String,
+    stored_id: Option<String>,
+    title: String,
+) -> Option<String> {
+    let native: Vec<r2c_core::publisher::MapSheet> = sheets
+        .into_iter()
+        .map(|s| r2c_core::publisher::MapSheet {
+            id: s.id,
+            title: s.title,
+        })
+        .collect();
+    r2c_core::publisher::match_existing_sheet(&native, &deterministic_id, stored_id.as_deref(), &title)
+}
+
+pub fn publisher_is_publish_path(path: Option<String>) -> bool {
+    r2c_core::publisher::is_coverage_publish_path(path.as_deref())
+}
+
+#[derive(Clone, Debug)]
+pub struct ProgressOut {
+    pub kind: String,
+    pub message: String,
+    pub backend_image_id: String,
+    pub max_zoom: Option<i32>,
+    pub downloadable_size: Option<i64>,
+}
+
+pub fn publisher_parse_progress(
+    present: bool,
+    state: String,
+    error: Option<String>,
+    image_id: Option<String>,
+    max_zoom: Option<i32>,
+    downloadable_size: Option<i64>,
+) -> ProgressOut {
+    let out = r2c_core::publisher::parse_progress(
+        present,
+        &state,
+        error.as_deref(),
+        image_id.as_deref(),
+        max_zoom,
+        downloadable_size,
+    );
+    ProgressOut {
+        kind: out.kind,
+        message: out.message,
+        backend_image_id: out.backend_image_id,
+        max_zoom: out.max_zoom,
+        downloadable_size: out.downloadable_size,
+    }
+}
+
+pub fn publisher_map_geo_image_json(
+    backend_image_id: String,
+    title: String,
+    folder_id: Option<String>,
+    id: Option<String>,
+    max_zoom: Option<i32>,
+    downloadable_size: Option<i64>,
+) -> String {
+    r2c_core::publisher::map_geo_image_json(
+        &backend_image_id,
+        &title,
+        folder_id.as_deref(),
+        id.as_deref(),
+        max_zoom,
+        downloadable_size,
+    )
+}
+
+pub fn tile_default_limit(free: i64) -> i64 {
+    r2c_core::tile_cache::default_limit(free)
+}
+
+pub fn tile_budget_fits(used: i64, reserved: i64, incoming: i64, limit: i64) -> bool {
+    r2c_core::tile_cache::budget_fits(used, reserved, incoming, limit)
+}
+
+pub fn tile_trim_bytes(max_bytes: i64) -> i64 {
+    r2c_core::tile_cache::trim_bytes(max_bytes)
+}
+
+pub fn tile_cache_age_days(configured: i64) -> i64 {
+    r2c_core::tile_cache::cache_age_days(configured)
+}
+
+pub fn tile_fetch_concurrency(source_id: String) -> i32 {
+    r2c_core::tile_cache::fetch_concurrency(&source_id)
+}
+
+pub fn tile_allows_package_export(source_id: String) -> bool {
+    r2c_core::tile_cache::allows_package_export(&source_id)
+}
+
+pub fn tile_allows_offline_download(source_id: String, url: String) -> bool {
+    r2c_core::tile_cache::allows_offline_download(&source_id, &url)
+}
+
+#[derive(Clone, Debug)]
+pub struct ZoomRange {
+    pub min_zoom: i32,
+    pub max_zoom: i32,
+}
+
+pub fn tile_clamp_zoom(source_id: String, min_zoom: i32, max_zoom: i32) -> Option<ZoomRange> {
+    r2c_core::tile_cache::clamp_zoom_range(&source_id, min_zoom, max_zoom).map(|(min_zoom, max_zoom)| ZoomRange {
+        min_zoom,
+        max_zoom,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct OverzoomTile {
+    pub source_zoom: i32,
+    pub source_x: i32,
+    pub source_y: i32,
+    pub zoom_delta: i32,
+    pub child_x: i32,
+    pub child_y: i32,
+}
+
+pub fn tile_overzoom(
+    requested_zoom: i32,
+    requested_x: i32,
+    requested_y: i32,
+    source_max_zoom: i32,
+) -> Option<OverzoomTile> {
+    r2c_core::tile_cache::overzoom(requested_zoom, requested_x, requested_y, source_max_zoom).map(|o| OverzoomTile {
+        source_zoom: o.source_zoom,
+        source_x: o.source_x,
+        source_y: o.source_y,
+        zoom_delta: o.zoom_delta,
+        child_x: o.child_x,
+        child_y: o.child_y,
+    })
+}
+
+pub fn tile_hash_blocked(hash: String, blocked: Vec<String>) -> bool {
+    r2c_core::tile_cache::hash_blocked(&hash, &blocked)
+}
+
+#[derive(Clone, Debug)]
+pub struct CacheEntry {
+    pub key: String,
+    pub size_bytes: i64,
+    pub accessed_at_ms: i64,
+    pub created_at_ms: i64,
+    pub reserved: bool,
+}
+
+pub fn tile_evict_victims(
+    entries: Vec<CacheEntry>,
+    created_before_ms: i64,
+    trim_to_bytes: i64,
+    used_bytes: i64,
+) -> Vec<String> {
+    let native: Vec<r2c_core::tile_cache::CacheEntry> = entries
+        .into_iter()
+        .map(|e| r2c_core::tile_cache::CacheEntry {
+            key: e.key,
+            size_bytes: e.size_bytes,
+            accessed_at_ms: e.accessed_at_ms,
+            created_at_ms: e.created_at_ms,
+            reserved: e.reserved,
+        })
+        .collect();
+    r2c_core::tile_cache::evict_victims(&native, created_before_ms, trim_to_bytes, used_bytes)
+}
+
+pub fn tile_offline_count(north: f64, south: f64, west: f64, east: f64, min_zoom: i32, max_zoom: i32) -> i32 {
+    r2c_core::tile_cache::offline_tile_count(north, south, west, east, min_zoom, max_zoom)
 }

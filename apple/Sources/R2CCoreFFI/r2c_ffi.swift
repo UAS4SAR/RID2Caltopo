@@ -1022,6 +1022,96 @@ public func FfiConverterTypeR2cSessionIgnore_lower(_ value: R2cSessionIgnore) ->
 }
 
 
+public struct CacheEntry {
+    public var key: String
+    public var sizeBytes: Int64
+    public var accessedAtMs: Int64
+    public var createdAtMs: Int64
+    public var reserved: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(key: String, sizeBytes: Int64, accessedAtMs: Int64, createdAtMs: Int64, reserved: Bool) {
+        self.key = key
+        self.sizeBytes = sizeBytes
+        self.accessedAtMs = accessedAtMs
+        self.createdAtMs = createdAtMs
+        self.reserved = reserved
+    }
+}
+
+
+
+extension CacheEntry: Equatable, Hashable {
+    public static func ==(lhs: CacheEntry, rhs: CacheEntry) -> Bool {
+        if lhs.key != rhs.key {
+            return false
+        }
+        if lhs.sizeBytes != rhs.sizeBytes {
+            return false
+        }
+        if lhs.accessedAtMs != rhs.accessedAtMs {
+            return false
+        }
+        if lhs.createdAtMs != rhs.createdAtMs {
+            return false
+        }
+        if lhs.reserved != rhs.reserved {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(sizeBytes)
+        hasher.combine(accessedAtMs)
+        hasher.combine(createdAtMs)
+        hasher.combine(reserved)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCacheEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CacheEntry {
+        return
+            try CacheEntry(
+                key: FfiConverterString.read(from: &buf), 
+                sizeBytes: FfiConverterInt64.read(from: &buf), 
+                accessedAtMs: FfiConverterInt64.read(from: &buf), 
+                createdAtMs: FfiConverterInt64.read(from: &buf), 
+                reserved: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CacheEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.key, into: &buf)
+        FfiConverterInt64.write(value.sizeBytes, into: &buf)
+        FfiConverterInt64.write(value.accessedAtMs, into: &buf)
+        FfiConverterInt64.write(value.createdAtMs, into: &buf)
+        FfiConverterBool.write(value.reserved, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCacheEntry_lift(_ buf: RustBuffer) throws -> CacheEntry {
+    return try FfiConverterTypeCacheEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCacheEntry_lower(_ value: CacheEntry) -> RustBuffer {
+    return FfiConverterTypeCacheEntry.lower(value)
+}
+
+
 public struct CarryTier {
     public var srcId: Int32
     public var tier: Int32
@@ -1162,6 +1252,104 @@ public func FfiConverterTypeCellIndex_lower(_ value: CellIndex) -> RustBuffer {
 }
 
 
+public struct CellShade {
+    public var shaded: Bool
+    public var ratio: Double
+    public var r: UInt8
+    public var g: UInt8
+    public var b: UInt8
+    public var a: UInt8
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(shaded: Bool, ratio: Double, r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        self.shaded = shaded
+        self.ratio = ratio
+        self.r = r
+        self.g = g
+        self.b = b
+        self.a = a
+    }
+}
+
+
+
+extension CellShade: Equatable, Hashable {
+    public static func ==(lhs: CellShade, rhs: CellShade) -> Bool {
+        if lhs.shaded != rhs.shaded {
+            return false
+        }
+        if lhs.ratio != rhs.ratio {
+            return false
+        }
+        if lhs.r != rhs.r {
+            return false
+        }
+        if lhs.g != rhs.g {
+            return false
+        }
+        if lhs.b != rhs.b {
+            return false
+        }
+        if lhs.a != rhs.a {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(shaded)
+        hasher.combine(ratio)
+        hasher.combine(r)
+        hasher.combine(g)
+        hasher.combine(b)
+        hasher.combine(a)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCellShade: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CellShade {
+        return
+            try CellShade(
+                shaded: FfiConverterBool.read(from: &buf), 
+                ratio: FfiConverterDouble.read(from: &buf), 
+                r: FfiConverterUInt8.read(from: &buf), 
+                g: FfiConverterUInt8.read(from: &buf), 
+                b: FfiConverterUInt8.read(from: &buf), 
+                a: FfiConverterUInt8.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CellShade, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.shaded, into: &buf)
+        FfiConverterDouble.write(value.ratio, into: &buf)
+        FfiConverterUInt8.write(value.r, into: &buf)
+        FfiConverterUInt8.write(value.g, into: &buf)
+        FfiConverterUInt8.write(value.b, into: &buf)
+        FfiConverterUInt8.write(value.a, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCellShade_lift(_ buf: RustBuffer) throws -> CellShade {
+    return try FfiConverterTypeCellShade.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCellShade_lower(_ value: CellShade) -> RustBuffer {
+    return FfiConverterTypeCellShade.lower(value)
+}
+
+
 public struct CoreResult {
     public var kind: String
     public var text: String
@@ -1241,6 +1429,72 @@ public func FfiConverterTypeCoreResult_lift(_ buf: RustBuffer) throws -> CoreRes
 #endif
 public func FfiConverterTypeCoreResult_lower(_ value: CoreResult) -> RustBuffer {
     return FfiConverterTypeCoreResult.lower(value)
+}
+
+
+public struct CoveragePass {
+    public var pxPerFoot: Double
+    public var dwellMs: Double?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(pxPerFoot: Double, dwellMs: Double?) {
+        self.pxPerFoot = pxPerFoot
+        self.dwellMs = dwellMs
+    }
+}
+
+
+
+extension CoveragePass: Equatable, Hashable {
+    public static func ==(lhs: CoveragePass, rhs: CoveragePass) -> Bool {
+        if lhs.pxPerFoot != rhs.pxPerFoot {
+            return false
+        }
+        if lhs.dwellMs != rhs.dwellMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(pxPerFoot)
+        hasher.combine(dwellMs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCoveragePass: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CoveragePass {
+        return
+            try CoveragePass(
+                pxPerFoot: FfiConverterDouble.read(from: &buf), 
+                dwellMs: FfiConverterOptionDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CoveragePass, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.pxPerFoot, into: &buf)
+        FfiConverterOptionDouble.write(value.dwellMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoveragePass_lift(_ buf: RustBuffer) throws -> CoveragePass {
+    return try FfiConverterTypeCoveragePass.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCoveragePass_lower(_ value: CoveragePass) -> RustBuffer {
+    return FfiConverterTypeCoveragePass.lower(value)
 }
 
 
@@ -2054,6 +2308,104 @@ public func FfiConverterTypeMuteSource_lower(_ value: MuteSource) -> RustBuffer 
 }
 
 
+public struct OverzoomTile {
+    public var sourceZoom: Int32
+    public var sourceX: Int32
+    public var sourceY: Int32
+    public var zoomDelta: Int32
+    public var childX: Int32
+    public var childY: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sourceZoom: Int32, sourceX: Int32, sourceY: Int32, zoomDelta: Int32, childX: Int32, childY: Int32) {
+        self.sourceZoom = sourceZoom
+        self.sourceX = sourceX
+        self.sourceY = sourceY
+        self.zoomDelta = zoomDelta
+        self.childX = childX
+        self.childY = childY
+    }
+}
+
+
+
+extension OverzoomTile: Equatable, Hashable {
+    public static func ==(lhs: OverzoomTile, rhs: OverzoomTile) -> Bool {
+        if lhs.sourceZoom != rhs.sourceZoom {
+            return false
+        }
+        if lhs.sourceX != rhs.sourceX {
+            return false
+        }
+        if lhs.sourceY != rhs.sourceY {
+            return false
+        }
+        if lhs.zoomDelta != rhs.zoomDelta {
+            return false
+        }
+        if lhs.childX != rhs.childX {
+            return false
+        }
+        if lhs.childY != rhs.childY {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sourceZoom)
+        hasher.combine(sourceX)
+        hasher.combine(sourceY)
+        hasher.combine(zoomDelta)
+        hasher.combine(childX)
+        hasher.combine(childY)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOverzoomTile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OverzoomTile {
+        return
+            try OverzoomTile(
+                sourceZoom: FfiConverterInt32.read(from: &buf), 
+                sourceX: FfiConverterInt32.read(from: &buf), 
+                sourceY: FfiConverterInt32.read(from: &buf), 
+                zoomDelta: FfiConverterInt32.read(from: &buf), 
+                childX: FfiConverterInt32.read(from: &buf), 
+                childY: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OverzoomTile, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.sourceZoom, into: &buf)
+        FfiConverterInt32.write(value.sourceX, into: &buf)
+        FfiConverterInt32.write(value.sourceY, into: &buf)
+        FfiConverterInt32.write(value.zoomDelta, into: &buf)
+        FfiConverterInt32.write(value.childX, into: &buf)
+        FfiConverterInt32.write(value.childY, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOverzoomTile_lift(_ buf: RustBuffer) throws -> OverzoomTile {
+    return try FfiConverterTypeOverzoomTile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOverzoomTile_lower(_ value: OverzoomTile) -> RustBuffer {
+    return FfiConverterTypeOverzoomTile.lower(value)
+}
+
+
 public struct ParsedHealth {
     public var uptimeS: UInt32
     public var buildHash: UInt16
@@ -2192,6 +2544,96 @@ public func FfiConverterTypeParsedHealth_lower(_ value: ParsedHealth) -> RustBuf
 }
 
 
+public struct ProgressOut {
+    public var kind: String
+    public var message: String
+    public var backendImageId: String
+    public var maxZoom: Int32?
+    public var downloadableSize: Int64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kind: String, message: String, backendImageId: String, maxZoom: Int32?, downloadableSize: Int64?) {
+        self.kind = kind
+        self.message = message
+        self.backendImageId = backendImageId
+        self.maxZoom = maxZoom
+        self.downloadableSize = downloadableSize
+    }
+}
+
+
+
+extension ProgressOut: Equatable, Hashable {
+    public static func ==(lhs: ProgressOut, rhs: ProgressOut) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.message != rhs.message {
+            return false
+        }
+        if lhs.backendImageId != rhs.backendImageId {
+            return false
+        }
+        if lhs.maxZoom != rhs.maxZoom {
+            return false
+        }
+        if lhs.downloadableSize != rhs.downloadableSize {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(message)
+        hasher.combine(backendImageId)
+        hasher.combine(maxZoom)
+        hasher.combine(downloadableSize)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressOut: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressOut {
+        return
+            try ProgressOut(
+                kind: FfiConverterString.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                backendImageId: FfiConverterString.read(from: &buf), 
+                maxZoom: FfiConverterOptionInt32.read(from: &buf), 
+                downloadableSize: FfiConverterOptionInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProgressOut, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterString.write(value.backendImageId, into: &buf)
+        FfiConverterOptionInt32.write(value.maxZoom, into: &buf)
+        FfiConverterOptionInt64.write(value.downloadableSize, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressOut_lift(_ buf: RustBuffer) throws -> ProgressOut {
+    return try FfiConverterTypeProgressOut.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressOut_lower(_ value: ProgressOut) -> RustBuffer {
+    return FfiConverterTypeProgressOut.lower(value)
+}
+
+
 public struct ProvisionalEllipse {
     public var lat: Double
     public var lon: Double
@@ -2295,6 +2737,72 @@ public func FfiConverterTypeProvisionalEllipse_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeProvisionalEllipse_lower(_ value: ProvisionalEllipse) -> RustBuffer {
     return FfiConverterTypeProvisionalEllipse.lower(value)
+}
+
+
+public struct PublisherSheet {
+    public var id: String
+    public var title: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+
+
+extension PublisherSheet: Equatable, Hashable {
+    public static func ==(lhs: PublisherSheet, rhs: PublisherSheet) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePublisherSheet: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PublisherSheet {
+        return
+            try PublisherSheet(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PublisherSheet, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePublisherSheet_lift(_ buf: RustBuffer) throws -> PublisherSheet {
+    return try FfiConverterTypePublisherSheet.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePublisherSheet_lower(_ value: PublisherSheet) -> RustBuffer {
+    return FfiConverterTypePublisherSheet.lower(value)
 }
 
 
@@ -2517,6 +3025,72 @@ public func FfiConverterTypeSessionIgnoreOut_lift(_ buf: RustBuffer) throws -> S
 #endif
 public func FfiConverterTypeSessionIgnoreOut_lower(_ value: SessionIgnoreOut) -> RustBuffer {
     return FfiConverterTypeSessionIgnoreOut.lower(value)
+}
+
+
+public struct ZoomRange {
+    public var minZoom: Int32
+    public var maxZoom: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(minZoom: Int32, maxZoom: Int32) {
+        self.minZoom = minZoom
+        self.maxZoom = maxZoom
+    }
+}
+
+
+
+extension ZoomRange: Equatable, Hashable {
+    public static func ==(lhs: ZoomRange, rhs: ZoomRange) -> Bool {
+        if lhs.minZoom != rhs.minZoom {
+            return false
+        }
+        if lhs.maxZoom != rhs.maxZoom {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(minZoom)
+        hasher.combine(maxZoom)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZoomRange: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZoomRange {
+        return
+            try ZoomRange(
+                minZoom: FfiConverterInt32.read(from: &buf), 
+                maxZoom: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ZoomRange, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.minZoom, into: &buf)
+        FfiConverterInt32.write(value.maxZoom, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZoomRange_lift(_ buf: RustBuffer) throws -> ZoomRange {
+    return try FfiConverterTypeZoomRange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZoomRange_lower(_ value: ZoomRange) -> RustBuffer {
+    return FfiConverterTypeZoomRange.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -3539,6 +4113,30 @@ fileprivate struct FfiConverterOptionInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
+    typealias SwiftType = Int64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionFloat: FfiConverterRustBuffer {
     typealias SwiftType = Float?
 
@@ -3659,6 +4257,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeOverzoomTile: FfiConverterRustBuffer {
+    typealias SwiftType = OverzoomTile?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOverzoomTile.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOverzoomTile.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeParsedHealth: FfiConverterRustBuffer {
     typealias SwiftType = ParsedHealth?
 
@@ -3723,6 +4345,30 @@ fileprivate struct FfiConverterOptionTypeSessionIgnoreOut: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSessionIgnoreOut.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeZoomRange: FfiConverterRustBuffer {
+    typealias SwiftType = ZoomRange?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeZoomRange.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeZoomRange.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3831,6 +4477,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCacheEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [CacheEntry]
+
+    public static func write(_ value: [CacheEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCacheEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CacheEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CacheEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCacheEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCarryTier: FfiConverterRustBuffer {
     typealias SwiftType = [CarryTier]
 
@@ -3848,6 +4519,31 @@ fileprivate struct FfiConverterSequenceTypeCarryTier: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeCarryTier.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCoveragePass: FfiConverterRustBuffer {
+    typealias SwiftType = [CoveragePass]
+
+    public static func write(_ value: [CoveragePass], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCoveragePass.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CoveragePass] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CoveragePass]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCoveragePass.read(from: &buf))
         }
         return seq
     }
@@ -3923,6 +4619,31 @@ fileprivate struct FfiConverterSequenceTypeMuteSource: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMuteSource.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePublisherSheet: FfiConverterRustBuffer {
+    typealias SwiftType = [PublisherSheet]
+
+    public static func write(_ value: [PublisherSheet], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePublisherSheet.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PublisherSheet] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PublisherSheet]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePublisherSheet.read(from: &buf))
         }
         return seq
     }
@@ -4011,6 +4732,28 @@ public func coverageCellIndex(lat: Double, lon: Double, originLat: Double, origi
     )
 })
 }
+public func coverageCellShade(visiblePpf: Double, irPpf: Double, requiredPpf: Double, requiredIrPpf: Double, minDwellSeconds: Double, bidirectional: Bool, bidirectionalCovered: Bool, passes: [CoveragePass]) -> CellShade {
+    return try!  FfiConverterTypeCellShade.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_cell_shade(
+        FfiConverterDouble.lower(visiblePpf),
+        FfiConverterDouble.lower(irPpf),
+        FfiConverterDouble.lower(requiredPpf),
+        FfiConverterDouble.lower(requiredIrPpf),
+        FfiConverterDouble.lower(minDwellSeconds),
+        FfiConverterBool.lower(bidirectional),
+        FfiConverterBool.lower(bidirectionalCovered),
+        FfiConverterSequenceTypeCoveragePass.lower(passes),$0
+    )
+})
+}
+public func coverageCellSizeText(meters: Double, imperial: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_cell_size_text(
+        FfiConverterDouble.lower(meters),
+        FfiConverterBool.lower(imperial),$0
+    )
+})
+}
 public func coverageChooseCellPx(gridW: Int32, gridH: Int32, maxDim: Int32) -> Int32 {
     return try!  FfiConverterInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_coverage_choose_cell_px(
@@ -4042,6 +4785,20 @@ public func coverageGate(enabled: Bool, hasSei: Bool, lat: Double, lon: Double, 
     )
 })
 }
+public func coverageLatToMercY(latDeg: Double) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_lat_to_merc_y(
+        FfiConverterDouble.lower(latDeg),$0
+    )
+})
+}
+public func coverageLonToMercX(lonDeg: Double) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_lon_to_merc_x(
+        FfiConverterDouble.lower(lonDeg),$0
+    )
+})
+}
 public func coveragePixelsPerFoot(slantM: Double, hfovDeg: Double, imageWidthPx: Double) -> Double {
     return try!  FfiConverterDouble.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_coverage_pixels_per_foot(
@@ -4055,6 +4812,39 @@ public func coverageSectorForHeading(heading: Double) -> Int32 {
     return try!  FfiConverterInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_coverage_sector_for_heading(
         FfiConverterDouble.lower(heading),$0
+    )
+})
+}
+public func coverageSensorTargetText(mode: String, targetName: String, pxPerFoot: Double, imperial: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_sensor_target_text(
+        FfiConverterString.lower(mode),
+        FfiConverterString.lower(targetName),
+        FfiConverterDouble.lower(pxPerFoot),
+        FfiConverterBool.lower(imperial),$0
+    )
+})
+}
+public func coverageSoftwareName(version: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_software_name(
+        FfiConverterString.lower(version),$0
+    )
+})
+}
+public func coverageTiffDescription(drones: [String], pilots: [String], startStamp: String, finishStamp: String, cellSize: String, cellCount: Int32, pitchGate: Double, sensorTarget: String, bidirectional: Bool, minDwellSeconds: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_coverage_tiff_description(
+        FfiConverterSequenceString.lower(drones),
+        FfiConverterSequenceString.lower(pilots),
+        FfiConverterString.lower(startStamp),
+        FfiConverterString.lower(finishStamp),
+        FfiConverterString.lower(cellSize),
+        FfiConverterInt32.lower(cellCount),
+        FfiConverterDouble.lower(pitchGate),
+        FfiConverterString.lower(sensorTarget),
+        FfiConverterBool.lower(bidirectional),
+        FfiConverterDouble.lower(minDwellSeconds),$0
     )
 })
 }
@@ -4229,6 +5019,83 @@ public func pinpointTurn(oldestYawX10: Int32?, newestYawX10: Int32?, newestOk: B
     )
 })
 }
+public func publisherDatedSheetId(deviceId: String, mapId: String, mode: String, dayPrefix: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_dated_sheet_id(
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(mapId),
+        FfiConverterString.lower(mode),
+        FfiConverterString.lower(dayPrefix),$0
+    )
+})
+}
+public func publisherDatedSheetTitle(deviceName: String?, mode: String, dayPrefix: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_dated_sheet_title(
+        FfiConverterOptionString.lower(deviceName),
+        FfiConverterString.lower(mode),
+        FfiConverterString.lower(dayPrefix),$0
+    )
+})
+}
+public func publisherDeterministicSheetId(deviceId: String, mapId: String, mode: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_deterministic_sheet_id(
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(mapId),
+        FfiConverterString.lower(mode),$0
+    )
+})
+}
+public func publisherIsPublishPath(path: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_is_publish_path(
+        FfiConverterOptionString.lower(path),$0
+    )
+})
+}
+public func publisherMapGeoImageJson(backendImageId: String, title: String, folderId: String?, id: String?, maxZoom: Int32?, downloadableSize: Int64?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_map_geo_image_json(
+        FfiConverterString.lower(backendImageId),
+        FfiConverterString.lower(title),
+        FfiConverterOptionString.lower(folderId),
+        FfiConverterOptionString.lower(id),
+        FfiConverterOptionInt32.lower(maxZoom),
+        FfiConverterOptionInt64.lower(downloadableSize),$0
+    )
+})
+}
+public func publisherMatchSheet(sheets: [PublisherSheet], deterministicId: String, storedId: String?, title: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_match_sheet(
+        FfiConverterSequenceTypePublisherSheet.lower(sheets),
+        FfiConverterString.lower(deterministicId),
+        FfiConverterOptionString.lower(storedId),
+        FfiConverterString.lower(title),$0
+    )
+})
+}
+public func publisherParseProgress(present: Bool, state: String, error: String?, imageId: String?, maxZoom: Int32?, downloadableSize: Int64?) -> ProgressOut {
+    return try!  FfiConverterTypeProgressOut.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_parse_progress(
+        FfiConverterBool.lower(present),
+        FfiConverterString.lower(state),
+        FfiConverterOptionString.lower(error),
+        FfiConverterOptionString.lower(imageId),
+        FfiConverterOptionInt32.lower(maxZoom),
+        FfiConverterOptionInt64.lower(downloadableSize),$0
+    )
+})
+}
+public func publisherSheetTitle(deviceName: String?, mode: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_publisher_sheet_title(
+        FfiConverterOptionString.lower(deviceName),
+        FfiConverterString.lower(mode),$0
+    )
+})
+}
 public func r2cCoreVersion() -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_r2c_core_version($0
@@ -4299,6 +5166,108 @@ public func steeringSideCandidate(delta: Double, current: String?) -> String {
     )
 })
 }
+public func tileAllowsOfflineDownload(sourceId: String, url: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_allows_offline_download(
+        FfiConverterString.lower(sourceId),
+        FfiConverterString.lower(url),$0
+    )
+})
+}
+public func tileAllowsPackageExport(sourceId: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_allows_package_export(
+        FfiConverterString.lower(sourceId),$0
+    )
+})
+}
+public func tileBudgetFits(used: Int64, reserved: Int64, incoming: Int64, limit: Int64) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_budget_fits(
+        FfiConverterInt64.lower(used),
+        FfiConverterInt64.lower(reserved),
+        FfiConverterInt64.lower(incoming),
+        FfiConverterInt64.lower(limit),$0
+    )
+})
+}
+public func tileCacheAgeDays(configured: Int64) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_cache_age_days(
+        FfiConverterInt64.lower(configured),$0
+    )
+})
+}
+public func tileClampZoom(sourceId: String, minZoom: Int32, maxZoom: Int32) -> ZoomRange? {
+    return try!  FfiConverterOptionTypeZoomRange.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_clamp_zoom(
+        FfiConverterString.lower(sourceId),
+        FfiConverterInt32.lower(minZoom),
+        FfiConverterInt32.lower(maxZoom),$0
+    )
+})
+}
+public func tileDefaultLimit(free: Int64) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_default_limit(
+        FfiConverterInt64.lower(free),$0
+    )
+})
+}
+public func tileEvictVictims(entries: [CacheEntry], createdBeforeMs: Int64, trimToBytes: Int64, usedBytes: Int64) -> [String] {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_evict_victims(
+        FfiConverterSequenceTypeCacheEntry.lower(entries),
+        FfiConverterInt64.lower(createdBeforeMs),
+        FfiConverterInt64.lower(trimToBytes),
+        FfiConverterInt64.lower(usedBytes),$0
+    )
+})
+}
+public func tileFetchConcurrency(sourceId: String) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_fetch_concurrency(
+        FfiConverterString.lower(sourceId),$0
+    )
+})
+}
+public func tileHashBlocked(hash: String, blocked: [String]) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_hash_blocked(
+        FfiConverterString.lower(hash),
+        FfiConverterSequenceString.lower(blocked),$0
+    )
+})
+}
+public func tileOfflineCount(north: Double, south: Double, west: Double, east: Double, minZoom: Int32, maxZoom: Int32) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_offline_count(
+        FfiConverterDouble.lower(north),
+        FfiConverterDouble.lower(south),
+        FfiConverterDouble.lower(west),
+        FfiConverterDouble.lower(east),
+        FfiConverterInt32.lower(minZoom),
+        FfiConverterInt32.lower(maxZoom),$0
+    )
+})
+}
+public func tileOverzoom(requestedZoom: Int32, requestedX: Int32, requestedY: Int32, sourceMaxZoom: Int32) -> OverzoomTile? {
+    return try!  FfiConverterOptionTypeOverzoomTile.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_overzoom(
+        FfiConverterInt32.lower(requestedZoom),
+        FfiConverterInt32.lower(requestedX),
+        FfiConverterInt32.lower(requestedY),
+        FfiConverterInt32.lower(sourceMaxZoom),$0
+    )
+})
+}
+public func tileTrimBytes(maxBytes: Int64) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tile_trim_bytes(
+        FfiConverterInt64.lower(maxBytes),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -4336,6 +5305,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_coverage_cell_shade() != 63260) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_cell_size_text() != 5683) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_coverage_choose_cell_px() != 3631) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4345,10 +5320,25 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_coverage_gate() != 48622) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_coverage_lat_to_merc_y() != 60681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_lon_to_merc_x() != 52190) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_coverage_pixels_per_foot() != 17722) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_coverage_sector_for_heading() != 8715) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_sensor_target_text() != 27129) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_software_name() != 21879) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_coverage_tiff_description() != 63661) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_desk_accept_pod_traffic() != 54779) {
@@ -4411,6 +5401,30 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_pinpoint_turn() != 40179) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_publisher_dated_sheet_id() != 54880) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_dated_sheet_title() != 55011) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_deterministic_sheet_id() != 49202) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_is_publish_path() != 7500) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_map_geo_image_json() != 40919) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_match_sheet() != 9440) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_parse_progress() != 52752) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_publisher_sheet_title() != 34303) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4433,6 +5447,42 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_steering_side_candidate() != 39785) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_allows_offline_download() != 6660) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_allows_package_export() != 48712) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_budget_fits() != 63276) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_cache_age_days() != 2511) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_clamp_zoom() != 48259) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_default_limit() != 59224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_evict_victims() != 57586) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_fetch_concurrency() != 48430) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_hash_blocked() != 30592) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_offline_count() != 24379) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_overzoom() != 7374) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tile_trim_bytes() != 26453) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_method_r2ccore_flags() != 44717) {

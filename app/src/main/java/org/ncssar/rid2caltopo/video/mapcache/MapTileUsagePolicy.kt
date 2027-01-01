@@ -31,18 +31,36 @@ internal object MapTileUsagePolicy {
             .map { it.id }
             .toSet()
 
-    fun cacheAgeDays(configured: Long): Long = configured.coerceIn(MINIMUM_CACHE_AGE_DAYS, 3650L)
-    fun allowsPackageExport(sourceName: String): Boolean = sourceName in offlineSourceIds()
-    fun allowsOfflineDownload(sourceName: String, url: String): Boolean =
-        sourceName in offlineSourceIds() && runCatching {
+    fun cacheAgeDays(configured: Long): Long {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileCacheAgeDays(configured)?.let { return it }
+        }
+        return configured.coerceIn(MINIMUM_CACHE_AGE_DAYS, 3650L)
+    }
+    fun allowsPackageExport(sourceName: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileAllowsPackageExport(sourceName)?.let { return it }
+        }
+        return sourceName in offlineSourceIds()
+    }
+    fun allowsOfflineDownload(sourceName: String, url: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileAllowsOfflineDownload(sourceName, url)?.let { return it }
+        }
+        return sourceName in offlineSourceIds() && runCatching {
             val uri = java.net.URI(url)
             uri.scheme == "https" && uri.host in offlineHosts
         }.getOrDefault(false)
+    }
 
     /** Live viewport / priority prefetch concurrency for a tile source name. */
-    fun liveFetchConcurrency(sourceName: String): Int =
-        MapTileSourceRegistry.descriptor(sourceName)?.fetchConcurrency
+    fun liveFetchConcurrency(sourceName: String): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileFetchConcurrency(sourceName)?.let { return it }
+        }
+        return MapTileSourceRegistry.descriptor(sourceName)?.fetchConcurrency
             ?: if (sourceName in parallelFetchSourceIds()) USGS_HOSTED_FETCH_CONCURRENCY else DEFAULT_FETCH_CONCURRENCY
+    }
 
     /** Offline download concurrency for a tile source name. */
     fun offlineFetchConcurrency(sourceName: String): Int = liveFetchConcurrency(sourceName)

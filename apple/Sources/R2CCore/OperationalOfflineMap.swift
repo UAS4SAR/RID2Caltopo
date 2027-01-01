@@ -570,9 +570,13 @@ private extension Int {
 }
 
 public enum OperationalMapCacheBudget {
-    public static func defaultLimit(free: Int64) -> Int64 { min(10_000_000_000, max(0, free) / 5 * 4) }
+    public static func defaultLimit(free: Int64) -> Int64 {
+        if CoreFlags.tileCache, let rust = R2cNative.tileDefaultLimit(free) { return rust }
+        return min(10_000_000_000, max(0, free) / 5 * 4)
+    }
     public static func fits(used: Int64, reserved: Int64, incoming: Int64, limit: Int64) -> Bool {
-        used >= 0 && reserved >= 0 && incoming >= 0 && used <= limit &&
+        if CoreFlags.tileCache, let rust = R2cNative.tileBudgetFits(used: used, reserved: reserved, incoming: incoming, limit: limit) { return rust }
+        return used >= 0 && reserved >= 0 && incoming >= 0 && used <= limit &&
             reserved <= limit - used && incoming <= limit - used - reserved
     }
 }

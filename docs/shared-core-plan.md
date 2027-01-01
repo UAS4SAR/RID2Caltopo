@@ -228,4 +228,8 @@ Standing rule: undecided Android/iPad differences take Android's behavior.
 
 | 2027-01-01 | BTRX OTA port build | Starboard-before-port block | Android | Port build comes from the remembered port HEALTH, not only the latest Desk Pod health snapshot |
 
-Stage 3 ports the protocol codec, desk-pod acceptance, mute/session-ignore sync, pinpoint, steering, readiness checks, IMU cal start gates, firmware order, and the display model behind `core.btrx.protocol`. Stage 4 ports the map-coverage gate, cell index, pixels per foot, and legend scale behind `core.mapCoverage`. Flag off keeps shipping behavior on the legacy path.
+| 2027-01-01 | Tile cache trim | Apple trims to the budget; Android trims to 90% | Android | Flag-on trim target is 90% of the configured budget |
+| 2027-01-01 | Tile cache offline check | Apple checks the source id; Android also checks https host | Android | Flag-on offline download requires an allowed source and an https USGS/USFS host |
+| 2027-01-01 | Tile cache eviction | Apple evicts oldest file date; Android ages out `created_at` then LRU `accessed_at` | Android | Flag-on victim order is Android age-out then LRU; reserved keys stay |
+
+Stage 3 ports the protocol codec, desk-pod acceptance, mute/session-ignore sync, pinpoint, steering, readiness checks, IMU cal start gates, firmware order, and the display model behind `core.btrx.protocol`. Stage 4 ports map coverage, including archive shading and sheet publisher payloads, behind `core.mapCoverage`. Stage 5 ports tile-cache policy behind `core.tileCache`. Flag off keeps shipping behavior on the legacy path.

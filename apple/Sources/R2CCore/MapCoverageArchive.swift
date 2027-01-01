@@ -44,16 +44,36 @@ public enum MapCoverageGeoTiff {
     }
 
     static func lonToMercX(_ lonDeg: Double) -> Double {
-        earthRadius * lonDeg * .pi / 180.0
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageLonToMercX(lonDeg) { return rust }
+        return earthRadius * lonDeg * .pi / 180.0
     }
 
     static func latToMercY(_ latDeg: Double) -> Double {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageLatToMercY(latDeg) { return rust }
         let clamped = max(-maxMercatorLat, min(maxMercatorLat, latDeg))
         return earthRadius * log(tan(.pi / 4.0 + (clamped * .pi / 180.0) / 2.0))
     }
 
+    private static func rustShade(_ cell: MapCoverageCell, settings: MapCoverageSettings) -> (shaded: Bool, ratio: Double, r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {
+        guard CoreFlags.mapCoverage else { return nil }
+        let passes = cell.scoringPassDwells().map { ($0.peak, $0.dwellMs) }
+        return R2cNative.coverageCellShade(
+            visiblePpf: max(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1]),
+            irPpf: cell.bestPixelsPerFoot[2],
+            requiredPpf: settings.requiredPixelsPerFoot,
+            requiredIrPpf: settings.requiredIRPixelsPerFoot,
+            minDwellSeconds: settings.minDwellSeconds,
+            bidirectional: settings.bidirectional,
+            bidirectionalCovered: cell.bidirectionalCovered,
+            passes: passes
+        )
+    }
+
     /// Computes straight RGBA bytes (0...255) for one cell, or nil when unsearched.
     public static func cellRgbaBytes(_ cell: MapCoverageCell, settings: MapCoverageSettings) -> (UInt8, UInt8, UInt8, UInt8)? {
+        if let shade = rustShade(cell, settings: settings) {
+            return shade.shaded ? (shade.r, shade.g, shade.b, shade.a) : nil
+        }
         let visible = max(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
         let ir = cell.bestPixelsPerFoot[2]
         let vRatio = settings.requiredPixelsPerFoot > 0 ? visible / settings.requiredPixelsPerFoot : 0
@@ -80,6 +100,7 @@ public enum MapCoverageGeoTiff {
 
     /// Colour ratio of a shaded cell (same scale as the live overlay: green starts at 1.0), or nil when unshaded.
     public static func cellColorRatio(_ cell: MapCoverageCell, settings: MapCoverageSettings) -> Double? {
+        if let shade = rustShade(cell, settings: settings) { return shade.shaded ? shade.ratio : nil }
         let visible = max(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
         let ir = cell.bestPixelsPerFoot[2]
         let vRatio = settings.requiredPixelsPerFoot > 0 ? visible / settings.requiredPixelsPerFoot : 0
@@ -412,6 +433,7 @@ public struct MapCoverageTiffMetadata: Equatable, Sendable {
 public enum MapCoverageTiffTags {
     public static func softwareName(version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) -> String {
         let v = (version ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageSoftwareName(v) { return rust }
         return v.isEmpty ? "RID2Caltopo" : "RID2Caltopo \(v)"
     }
 
@@ -465,6 +487,25 @@ public enum MapCoverageTiffTags {
         }
         let droneList = clean([droneDesignator] + drones)
         let pilotList = clean(pilots)
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageTiffDescription(
+            drones: droneList,
+            pilots: pilotList,
+            startStamp: localStamp(startTimeMs, timeZone: timeZone),
+            finishStamp: localStamp(endTimeMs, timeZone: timeZone),
+            cellSize: MapCoverageUnits.cellSize(cellSizeMeters, imperial: imperial),
+            cellCount: cellCount,
+            pitchGate: settings.pitchGateDegrees,
+            sensorTarget: mapCoverageSensorTargetText(settings, mode: sensorMode, imperial: imperial),
+            bidirectional: settings.bidirectional,
+            minDwellSeconds: settings.minDwellSeconds
+        ) {
+            return MapCoverageTiffMetadata(
+                imageDescription: rust,
+                software: software,
+                dateTimeLocal: local(endTimeMs, "yyyy:MM:dd HH:mm:ss", timeZone),
+                artist: pilotList.isEmpty ? "RID2Caltopo" : pilotList.joined(separator: ", ")
+            )
+        }
         var desc = "R2C map coverage. Drone: " + (droneList.isEmpty ? "unknown" : droneList.joined(separator: ", "))
         if !pilotList.isEmpty { desc += ". Pilot: " + pilotList.joined(separator: ", ") }
         desc += ". Start: \(localStamp(startTimeMs, timeZone: timeZone))"
