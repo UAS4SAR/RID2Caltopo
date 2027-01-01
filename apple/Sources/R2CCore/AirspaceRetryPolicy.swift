@@ -18,7 +18,12 @@ public struct AirspaceRetryPolicy: Sendable {
     public mutating func succeeded() { failures = 0; retryAt = .distantPast }
     public mutating func failed(rateLimited: Bool, retryAfter: String?, now: Date = Date()) -> TimeInterval {
         failures = min(failures + 1, 5)
-        let delay = 2.0 * pow(2, Double(failures - 1))
+        let delay: TimeInterval
+        if CoreFlags.notam, let rust = R2cNative.airspaceRetryDelayMs(Int32(failures)) {
+            delay = Double(rust) / 1000.0
+        } else {
+            delay = 2.0 * pow(2, Double(failures - 1))
+        }
         let wait = max(delay, Self.serverDelay(retryAfter, now: now) ?? 0)
         retryAt = now.addingTimeInterval(wait)
         return wait

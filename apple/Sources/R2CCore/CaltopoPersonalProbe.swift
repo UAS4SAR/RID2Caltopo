@@ -293,6 +293,11 @@ public enum CaltopoPhotoMediaState {
               (result["id"] as? String)?.lowercased() == mediaID.uuidString.lowercased(),
               let properties = result["properties"] as? [String: Any], properties["creator"] as? String == ownerID
         else { throw CaltopoLiveClientError.invalidConfiguration }
-        return properties["mediaIsReady"] as? Bool == true && ((result["metadata"] as? [String: Any])?["filesize"] as? Int ?? 0) > 0
+        let ready = properties["mediaIsReady"] as? Bool == true
+        let filesize = Int64((result["metadata"] as? [String: Any])?["filesize"] as? Int ?? 0)
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoPhotoMediaReady(idMatches: true, ownerMatches: true, mediaIsReady: ready, filesize: filesize) {
+            return rust
+        }
+        return ready && filesize > 0
     }
 }

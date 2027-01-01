@@ -22,6 +22,9 @@ object CaltopoEmbeddedSignInPolicy {
     """.trimIndent()
 
     fun isGoogleSignIn(raw: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoIsGoogleSignIn(raw)?.let { return it }
+        }
         val url = runCatching { URI(raw) }.getOrNull() ?: return false
         val host = url.host.orEmpty().lowercase(Locale.ROOT).trimEnd('.')
         val path = url.path.orEmpty().lowercase(Locale.ROOT).trim('/')
@@ -39,6 +42,9 @@ object CaltopoEmbeddedSignInPolicy {
         return false
     }
     fun allowsEmbedded(raw: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoAllowsEmbedded(raw)?.let { return it }
+        }
         val url = runCatching { URI(raw) }.getOrNull() ?: return false
         return (url.scheme.equals("https", true) || raw == "about:blank") && !isGoogleSignIn(raw)
     }

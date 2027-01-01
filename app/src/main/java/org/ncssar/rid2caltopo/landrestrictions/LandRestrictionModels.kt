@@ -114,13 +114,23 @@ object LandRestrictionPolicy {
         areas: List<LandRestrictionArea>,
         hasError: Boolean,
         waitingForLocation: Boolean = false
-    ): LandRestrictionSeverity = when {
-        waitingForLocation -> LandRestrictionSeverity.Neutral
-        areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules } ->
-            LandRestrictionSeverity.Danger
-        areas.any { it.intersectsOperatingArea } -> LandRestrictionSeverity.Caution
-        hasError -> LandRestrictionSeverity.Neutral
-        else -> LandRestrictionSeverity.Normal
+    ): LandRestrictionSeverity {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.notam) {
+            org.ncssar.rid2caltopo.core.R2cNative.landSeverity(
+                waitingForLocation,
+                areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules },
+                areas.any { it.intersectsOperatingArea },
+                hasError,
+            )?.let { return LandRestrictionSeverity.valueOf(it) }
+        }
+        return when {
+            waitingForLocation -> LandRestrictionSeverity.Neutral
+            areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules } ->
+                LandRestrictionSeverity.Danger
+            areas.any { it.intersectsOperatingArea } -> LandRestrictionSeverity.Caution
+            hasError -> LandRestrictionSeverity.Neutral
+            else -> LandRestrictionSeverity.Normal
+        }
     }
 
     fun chipLabel(
@@ -128,14 +138,25 @@ object LandRestrictionPolicy {
         loading: Boolean,
         hasError: Boolean,
         waitingForLocation: Boolean = false
-    ): String = when {
-        loading -> "Land rules updating…"
-        waitingForLocation -> "Land rules pending"
-        areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules } ->
-            "Mapped land: verify rules"
-        areas.count { it.intersectsOperatingArea } > 0 ->
-            "Land rules: ${areas.count { it.intersectsOperatingArea }} nearby"
-        hasError -> "Land rules unavailable"
-        else -> "No mapped protected land"
+    ): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.notam) {
+            org.ncssar.rid2caltopo.core.R2cNative.landChipLabel(
+                loading,
+                waitingForLocation,
+                areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules },
+                areas.count { it.intersectsOperatingArea },
+                hasError,
+            )?.let { return it }
+        }
+        return when {
+            loading -> "Land rules updating…"
+            waitingForLocation -> "Land rules pending"
+            areas.any { it.containsOperator && it.rule != LandRule.PropertySpecificRules } ->
+                "Mapped land: verify rules"
+            areas.count { it.intersectsOperatingArea } > 0 ->
+                "Land rules: ${areas.count { it.intersectsOperatingArea }} nearby"
+            hasError -> "Land rules unavailable"
+            else -> "No mapped protected land"
+        }
     }
 }

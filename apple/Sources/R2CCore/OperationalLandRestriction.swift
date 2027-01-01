@@ -277,6 +277,14 @@ public enum OperationalLandRestriction {
         hasError: Bool,
         waitingForLocation: Bool = false
     ) -> OperationalLandSeverity {
+        if CoreFlags.notam, let rust = R2cNative.landSeverity(
+            waitingForLocation: waitingForLocation,
+            containsRestricted: areas.contains(where: { $0.containsOperator && $0.rule != .propertySpecificRules }),
+            intersects: areas.contains(where: { $0.intersectsOperatingArea }),
+            hasError: hasError
+        ) {
+            return OperationalLandSeverity(rawValue: rust.lowercased()) ?? .neutral
+        }
         if waitingForLocation { return .neutral }
         if areas.contains(where: { $0.containsOperator && $0.rule != .propertySpecificRules }) { return .danger }
         if areas.contains(where: { $0.intersectsOperatingArea }) { return .caution }
@@ -290,6 +298,15 @@ public enum OperationalLandRestriction {
         hasError: Bool,
         waitingForLocation: Bool = false
     ) -> String {
+        if CoreFlags.notam, let rust = R2cNative.landChipLabel(
+            loading: loading,
+            waitingForLocation: waitingForLocation,
+            containsRestricted: areas.contains(where: { $0.containsOperator && $0.rule != .propertySpecificRules }),
+            nearbyCount: Int32(areas.filter(\.intersectsOperatingArea).count),
+            hasError: hasError
+        ) {
+            return rust
+        }
         if waitingForLocation { return "Land rules pending" }
         if loading { return "Land rules updating…" }
         if areas.contains(where: { $0.containsOperator && $0.rule != .propertySpecificRules }) {

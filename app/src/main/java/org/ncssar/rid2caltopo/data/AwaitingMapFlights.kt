@@ -8,8 +8,12 @@ import java.util.UUID
 
 /** Durable per-flight destination choices; only unassigned Publish decisions are offered for review. */
 object AwaitingMapFlights {
-    internal fun destinationScope(personalAccountId: String?, teamId: String): String =
-        personalAccountId?.trim()?.let { if (it.isEmpty()) "" else "personal:$it" } ?: teamId
+    internal fun destinationScope(personalAccountId: String?, teamId: String): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoDestinationScope(personalAccountId, teamId)?.let { return it }
+        }
+        return personalAccountId?.trim()?.let { if (it.isEmpty()) "" else "personal:$it" } ?: teamId
+    }
 
     @JvmStatic fun selectedPublicationScope(): String = CluePublicationIdentity.publicationTeamId()
 

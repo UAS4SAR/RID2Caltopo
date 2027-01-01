@@ -1,0 +1,13 @@
+# Stage 8 alert-bell colors.
+altitude	160	200	orange
+altitude	200	200	red
+distance	4224	5280	orange
+proximity	100	100	0	orange
+proximity	10	100	1	red
+wifi	59	60	red
+wifi	60	60	orange
+wifi	75	60	white
+bridge	25.6	1	32	orange
+bridge	32	1	32	red
+announced	7	7	0	1
+announced	7	7	1	0

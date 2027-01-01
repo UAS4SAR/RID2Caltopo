@@ -1210,6 +1210,92 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1296,6 +1382,28 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_r2c_ffi_fn_init_callback_vtable_r2ctransport(`vtable`: UniffiVTableCallbackInterfaceR2cTransport,
     ): Unit
+    fun uniffi_r2c_ffi_fn_func_airspace_next_routine_refresh_after(`successAtMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    fun uniffi_r2c_ffi_fn_func_airspace_retry_delay_ms(`failuresAfter`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    fun uniffi_r2c_ffi_fn_func_airspace_status_label(`loading`: Byte,`hasError`: Byte,`recordCount`: Int,`containing`: Byte,`nearby`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_altitude_color(`aglFt`: RustBuffer.ByValue,`limitFt`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_bridge_color(`secondsSinceLastPing`: RustBuffer.ByValue,`monitoringActive`: Byte,`lossThresholdSeconds`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_distance_color(`rangeFt`: RustBuffer.ByValue,`limitFt`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_drone_signal_loss_color(`isAlerting`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_proximity_alarm_announced(`activeId`: RustBuffer.ByValue,`announcedId`: RustBuffer.ByValue,`suspended`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_alerts_proximity_color(`separationFt`: RustBuffer.ByValue,`thresholdFt`: Double,`activelyAlerting`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_video_color(`pendingRequest`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_alerts_wifi_color(`signalPercent`: RustBuffer.ByValue,`weakThresholdPercent`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_bearing_abi_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     fun uniffi_r2c_ffi_fn_func_btrx_crc16(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1306,7 +1414,35 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_btrx_parse_health(`payload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_allows_embedded(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_cleanup_clear_journal(`httpStatus`: Int,`verifiedSuccess`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_cleanup_delay_ms(`attempts`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    fun uniffi_r2c_ffi_fn_func_caltopo_cleanup_id_prefix(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_destination_scope(`personalAccountId`: RustBuffer.ByValue,`teamId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_error_message(`code`: Int,`personal`: Byte,`timedOut`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_full_artifact_refresh_required(`lastSync`: Long,`manualReload`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(`stored`: Byte,`teamCredentialsPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_is_full_map_read(`method`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_is_google_sign_in(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_is_unavailable(`code`: Int,`timedOut`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_map_key(`origin`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_marker_after_delete(`deleteCode`: Int,`deleteAcceptedAsHttpSuccess`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_marker_after_verify(`absent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_photo_media_ready(`idMatches`: Byte,`ownerMatches`: Byte,`mediaIsReady`: Byte,`filesize`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_r2c_ffi_fn_func_caltopo_resolve_open_profile_id(`lastSelected`: RustBuffer.ByValue,`personalAvailable`: Byte,`defaultTeam`: RustBuffer.ByValue,`knownTeams`: RustBuffer.ByValue,`teamUsable`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1402,6 +1538,10 @@ internal interface UniffiLib : Library {
     ): Byte
     fun uniffi_r2c_ffi_fn_func_clue_wake_start_owner(`ownerActive`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_r2c_ffi_fn_func_config_app_version_label(`shortVersion`: RustBuffer.ByValue,`build`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_config_needs_apply(`remoteVersionMs`: Long,`localVersionMs`: Long,`readinessSchemaVersion`: Int,`hasTeamCredentials`: Byte,`appliedByAppVersion`: RustBuffer.ByValue,`currentAppVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_coverage_cell_index(`lat`: Double,`lon`: Double,`originLat`: Double,`originLon`: Double,`cellM`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_coverage_cell_shade(`visiblePpf`: Double,`irPpf`: Double,`requiredPpf`: Double,`requiredIrPpf`: Double,`minDwellSeconds`: Double,`bidirectional`: Byte,`bidirectionalCovered`: Byte,`passes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1452,9 +1592,39 @@ internal interface UniffiLib : Library {
     ): Byte
     fun uniffi_r2c_ffi_fn_func_is_drone_feature(`hasR2cProp`: Byte,`folderId`: RustBuffer.ByValue,`folderTitle`: RustBuffer.ByValue,`ownFolderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_r2c_ffi_fn_func_land_chip_label(`loading`: Byte,`waitingForLocation`: Byte,`containsRestricted`: Byte,`nearbyCount`: Int,`hasError`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_land_severity(`waitingForLocation`: Byte,`containsRestricted`: Byte,`intersects`: Byte,`hasError`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_mediamtx_desired_record(`captureEnabled`: Byte,`storageBlocked`: Byte,`rootPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_mediamtx_parse_line(`stateJson`: RustBuffer.ByValue,`line`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_mediamtx_patch_body(`record`: Byte,`recordPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_mediamtx_recording_matches(`currentRecord`: Byte,`targetRecord`: Byte,`rootsEqual`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_mediamtx_retry_delay_ms(`index`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    fun uniffi_r2c_ffi_fn_func_mediamtx_should_apply_lifecycle(`eventType`: RustBuffer.ByValue,`publisherConnId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_mediamtx_should_stop_for_rtmp_diagnostic(`phase`: RustBuffer.ByValue,`publisherConnId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_mute_desired(`sources`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_mute_limit_for_build(`buildHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_r2c_ffi_fn_func_notam_chip_label(`loading`: Byte,`configured`: Byte,`hasError`: Byte,`noticeCount`: Int,`restrictedDistance`: RustBuffer.ByValue,`noticeDistance`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_notam_chip_severity(`hasDanger`: Byte,`hasCautionOrIntersect`: Byte,`configured`: Byte,`hasError`: Byte,`empty`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_notam_infer_severity(`title`: RustBuffer.ByValue,`rawText`: RustBuffer.ByValue,`intersectsPilotBubble`: Byte,`horizontalIntersects`: Byte,`verticallyIntersects`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_notam_is_stale(`lastSuccessfulAtMs`: Long,`nowMs`: Long,`refreshIntervalSeconds`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_notam_keep_in_radius(`intersects`: Byte,`distanceNm`: RustBuffer.ByValue,`radiusStatuteMiles`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_notam_severity_rank(`severity`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     fun uniffi_r2c_ffi_fn_func_ota_ordered_nodes(`nodes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1489,6 +1659,8 @@ internal interface UniffiLib : Library {
     fun uniffi_r2c_ffi_fn_func_r2c_ping(`nonce`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_readiness_evaluate(`deskReady`: Byte,`paired`: Byte,`pairedAgeMs`: Long,`droneBuild`: RustBuffer.ByValue,`deskBuild`: RustBuffer.ByValue,`steerAgeS`: RustBuffer.ByValue,`healthImuOk`: RustBuffer.ByValue,`healthImuMissing`: Byte,`droneHealthAgeS`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_rid_parse_message(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_search_ellipse_style(`thin`: Byte,`faint`: Byte,`dim`: Byte,`ageS`: Float,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1696,6 +1868,28 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_r2c_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_r2c_ffi_checksum_func_airspace_next_routine_refresh_after(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_airspace_retry_delay_ms(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_airspace_status_label(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_altitude_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_bridge_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_distance_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_drone_signal_loss_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_proximity_alarm_announced(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_proximity_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_video_color(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_alerts_wifi_color(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_bearing_abi_version(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_btrx_crc16(
@@ -1706,7 +1900,35 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_btrx_parse_health(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_allows_embedded(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_cleanup_clear_journal(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_cleanup_delay_ms(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_cleanup_id_prefix(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_destination_scope(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_error_message(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_full_artifact_refresh_required(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_is_full_map_read(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_is_google_sign_in(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_is_unavailable(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_map_key(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_marker_after_delete(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_marker_after_verify(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_photo_media_ready(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id(
     ): Short
@@ -1802,6 +2024,10 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_clue_wake_start_owner(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_config_app_version_label(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_config_needs_apply(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_coverage_cell_index(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_coverage_cell_shade(
@@ -1852,9 +2078,39 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_is_drone_feature(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_land_chip_label(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_land_severity(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_desired_record(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_parse_line(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_patch_body(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_recording_matches(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_retry_delay_ms(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_should_apply_lifecycle(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_mediamtx_should_stop_for_rtmp_diagnostic(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_mute_desired(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_mute_limit_for_build(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_chip_label(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_chip_severity(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_infer_severity(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_is_stale(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_keep_in_radius(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_notam_severity_rank(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_ota_ordered_nodes(
     ): Short
@@ -1889,6 +2145,8 @@ internal interface UniffiLib : Library {
     fun uniffi_r2c_ffi_checksum_func_r2c_ping(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_readiness_evaluate(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_rid_parse_message(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_search_ellipse_style(
     ): Short
@@ -2059,6 +2317,39 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
+    if (lib.uniffi_r2c_ffi_checksum_func_airspace_next_routine_refresh_after() != 13836.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_airspace_retry_delay_ms() != 879.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_airspace_status_label() != 29520.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_altitude_color() != 57049.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_bridge_color() != 32027.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_distance_color() != 21136.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_drone_signal_loss_color() != 31534.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_proximity_alarm_announced() != 46790.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_proximity_color() != 20593.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_video_color() != 43039.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_alerts_wifi_color() != 40953.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_bearing_abi_version() != 12456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2074,7 +2365,49 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_btrx_parse_health() != 35148.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_allows_embedded() != 5007.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_cleanup_clear_journal() != 1855.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_cleanup_delay_ms() != 63697.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_cleanup_id_prefix() != 4715.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_destination_scope() != 27703.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_error_message() != 34290.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_full_artifact_refresh_required() != 27886.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal() != 35026.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_is_full_map_read() != 7833.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_is_google_sign_in() != 46127.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_is_unavailable() != 1567.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_map_key() != 35482.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_marker_after_delete() != 1306.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_marker_after_verify() != 40996.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_photo_media_ready() != 22113.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id() != 59007.toShort()) {
@@ -2218,6 +2551,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_clue_wake_start_owner() != 27207.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_config_app_version_label() != 33230.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_config_needs_apply() != 56182.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2293,10 +2632,55 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_land_chip_label() != 32807.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_land_severity() != 20406.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_desired_record() != 4798.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_parse_line() != 21247.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_patch_body() != 13850.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_recording_matches() != 33963.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_retry_delay_ms() != 27768.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_should_apply_lifecycle() != 22779.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_mediamtx_should_stop_for_rtmp_diagnostic() != 61901.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_mute_desired() != 28021.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_mute_limit_for_build() != 20891.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_chip_label() != 51662.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_chip_severity() != 55757.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_infer_severity() != 25007.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_is_stale() != 41716.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_keep_in_radius() != 47760.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_notam_severity_rank() != 38621.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_ota_ordered_nodes() != 25268.toShort()) {
@@ -2348,6 +2732,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_readiness_evaluate() != 50214.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_rid_parse_message() != 63173.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_search_ellipse_style() != 53945.toShort()) {
@@ -4288,6 +4675,46 @@ public object FfiConverterTypeHttpResponse: FfiConverterRustBuffer<HttpResponse>
             FfiConverterInt.write(value.`status`, buf)
             FfiConverterSequenceTypeHttpHeader.write(value.`headers`, buf)
             FfiConverterByteArray.write(value.`body`, buf)
+    }
+}
+
+
+
+data class MarkerAfterDelete (
+    var `terminal`: kotlin.Boolean, 
+    var `success`: kotlin.Boolean, 
+    var `needsVerify`: kotlin.Boolean, 
+    var `terminalAuth`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMarkerAfterDelete: FfiConverterRustBuffer<MarkerAfterDelete> {
+    override fun read(buf: ByteBuffer): MarkerAfterDelete {
+        return MarkerAfterDelete(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MarkerAfterDelete) = (
+            FfiConverterBoolean.allocationSize(value.`terminal`) +
+            FfiConverterBoolean.allocationSize(value.`success`) +
+            FfiConverterBoolean.allocationSize(value.`needsVerify`) +
+            FfiConverterBoolean.allocationSize(value.`terminalAuth`)
+    )
+
+    override fun write(value: MarkerAfterDelete, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`terminal`, buf)
+            FfiConverterBoolean.write(value.`success`, buf)
+            FfiConverterBoolean.write(value.`needsVerify`, buf)
+            FfiConverterBoolean.write(value.`terminalAuth`, buf)
     }
 }
 
@@ -6598,7 +7025,106 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
             FfiConverterTypeRotationLink.write(it, buf)
         }
     }
-} fun `bearingAbiVersion`(): kotlin.UInt {
+} fun `airspaceNextRoutineRefreshAfter`(`successAtMs`: kotlin.Long): kotlin.Long {
+            return FfiConverterLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_airspace_next_routine_refresh_after(
+        FfiConverterLong.lower(`successAtMs`),_status)
+}
+    )
+    }
+    
+ fun `airspaceRetryDelayMs`(`failuresAfter`: kotlin.Int): kotlin.Long {
+            return FfiConverterLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_airspace_retry_delay_ms(
+        FfiConverterInt.lower(`failuresAfter`),_status)
+}
+    )
+    }
+    
+ fun `airspaceStatusLabel`(`loading`: kotlin.Boolean, `hasError`: kotlin.Boolean, `recordCount`: kotlin.Int, `containing`: kotlin.Boolean, `nearby`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_airspace_status_label(
+        FfiConverterBoolean.lower(`loading`),FfiConverterBoolean.lower(`hasError`),FfiConverterInt.lower(`recordCount`),FfiConverterBoolean.lower(`containing`),FfiConverterBoolean.lower(`nearby`),_status)
+}
+    )
+    }
+    
+ fun `alertsAltitudeColor`(`aglFt`: kotlin.Double?, `limitFt`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_altitude_color(
+        FfiConverterOptionalDouble.lower(`aglFt`),FfiConverterDouble.lower(`limitFt`),_status)
+}
+    )
+    }
+    
+ fun `alertsBridgeColor`(`secondsSinceLastPing`: kotlin.Double?, `monitoringActive`: kotlin.Boolean, `lossThresholdSeconds`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_bridge_color(
+        FfiConverterOptionalDouble.lower(`secondsSinceLastPing`),FfiConverterBoolean.lower(`monitoringActive`),FfiConverterDouble.lower(`lossThresholdSeconds`),_status)
+}
+    )
+    }
+    
+ fun `alertsDistanceColor`(`rangeFt`: kotlin.Double?, `limitFt`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_distance_color(
+        FfiConverterOptionalDouble.lower(`rangeFt`),FfiConverterDouble.lower(`limitFt`),_status)
+}
+    )
+    }
+    
+ fun `alertsDroneSignalLossColor`(`isAlerting`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_drone_signal_loss_color(
+        FfiConverterBoolean.lower(`isAlerting`),_status)
+}
+    )
+    }
+    
+ fun `alertsProximityAlarmAnnounced`(`activeId`: kotlin.Long?, `announcedId`: kotlin.Long?, `suspended`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_proximity_alarm_announced(
+        FfiConverterOptionalLong.lower(`activeId`),FfiConverterOptionalLong.lower(`announcedId`),FfiConverterBoolean.lower(`suspended`),_status)
+}
+    )
+    }
+    
+ fun `alertsProximityColor`(`separationFt`: kotlin.Double?, `thresholdFt`: kotlin.Double, `activelyAlerting`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_proximity_color(
+        FfiConverterOptionalDouble.lower(`separationFt`),FfiConverterDouble.lower(`thresholdFt`),FfiConverterBoolean.lower(`activelyAlerting`),_status)
+}
+    )
+    }
+    
+ fun `alertsVideoColor`(`pendingRequest`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_video_color(
+        FfiConverterBoolean.lower(`pendingRequest`),_status)
+}
+    )
+    }
+    
+ fun `alertsWifiColor`(`signalPercent`: kotlin.Int?, `weakThresholdPercent`: kotlin.Int): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_alerts_wifi_color(
+        FfiConverterOptionalInt.lower(`signalPercent`),FfiConverterInt.lower(`weakThresholdPercent`),_status)
+}
+    )
+    }
+    
+ fun `bearingAbiVersion`(): kotlin.UInt {
             return FfiConverterUInt.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_bearing_abi_version(
@@ -6643,11 +7169,137 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `caltopoAllowsEmbedded`(`raw`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_allows_embedded(
+        FfiConverterString.lower(`raw`),_status)
+}
+    )
+    }
+    
+ fun `caltopoCleanupClearJournal`(`httpStatus`: kotlin.Int, `verifiedSuccess`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_cleanup_clear_journal(
+        FfiConverterInt.lower(`httpStatus`),FfiConverterBoolean.lower(`verifiedSuccess`),_status)
+}
+    )
+    }
+    
+ fun `caltopoCleanupDelayMs`(`attempts`: kotlin.Int): kotlin.Long {
+            return FfiConverterLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_cleanup_delay_ms(
+        FfiConverterInt.lower(`attempts`),_status)
+}
+    )
+    }
+    
+ fun `caltopoCleanupIdPrefix`(`id`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_cleanup_id_prefix(
+        FfiConverterString.lower(`id`),_status)
+}
+    )
+    }
+    
+ fun `caltopoDestinationScope`(`personalAccountId`: kotlin.String?, `teamId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_destination_scope(
+        FfiConverterOptionalString.lower(`personalAccountId`),FfiConverterString.lower(`teamId`),_status)
+}
+    )
+    }
+    
+ fun `caltopoErrorMessage`(`code`: kotlin.Int, `personal`: kotlin.Boolean, `timedOut`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_error_message(
+        FfiConverterInt.lower(`code`),FfiConverterBoolean.lower(`personal`),FfiConverterBoolean.lower(`timedOut`),_status)
+}
+    )
+    }
+    
+ fun `caltopoFullArtifactRefreshRequired`(`lastSync`: kotlin.Long, `manualReload`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_full_artifact_refresh_required(
+        FfiConverterLong.lower(`lastSync`),FfiConverterBoolean.lower(`manualReload`),_status)
+}
+    )
+    }
+    
  fun `caltopoInitialUsesPersonal`(`stored`: kotlin.Boolean, `teamCredentialsPresent`: kotlin.Boolean): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(
         FfiConverterBoolean.lower(`stored`),FfiConverterBoolean.lower(`teamCredentialsPresent`),_status)
+}
+    )
+    }
+    
+ fun `caltopoIsFullMapRead`(`method`: kotlin.String, `path`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_is_full_map_read(
+        FfiConverterString.lower(`method`),FfiConverterString.lower(`path`),_status)
+}
+    )
+    }
+    
+ fun `caltopoIsGoogleSignIn`(`raw`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_is_google_sign_in(
+        FfiConverterString.lower(`raw`),_status)
+}
+    )
+    }
+    
+ fun `caltopoIsUnavailable`(`code`: kotlin.Int, `timedOut`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_is_unavailable(
+        FfiConverterInt.lower(`code`),FfiConverterBoolean.lower(`timedOut`),_status)
+}
+    )
+    }
+    
+ fun `caltopoMapKey`(`origin`: kotlin.String, `path`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_map_key(
+        FfiConverterString.lower(`origin`),FfiConverterString.lower(`path`),_status)
+}
+    )
+    }
+    
+ fun `caltopoMarkerAfterDelete`(`deleteCode`: kotlin.Int, `deleteAcceptedAsHttpSuccess`: kotlin.Boolean): MarkerAfterDelete {
+            return FfiConverterTypeMarkerAfterDelete.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_marker_after_delete(
+        FfiConverterInt.lower(`deleteCode`),FfiConverterBoolean.lower(`deleteAcceptedAsHttpSuccess`),_status)
+}
+    )
+    }
+    
+ fun `caltopoMarkerAfterVerify`(`absent`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_marker_after_verify(
+        FfiConverterBoolean.lower(`absent`),_status)
+}
+    )
+    }
+    
+ fun `caltopoPhotoMediaReady`(`idMatches`: kotlin.Boolean, `ownerMatches`: kotlin.Boolean, `mediaIsReady`: kotlin.Boolean, `filesize`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_photo_media_ready(
+        FfiConverterBoolean.lower(`idMatches`),FfiConverterBoolean.lower(`ownerMatches`),FfiConverterBoolean.lower(`mediaIsReady`),FfiConverterLong.lower(`filesize`),_status)
 }
     )
     }
@@ -7075,6 +7727,24 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `configAppVersionLabel`(`shortVersion`: kotlin.String, `build`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_config_app_version_label(
+        FfiConverterString.lower(`shortVersion`),FfiConverterString.lower(`build`),_status)
+}
+    )
+    }
+    
+ fun `configNeedsApply`(`remoteVersionMs`: kotlin.Long, `localVersionMs`: kotlin.Long, `readinessSchemaVersion`: kotlin.Int, `hasTeamCredentials`: kotlin.Boolean, `appliedByAppVersion`: kotlin.String?, `currentAppVersion`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_config_needs_apply(
+        FfiConverterLong.lower(`remoteVersionMs`),FfiConverterLong.lower(`localVersionMs`),FfiConverterInt.lower(`readinessSchemaVersion`),FfiConverterBoolean.lower(`hasTeamCredentials`),FfiConverterOptionalString.lower(`appliedByAppVersion`),FfiConverterString.lower(`currentAppVersion`),_status)
+}
+    )
+    }
+    
  fun `coverageCellIndex`(`lat`: kotlin.Double, `lon`: kotlin.Double, `originLat`: kotlin.Double, `originLon`: kotlin.Double, `cellM`: kotlin.Double): CellIndex {
             return FfiConverterTypeCellIndex.lift(
     uniffiRustCall() { _status ->
@@ -7300,6 +7970,87 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `landChipLabel`(`loading`: kotlin.Boolean, `waitingForLocation`: kotlin.Boolean, `containsRestricted`: kotlin.Boolean, `nearbyCount`: kotlin.Int, `hasError`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_land_chip_label(
+        FfiConverterBoolean.lower(`loading`),FfiConverterBoolean.lower(`waitingForLocation`),FfiConverterBoolean.lower(`containsRestricted`),FfiConverterInt.lower(`nearbyCount`),FfiConverterBoolean.lower(`hasError`),_status)
+}
+    )
+    }
+    
+ fun `landSeverity`(`waitingForLocation`: kotlin.Boolean, `containsRestricted`: kotlin.Boolean, `intersects`: kotlin.Boolean, `hasError`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_land_severity(
+        FfiConverterBoolean.lower(`waitingForLocation`),FfiConverterBoolean.lower(`containsRestricted`),FfiConverterBoolean.lower(`intersects`),FfiConverterBoolean.lower(`hasError`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxDesiredRecord`(`captureEnabled`: kotlin.Boolean, `storageBlocked`: kotlin.Boolean, `rootPresent`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_desired_record(
+        FfiConverterBoolean.lower(`captureEnabled`),FfiConverterBoolean.lower(`storageBlocked`),FfiConverterBoolean.lower(`rootPresent`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxParseLine`(`stateJson`: kotlin.String, `line`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_parse_line(
+        FfiConverterString.lower(`stateJson`),FfiConverterString.lower(`line`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxPatchBody`(`record`: kotlin.Boolean, `recordPath`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_patch_body(
+        FfiConverterBoolean.lower(`record`),FfiConverterOptionalString.lower(`recordPath`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxRecordingMatches`(`currentRecord`: kotlin.Boolean, `targetRecord`: kotlin.Boolean, `rootsEqual`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_recording_matches(
+        FfiConverterBoolean.lower(`currentRecord`),FfiConverterBoolean.lower(`targetRecord`),FfiConverterBoolean.lower(`rootsEqual`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxRetryDelayMs`(`index`: kotlin.Int): kotlin.Long {
+            return FfiConverterLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_retry_delay_ms(
+        FfiConverterInt.lower(`index`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxShouldApplyLifecycle`(`eventType`: kotlin.String, `publisherConnId`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_should_apply_lifecycle(
+        FfiConverterString.lower(`eventType`),FfiConverterOptionalString.lower(`publisherConnId`),_status)
+}
+    )
+    }
+    
+ fun `mediamtxShouldStopForRtmpDiagnostic`(`phase`: kotlin.String, `publisherConnId`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mediamtx_should_stop_for_rtmp_diagnostic(
+        FfiConverterString.lower(`phase`),FfiConverterOptionalString.lower(`publisherConnId`),_status)
+}
+    )
+    }
+    
  fun `muteDesired`(`sources`: List<MuteSource>, `limit`: kotlin.UInt): MuteDesired {
             return FfiConverterTypeMuteDesired.lift(
     uniffiRustCall() { _status ->
@@ -7314,6 +8065,60 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_mute_limit_for_build(
         FfiConverterOptionalUShort.lower(`buildHash`),_status)
+}
+    )
+    }
+    
+ fun `notamChipLabel`(`loading`: kotlin.Boolean, `configured`: kotlin.Boolean, `hasError`: kotlin.Boolean, `noticeCount`: kotlin.Int, `restrictedDistance`: kotlin.String?, `noticeDistance`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_chip_label(
+        FfiConverterBoolean.lower(`loading`),FfiConverterBoolean.lower(`configured`),FfiConverterBoolean.lower(`hasError`),FfiConverterInt.lower(`noticeCount`),FfiConverterOptionalString.lower(`restrictedDistance`),FfiConverterOptionalString.lower(`noticeDistance`),_status)
+}
+    )
+    }
+    
+ fun `notamChipSeverity`(`hasDanger`: kotlin.Boolean, `hasCautionOrIntersect`: kotlin.Boolean, `configured`: kotlin.Boolean, `hasError`: kotlin.Boolean, `empty`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_chip_severity(
+        FfiConverterBoolean.lower(`hasDanger`),FfiConverterBoolean.lower(`hasCautionOrIntersect`),FfiConverterBoolean.lower(`configured`),FfiConverterBoolean.lower(`hasError`),FfiConverterBoolean.lower(`empty`),_status)
+}
+    )
+    }
+    
+ fun `notamInferSeverity`(`title`: kotlin.String, `rawText`: kotlin.String, `intersectsPilotBubble`: kotlin.Boolean, `horizontalIntersects`: kotlin.Boolean, `verticallyIntersects`: kotlin.Boolean?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_infer_severity(
+        FfiConverterString.lower(`title`),FfiConverterString.lower(`rawText`),FfiConverterBoolean.lower(`intersectsPilotBubble`),FfiConverterBoolean.lower(`horizontalIntersects`),FfiConverterOptionalBoolean.lower(`verticallyIntersects`),_status)
+}
+    )
+    }
+    
+ fun `notamIsStale`(`lastSuccessfulAtMs`: kotlin.Long, `nowMs`: kotlin.Long, `refreshIntervalSeconds`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_is_stale(
+        FfiConverterLong.lower(`lastSuccessfulAtMs`),FfiConverterLong.lower(`nowMs`),FfiConverterInt.lower(`refreshIntervalSeconds`),_status)
+}
+    )
+    }
+    
+ fun `notamKeepInRadius`(`intersects`: kotlin.Boolean, `distanceNm`: kotlin.Double?, `radiusStatuteMiles`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_keep_in_radius(
+        FfiConverterBoolean.lower(`intersects`),FfiConverterOptionalDouble.lower(`distanceNm`),FfiConverterInt.lower(`radiusStatuteMiles`),_status)
+}
+    )
+    }
+    
+ fun `notamSeverityRank`(`severity`: kotlin.String): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_notam_severity_rank(
+        FfiConverterString.lower(`severity`),_status)
 }
     )
     }
@@ -7467,6 +8272,15 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_readiness_evaluate(
         FfiConverterBoolean.lower(`deskReady`),FfiConverterBoolean.lower(`paired`),FfiConverterLong.lower(`pairedAgeMs`),FfiConverterOptionalUShort.lower(`droneBuild`),FfiConverterOptionalUShort.lower(`deskBuild`),FfiConverterOptionalFloat.lower(`steerAgeS`),FfiConverterOptionalBoolean.lower(`healthImuOk`),FfiConverterBoolean.lower(`healthImuMissing`),FfiConverterOptionalFloat.lower(`droneHealthAgeS`),_status)
+}
+    )
+    }
+    
+ fun `ridParseMessage`(`data`: kotlin.ByteArray): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_rid_parse_message(
+        FfiConverterByteArray.lower(`data`),_status)
 }
     )
     }

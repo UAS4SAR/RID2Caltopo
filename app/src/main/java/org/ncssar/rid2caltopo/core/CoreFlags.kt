@@ -15,6 +15,11 @@ object CoreFlags {
     @JvmField @Volatile var tracker: Boolean = false
     @JvmField @Volatile var clues: Boolean = false
     @JvmField @Volatile var caltopo: Boolean = false
+    @JvmField @Volatile var remoteId: Boolean = false
+    @JvmField @Volatile var notam: Boolean = false
+    @JvmField @Volatile var config: Boolean = false
+    @JvmField @Volatile var alerts: Boolean = false
+    @JvmField @Volatile var mediamtx: Boolean = false
 
     fun resetToShippingDefaults() {
         ping = false
@@ -27,5 +32,10 @@ object CoreFlags {
         tracker = false
         clues = false
         caltopo = false
+        remoteId = false
+        notam = false
+        config = false
+        alerts = false
+        mediamtx = false
     }
 }

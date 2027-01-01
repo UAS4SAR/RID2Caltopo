@@ -31,8 +31,15 @@ object ManagedConfigApplyPolicy {
         hasTeamCredentials: Boolean,
         appliedByAppVersion: String?,
         currentAppVersion: String
-    ): Boolean = remoteVersionMs != localVersionMs ||
-        readinessSchemaVersion < 1 ||
-        !hasTeamCredentials ||
-        appliedByAppVersion != currentAppVersion
+    ): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.config) {
+            org.ncssar.rid2caltopo.core.R2cNative.configNeedsApply(
+                remoteVersionMs, localVersionMs, readinessSchemaVersion, hasTeamCredentials, appliedByAppVersion, currentAppVersion,
+            )?.let { return it }
+        }
+        return remoteVersionMs != localVersionMs ||
+            readinessSchemaVersion < 1 ||
+            !hasTeamCredentials ||
+            appliedByAppVersion != currentAppVersion
+    }
 }

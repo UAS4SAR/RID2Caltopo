@@ -145,7 +145,13 @@ class MediaMTXRecordingReconciler(
 
     private fun desiredLocked(): MediaMTXRecordingState {
         val root = recordingRoot
-        return MediaMTXRecordingState(captureEnabled && !storageBlocked && root != null, root ?: applied?.recordingRoot)
+        val record = if (org.ncssar.rid2caltopo.core.CoreFlags.mediamtx) {
+            org.ncssar.rid2caltopo.core.R2cNative.mediamtxDesiredRecord(captureEnabled, storageBlocked, root != null)
+                ?: (captureEnabled && !storageBlocked && root != null)
+        } else {
+            captureEnabled && !storageBlocked && root != null
+        }
+        return MediaMTXRecordingState(record, root ?: applied?.recordingRoot)
     }
 
     private fun reconcile() {
@@ -163,8 +169,15 @@ class MediaMTXRecordingReconciler(
             synchronized(lock) {
                 val current = applied
                 target = desiredLocked()
-                if (current == null || current.record == target.record &&
-                    (!target.record || current.recordingRoot == target.recordingRoot)) {
+                val matches = if (org.ncssar.rid2caltopo.core.CoreFlags.mediamtx && current != null) {
+                    org.ncssar.rid2caltopo.core.R2cNative.mediamtxRecordingMatches(
+                        current.record, target.record, current.recordingRoot == target.recordingRoot,
+                    ) ?: (current.record == target.record && (!target.record || current.recordingRoot == target.recordingRoot))
+                } else {
+                    current != null && current.record == target.record &&
+                        (!target.record || current.recordingRoot == target.recordingRoot)
+                }
+                if (current == null || matches) {
                     queued = false
                     return
                 }

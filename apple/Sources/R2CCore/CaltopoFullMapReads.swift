@@ -48,12 +48,21 @@ public actor CaltopoFullMapReads {
         }
     }
     public nonisolated static func mapKey(_ url: URL) -> String {
+        if CoreFlags.caltopo, let scheme = url.scheme, let host = url.host {
+            let port = url.port.map { ":\($0)" } ?? ""
+            if let rust = R2cNative.caltopoMapKey(origin: "\(scheme)://\(host)\(port)", path: url.path) {
+                return rust
+            }
+        }
         precondition(isFullMapRead(method: "GET", path: url.path))
         let port = url.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
         let mapID = url.path.split(separator: "/")[3].uppercased()
         return "https://\(url.host!.lowercased())\(port)/\(mapID)"
     }
     public nonisolated static func isFullMapRead(method: String, path: String) -> Bool {
-        method == "GET" && path.range(of: "^/api/v1/map/[A-Za-z0-9]{3,16}/since/0$", options: .regularExpression) != nil
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoIsFullMapRead(method: method, path: path) {
+            return rust
+        }
+        return method == "GET" && path.range(of: "^/api/v1/map/[A-Za-z0-9]{3,16}/since/0$", options: .regularExpression) != nil
     }
 }

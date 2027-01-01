@@ -1740,3 +1740,200 @@ pub fn caltopo_resolve_open_profile_id(
         team_usable,
     )
 }
+
+#[derive(Clone, Debug)]
+pub struct MarkerAfterDelete {
+    pub terminal: bool,
+    pub success: bool,
+    pub needs_verify: bool,
+    pub terminal_auth: bool,
+}
+
+pub fn caltopo_is_unavailable(code: i32, timed_out: bool) -> bool {
+    r2c_core::caltopo::is_unavailable(code, timed_out)
+}
+pub fn caltopo_error_message(code: i32, personal: bool, timed_out: bool) -> String {
+    r2c_core::caltopo::error_message(code, personal, timed_out)
+}
+pub fn caltopo_is_google_sign_in(raw: String) -> bool {
+    r2c_core::caltopo::is_google_sign_in(&raw)
+}
+pub fn caltopo_allows_embedded(raw: String) -> bool {
+    r2c_core::caltopo::allows_embedded(&raw)
+}
+pub fn caltopo_is_full_map_read(method: String, path: String) -> bool {
+    r2c_core::caltopo::is_full_map_read(&method, &path)
+}
+pub fn caltopo_map_key(origin: String, path: String) -> Option<String> {
+    r2c_core::caltopo::map_key(&origin, &path)
+}
+pub fn caltopo_marker_after_delete(delete_code: i32, delete_accepted_as_http_success: bool) -> MarkerAfterDelete {
+    let (terminal, success, needs_verify, terminal_auth) =
+        r2c_core::caltopo::marker_after_delete(delete_code, delete_accepted_as_http_success);
+    MarkerAfterDelete { terminal, success, needs_verify, terminal_auth }
+}
+pub fn caltopo_marker_after_verify(absent: bool) -> bool {
+    r2c_core::caltopo::marker_after_verify(absent)
+}
+pub fn caltopo_cleanup_delay_ms(attempts: i32) -> i64 {
+    r2c_core::caltopo::cleanup_delay_ms(attempts)
+}
+pub fn caltopo_cleanup_clear_journal(http_status: i32, verified_success: bool) -> bool {
+    r2c_core::caltopo::cleanup_clear_journal(http_status, verified_success)
+}
+pub fn caltopo_cleanup_id_prefix(id: String) -> String {
+    r2c_core::caltopo::cleanup_id_prefix(&id)
+}
+pub fn caltopo_photo_media_ready(id_matches: bool, owner_matches: bool, media_is_ready: bool, filesize: i64) -> bool {
+    r2c_core::caltopo::photo_media_ready(id_matches, owner_matches, media_is_ready, filesize)
+}
+pub fn caltopo_full_artifact_refresh_required(last_sync: i64, manual_reload: bool) -> bool {
+    r2c_core::caltopo::full_artifact_refresh_required(last_sync, manual_reload)
+}
+pub fn caltopo_destination_scope(personal_account_id: Option<String>, team_id: String) -> String {
+    r2c_core::caltopo::destination_scope(personal_account_id.as_deref(), &team_id)
+}
+pub fn notam_is_stale(last_successful_at_ms: i64, now_ms: i64, refresh_interval_seconds: i32) -> bool {
+    r2c_core::notam::is_stale(last_successful_at_ms, now_ms, refresh_interval_seconds)
+}
+pub fn notam_severity_rank(severity: String) -> i32 {
+    r2c_core::notam::severity_rank(&severity)
+}
+pub fn notam_keep_in_radius(intersects: bool, distance_nm: Option<f64>, radius_statute_miles: i32) -> bool {
+    r2c_core::notam::keep_in_radius(intersects, distance_nm, radius_statute_miles)
+}
+pub fn notam_chip_severity(
+    has_danger: bool,
+    has_caution_or_intersect: bool,
+    configured: bool,
+    has_error: bool,
+    empty: bool,
+) -> String {
+    r2c_core::notam::chip_severity(has_danger, has_caution_or_intersect, configured, has_error, empty).to_string()
+}
+pub fn notam_chip_label(
+    loading: bool,
+    configured: bool,
+    has_error: bool,
+    notice_count: i32,
+    restricted_distance: Option<String>,
+    notice_distance: Option<String>,
+) -> String {
+    r2c_core::notam::chip_label(
+        loading,
+        configured,
+        has_error,
+        notice_count,
+        restricted_distance.as_deref(),
+        notice_distance.as_deref(),
+    )
+}
+pub fn notam_infer_severity(
+    title: String,
+    raw_text: String,
+    intersects_pilot_bubble: bool,
+    horizontal_intersects: bool,
+    vertically_intersects: Option<bool>,
+) -> String {
+    r2c_core::notam::infer_severity(
+        &title,
+        &raw_text,
+        intersects_pilot_bubble,
+        horizontal_intersects,
+        vertically_intersects,
+    )
+    .to_string()
+}
+pub fn land_severity(waiting_for_location: bool, contains_restricted: bool, intersects: bool, has_error: bool) -> String {
+    r2c_core::notam::land_severity(waiting_for_location, contains_restricted, intersects, has_error).to_string()
+}
+pub fn land_chip_label(
+    loading: bool,
+    waiting_for_location: bool,
+    contains_restricted: bool,
+    nearby_count: i32,
+    has_error: bool,
+) -> String {
+    r2c_core::notam::land_chip_label(loading, waiting_for_location, contains_restricted, nearby_count, has_error)
+}
+pub fn airspace_status_label(loading: bool, has_error: bool, record_count: i32, containing: bool, nearby: bool) -> String {
+    r2c_core::notam::airspace_status_label(loading, has_error, record_count, containing, nearby).to_string()
+}
+pub fn airspace_retry_delay_ms(failures_after: i32) -> i64 {
+    r2c_core::notam::airspace_retry_delay_ms(failures_after)
+}
+pub fn airspace_next_routine_refresh_after(success_at_ms: i64) -> i64 {
+    r2c_core::notam::airspace_next_routine_refresh_after(success_at_ms)
+}
+pub fn config_needs_apply(
+    remote_version_ms: i64,
+    local_version_ms: i64,
+    readiness_schema_version: i32,
+    has_team_credentials: bool,
+    applied_by_app_version: Option<String>,
+    current_app_version: String,
+) -> bool {
+    r2c_core::config::needs_apply(
+        remote_version_ms,
+        local_version_ms,
+        readiness_schema_version,
+        has_team_credentials,
+        applied_by_app_version.as_deref(),
+        &current_app_version,
+    )
+}
+pub fn config_app_version_label(short_version: String, build: String) -> String {
+    r2c_core::config::app_version_label(&short_version, &build)
+}
+pub fn alerts_altitude_color(agl_ft: Option<f64>, limit_ft: f64) -> String {
+    r2c_core::alerts::altitude_color(agl_ft, limit_ft).to_string()
+}
+pub fn alerts_distance_color(range_ft: Option<f64>, limit_ft: f64) -> String {
+    r2c_core::alerts::distance_color(range_ft, limit_ft).to_string()
+}
+pub fn alerts_proximity_color(separation_ft: Option<f64>, threshold_ft: f64, actively_alerting: bool) -> String {
+    r2c_core::alerts::proximity_color(separation_ft, threshold_ft, actively_alerting).to_string()
+}
+pub fn alerts_proximity_alarm_announced(active_id: Option<i64>, announced_id: Option<i64>, suspended: bool) -> bool {
+    r2c_core::alerts::proximity_alarm_announced(active_id, announced_id, suspended)
+}
+pub fn alerts_wifi_color(signal_percent: Option<i32>, weak_threshold_percent: i32) -> String {
+    r2c_core::alerts::wifi_color(signal_percent, weak_threshold_percent).to_string()
+}
+pub fn alerts_bridge_color(
+    seconds_since_last_ping: Option<f64>,
+    monitoring_active: bool,
+    loss_threshold_seconds: f64,
+) -> String {
+    r2c_core::alerts::bridge_color(seconds_since_last_ping, monitoring_active, loss_threshold_seconds).to_string()
+}
+pub fn alerts_drone_signal_loss_color(is_alerting: bool) -> String {
+    r2c_core::alerts::drone_signal_loss_color(is_alerting).to_string()
+}
+pub fn alerts_video_color(pending_request: bool) -> String {
+    r2c_core::alerts::video_color(pending_request).to_string()
+}
+pub fn rid_parse_message(data: Vec<u8>) -> Option<String> {
+    r2c_core::rid::parse_message(&data)
+}
+pub fn mediamtx_desired_record(capture_enabled: bool, storage_blocked: bool, root_present: bool) -> bool {
+    r2c_core::mediamtx::desired_record(capture_enabled, storage_blocked, root_present)
+}
+pub fn mediamtx_recording_matches(current_record: bool, target_record: bool, roots_equal: bool) -> bool {
+    r2c_core::mediamtx::recording_matches(current_record, target_record, roots_equal)
+}
+pub fn mediamtx_retry_delay_ms(index: i32) -> i64 {
+    r2c_core::mediamtx::retry_delay_ms(index)
+}
+pub fn mediamtx_patch_body(record: bool, record_path: Option<String>) -> String {
+    r2c_core::mediamtx::patch_body(record, record_path.as_deref())
+}
+pub fn mediamtx_should_apply_lifecycle(event_type: String, publisher_conn_id: Option<String>) -> bool {
+    r2c_core::mediamtx::should_apply_lifecycle(&event_type, publisher_conn_id.as_deref())
+}
+pub fn mediamtx_should_stop_for_rtmp_diagnostic(phase: String, publisher_conn_id: Option<String>) -> bool {
+    r2c_core::mediamtx::should_stop_for_rtmp_diagnostic(&phase, publisher_conn_id.as_deref())
+}
+pub fn mediamtx_parse_line(state_json: String, line: String) -> String {
+    r2c_core::mediamtx::parse_line(&state_json, &line)
+}

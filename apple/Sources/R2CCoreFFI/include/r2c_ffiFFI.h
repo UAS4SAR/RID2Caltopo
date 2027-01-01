@@ -531,6 +531,61 @@ void uniffi_r2c_ffi_fn_init_callback_vtable_r2cstorage(UniffiVTableCallbackInter
 void uniffi_r2c_ffi_fn_init_callback_vtable_r2ctransport(UniffiVTableCallbackInterfaceR2cTransport* _Nonnull vtable
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_NEXT_ROUTINE_REFRESH_AFTER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_NEXT_ROUTINE_REFRESH_AFTER
+int64_t uniffi_r2c_ffi_fn_func_airspace_next_routine_refresh_after(int64_t success_at_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_RETRY_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_RETRY_DELAY_MS
+int64_t uniffi_r2c_ffi_fn_func_airspace_retry_delay_ms(int32_t failures_after, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_STATUS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_AIRSPACE_STATUS_LABEL
+RustBuffer uniffi_r2c_ffi_fn_func_airspace_status_label(int8_t loading, int8_t has_error, int32_t record_count, int8_t containing, int8_t nearby, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_ALTITUDE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_ALTITUDE_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_altitude_color(RustBuffer agl_ft, double limit_ft, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_BRIDGE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_BRIDGE_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_bridge_color(RustBuffer seconds_since_last_ping, int8_t monitoring_active, double loss_threshold_seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_DISTANCE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_DISTANCE_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_distance_color(RustBuffer range_ft, double limit_ft, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_DRONE_SIGNAL_LOSS_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_DRONE_SIGNAL_LOSS_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_drone_signal_loss_color(int8_t is_alerting, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_PROXIMITY_ALARM_ANNOUNCED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_PROXIMITY_ALARM_ANNOUNCED
+int8_t uniffi_r2c_ffi_fn_func_alerts_proximity_alarm_announced(RustBuffer active_id, RustBuffer announced_id, int8_t suspended, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_PROXIMITY_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_PROXIMITY_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_proximity_color(RustBuffer separation_ft, double threshold_ft, int8_t actively_alerting, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_VIDEO_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_VIDEO_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_video_color(int8_t pending_request, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_WIFI_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ALERTS_WIFI_COLOR
+RustBuffer uniffi_r2c_ffi_fn_func_alerts_wifi_color(RustBuffer signal_percent, int32_t weak_threshold_percent, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BEARING_ABI_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_BEARING_ABI_VERSION
 uint32_t uniffi_r2c_ffi_fn_func_bearing_abi_version(RustCallStatus *_Nonnull out_status
@@ -557,9 +612,79 @@ RustBuffer uniffi_r2c_ffi_fn_func_btrx_encode_frame(uint8_t msg_type, uint8_t se
 RustBuffer uniffi_r2c_ffi_fn_func_btrx_parse_health(RustBuffer payload, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_ALLOWS_EMBEDDED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_ALLOWS_EMBEDDED
+int8_t uniffi_r2c_ffi_fn_func_caltopo_allows_embedded(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_CLEAR_JOURNAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_CLEAR_JOURNAL
+int8_t uniffi_r2c_ffi_fn_func_caltopo_cleanup_clear_journal(int32_t http_status, int8_t verified_success, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_DELAY_MS
+int64_t uniffi_r2c_ffi_fn_func_caltopo_cleanup_delay_ms(int32_t attempts, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_ID_PREFIX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_CLEANUP_ID_PREFIX
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_cleanup_id_prefix(RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_DESTINATION_SCOPE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_DESTINATION_SCOPE
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_destination_scope(RustBuffer personal_account_id, RustBuffer team_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_ERROR_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_ERROR_MESSAGE
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_error_message(int32_t code, int8_t personal, int8_t timed_out, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_FULL_ARTIFACT_REFRESH_REQUIRED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_FULL_ARTIFACT_REFRESH_REQUIRED
+int8_t uniffi_r2c_ffi_fn_func_caltopo_full_artifact_refresh_required(int64_t last_sync, int8_t manual_reload, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_INITIAL_USES_PERSONAL
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_INITIAL_USES_PERSONAL
 int8_t uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(int8_t stored, int8_t team_credentials_present, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_FULL_MAP_READ
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_FULL_MAP_READ
+int8_t uniffi_r2c_ffi_fn_func_caltopo_is_full_map_read(RustBuffer method, RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_GOOGLE_SIGN_IN
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_GOOGLE_SIGN_IN
+int8_t uniffi_r2c_ffi_fn_func_caltopo_is_google_sign_in(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_UNAVAILABLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_IS_UNAVAILABLE
+int8_t uniffi_r2c_ffi_fn_func_caltopo_is_unavailable(int32_t code, int8_t timed_out, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MAP_KEY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MAP_KEY
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_map_key(RustBuffer origin, RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MARKER_AFTER_DELETE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MARKER_AFTER_DELETE
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_marker_after_delete(int32_t delete_code, int8_t delete_accepted_as_http_success, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MARKER_AFTER_VERIFY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_MARKER_AFTER_VERIFY
+int8_t uniffi_r2c_ffi_fn_func_caltopo_marker_after_verify(int8_t absent, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_PHOTO_MEDIA_READY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_PHOTO_MEDIA_READY
+int8_t uniffi_r2c_ffi_fn_func_caltopo_photo_media_ready(int8_t id_matches, int8_t owner_matches, int8_t media_is_ready, int64_t filesize, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_RESOLVE_OPEN_PROFILE_ID
@@ -797,6 +922,16 @@ int8_t uniffi_r2c_ffi_fn_func_clue_stops_auto_retry(RustBuffer last_upload_error
 int8_t uniffi_r2c_ffi_fn_func_clue_wake_start_owner(int8_t owner_active, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CONFIG_APP_VERSION_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CONFIG_APP_VERSION_LABEL
+RustBuffer uniffi_r2c_ffi_fn_func_config_app_version_label(RustBuffer short_version, RustBuffer build, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CONFIG_NEEDS_APPLY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CONFIG_NEEDS_APPLY
+int8_t uniffi_r2c_ffi_fn_func_config_needs_apply(int64_t remote_version_ms, int64_t local_version_ms, int32_t readiness_schema_version, int8_t has_team_credentials, RustBuffer applied_by_app_version, RustBuffer current_app_version, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
 RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_index(double lat, double lon, double origin_lat, double origin_lon, double cell_m, RustCallStatus *_Nonnull out_status
@@ -922,6 +1057,51 @@ int8_t uniffi_r2c_ffi_fn_func_imu_can_start_starboard(int8_t busy, int8_t compas
 int8_t uniffi_r2c_ffi_fn_func_is_drone_feature(int8_t has_r2c_prop, RustBuffer folder_id, RustBuffer folder_title, RustBuffer own_folder_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_LAND_CHIP_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_LAND_CHIP_LABEL
+RustBuffer uniffi_r2c_ffi_fn_func_land_chip_label(int8_t loading, int8_t waiting_for_location, int8_t contains_restricted, int32_t nearby_count, int8_t has_error, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_LAND_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_LAND_SEVERITY
+RustBuffer uniffi_r2c_ffi_fn_func_land_severity(int8_t waiting_for_location, int8_t contains_restricted, int8_t intersects, int8_t has_error, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_DESIRED_RECORD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_DESIRED_RECORD
+int8_t uniffi_r2c_ffi_fn_func_mediamtx_desired_record(int8_t capture_enabled, int8_t storage_blocked, int8_t root_present, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_PARSE_LINE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_PARSE_LINE
+RustBuffer uniffi_r2c_ffi_fn_func_mediamtx_parse_line(RustBuffer state_json, RustBuffer line, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_PATCH_BODY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_PATCH_BODY
+RustBuffer uniffi_r2c_ffi_fn_func_mediamtx_patch_body(int8_t record, RustBuffer record_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_RECORDING_MATCHES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_RECORDING_MATCHES
+int8_t uniffi_r2c_ffi_fn_func_mediamtx_recording_matches(int8_t current_record, int8_t target_record, int8_t roots_equal, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_RETRY_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_RETRY_DELAY_MS
+int64_t uniffi_r2c_ffi_fn_func_mediamtx_retry_delay_ms(int32_t index, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_SHOULD_APPLY_LIFECYCLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_SHOULD_APPLY_LIFECYCLE
+int8_t uniffi_r2c_ffi_fn_func_mediamtx_should_apply_lifecycle(RustBuffer event_type, RustBuffer publisher_conn_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_SHOULD_STOP_FOR_RTMP_DIAGNOSTIC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MEDIAMTX_SHOULD_STOP_FOR_RTMP_DIAGNOSTIC
+int8_t uniffi_r2c_ffi_fn_func_mediamtx_should_stop_for_rtmp_diagnostic(RustBuffer phase, RustBuffer publisher_conn_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_DESIRED
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_DESIRED
 RustBuffer uniffi_r2c_ffi_fn_func_mute_desired(RustBuffer sources, uint32_t limit, RustCallStatus *_Nonnull out_status
@@ -930,6 +1110,36 @@ RustBuffer uniffi_r2c_ffi_fn_func_mute_desired(RustBuffer sources, uint32_t limi
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_LIMIT_FOR_BUILD
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_MUTE_LIMIT_FOR_BUILD
 uint32_t uniffi_r2c_ffi_fn_func_mute_limit_for_build(RustBuffer build_hash, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_CHIP_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_CHIP_LABEL
+RustBuffer uniffi_r2c_ffi_fn_func_notam_chip_label(int8_t loading, int8_t configured, int8_t has_error, int32_t notice_count, RustBuffer restricted_distance, RustBuffer notice_distance, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_CHIP_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_CHIP_SEVERITY
+RustBuffer uniffi_r2c_ffi_fn_func_notam_chip_severity(int8_t has_danger, int8_t has_caution_or_intersect, int8_t configured, int8_t has_error, int8_t empty, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_INFER_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_INFER_SEVERITY
+RustBuffer uniffi_r2c_ffi_fn_func_notam_infer_severity(RustBuffer title, RustBuffer raw_text, int8_t intersects_pilot_bubble, int8_t horizontal_intersects, RustBuffer vertically_intersects, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_IS_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_IS_STALE
+int8_t uniffi_r2c_ffi_fn_func_notam_is_stale(int64_t last_successful_at_ms, int64_t now_ms, int32_t refresh_interval_seconds, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_KEEP_IN_RADIUS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_KEEP_IN_RADIUS
+int8_t uniffi_r2c_ffi_fn_func_notam_keep_in_radius(int8_t intersects, RustBuffer distance_nm, int32_t radius_statute_miles, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_SEVERITY_RANK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_NOTAM_SEVERITY_RANK
+int32_t uniffi_r2c_ffi_fn_func_notam_severity_rank(RustBuffer severity, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_OTA_ORDERED_NODES
@@ -1016,6 +1226,11 @@ RustBuffer uniffi_r2c_ffi_fn_func_r2c_ping(RustBuffer nonce, RustCallStatus *_No
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_READINESS_EVALUATE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_READINESS_EVALUATE
 RustBuffer uniffi_r2c_ffi_fn_func_readiness_evaluate(int8_t desk_ready, int8_t paired, int64_t paired_age_ms, RustBuffer drone_build, RustBuffer desk_build, RustBuffer steer_age_s, RustBuffer health_imu_ok, int8_t health_imu_missing, RustBuffer drone_health_age_s, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_RID_PARSE_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_RID_PARSE_MESSAGE
+RustBuffer uniffi_r2c_ffi_fn_func_rid_parse_message(RustBuffer data, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_SEARCH_ELLIPSE_STYLE
@@ -1534,6 +1749,72 @@ void ffi_r2c_ffi_rust_future_free_void(uint64_t handle
 void ffi_r2c_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_NEXT_ROUTINE_REFRESH_AFTER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_NEXT_ROUTINE_REFRESH_AFTER
+uint16_t uniffi_r2c_ffi_checksum_func_airspace_next_routine_refresh_after(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_RETRY_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_RETRY_DELAY_MS
+uint16_t uniffi_r2c_ffi_checksum_func_airspace_retry_delay_ms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_STATUS_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_AIRSPACE_STATUS_LABEL
+uint16_t uniffi_r2c_ffi_checksum_func_airspace_status_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_ALTITUDE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_ALTITUDE_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_altitude_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_BRIDGE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_BRIDGE_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_bridge_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_DISTANCE_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_DISTANCE_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_distance_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_DRONE_SIGNAL_LOSS_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_DRONE_SIGNAL_LOSS_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_drone_signal_loss_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_PROXIMITY_ALARM_ANNOUNCED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_PROXIMITY_ALARM_ANNOUNCED
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_proximity_alarm_announced(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_PROXIMITY_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_PROXIMITY_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_proximity_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_VIDEO_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_VIDEO_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_video_color(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_WIFI_COLOR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ALERTS_WIFI_COLOR
+uint16_t uniffi_r2c_ffi_checksum_func_alerts_wifi_color(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BEARING_ABI_VERSION
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BEARING_ABI_VERSION
 uint16_t uniffi_r2c_ffi_checksum_func_bearing_abi_version(void
@@ -1564,9 +1845,93 @@ uint16_t uniffi_r2c_ffi_checksum_func_btrx_parse_health(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_ALLOWS_EMBEDDED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_ALLOWS_EMBEDDED
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_allows_embedded(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_CLEAR_JOURNAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_CLEAR_JOURNAL
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_cleanup_clear_journal(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_DELAY_MS
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_cleanup_delay_ms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_ID_PREFIX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_CLEANUP_ID_PREFIX
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_cleanup_id_prefix(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_DESTINATION_SCOPE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_DESTINATION_SCOPE
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_destination_scope(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_ERROR_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_ERROR_MESSAGE
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_error_message(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_FULL_ARTIFACT_REFRESH_REQUIRED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_FULL_ARTIFACT_REFRESH_REQUIRED
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_full_artifact_refresh_required(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_INITIAL_USES_PERSONAL
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_INITIAL_USES_PERSONAL
 uint16_t uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_FULL_MAP_READ
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_FULL_MAP_READ
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_is_full_map_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_GOOGLE_SIGN_IN
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_GOOGLE_SIGN_IN
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_is_google_sign_in(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_UNAVAILABLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_IS_UNAVAILABLE
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_is_unavailable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MAP_KEY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MAP_KEY
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_map_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MARKER_AFTER_DELETE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MARKER_AFTER_DELETE
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_marker_after_delete(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MARKER_AFTER_VERIFY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_MARKER_AFTER_VERIFY
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_marker_after_verify(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_PHOTO_MEDIA_READY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_PHOTO_MEDIA_READY
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_photo_media_ready(void
     
 );
 #endif
@@ -1852,6 +2217,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_clue_wake_start_owner(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CONFIG_APP_VERSION_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CONFIG_APP_VERSION_LABEL
+uint16_t uniffi_r2c_ffi_checksum_func_config_app_version_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CONFIG_NEEDS_APPLY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CONFIG_NEEDS_APPLY
+uint16_t uniffi_r2c_ffi_checksum_func_config_needs_apply(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_INDEX
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_COVERAGE_CELL_INDEX
 uint16_t uniffi_r2c_ffi_checksum_func_coverage_cell_index(void
@@ -2002,6 +2379,60 @@ uint16_t uniffi_r2c_ffi_checksum_func_is_drone_feature(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_LAND_CHIP_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_LAND_CHIP_LABEL
+uint16_t uniffi_r2c_ffi_checksum_func_land_chip_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_LAND_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_LAND_SEVERITY
+uint16_t uniffi_r2c_ffi_checksum_func_land_severity(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_DESIRED_RECORD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_DESIRED_RECORD
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_desired_record(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_PARSE_LINE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_PARSE_LINE
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_parse_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_PATCH_BODY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_PATCH_BODY
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_patch_body(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_RECORDING_MATCHES
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_RECORDING_MATCHES
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_recording_matches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_RETRY_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_RETRY_DELAY_MS
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_retry_delay_ms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_SHOULD_APPLY_LIFECYCLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_SHOULD_APPLY_LIFECYCLE
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_should_apply_lifecycle(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_SHOULD_STOP_FOR_RTMP_DIAGNOSTIC
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MEDIAMTX_SHOULD_STOP_FOR_RTMP_DIAGNOSTIC
+uint16_t uniffi_r2c_ffi_checksum_func_mediamtx_should_stop_for_rtmp_diagnostic(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_DESIRED
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_DESIRED
 uint16_t uniffi_r2c_ffi_checksum_func_mute_desired(void
@@ -2011,6 +2442,42 @@ uint16_t uniffi_r2c_ffi_checksum_func_mute_desired(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_LIMIT_FOR_BUILD
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_MUTE_LIMIT_FOR_BUILD
 uint16_t uniffi_r2c_ffi_checksum_func_mute_limit_for_build(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_CHIP_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_CHIP_LABEL
+uint16_t uniffi_r2c_ffi_checksum_func_notam_chip_label(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_CHIP_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_CHIP_SEVERITY
+uint16_t uniffi_r2c_ffi_checksum_func_notam_chip_severity(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_INFER_SEVERITY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_INFER_SEVERITY
+uint16_t uniffi_r2c_ffi_checksum_func_notam_infer_severity(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_IS_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_IS_STALE
+uint16_t uniffi_r2c_ffi_checksum_func_notam_is_stale(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_KEEP_IN_RADIUS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_KEEP_IN_RADIUS
+uint16_t uniffi_r2c_ffi_checksum_func_notam_keep_in_radius(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_SEVERITY_RANK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_NOTAM_SEVERITY_RANK
+uint16_t uniffi_r2c_ffi_checksum_func_notam_severity_rank(void
     
 );
 #endif
@@ -2113,6 +2580,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_r2c_ping(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_READINESS_EVALUATE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_READINESS_EVALUATE
 uint16_t uniffi_r2c_ffi_checksum_func_readiness_evaluate(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_RID_PARSE_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_RID_PARSE_MESSAGE
+uint16_t uniffi_r2c_ffi_checksum_func_rid_parse_message(void
     
 );
 #endif

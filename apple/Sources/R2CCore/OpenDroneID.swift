@@ -221,6 +221,10 @@ public enum OpenDroneIDParser {
             throw OpenDroneIDParserError.truncatedMessage(expected: messageSize, actual: data.count)
         }
 
+        if CoreFlags.remoteId, let rust = rustParseMessage(data) {
+            return rust
+        }
+
         let header = data[data.startIndex]
         let typeValue = header >> 4
         guard let kind = OpenDroneIDMessage.Kind(rawValue: typeValue) else {
@@ -363,5 +367,83 @@ public enum OpenDroneIDParser {
             | UInt32(byte(data, offset + 1)) << 8
             | UInt32(byte(data, offset + 2)) << 16
             | UInt32(byte(data, offset + 3)) << 24
+    }
+
+    private static func rustParseMessage(_ data: Data) -> OpenDroneIDMessage? {
+        guard let raw = R2cNative.ridParseMessage(data),
+              let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              let typeValue = object["type"] as? Int,
+              let kind = OpenDroneIDMessage.Kind(rawValue: UInt8(typeValue)),
+              let version = object["version"] as? Int,
+              let payloadObject = object["payload"] as? [String: Any],
+              let payload = rustPayload(kind: kind, payloadObject)
+        else {
+            return nil
+        }
+        return OpenDroneIDMessage(kind: kind, protocolVersion: UInt8(version), payload: payload)
+    }
+
+    private static func rustPayload(kind: OpenDroneIDMessage.Kind, _ payload: [String: Any]) -> OpenDroneIDMessage.Payload? {
+        switch kind {
+        case .basicID:
+            return .basicID(OpenDroneIDBasicID(
+                idType: UInt8(payload["idType"] as? Int ?? 0),
+                aircraftType: UInt8(payload["uaType"] as? Int ?? 0),
+                uasID: payload["uasId"] as? String ?? ""
+            ))
+        case .location:
+            return .location(OpenDroneIDLocation(
+                status: UInt8(payload["status"] as? Int ?? 0),
+                heightType: UInt8(payload["heightType"] as? Int ?? 0),
+                latitude: payload["latitude"] as? Double ?? 0,
+                longitude: payload["longitude"] as? Double ?? 0,
+                pressureAltitudeMeters: payload["altitudePressureM"] as? Double ?? 0,
+                geodeticAltitudeMeters: payload["altitudeGeodeticM"] as? Double ?? 0,
+                heightMeters: payload["heightM"] as? Double ?? 0,
+                horizontalAccuracyCode: UInt8(payload["horizontalAccuracy"] as? Int ?? 0),
+                verticalAccuracyCode: UInt8(payload["verticalAccuracy"] as? Int ?? 0),
+                barometerAccuracyCode: UInt8(payload["baroAccuracy"] as? Int ?? 0),
+                directionDegrees: payload["directionDeg"] as? Double,
+                horizontalSpeedMetersPerSecond: payload["speedHoriMps"] as? Double,
+                verticalSpeedMetersPerSecond: payload["speedVertMps"] as? Double,
+                timestampTenths: UInt16(payload["timestamp"] as? Int ?? 0)
+            ))
+        case .selfID:
+            return .selfID(OpenDroneIDSelfID(
+                descriptionType: UInt8(payload["descriptionType"] as? Int ?? 0),
+                operationDescription: payload["description"] as? String ?? ""
+            ))
+        case .system:
+            let lat = Double(payload["operatorLatitude"] as? Int ?? 0) * 1e-7
+            let lon = Double(payload["operatorLongitude"] as? Int ?? 0) * 1e-7
+            let alt = altitude(UInt16(payload["operatorAltitudeGeo"] as? Int ?? 0))
+            return .system(OpenDroneIDSystem(
+                operatorLatitude: lat,
+                operatorLongitude: lon,
+                operatorAltitudeMeters: alt,
+                timestamp: UInt32(payload["systemTimestamp"] as? Int ?? 0)
+            ))
+        case .messagePack:
+            guard payload["valid"] as? Bool == true,
+                  let messages = payload["messages"] as? [[String: Any]]
+            else {
+                return nil
+            }
+            let decoded = messages.compactMap { item -> OpenDroneIDMessage? in
+                guard let typeValue = item["type"] as? Int,
+                      let nestedKind = OpenDroneIDMessage.Kind(rawValue: UInt8(typeValue)),
+                      let version = item["version"] as? Int,
+                      let nested = item["payload"] as? [String: Any],
+                      let nestedPayload = rustPayload(kind: nestedKind, nested)
+                else {
+                    return nil
+                }
+                return OpenDroneIDMessage(kind: nestedKind, protocolVersion: UInt8(version), payload: nestedPayload)
+            }
+            return .messagePack(decoded)
+        case .authentication, .operatorID:
+            return nil
+        }
+    }
     }
 }

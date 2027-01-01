@@ -55,9 +55,17 @@ object CaltopoFullMapReads {
     private val probeCalls = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "caltopo-full-read-gate").apply { isDaemon = true }
     }
-    @JvmStatic fun isFullMapRead(method: String, path: String) = method == "GET" &&
-        Regex("/api/v1/map/[A-Za-z0-9]{3,16}/since/0").matches(path)
+    @JvmStatic fun isFullMapRead(method: String, path: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoIsFullMapRead(method, path)?.let { return it }
+        }
+        return method == "GET" &&
+            Regex("/api/v1/map/[A-Za-z0-9]{3,16}/since/0").matches(path)
+    }
     @JvmStatic fun mapKey(origin: String, path: String): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoMapKey(origin, path)?.let { return it }
+        }
         val url = URI(origin)
         require(url.scheme == "https" && url.host != null && url.userInfo == null)
         require(isFullMapRead("GET", path))

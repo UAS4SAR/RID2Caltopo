@@ -71,10 +71,16 @@ public struct CaltopoLiveConfiguration: Sendable, Equatable, Hashable {
 
 public enum CaltopoServerAvailability {
     public static func isUnavailable(status: Int, timedOut: Bool) -> Bool {
-        timedOut || status == 408 || status >= 500
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoIsUnavailable(code: Int32(status), timedOut: timedOut) {
+            return rust
+        }
+        return timedOut || status == 408 || status >= 500
     }
 
     public static func message(status: Int, personal: Bool, timedOut: Bool) -> String {
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoErrorMessage(code: Int32(status), personal: personal, timedOut: timedOut) {
+            return rust
+        }
         if status == 401 || status == 403 {
             return personal
                 ? "Personal map request failed; check your login and map permissions. Team credentials were not used."

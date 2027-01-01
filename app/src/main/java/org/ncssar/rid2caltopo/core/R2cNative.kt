@@ -386,6 +386,88 @@ object R2cNative {
         call { uniffi.r2c_ffi.caltopoResolveRestoredProfileId(lastSelected, personalAvailable, defaultTeam, knownTeams) }
     fun caltopoResolveOpenProfileId(lastSelected: String, personalAvailable: Boolean, defaultTeam: String, knownTeams: List<String>, teamUsable: Boolean): String? =
         call { uniffi.r2c_ffi.caltopoResolveOpenProfileId(lastSelected, personalAvailable, defaultTeam, knownTeams, teamUsable) }
+    fun caltopoIsUnavailable(code: Int, timedOut: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoIsUnavailable(code, timedOut) }
+    fun caltopoErrorMessage(code: Int, personal: Boolean, timedOut: Boolean): String? =
+        call { uniffi.r2c_ffi.caltopoErrorMessage(code, personal, timedOut) }
+    fun caltopoIsGoogleSignIn(raw: String): Boolean? =
+        call { uniffi.r2c_ffi.caltopoIsGoogleSignIn(raw) }
+    fun caltopoAllowsEmbedded(raw: String): Boolean? =
+        call { uniffi.r2c_ffi.caltopoAllowsEmbedded(raw) }
+    fun caltopoIsFullMapRead(method: String, path: String): Boolean? =
+        call { uniffi.r2c_ffi.caltopoIsFullMapRead(method, path) }
+    fun caltopoMapKey(origin: String, path: String): String? =
+        call { uniffi.r2c_ffi.caltopoMapKey(origin, path) }
+    fun caltopoMarkerAfterDelete(deleteCode: Int, deleteAcceptedAsHttpSuccess: Boolean): uniffi.r2c_ffi.MarkerAfterDelete? =
+        call { uniffi.r2c_ffi.caltopoMarkerAfterDelete(deleteCode, deleteAcceptedAsHttpSuccess) }
+    fun caltopoMarkerAfterVerify(absent: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoMarkerAfterVerify(absent) }
+    fun caltopoCleanupDelayMs(attempts: Int): Long? =
+        call { uniffi.r2c_ffi.caltopoCleanupDelayMs(attempts) }
+    fun caltopoCleanupClearJournal(httpStatus: Int, verifiedSuccess: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoCleanupClearJournal(httpStatus, verifiedSuccess) }
+    fun caltopoCleanupIdPrefix(id: String): String? =
+        call { uniffi.r2c_ffi.caltopoCleanupIdPrefix(id) }
+    fun caltopoPhotoMediaReady(idMatches: Boolean, ownerMatches: Boolean, mediaIsReady: Boolean, filesize: Long): Boolean? =
+        call { uniffi.r2c_ffi.caltopoPhotoMediaReady(idMatches, ownerMatches, mediaIsReady, filesize) }
+    fun caltopoFullArtifactRefreshRequired(lastSync: Long, manualReload: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoFullArtifactRefreshRequired(lastSync, manualReload) }
+    fun caltopoDestinationScope(personalAccountId: String?, teamId: String): String? =
+        call { uniffi.r2c_ffi.caltopoDestinationScope(personalAccountId, teamId) }
+    fun notamIsStale(lastSuccessfulAtMs: Long, nowMs: Long, refreshIntervalSeconds: Int): Boolean? =
+        call { uniffi.r2c_ffi.notamIsStale(lastSuccessfulAtMs, nowMs, refreshIntervalSeconds) }
+    fun notamSeverityRank(severity: String): Int? =
+        call { uniffi.r2c_ffi.notamSeverityRank(severity) }
+    fun notamKeepInRadius(intersects: Boolean, distanceNm: Double?, radiusStatuteMiles: Int): Boolean? =
+        call { uniffi.r2c_ffi.notamKeepInRadius(intersects, distanceNm, radiusStatuteMiles) }
+    fun notamChipSeverity(hasDanger: Boolean, hasCautionOrIntersect: Boolean, configured: Boolean, hasError: Boolean, empty: Boolean): String? =
+        call { uniffi.r2c_ffi.notamChipSeverity(hasDanger, hasCautionOrIntersect, configured, hasError, empty) }
+    fun notamChipLabel(loading: Boolean, configured: Boolean, hasError: Boolean, noticeCount: Int, restrictedDistance: String?, noticeDistance: String?): String? =
+        call { uniffi.r2c_ffi.notamChipLabel(loading, configured, hasError, noticeCount, restrictedDistance, noticeDistance) }
+    fun notamInferSeverity(title: String, rawText: String, intersectsPilotBubble: Boolean, horizontalIntersects: Boolean, verticallyIntersects: Boolean?): String? =
+        call { uniffi.r2c_ffi.notamInferSeverity(title, rawText, intersectsPilotBubble, horizontalIntersects, verticallyIntersects) }
+    fun landSeverity(waitingForLocation: Boolean, containsRestricted: Boolean, intersects: Boolean, hasError: Boolean): String? =
+        call { uniffi.r2c_ffi.landSeverity(waitingForLocation, containsRestricted, intersects, hasError) }
+    fun landChipLabel(loading: Boolean, waitingForLocation: Boolean, containsRestricted: Boolean, nearbyCount: Int, hasError: Boolean): String? =
+        call { uniffi.r2c_ffi.landChipLabel(loading, waitingForLocation, containsRestricted, nearbyCount, hasError) }
+    fun airspaceRetryDelayMs(failuresAfter: Int): Long? =
+        call { uniffi.r2c_ffi.airspaceRetryDelayMs(failuresAfter) }
+    fun configNeedsApply(remoteVersionMs: Long, localVersionMs: Long, readinessSchemaVersion: Int, hasTeamCredentials: Boolean, appliedByAppVersion: String?, currentAppVersion: String): Boolean? =
+        call { uniffi.r2c_ffi.configNeedsApply(remoteVersionMs, localVersionMs, readinessSchemaVersion, hasTeamCredentials, appliedByAppVersion, currentAppVersion) }
+    fun configAppVersionLabel(shortVersion: String, build: String): String? =
+        call { uniffi.r2c_ffi.configAppVersionLabel(shortVersion, build) }
+    fun alertsAltitudeColor(aglFt: Double?, limitFt: Double): String? =
+        call { uniffi.r2c_ffi.alertsAltitudeColor(aglFt, limitFt) }
+    fun alertsDistanceColor(rangeFt: Double?, limitFt: Double): String? =
+        call { uniffi.r2c_ffi.alertsDistanceColor(rangeFt, limitFt) }
+    fun alertsProximityColor(separationFt: Double?, thresholdFt: Double, activelyAlerting: Boolean): String? =
+        call { uniffi.r2c_ffi.alertsProximityColor(separationFt, thresholdFt, activelyAlerting) }
+    fun alertsProximityAlarmAnnounced(activeId: Long?, announcedId: Long?, suspended: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.alertsProximityAlarmAnnounced(activeId, announcedId, suspended) }
+    fun alertsWifiColor(signalPercent: Int?, weakThresholdPercent: Int): String? =
+        call { uniffi.r2c_ffi.alertsWifiColor(signalPercent, weakThresholdPercent) }
+    fun alertsBridgeColor(secondsSinceLastPing: Double?, monitoringActive: Boolean, lossThresholdSeconds: Double): String? =
+        call { uniffi.r2c_ffi.alertsBridgeColor(secondsSinceLastPing, monitoringActive, lossThresholdSeconds) }
+    fun alertsDroneSignalLossColor(isAlerting: Boolean): String? =
+        call { uniffi.r2c_ffi.alertsDroneSignalLossColor(isAlerting) }
+    fun alertsVideoColor(pendingRequest: Boolean): String? =
+        call { uniffi.r2c_ffi.alertsVideoColor(pendingRequest) }
+    fun ridParseMessage(data: ByteArray): String? =
+        call { uniffi.r2c_ffi.ridParseMessage(data) }
+    fun mediamtxDesiredRecord(captureEnabled: Boolean, storageBlocked: Boolean, rootPresent: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.mediamtxDesiredRecord(captureEnabled, storageBlocked, rootPresent) }
+    fun mediamtxRecordingMatches(currentRecord: Boolean, targetRecord: Boolean, rootsEqual: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.mediamtxRecordingMatches(currentRecord, targetRecord, rootsEqual) }
+    fun mediamtxRetryDelayMs(index: Int): Long? =
+        call { uniffi.r2c_ffi.mediamtxRetryDelayMs(index) }
+    fun mediamtxPatchBody(record: Boolean, recordPath: String?): String? =
+        call { uniffi.r2c_ffi.mediamtxPatchBody(record, recordPath) }
+    fun mediamtxShouldApplyLifecycle(eventType: String, publisherConnId: String?): Boolean? =
+        call { uniffi.r2c_ffi.mediamtxShouldApplyLifecycle(eventType, publisherConnId) }
+    fun mediamtxShouldStopForRtmpDiagnostic(phase: String, publisherConnId: String?): Boolean? =
+        call { uniffi.r2c_ffi.mediamtxShouldStopForRtmpDiagnostic(phase, publisherConnId) }
+    fun mediamtxParseLine(stateJson: String, line: String): String? =
+        call { uniffi.r2c_ffi.mediamtxParseLine(stateJson, line) }
 
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null

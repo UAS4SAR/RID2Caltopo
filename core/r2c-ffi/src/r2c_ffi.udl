@@ -143,6 +143,56 @@ namespace r2c_ffi {
     string clue_awaiting_finish_decision(string decision, boolean map_nonempty, boolean publication_started, boolean ownership_review, boolean automatic_blocked);
     string clue_awaiting_operator_decision(boolean map_present);
     string? clue_awaiting_publication_id(string decision, boolean map_matches, string flight_id);
+    boolean caltopo_is_unavailable(i32 code, boolean timed_out);
+    string caltopo_error_message(i32 code, boolean personal, boolean timed_out);
+    boolean caltopo_is_google_sign_in(string raw);
+    boolean caltopo_allows_embedded(string raw);
+    boolean caltopo_is_full_map_read(string method, string path);
+    string? caltopo_map_key(string origin, string path);
+    MarkerAfterDelete caltopo_marker_after_delete(i32 delete_code, boolean delete_accepted_as_http_success);
+    boolean caltopo_marker_after_verify(boolean absent);
+    i64 caltopo_cleanup_delay_ms(i32 attempts);
+    boolean caltopo_cleanup_clear_journal(i32 http_status, boolean verified_success);
+    string caltopo_cleanup_id_prefix(string id);
+    boolean caltopo_photo_media_ready(boolean id_matches, boolean owner_matches, boolean media_is_ready, i64 filesize);
+    boolean caltopo_full_artifact_refresh_required(i64 last_sync, boolean manual_reload);
+    string caltopo_destination_scope(string? personal_account_id, string team_id);
+    boolean notam_is_stale(i64 last_successful_at_ms, i64 now_ms, i32 refresh_interval_seconds);
+    i32 notam_severity_rank(string severity);
+    boolean notam_keep_in_radius(boolean intersects, f64? distance_nm, i32 radius_statute_miles);
+    string notam_chip_severity(boolean has_danger, boolean has_caution_or_intersect, boolean configured, boolean has_error, boolean empty);
+    string notam_chip_label(boolean loading, boolean configured, boolean has_error, i32 notice_count, string? restricted_distance, string? notice_distance);
+    string notam_infer_severity(string title, string raw_text, boolean intersects_pilot_bubble, boolean horizontal_intersects, boolean? vertically_intersects);
+    string land_severity(boolean waiting_for_location, boolean contains_restricted, boolean intersects, boolean has_error);
+    string land_chip_label(boolean loading, boolean waiting_for_location, boolean contains_restricted, i32 nearby_count, boolean has_error);
+    string airspace_status_label(boolean loading, boolean has_error, i32 record_count, boolean containing, boolean nearby);
+    i64 airspace_retry_delay_ms(i32 failures_after);
+    i64 airspace_next_routine_refresh_after(i64 success_at_ms);
+    boolean config_needs_apply(i64 remote_version_ms, i64 local_version_ms, i32 readiness_schema_version, boolean has_team_credentials, string? applied_by_app_version, string current_app_version);
+    string config_app_version_label(string short_version, string build);
+    string alerts_altitude_color(f64? agl_ft, f64 limit_ft);
+    string alerts_distance_color(f64? range_ft, f64 limit_ft);
+    string alerts_proximity_color(f64? separation_ft, f64 threshold_ft, boolean actively_alerting);
+    boolean alerts_proximity_alarm_announced(i64? active_id, i64? announced_id, boolean suspended);
+    string alerts_wifi_color(i32? signal_percent, i32 weak_threshold_percent);
+    string alerts_bridge_color(f64? seconds_since_last_ping, boolean monitoring_active, f64 loss_threshold_seconds);
+    string alerts_drone_signal_loss_color(boolean is_alerting);
+    string alerts_video_color(boolean pending_request);
+    string? rid_parse_message(bytes data);
+    boolean mediamtx_desired_record(boolean capture_enabled, boolean storage_blocked, boolean root_present);
+    boolean mediamtx_recording_matches(boolean current_record, boolean target_record, boolean roots_equal);
+    i64 mediamtx_retry_delay_ms(i32 index);
+    string mediamtx_patch_body(boolean record, string? record_path);
+    boolean mediamtx_should_apply_lifecycle(string event_type, string? publisher_conn_id);
+    boolean mediamtx_should_stop_for_rtmp_diagnostic(string phase, string? publisher_conn_id);
+    string mediamtx_parse_line(string state_json, string line);
+};
+
+dictionary MarkerAfterDelete {
+    boolean terminal;
+    boolean success;
+    boolean needs_verify;
+    boolean terminal_auth;
 };
 
 dictionary ClientMessage {

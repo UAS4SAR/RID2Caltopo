@@ -14,7 +14,11 @@ class AirspaceRetryPolicy {
     fun succeeded() { failures = 0; retryAt = Long.MIN_VALUE }
     fun failed(rateLimited: Boolean, retryAfter: String?, now: Long): Long {
         failures = (failures + 1).coerceAtMost(5)
-        val delay = 2_000L * (1L shl (failures - 1))
+        val delay = if (org.ncssar.rid2caltopo.core.CoreFlags.notam) {
+            org.ncssar.rid2caltopo.core.R2cNative.airspaceRetryDelayMs(failures) ?: (2_000L * (1L shl (failures - 1)))
+        } else {
+            2_000L * (1L shl (failures - 1))
+        }
         val wait = maxOf(delay, serverDelay(retryAfter, now) ?: 0)
         retryAt = if (wait > Long.MAX_VALUE - now) Long.MAX_VALUE else now + wait
         return wait

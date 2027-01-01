@@ -528,23 +528,57 @@ pub fn run_caltopo_vectors(path: &Path) -> Result<VectorResult, String> {
                 value.to_string()
             }
         };
-        let ok = if parts.len() >= 7 {
-            let known_text = opt(parts[3]);
-            let known: Vec<String> = known_text
-                .split(',')
-                .filter(|id| !id.is_empty())
-                .map(str::to_string)
-                .collect();
-            let usable = crate::caltopo::team_usable(parts[4] == "1", parts[5] == "1");
-            crate::caltopo::resolve_open_profile_id(
-                &opt(parts[0]),
-                parts[1] == "1",
-                &opt(parts[2]),
-                &known,
-                usable,
-            ) == parts[6]
-        } else {
-            false
+        let ok = match parts.first().copied() {
+            Some("unavailable") if parts.len() >= 4 => {
+                crate::caltopo::is_unavailable(parts[1].parse().unwrap_or(0), parts[2] == "1") == (parts[3] == "1")
+            }
+            Some("message") if parts.len() >= 5 => {
+                crate::caltopo::error_message(parts[1].parse().unwrap_or(0), parts[2] == "1", parts[3] == "1") == parts[4]
+            }
+            Some("google") if parts.len() >= 3 => crate::caltopo::is_google_sign_in(parts[1]) == (parts[2] == "1"),
+            Some("embedded") if parts.len() >= 3 => crate::caltopo::allows_embedded(parts[1]) == (parts[2] == "1"),
+            Some("fullread") if parts.len() >= 4 => {
+                crate::caltopo::is_full_map_read(parts[1], parts[2]) == (parts[3] == "1")
+            }
+            Some("mapkey") if parts.len() >= 4 => {
+                crate::caltopo::map_key(parts[1], parts[2]).as_deref() == Some(parts[3])
+            }
+            Some("afterdelete") if parts.len() >= 4 => {
+                let (terminal, success, verify, auth) =
+                    crate::caltopo::marker_after_delete(parts[1].parse().unwrap_or(0), parts[2] == "1");
+                format!("{},{},{},{}", terminal as i32, success as i32, verify as i32, auth as i32) == parts[3]
+            }
+            Some("delay") if parts.len() >= 3 => {
+                crate::caltopo::cleanup_delay_ms(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("clear") if parts.len() >= 4 => {
+                crate::caltopo::cleanup_clear_journal(parts[1].parse().unwrap_or(0), parts[2] == "1") == (parts[3] == "1")
+            }
+            Some("scope") if parts.len() >= 3 => {
+                let personal = if parts[1].is_empty() { Some("") } else if parts[1] == "-" { None } else { Some(parts[1]) };
+                crate::caltopo::destination_scope(personal, parts[2]) == parts.get(3).copied().unwrap_or("")
+            }
+            Some("refresh") if parts.len() >= 4 => {
+                crate::caltopo::full_artifact_refresh_required(parts[1].parse().unwrap_or(0), parts[2] == "1")
+                    == (parts[3] == "1")
+            }
+            _ if parts.len() >= 7 => {
+                let known_text = opt(parts[3]);
+                let known: Vec<String> = known_text
+                    .split(',')
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let usable = crate::caltopo::team_usable(parts[4] == "1", parts[5] == "1");
+                crate::caltopo::resolve_open_profile_id(
+                    &opt(parts[0]),
+                    parts[1] == "1",
+                    &opt(parts[2]),
+                    &known,
+                    usable,
+                ) == parts[6]
+            }
+            _ => false,
         };
         if ok {
             passed += 1;
@@ -1065,6 +1099,156 @@ pub fn run_display_gate_vectors(path: &Path) -> Result<VectorResult, String> {
 pub fn legacy_display_allows(plus_minus_2s_m: f64, previously_shown: bool) -> bool {
     let limit = if previously_shown { 110.0 } else { 100.0 };
     plus_minus_2s_m.is_finite() && plus_minus_2s_m <= limit
+}
+
+pub fn run_notam_vectors(path: &Path) -> Result<VectorResult, String> {
+        run_named_vectors(path, |parts| match parts.first().copied() {
+            Some("stale") if parts.len() >= 5 => {
+                crate::notam::is_stale(parts[1].parse().unwrap_or(0), parts[2].parse().unwrap_or(0), parts[3].parse().unwrap_or(0))
+                    == (parts[4] == "1")
+            }
+            Some("keep") if parts.len() >= 5 => {
+                let distance = if parts[2] == "-" { None } else { parts[2].parse().ok() };
+                crate::notam::keep_in_radius(parts[1] == "1", distance, parts[3].parse().unwrap_or(0)) == (parts[4] == "1")
+            }
+            Some("chip") if parts.len() >= 7 => {
+                crate::notam::chip_severity(parts[1] == "1", parts[2] == "1", parts[3] == "1", parts[4] == "1", parts[5] == "1")
+                    == parts[6]
+            }
+            Some("label") if parts.len() >= 8 => {
+                let restricted = if parts[5] == "-" { None } else { Some(parts[5]) };
+                let notice = if parts[6] == "-" { None } else { Some(parts[6]) };
+                crate::notam::chip_label(parts[1] == "1", parts[2] == "1", parts[3] == "1", parts[4].parse().unwrap_or(0), restricted, notice)
+                    == parts[7]
+            }
+            Some("landsev") if parts.len() >= 6 => {
+                crate::notam::land_severity(parts[1] == "1", parts[2] == "1", parts[3] == "1", parts[4] == "1") == parts[5]
+            }
+            Some("landlabel") if parts.len() >= 7 => {
+                crate::notam::land_chip_label(parts[1] == "1", parts[2] == "1", parts[3] == "1", parts[4].parse().unwrap_or(0), parts[5] == "1")
+                    == parts[6]
+            }
+            Some("retrydelay") if parts.len() >= 3 => {
+                crate::notam::airspace_retry_delay_ms(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            _ => false,
+        })
+    }
+
+    pub fn run_config_vectors(path: &Path) -> Result<VectorResult, String> {
+        run_named_vectors(path, |parts| match parts.first().copied() {
+            Some("apply") if parts.len() >= 8 => {
+                crate::config::needs_apply(
+                    parts[1].parse().unwrap_or(0),
+                    parts[2].parse().unwrap_or(0),
+                    parts[3].parse().unwrap_or(0),
+                    parts[4] == "1",
+                    Some(parts[5]),
+                    parts[6],
+                ) == (parts[7] == "1")
+            }
+            Some("label") if parts.len() >= 4 => crate::config::app_version_label(parts[1], parts[2]) == parts[3],
+            _ => false,
+        })
+    }
+
+    pub fn run_alerts_vectors(path: &Path) -> Result<VectorResult, String> {
+        run_named_vectors(path, |parts| match parts.first().copied() {
+            Some("altitude") if parts.len() >= 4 => {
+                crate::alerts::altitude_color(parts[1].parse().ok(), parts[2].parse().unwrap_or(0.0)) == parts[3]
+            }
+            Some("distance") if parts.len() >= 4 => {
+                crate::alerts::distance_color(parts[1].parse().ok(), parts[2].parse().unwrap_or(0.0)) == parts[3]
+            }
+            Some("proximity") if parts.len() >= 5 => {
+                crate::alerts::proximity_color(parts[1].parse().ok(), parts[2].parse().unwrap_or(0.0), parts[3] == "1") == parts[4]
+            }
+            Some("wifi") if parts.len() >= 4 => {
+                crate::alerts::wifi_color(parts[1].parse().ok(), parts[2].parse().unwrap_or(0)) == parts[3]
+            }
+            Some("bridge") if parts.len() >= 5 => {
+                crate::alerts::bridge_color(parts[1].parse().ok(), parts[2] == "1", parts[3].parse().unwrap_or(0.0)) == parts[4]
+            }
+            Some("announced") if parts.len() >= 5 => {
+                crate::alerts::proximity_alarm_announced(parts[1].parse().ok(), parts[2].parse().ok(), parts[3] == "1")
+                    == (parts[4] == "1")
+            }
+            _ => false,
+        })
+    }
+
+    pub fn run_rid_vectors(path: &Path) -> Result<VectorResult, String> {
+        run_named_vectors(path, |parts| match parts.first().copied() {
+            Some("basic") if parts.len() >= 3 => {
+                let bytes = decode_hex(parts[1]);
+                crate::rid::parse_message(&bytes)
+                    .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+                    .and_then(|value| value["payload"]["kind"].as_str().map(str::to_string))
+                    .as_deref()
+                    == Some(parts[2])
+            }
+            _ => false,
+        })
+    }
+
+    pub fn run_mediamtx_vectors(path: &Path) -> Result<VectorResult, String> {
+        run_named_vectors(path, |parts| match parts.first().copied() {
+            Some("desired") if parts.len() >= 5 => {
+                crate::mediamtx::desired_record(parts[1] == "1", parts[2] == "1", parts[3] == "1") == (parts[4] == "1")
+            }
+            Some("match") if parts.len() >= 5 => {
+                crate::mediamtx::recording_matches(parts[1] == "1", parts[2] == "1", parts[3] == "1") == (parts[4] == "1")
+            }
+            Some("retry") if parts.len() >= 3 => {
+                crate::mediamtx::retry_delay_ms(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("apply") if parts.len() >= 4 => {
+                let conn = if parts[2] == "-" { None } else { Some(parts[2]) };
+                crate::mediamtx::should_apply_lifecycle(parts[1], conn) == (parts[3] == "1")
+            }
+            Some("stopdiag") if parts.len() >= 4 => {
+                crate::mediamtx::should_stop_for_rtmp_diagnostic(parts[1], Some(parts[2])) == (parts[3] == "1")
+            }
+            Some("parse") if parts.len() >= 3 => {
+                let result = crate::mediamtx::parse_line_state(crate::mediamtx::ParserState::default(), parts[1]);
+                let kind = result.event.as_ref().map(|event| event.event_type.as_str()).unwrap_or("-");
+                kind == parts[2]
+            }
+            _ => false,
+        })
+    }
+
+    fn run_named_vectors(path: &Path, check: impl Fn(&[&str]) -> bool) -> Result<VectorResult, String> {
+        let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let mut passed = 0;
+        let mut failed = 0;
+        let mut failures = Vec::new();
+        for (lineno, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split('\t').collect();
+            if check(&parts) {
+                passed += 1;
+            } else {
+                failed += 1;
+                failures.push(format!("line {}: {line}", lineno + 1));
+            }
+        }
+        Ok(VectorResult {
+            name: path.display().to_string(),
+            passed,
+            failed,
+            failures,
+        })
+    }
+
+fn decode_hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .filter_map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 #[cfg(test)]

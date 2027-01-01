@@ -14,6 +14,11 @@ REPLAY="$ROOT/core/target/release/r2c-replay"
 "$REPLAY" stage6 "$ROOT/test-fixtures/core/stage6/vectors.tsv"
 "$REPLAY" clues "$ROOT/test-fixtures/core/clues/vectors.tsv"
 "$REPLAY" caltopo "$ROOT/test-fixtures/core/caltopo/vectors.tsv"
+"$REPLAY" notam "$ROOT/test-fixtures/core/notam/vectors.tsv"
+"$REPLAY" config "$ROOT/test-fixtures/core/config/vectors.tsv"
+"$REPLAY" alerts "$ROOT/test-fixtures/core/alerts/vectors.tsv"
+"$REPLAY" rid "$ROOT/test-fixtures/core/rid/vectors.tsv"
+"$REPLAY" mediamtx "$ROOT/test-fixtures/core/mediamtx/vectors.tsv"
 "$REPLAY" bbv1 "$ROOT/test-fixtures/btrx/nov20-backdeck.bbv1" --json /tmp/r2c-bbv1.json
 python3 - <<'PY'
 import json

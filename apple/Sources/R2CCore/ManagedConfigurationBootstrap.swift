@@ -55,11 +55,24 @@ public enum ManagedConfigurationRefreshPolicy {
         appliedByAppVersion: String? = nil,
         currentAppVersion: String? = nil
     ) -> Bool {
-        remoteVersion != localVersion || !hasCredentials || readinessSchemaVersion < 1
+        if CoreFlags.config, let rust = R2cNative.configNeedsApply(
+            remoteVersionMs: remoteVersion,
+            localVersionMs: localVersion,
+            readinessSchemaVersion: Int32(readinessSchemaVersion),
+            hasTeamCredentials: hasCredentials,
+            appliedByAppVersion: appliedByAppVersion,
+            currentAppVersion: currentAppVersion ?? ""
+        ) {
+            return rust
+        }
+        return remoteVersion != localVersion || !hasCredentials || readinessSchemaVersion < 1
             || (currentAppVersion != nil && appliedByAppVersion != currentAppVersion)
     }
 
     public static func appVersionLabel(shortVersion: String, build: String) -> String {
-        "\(shortVersion)(\(build))"
+        if CoreFlags.config, let rust = R2cNative.configAppVersionLabel(shortVersion: shortVersion, build: build) {
+            return rust
+        }
+        return "\(shortVersion)(\(build))"
     }
 }

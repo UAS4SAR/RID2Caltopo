@@ -2324,6 +2324,88 @@ public func FfiConverterTypeHttpResponse_lower(_ value: HttpResponse) -> RustBuf
 }
 
 
+public struct MarkerAfterDelete {
+    public var terminal: Bool
+    public var success: Bool
+    public var needsVerify: Bool
+    public var terminalAuth: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(terminal: Bool, success: Bool, needsVerify: Bool, terminalAuth: Bool) {
+        self.terminal = terminal
+        self.success = success
+        self.needsVerify = needsVerify
+        self.terminalAuth = terminalAuth
+    }
+}
+
+
+
+extension MarkerAfterDelete: Equatable, Hashable {
+    public static func ==(lhs: MarkerAfterDelete, rhs: MarkerAfterDelete) -> Bool {
+        if lhs.terminal != rhs.terminal {
+            return false
+        }
+        if lhs.success != rhs.success {
+            return false
+        }
+        if lhs.needsVerify != rhs.needsVerify {
+            return false
+        }
+        if lhs.terminalAuth != rhs.terminalAuth {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(terminal)
+        hasher.combine(success)
+        hasher.combine(needsVerify)
+        hasher.combine(terminalAuth)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMarkerAfterDelete: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MarkerAfterDelete {
+        return
+            try MarkerAfterDelete(
+                terminal: FfiConverterBool.read(from: &buf), 
+                success: FfiConverterBool.read(from: &buf), 
+                needsVerify: FfiConverterBool.read(from: &buf), 
+                terminalAuth: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MarkerAfterDelete, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.terminal, into: &buf)
+        FfiConverterBool.write(value.success, into: &buf)
+        FfiConverterBool.write(value.needsVerify, into: &buf)
+        FfiConverterBool.write(value.terminalAuth, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMarkerAfterDelete_lift(_ buf: RustBuffer) throws -> MarkerAfterDelete {
+    return try FfiConverterTypeMarkerAfterDelete.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMarkerAfterDelete_lower(_ value: MarkerAfterDelete) -> RustBuffer {
+    return FfiConverterTypeMarkerAfterDelete.lower(value)
+}
+
+
 public struct ModuleFlags {
     public var ping: Bool
     public var btrxDisplayGate: Bool
@@ -5416,6 +5498,96 @@ fileprivate struct FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer 
         return seq
     }
 }
+public func airspaceNextRoutineRefreshAfter(successAtMs: Int64) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_airspace_next_routine_refresh_after(
+        FfiConverterInt64.lower(successAtMs),$0
+    )
+})
+}
+public func airspaceRetryDelayMs(failuresAfter: Int32) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_airspace_retry_delay_ms(
+        FfiConverterInt32.lower(failuresAfter),$0
+    )
+})
+}
+public func airspaceStatusLabel(loading: Bool, hasError: Bool, recordCount: Int32, containing: Bool, nearby: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_airspace_status_label(
+        FfiConverterBool.lower(loading),
+        FfiConverterBool.lower(hasError),
+        FfiConverterInt32.lower(recordCount),
+        FfiConverterBool.lower(containing),
+        FfiConverterBool.lower(nearby),$0
+    )
+})
+}
+public func alertsAltitudeColor(aglFt: Double?, limitFt: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_altitude_color(
+        FfiConverterOptionDouble.lower(aglFt),
+        FfiConverterDouble.lower(limitFt),$0
+    )
+})
+}
+public func alertsBridgeColor(secondsSinceLastPing: Double?, monitoringActive: Bool, lossThresholdSeconds: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_bridge_color(
+        FfiConverterOptionDouble.lower(secondsSinceLastPing),
+        FfiConverterBool.lower(monitoringActive),
+        FfiConverterDouble.lower(lossThresholdSeconds),$0
+    )
+})
+}
+public func alertsDistanceColor(rangeFt: Double?, limitFt: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_distance_color(
+        FfiConverterOptionDouble.lower(rangeFt),
+        FfiConverterDouble.lower(limitFt),$0
+    )
+})
+}
+public func alertsDroneSignalLossColor(isAlerting: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_drone_signal_loss_color(
+        FfiConverterBool.lower(isAlerting),$0
+    )
+})
+}
+public func alertsProximityAlarmAnnounced(activeId: Int64?, announcedId: Int64?, suspended: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_proximity_alarm_announced(
+        FfiConverterOptionInt64.lower(activeId),
+        FfiConverterOptionInt64.lower(announcedId),
+        FfiConverterBool.lower(suspended),$0
+    )
+})
+}
+public func alertsProximityColor(separationFt: Double?, thresholdFt: Double, activelyAlerting: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_proximity_color(
+        FfiConverterOptionDouble.lower(separationFt),
+        FfiConverterDouble.lower(thresholdFt),
+        FfiConverterBool.lower(activelyAlerting),$0
+    )
+})
+}
+public func alertsVideoColor(pendingRequest: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_video_color(
+        FfiConverterBool.lower(pendingRequest),$0
+    )
+})
+}
+public func alertsWifiColor(signalPercent: Int32?, weakThresholdPercent: Int32) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_alerts_wifi_color(
+        FfiConverterOptionInt32.lower(signalPercent),
+        FfiConverterInt32.lower(weakThresholdPercent),$0
+    )
+})
+}
 public func bearingAbiVersion() -> UInt32 {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_bearing_abi_version($0
@@ -5454,11 +5626,121 @@ public func btrxParseHealth(payload: Data) -> ParsedHealth? {
     )
 })
 }
+public func caltopoAllowsEmbedded(raw: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_allows_embedded(
+        FfiConverterString.lower(raw),$0
+    )
+})
+}
+public func caltopoCleanupClearJournal(httpStatus: Int32, verifiedSuccess: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_cleanup_clear_journal(
+        FfiConverterInt32.lower(httpStatus),
+        FfiConverterBool.lower(verifiedSuccess),$0
+    )
+})
+}
+public func caltopoCleanupDelayMs(attempts: Int32) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_cleanup_delay_ms(
+        FfiConverterInt32.lower(attempts),$0
+    )
+})
+}
+public func caltopoCleanupIdPrefix(id: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_cleanup_id_prefix(
+        FfiConverterString.lower(id),$0
+    )
+})
+}
+public func caltopoDestinationScope(personalAccountId: String?, teamId: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_destination_scope(
+        FfiConverterOptionString.lower(personalAccountId),
+        FfiConverterString.lower(teamId),$0
+    )
+})
+}
+public func caltopoErrorMessage(code: Int32, personal: Bool, timedOut: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_error_message(
+        FfiConverterInt32.lower(code),
+        FfiConverterBool.lower(personal),
+        FfiConverterBool.lower(timedOut),$0
+    )
+})
+}
+public func caltopoFullArtifactRefreshRequired(lastSync: Int64, manualReload: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_full_artifact_refresh_required(
+        FfiConverterInt64.lower(lastSync),
+        FfiConverterBool.lower(manualReload),$0
+    )
+})
+}
 public func caltopoInitialUsesPersonal(stored: Bool, teamCredentialsPresent: Bool) -> Bool {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(
         FfiConverterBool.lower(stored),
         FfiConverterBool.lower(teamCredentialsPresent),$0
+    )
+})
+}
+public func caltopoIsFullMapRead(method: String, path: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_is_full_map_read(
+        FfiConverterString.lower(method),
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func caltopoIsGoogleSignIn(raw: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_is_google_sign_in(
+        FfiConverterString.lower(raw),$0
+    )
+})
+}
+public func caltopoIsUnavailable(code: Int32, timedOut: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_is_unavailable(
+        FfiConverterInt32.lower(code),
+        FfiConverterBool.lower(timedOut),$0
+    )
+})
+}
+public func caltopoMapKey(origin: String, path: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_map_key(
+        FfiConverterString.lower(origin),
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func caltopoMarkerAfterDelete(deleteCode: Int32, deleteAcceptedAsHttpSuccess: Bool) -> MarkerAfterDelete {
+    return try!  FfiConverterTypeMarkerAfterDelete.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_marker_after_delete(
+        FfiConverterInt32.lower(deleteCode),
+        FfiConverterBool.lower(deleteAcceptedAsHttpSuccess),$0
+    )
+})
+}
+public func caltopoMarkerAfterVerify(absent: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_marker_after_verify(
+        FfiConverterBool.lower(absent),$0
+    )
+})
+}
+public func caltopoPhotoMediaReady(idMatches: Bool, ownerMatches: Bool, mediaIsReady: Bool, filesize: Int64) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_photo_media_ready(
+        FfiConverterBool.lower(idMatches),
+        FfiConverterBool.lower(ownerMatches),
+        FfiConverterBool.lower(mediaIsReady),
+        FfiConverterInt64.lower(filesize),$0
     )
 })
 }
@@ -5870,6 +6152,26 @@ public func clueWakeStartOwner(ownerActive: Bool) -> Bool {
     )
 })
 }
+public func configAppVersionLabel(shortVersion: String, build: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_config_app_version_label(
+        FfiConverterString.lower(shortVersion),
+        FfiConverterString.lower(build),$0
+    )
+})
+}
+public func configNeedsApply(remoteVersionMs: Int64, localVersionMs: Int64, readinessSchemaVersion: Int32, hasTeamCredentials: Bool, appliedByAppVersion: String?, currentAppVersion: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_config_needs_apply(
+        FfiConverterInt64.lower(remoteVersionMs),
+        FfiConverterInt64.lower(localVersionMs),
+        FfiConverterInt32.lower(readinessSchemaVersion),
+        FfiConverterBool.lower(hasTeamCredentials),
+        FfiConverterOptionString.lower(appliedByAppVersion),
+        FfiConverterString.lower(currentAppVersion),$0
+    )
+})
+}
 public func coverageCellIndex(lat: Double, lon: Double, originLat: Double, originLon: Double, cellM: Double) -> CellIndex {
     return try!  FfiConverterTypeCellIndex.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_coverage_cell_index(
@@ -6104,6 +6406,84 @@ public func isDroneFeature(hasR2cProp: Bool, folderId: String, folderTitle: Stri
     )
 })
 }
+public func landChipLabel(loading: Bool, waitingForLocation: Bool, containsRestricted: Bool, nearbyCount: Int32, hasError: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_land_chip_label(
+        FfiConverterBool.lower(loading),
+        FfiConverterBool.lower(waitingForLocation),
+        FfiConverterBool.lower(containsRestricted),
+        FfiConverterInt32.lower(nearbyCount),
+        FfiConverterBool.lower(hasError),$0
+    )
+})
+}
+public func landSeverity(waitingForLocation: Bool, containsRestricted: Bool, intersects: Bool, hasError: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_land_severity(
+        FfiConverterBool.lower(waitingForLocation),
+        FfiConverterBool.lower(containsRestricted),
+        FfiConverterBool.lower(intersects),
+        FfiConverterBool.lower(hasError),$0
+    )
+})
+}
+public func mediamtxDesiredRecord(captureEnabled: Bool, storageBlocked: Bool, rootPresent: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_desired_record(
+        FfiConverterBool.lower(captureEnabled),
+        FfiConverterBool.lower(storageBlocked),
+        FfiConverterBool.lower(rootPresent),$0
+    )
+})
+}
+public func mediamtxParseLine(stateJson: String, line: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_parse_line(
+        FfiConverterString.lower(stateJson),
+        FfiConverterString.lower(line),$0
+    )
+})
+}
+public func mediamtxPatchBody(record: Bool, recordPath: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_patch_body(
+        FfiConverterBool.lower(record),
+        FfiConverterOptionString.lower(recordPath),$0
+    )
+})
+}
+public func mediamtxRecordingMatches(currentRecord: Bool, targetRecord: Bool, rootsEqual: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_recording_matches(
+        FfiConverterBool.lower(currentRecord),
+        FfiConverterBool.lower(targetRecord),
+        FfiConverterBool.lower(rootsEqual),$0
+    )
+})
+}
+public func mediamtxRetryDelayMs(index: Int32) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_retry_delay_ms(
+        FfiConverterInt32.lower(index),$0
+    )
+})
+}
+public func mediamtxShouldApplyLifecycle(eventType: String, publisherConnId: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_should_apply_lifecycle(
+        FfiConverterString.lower(eventType),
+        FfiConverterOptionString.lower(publisherConnId),$0
+    )
+})
+}
+public func mediamtxShouldStopForRtmpDiagnostic(phase: String, publisherConnId: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_mediamtx_should_stop_for_rtmp_diagnostic(
+        FfiConverterString.lower(phase),
+        FfiConverterOptionString.lower(publisherConnId),$0
+    )
+})
+}
 public func muteDesired(sources: [MuteSource], limit: UInt32) -> MuteDesired {
     return try!  FfiConverterTypeMuteDesired.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_mute_desired(
@@ -6116,6 +6496,65 @@ public func muteLimitForBuild(buildHash: UInt16?) -> UInt32 {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_mute_limit_for_build(
         FfiConverterOptionUInt16.lower(buildHash),$0
+    )
+})
+}
+public func notamChipLabel(loading: Bool, configured: Bool, hasError: Bool, noticeCount: Int32, restrictedDistance: String?, noticeDistance: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_chip_label(
+        FfiConverterBool.lower(loading),
+        FfiConverterBool.lower(configured),
+        FfiConverterBool.lower(hasError),
+        FfiConverterInt32.lower(noticeCount),
+        FfiConverterOptionString.lower(restrictedDistance),
+        FfiConverterOptionString.lower(noticeDistance),$0
+    )
+})
+}
+public func notamChipSeverity(hasDanger: Bool, hasCautionOrIntersect: Bool, configured: Bool, hasError: Bool, empty: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_chip_severity(
+        FfiConverterBool.lower(hasDanger),
+        FfiConverterBool.lower(hasCautionOrIntersect),
+        FfiConverterBool.lower(configured),
+        FfiConverterBool.lower(hasError),
+        FfiConverterBool.lower(empty),$0
+    )
+})
+}
+public func notamInferSeverity(title: String, rawText: String, intersectsPilotBubble: Bool, horizontalIntersects: Bool, verticallyIntersects: Bool?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_infer_severity(
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(rawText),
+        FfiConverterBool.lower(intersectsPilotBubble),
+        FfiConverterBool.lower(horizontalIntersects),
+        FfiConverterOptionBool.lower(verticallyIntersects),$0
+    )
+})
+}
+public func notamIsStale(lastSuccessfulAtMs: Int64, nowMs: Int64, refreshIntervalSeconds: Int32) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_is_stale(
+        FfiConverterInt64.lower(lastSuccessfulAtMs),
+        FfiConverterInt64.lower(nowMs),
+        FfiConverterInt32.lower(refreshIntervalSeconds),$0
+    )
+})
+}
+public func notamKeepInRadius(intersects: Bool, distanceNm: Double?, radiusStatuteMiles: Int32) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_keep_in_radius(
+        FfiConverterBool.lower(intersects),
+        FfiConverterOptionDouble.lower(distanceNm),
+        FfiConverterInt32.lower(radiusStatuteMiles),$0
+    )
+})
+}
+public func notamSeverityRank(severity: String) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_notam_severity_rank(
+        FfiConverterString.lower(severity),$0
     )
 })
 }
@@ -6270,6 +6709,13 @@ public func readinessEvaluate(deskReady: Bool, paired: Bool, pairedAgeMs: Int64,
         FfiConverterOptionBool.lower(healthImuOk),
         FfiConverterBool.lower(healthImuMissing),
         FfiConverterOptionFloat.lower(droneHealthAgeS),$0
+    )
+})
+}
+public func ridParseMessage(data: Data) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_rid_parse_message(
+        FfiConverterData.lower(data),$0
     )
 })
 }
@@ -6700,6 +7146,39 @@ private var initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_airspace_next_routine_refresh_after() != 13836) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_airspace_retry_delay_ms() != 879) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_airspace_status_label() != 29520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_altitude_color() != 57049) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_bridge_color() != 32027) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_distance_color() != 21136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_drone_signal_loss_color() != 31534) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_proximity_alarm_announced() != 46790) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_proximity_color() != 20593) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_video_color() != 43039) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_alerts_wifi_color() != 40953) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_bearing_abi_version() != 12456) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6715,7 +7194,49 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_btrx_parse_health() != 35148) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_allows_embedded() != 5007) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_cleanup_clear_journal() != 1855) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_cleanup_delay_ms() != 63697) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_cleanup_id_prefix() != 4715) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_destination_scope() != 27703) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_error_message() != 34290) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_full_artifact_refresh_required() != 27886) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal() != 35026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_is_full_map_read() != 7833) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_is_google_sign_in() != 46127) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_is_unavailable() != 1567) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_map_key() != 35482) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_marker_after_delete() != 1306) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_marker_after_verify() != 40996) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_photo_media_ready() != 22113) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id() != 59007) {
@@ -6859,6 +7380,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_clue_wake_start_owner() != 27207) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_config_app_version_label() != 33230) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_config_needs_apply() != 56182) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6934,10 +7461,55 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_land_chip_label() != 32807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_land_severity() != 20406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_desired_record() != 4798) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_parse_line() != 21247) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_patch_body() != 13850) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_recording_matches() != 33963) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_retry_delay_ms() != 27768) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_should_apply_lifecycle() != 22779) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_mediamtx_should_stop_for_rtmp_diagnostic() != 61901) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_mute_desired() != 28021) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_mute_limit_for_build() != 20891) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_chip_label() != 51662) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_chip_severity() != 55757) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_infer_severity() != 25007) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_is_stale() != 41716) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_keep_in_radius() != 47760) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_notam_severity_rank() != 38621) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_ota_ordered_nodes() != 25268) {
@@ -6989,6 +7561,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_readiness_evaluate() != 50214) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_rid_parse_message() != 63173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_search_ellipse_style() != 53945) {

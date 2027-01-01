@@ -455,6 +455,11 @@ public class OpenDroneIdParser {
         if (payload.length < offset + Constants.MAX_MESSAGE_SIZE)
             return null;
 
+        if (org.ncssar.rid2caltopo.core.CoreFlags.remoteId) {
+            Message<Payload> rust = parseMessageWithRust(payload, offset, timestamp, receiverLocation, msgCounter);
+            if (rust != null) return rust;
+        }
+
         ByteBuffer byteBuffer = ByteBuffer.wrap(payload, offset, Constants.MAX_MESSAGE_SIZE);
         byteBuffer.order(ByteOrder.LITTLE_ENDIAN);
 
@@ -643,5 +648,115 @@ public class OpenDroneIdParser {
         byteBuffer = ByteBuffer.wrap(payload, offset + 1 + 2, messagePack.messageSize*messagePack.messagesInPack);
         byteBuffer.get(messagePack.messages, 0, messagePack.messageSize * messagePack.messagesInPack);
         return messagePack;
+    }
+
+    private static Message<Payload> parseMessageWithRust(byte[] payload, int offset, long timestamp,
+                                                         android.location.Location receiverLocation, int msgCounter) {
+        byte[] slice = Arrays.copyOfRange(payload, offset, payload.length);
+        String raw = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.ridParseMessage(slice);
+        if (raw == null) return null;
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(raw);
+            Header header = new Header();
+            header.type = Type.fromId(root.getInt("type"));
+            header.version = root.getInt("version");
+            if (header.type == null) return null;
+            org.json.JSONObject body = root.getJSONObject("payload");
+            Payload payloadObj = payloadFromRust(body, receiverLocation);
+            return new Message<>(header, payloadObj, timestamp, msgCounter);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static Payload payloadFromRust(org.json.JSONObject body, android.location.Location receiverLocation) throws org.json.JSONException {
+        String kind = body.getString("kind");
+        if ("basicId".equals(kind)) {
+            BasicId basicId = new BasicId();
+            basicId.idType = body.getInt("idType");
+            basicId.uaType = body.getInt("uaType");
+            copyBytes(body.getJSONArray("uasIdBytes"), basicId.uasId);
+            return basicId;
+        }
+        if ("location".equals(kind)) {
+            Location location = new Location();
+            location.status = body.getInt("status");
+            location.heightType = body.getInt("heightType");
+            location.EWDirection = body.getInt("ewDirection");
+            location.speedMult = body.getInt("speedMult");
+            location.Direction = body.getInt("direction");
+            location.speedHori = body.getInt("speedHori");
+            location.speedVert = body.getInt("speedVert");
+            location.droneLat = body.getInt("droneLat");
+            location.droneLon = body.getInt("droneLon");
+            location.altitudePressure = body.getInt("altitudePressure");
+            location.altitudeGeodetic = body.getInt("altitudeGeodetic");
+            location.height = body.getInt("height");
+            location.horizontalAccuracy = body.getInt("horizontalAccuracy");
+            location.verticalAccuracy = body.getInt("verticalAccuracy");
+            location.baroAccuracy = body.getInt("baroAccuracy");
+            location.speedAccuracy = body.getInt("speedAccuracy");
+            location.timestamp = body.getInt("timestamp");
+            location.timeAccuracy = body.getInt("timeAccuracy");
+            if (location.droneLat != 0 && location.droneLon != 0 && receiverLocation != null) {
+                android.location.Location droneLoc = new android.location.Location("");
+                droneLoc.setLatitude(location.getLatitude());
+                droneLoc.setLongitude(location.getLongitude());
+                location.distance = receiverLocation.distanceTo(droneLoc);
+            }
+            return location;
+        }
+        if ("auth".equals(kind)) {
+            Authentication authentication = new Authentication();
+            authentication.authType = body.getInt("authType");
+            authentication.authDataPage = body.getInt("authDataPage");
+            authentication.authLastPageIndex = body.getInt("authLastPageIndex");
+            authentication.authLength = body.getInt("authLength");
+            authentication.authTimestamp = body.getLong("authTimestamp");
+            copyBytes(body.getJSONArray("authData"), authentication.authData);
+            return authentication;
+        }
+        if ("selfId".equals(kind)) {
+            SelfID selfID = new SelfID();
+            selfID.descriptionType = body.getInt("descriptionType");
+            copyBytes(body.getJSONArray("descriptionBytes"), selfID.operationDescription);
+            return selfID;
+        }
+        if ("system".equals(kind)) {
+            SystemMsg system = new SystemMsg();
+            system.operatorLocationType = body.getInt("operatorLocationType");
+            system.classificationType = body.getInt("classificationType");
+            system.operatorLatitude = body.getInt("operatorLatitude");
+            system.operatorLongitude = body.getInt("operatorLongitude");
+            system.areaCount = body.getInt("areaCount");
+            system.areaRadius = body.getInt("areaRadius");
+            system.areaCeiling = body.getInt("areaCeiling");
+            system.areaFloor = body.getInt("areaFloor");
+            system.category = body.getInt("category");
+            system.classValue = body.getInt("classValue");
+            system.operatorAltitudeGeo = body.getInt("operatorAltitudeGeo");
+            system.systemTimestamp = body.getLong("systemTimestamp");
+            return system;
+        }
+        if ("operatorId".equals(kind)) {
+            OperatorID operatorID = new OperatorID();
+            operatorID.operatorIdType = body.getInt("operatorIdType");
+            copyBytes(body.getJSONArray("operatorIdBytes"), operatorID.operatorId);
+            return operatorID;
+        }
+        if ("messagePack".equals(kind)) {
+            if (!body.optBoolean("valid", false)) return null;
+            MessagePack messagePack = new MessagePack();
+            messagePack.messageSize = body.getInt("messageSize");
+            messagePack.messagesInPack = body.getInt("messagesInPack");
+            copyBytes(body.getJSONArray("messagesBytes"), messagePack.messages);
+            return messagePack;
+        }
+        return null;
+    }
+
+    private static void copyBytes(org.json.JSONArray array, byte[] dest) throws org.json.JSONException {
+        int n = Math.min(array.length(), dest.length);
+        for (int i = 0; i < n; i++) dest[i] = (byte) array.getInt(i);
     }
 }

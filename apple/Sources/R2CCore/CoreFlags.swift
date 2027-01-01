@@ -12,6 +12,11 @@ public enum CoreFlags {
     nonisolated(unsafe) public static var tracker = false
     nonisolated(unsafe) public static var clues = false
     nonisolated(unsafe) public static var caltopo = false
+    nonisolated(unsafe) public static var remoteId = false
+    nonisolated(unsafe) public static var notam = false
+    nonisolated(unsafe) public static var config = false
+    nonisolated(unsafe) public static var alerts = false
+    nonisolated(unsafe) public static var mediamtx = false
 
     public static func resetToShippingDefaults() {
         ping = false
@@ -24,5 +29,10 @@ public enum CoreFlags {
         tracker = false
         clues = false
         caltopo = false
+        remoteId = false
+        notam = false
+        config = false
+        alerts = false
+        mediamtx = false
     }
 }

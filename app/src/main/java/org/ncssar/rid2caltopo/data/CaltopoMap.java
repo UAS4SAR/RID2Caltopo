@@ -119,6 +119,10 @@ public class CaltopoMap {
     private static final long FOREGROUND_MAP_UPDATE_TIME_IN_SECONDS = 20;
     // Initial connection loads the map; subsequent full reads require an operator reload.
     static boolean fullArtifactRefreshRequired(long lastSync, boolean manualReload) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.caltopoFullArtifactRefreshRequired(lastSync, manualReload);
+            if (rust != null) return rust;
+        }
         return lastSync == 0L || manualReload;
     }
     public static final CtLineProperty ArchiveLineProp =

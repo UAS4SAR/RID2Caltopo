@@ -94,12 +94,18 @@ public enum MarkerCleanupRetry {
     }
 
     public static func delayMs(attempts: Int) -> Int64 {
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoCleanupDelayMs(Int32(attempts)) {
+            return rust
+        }
         let index = min(max(attempts - 1, 0), delaysMs.count - 1)
         return delaysMs[index]
     }
 
     /// Journal clears only after a confirmed delete.
     public static func clearJournal(httpStatus: Int, verifiedSuccess: Bool) -> Bool {
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoCleanupClearJournal(httpStatus: Int32(httpStatus), verifiedSuccess: verifiedSuccess) {
+            return rust
+        }
         if httpStatus == 404 { return true }
         return (200..<300).contains(httpStatus) && verifiedSuccess
     }
@@ -111,7 +117,12 @@ public enum MarkerCleanupRetry {
         return httpStatus == 400 && !listedOnMap
     }
 
-    public static func idPrefix(_ id: String) -> String { String(id.prefix(8)) }
+    public static func idPrefix(_ id: String) -> String {
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoCleanupIdPrefix(id) {
+            return rust
+        }
+        return String(id.prefix(8))
+    }
 
     public static func resetClockForTest() { clockMs = .min }
 }

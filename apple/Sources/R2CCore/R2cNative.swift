@@ -979,4 +979,333 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func caltopoIsUnavailable(code: Int32, timedOut: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoIsUnavailable(code: code, timedOut: timedOut)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoErrorMessage(code: Int32, personal: Bool, timedOut: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoErrorMessage(code: code, personal: personal, timedOut: timedOut)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoIsGoogleSignIn(_ raw: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoIsGoogleSignIn(raw: raw)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoAllowsEmbedded(_ raw: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoAllowsEmbedded(raw: raw)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoIsFullMapRead(method: String, path: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoIsFullMapRead(method: method, path: path)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoMapKey(origin: String, path: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoMapKey(origin: origin, path: path)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoMarkerAfterDelete(deleteCode: Int32, deleteAcceptedAsHttpSuccess: Bool) -> (terminal: Bool, success: Bool, needsVerify: Bool, terminalAuth: Bool)? {
+        #if canImport(R2CCoreFFI)
+        let plan = R2CCoreFFI.caltopoMarkerAfterDelete(deleteCode: deleteCode, deleteAcceptedAsHttpSuccess: deleteAcceptedAsHttpSuccess)
+        return (plan.terminal, plan.success, plan.needsVerify, plan.terminalAuth)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoMarkerAfterVerify(_ absent: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoMarkerAfterVerify(absent: absent)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoCleanupDelayMs(_ attempts: Int32) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoCleanupDelayMs(attempts: attempts)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoCleanupClearJournal(httpStatus: Int32, verifiedSuccess: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoCleanupClearJournal(httpStatus: httpStatus, verifiedSuccess: verifiedSuccess)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoCleanupIdPrefix(_ id: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoCleanupIdPrefix(id: id)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoPhotoMediaReady(idMatches: Bool, ownerMatches: Bool, mediaIsReady: Bool, filesize: Int64) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoPhotoMediaReady(idMatches: idMatches, ownerMatches: ownerMatches, mediaIsReady: mediaIsReady, filesize: filesize)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoFullArtifactRefreshRequired(lastSync: Int64, manualReload: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoFullArtifactRefreshRequired(lastSync: lastSync, manualReload: manualReload)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoDestinationScope(personalAccountId: String?, teamId: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoDestinationScope(personalAccountId: personalAccountId, teamId: teamId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamIsStale(lastSuccessfulAtMs: Int64, nowMs: Int64, refreshIntervalSeconds: Int32) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamIsStale(lastSuccessfulAtMs: lastSuccessfulAtMs, nowMs: nowMs, refreshIntervalSeconds: refreshIntervalSeconds)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamSeverityRank(_ severity: String) -> Int32? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamSeverityRank(severity: severity)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamKeepInRadius(intersects: Bool, distanceNm: Double?, radiusStatuteMiles: Int32) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamKeepInRadius(intersects: intersects, distanceNm: distanceNm, radiusStatuteMiles: radiusStatuteMiles)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamChipSeverity(hasDanger: Bool, hasCautionOrIntersect: Bool, configured: Bool, hasError: Bool, empty: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamChipSeverity(hasDanger: hasDanger, hasCautionOrIntersect: hasCautionOrIntersect, configured: configured, hasError: hasError, empty: empty)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamChipLabel(loading: Bool, configured: Bool, hasError: Bool, noticeCount: Int32, restrictedDistance: String?, noticeDistance: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamChipLabel(loading: loading, configured: configured, hasError: hasError, noticeCount: noticeCount, restrictedDistance: restrictedDistance, noticeDistance: noticeDistance)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func notamInferSeverity(title: String, rawText: String, intersectsPilotBubble: Bool, horizontalIntersects: Bool, verticallyIntersects: Bool?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.notamInferSeverity(title: title, rawText: rawText, intersectsPilotBubble: intersectsPilotBubble, horizontalIntersects: horizontalIntersects, verticallyIntersects: verticallyIntersects)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func landSeverity(waitingForLocation: Bool, containsRestricted: Bool, intersects: Bool, hasError: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.landSeverity(waitingForLocation: waitingForLocation, containsRestricted: containsRestricted, intersects: intersects, hasError: hasError)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func landChipLabel(loading: Bool, waitingForLocation: Bool, containsRestricted: Bool, nearbyCount: Int32, hasError: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.landChipLabel(loading: loading, waitingForLocation: waitingForLocation, containsRestricted: containsRestricted, nearbyCount: nearbyCount, hasError: hasError)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func airspaceRetryDelayMs(_ failuresAfter: Int32) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.airspaceRetryDelayMs(failuresAfter: failuresAfter)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func configNeedsApply(remoteVersionMs: Int64, localVersionMs: Int64, readinessSchemaVersion: Int32, hasTeamCredentials: Bool, appliedByAppVersion: String?, currentAppVersion: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.configNeedsApply(remoteVersionMs: remoteVersionMs, localVersionMs: localVersionMs, readinessSchemaVersion: readinessSchemaVersion, hasTeamCredentials: hasTeamCredentials, appliedByAppVersion: appliedByAppVersion, currentAppVersion: currentAppVersion)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func configAppVersionLabel(shortVersion: String, build: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.configAppVersionLabel(shortVersion: shortVersion, build: build)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsAltitudeColor(aglFt: Double?, limitFt: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsAltitudeColor(aglFt: aglFt, limitFt: limitFt)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsDistanceColor(rangeFt: Double?, limitFt: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsDistanceColor(rangeFt: rangeFt, limitFt: limitFt)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsProximityColor(separationFt: Double?, thresholdFt: Double, activelyAlerting: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsProximityColor(separationFt: separationFt, thresholdFt: thresholdFt, activelyAlerting: activelyAlerting)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsProximityAlarmAnnounced(activeId: Int64?, announcedId: Int64?, suspended: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsProximityAlarmAnnounced(activeId: activeId, announcedId: announcedId, suspended: suspended)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsWifiColor(signalPercent: Int32?, weakThresholdPercent: Int32) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsWifiColor(signalPercent: signalPercent, weakThresholdPercent: weakThresholdPercent)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsBridgeColor(secondsSinceLastPing: Double?, monitoringActive: Bool, lossThresholdSeconds: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsBridgeColor(secondsSinceLastPing: secondsSinceLastPing, monitoringActive: monitoringActive, lossThresholdSeconds: lossThresholdSeconds)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsDroneSignalLossColor(_ isAlerting: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsDroneSignalLossColor(isAlerting: isAlerting)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func alertsVideoColor(_ pendingRequest: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.alertsVideoColor(pendingRequest: pendingRequest)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func ridParseMessage(_ data: Data) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.ridParseMessage(data: data)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxDesiredRecord(captureEnabled: Bool, storageBlocked: Bool, rootPresent: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxDesiredRecord(captureEnabled: captureEnabled, storageBlocked: storageBlocked, rootPresent: rootPresent)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxRecordingMatches(currentRecord: Bool, targetRecord: Bool, rootsEqual: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxRecordingMatches(currentRecord: currentRecord, targetRecord: targetRecord, rootsEqual: rootsEqual)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxRetryDelayMs(_ index: Int32) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxRetryDelayMs(index: index)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxPatchBody(record: Bool, recordPath: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxPatchBody(record: record, recordPath: recordPath)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxShouldApplyLifecycle(eventType: String, publisherConnId: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxShouldApplyLifecycle(eventType: eventType, publisherConnId: publisherConnId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxShouldStopForRtmpDiagnostic(phase: String, publisherConnId: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxShouldStopForRtmpDiagnostic(phase: phase, publisherConnId: publisherConnId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func mediamtxParseLine(stateJson: String, line: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.mediamtxParseLine(stateJson: stateJson, line: line)
+        #else
+        return nil
+        #endif
+    }
 }

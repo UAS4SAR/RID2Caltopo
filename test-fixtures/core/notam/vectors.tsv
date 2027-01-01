@@ -1,0 +1,17 @@
+# Stage 8 NOTAM / airspace / land decisions. Android wording wins.
+stale	1000	181001	1800	0
+stale	1000	3601000	1800	0
+stale	1000	3601001	1800	1
+stale	1000	601001	30	1
+stale	0	9999999	30	0
+keep	0	0.86	1	1
+keep	0	1.0	1	0
+keep	1	1.0	1	1
+chip	0	0	1	0	0	Normal
+chip	1	0	1	0	0	Danger
+label	0	1	0	0	-	-	No notices returned
+label	0	1	1	0	-	-	NOTAMs unavailable
+landsev	0	1	0	0	Danger
+landlabel	1	1	0	0	0	Land rules updating…
+retrydelay	1	2000
+retrydelay	3	8000

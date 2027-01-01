@@ -19,6 +19,11 @@ object CaltopoMarkerCleanupPolicy {
 
     @JvmStatic
     fun afterDelete(deleteCode: Int, deleteAcceptedAsHttpSuccess: Boolean): AfterDelete {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoMarkerAfterDelete(deleteCode, deleteAcceptedAsHttpSuccess)?.let {
+                return AfterDelete(it.terminal, it.success, it.needsVerify, it.terminalAuth)
+            }
+        }
         if (deleteCode == 401 || deleteCode == 403) {
             return AfterDelete(terminal = true, success = false, needsVerify = false, terminalAuth = true)
         }
@@ -33,5 +38,10 @@ object CaltopoMarkerCleanupPolicy {
 
     /** Final success after a verify GET: only confirmed absence counts. */
     @JvmStatic
-    fun afterVerify(absent: Boolean): Boolean = absent
+    fun afterVerify(absent: Boolean): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoMarkerAfterVerify(absent)?.let { return it }
+        }
+        return absent
+    }
 }
