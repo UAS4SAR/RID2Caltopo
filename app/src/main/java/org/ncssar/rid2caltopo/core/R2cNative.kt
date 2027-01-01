@@ -49,6 +49,30 @@ object R2cNative {
         }
     }
 
+    fun isDroneFeature(hasR2cProp: Boolean, folderId: String, folderTitle: String, ownFolderId: String?): Boolean? {
+        if (!available) return null
+        return try {
+            uniffi.r2c_ffi.isDroneFeature(hasR2cProp, folderId, folderTitle, ownFolderId)
+        } catch (_: Throwable) {
+            available = false
+            null
+        }
+    }
+
+    fun fuseWinner(srcId: Int, rays: List<org.ncssar.rid2caltopo.btrx.BtrxRc35.RayObs>, nowMs: Long): uniffi.r2c_ffi.ProvisionalEllipse? {
+        if (!available) return null
+        return try {
+            uniffi.r2c_ffi.fuseWinner(
+                srcId.toUInt(),
+                rays.map { uniffi.r2c_ffi.FitRay(it.lat, it.lon, it.bearingDeg, it.tMs, it.sigmaDeg, it.detect2) },
+                nowMs,
+            )
+        } catch (_: Throwable) {
+            available = false
+            null
+        }
+    }
+
     fun estimateDisplayAllows(plusMinus2sM: Double, previouslyShown: Boolean): Boolean? {
         if (!available) return null
         return try {

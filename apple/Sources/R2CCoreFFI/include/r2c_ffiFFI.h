@@ -451,6 +451,11 @@ uint32_t uniffi_r2c_ffi_fn_func_bearing_abi_version(RustCallStatus *_Nonnull out
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
+int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fresh_tier, RustBuffer links, RustBuffer previous, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ESTIMATE_DISPLAY_ALLOWS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_ESTIMATE_DISPLAY_ALLOWS
 int8_t uniffi_r2c_ffi_fn_func_estimate_display_allows(double plus_minus_2s_m, int8_t previously_shown, RustCallStatus *_Nonnull out_status
@@ -464,6 +469,16 @@ double uniffi_r2c_ffi_fn_func_estimate_display_cap_m(int8_t previously_shown, Ru
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FIT_PROVISIONAL
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FIT_PROVISIONAL
 RustBuffer uniffi_r2c_ffi_fn_func_fit_provisional(uint32_t src_id, RustBuffer rays, RustBuffer apex_lat, RustBuffer apex_lon, int64_t now_ms, int8_t focused, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FUSE_WINNER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_FUSE_WINNER
+RustBuffer uniffi_r2c_ffi_fn_func_fuse_winner(uint32_t src_id, RustBuffer rays, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IS_DRONE_FEATURE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_IS_DRONE_FEATURE
+int8_t uniffi_r2c_ffi_fn_func_is_drone_feature(int8_t has_r2c_prop, RustBuffer folder_id, RustBuffer folder_title, RustBuffer own_folder_id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_R2C_CORE_VERSION
@@ -769,6 +784,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_bearing_abi_version(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
+uint16_t uniffi_r2c_ffi_checksum_func_carry_rotation_tier(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ESTIMATE_DISPLAY_ALLOWS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_ESTIMATE_DISPLAY_ALLOWS
 uint16_t uniffi_r2c_ffi_checksum_func_estimate_display_allows(void
@@ -784,6 +805,18 @@ uint16_t uniffi_r2c_ffi_checksum_func_estimate_display_cap_m(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FIT_PROVISIONAL
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FIT_PROVISIONAL
 uint16_t uniffi_r2c_ffi_checksum_func_fit_provisional(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FUSE_WINNER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_FUSE_WINNER
+uint16_t uniffi_r2c_ffi_checksum_func_fuse_winner(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IS_DRONE_FEATURE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_IS_DRONE_FEATURE
+uint16_t uniffi_r2c_ffi_checksum_func_is_drone_feature(void
     
 );
 #endif

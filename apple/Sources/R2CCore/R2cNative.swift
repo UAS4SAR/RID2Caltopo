@@ -21,6 +21,22 @@ public enum R2cNative {
         #endif
     }
 
+    public static func isDroneFeature(hasR2cProp: Bool, folderId: String, folderTitle: String, ownFolderId: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.isDroneFeature(hasR2cProp: hasR2cProp, folderId: folderId, folderTitle: folderTitle, ownFolderId: ownFolderId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func fuseWinner(srcId: UInt32, rays: [FitRay], nowMs: Int64) -> ProvisionalEllipse? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.fuseWinner(srcId: srcId, rays: rays, nowMs: nowMs)
+        #else
+        return nil
+        #endif
+    }
+
     public static func estimateDisplayAllows(plusMinus2sM: Double, previouslyShown: Bool) -> Bool? {
         #if canImport(R2CCoreFFI)
         return R2CCoreFFI.estimateDisplayAllows(plusMinus2sM: plusMinus2sM, previouslyShown: previouslyShown)

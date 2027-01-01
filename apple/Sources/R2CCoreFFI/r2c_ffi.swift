@@ -729,6 +729,80 @@ public func FfiConverterTypeR2cCore_lower(_ value: R2cCore) -> UnsafeMutableRawP
 }
 
 
+public struct CarryTier {
+    public var srcId: Int32
+    public var tier: Int32
+    public var overrideSubject: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(srcId: Int32, tier: Int32, overrideSubject: Bool) {
+        self.srcId = srcId
+        self.tier = tier
+        self.overrideSubject = overrideSubject
+    }
+}
+
+
+
+extension CarryTier: Equatable, Hashable {
+    public static func ==(lhs: CarryTier, rhs: CarryTier) -> Bool {
+        if lhs.srcId != rhs.srcId {
+            return false
+        }
+        if lhs.tier != rhs.tier {
+            return false
+        }
+        if lhs.overrideSubject != rhs.overrideSubject {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(srcId)
+        hasher.combine(tier)
+        hasher.combine(overrideSubject)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCarryTier: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CarryTier {
+        return
+            try CarryTier(
+                srcId: FfiConverterInt32.read(from: &buf), 
+                tier: FfiConverterInt32.read(from: &buf), 
+                overrideSubject: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CarryTier, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.srcId, into: &buf)
+        FfiConverterInt32.write(value.tier, into: &buf)
+        FfiConverterBool.write(value.overrideSubject, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCarryTier_lift(_ buf: RustBuffer) throws -> CarryTier {
+    return try FfiConverterTypeCarryTier.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCarryTier_lower(_ value: CarryTier) -> RustBuffer {
+    return FfiConverterTypeCarryTier.lower(value)
+}
+
+
 public struct CoreResult {
     public var kind: String
     public var text: String
@@ -1356,6 +1430,72 @@ public func FfiConverterTypeProvisionalEllipse_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeProvisionalEllipse_lower(_ value: ProvisionalEllipse) -> RustBuffer {
     return FfiConverterTypeProvisionalEllipse.lower(value)
+}
+
+
+public struct RotationLink {
+    public var newSrc: Int32
+    public var oldSrc: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(newSrc: Int32, oldSrc: Int32) {
+        self.newSrc = newSrc
+        self.oldSrc = oldSrc
+    }
+}
+
+
+
+extension RotationLink: Equatable, Hashable {
+    public static func ==(lhs: RotationLink, rhs: RotationLink) -> Bool {
+        if lhs.newSrc != rhs.newSrc {
+            return false
+        }
+        if lhs.oldSrc != rhs.oldSrc {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(newSrc)
+        hasher.combine(oldSrc)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRotationLink: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RotationLink {
+        return
+            try RotationLink(
+                newSrc: FfiConverterInt32.read(from: &buf), 
+                oldSrc: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RotationLink, into buf: inout [UInt8]) {
+        FfiConverterInt32.write(value.newSrc, into: &buf)
+        FfiConverterInt32.write(value.oldSrc, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRotationLink_lift(_ buf: RustBuffer) throws -> RotationLink {
+    return try FfiConverterTypeRotationLink.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRotationLink_lower(_ value: RotationLink) -> RustBuffer {
+    return FfiConverterTypeRotationLink.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -2330,6 +2470,30 @@ fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
+    typealias SwiftType = String?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
     typealias SwiftType = Data?
 
@@ -2403,6 +2567,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCarryTier: FfiConverterRustBuffer {
+    typealias SwiftType = [CarryTier]
+
+    public static func write(_ value: [CarryTier], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCarryTier.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CarryTier] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CarryTier]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCarryTier.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFitRay: FfiConverterRustBuffer {
     typealias SwiftType = [FitRay]
 
@@ -2449,9 +2638,44 @@ fileprivate struct FfiConverterSequenceTypeHttpHeader: FfiConverterRustBuffer {
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer {
+    typealias SwiftType = [RotationLink]
+
+    public static func write(_ value: [RotationLink], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRotationLink.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RotationLink] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RotationLink]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRotationLink.read(from: &buf))
+        }
+        return seq
+    }
+}
 public func bearingAbiVersion() -> UInt32 {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_bearing_abi_version($0
+    )
+})
+}
+public func carryRotationTier(newSrc: Int32, freshTier: Int32, links: [RotationLink], previous: [CarryTier]) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_carry_rotation_tier(
+        FfiConverterInt32.lower(newSrc),
+        FfiConverterInt32.lower(freshTier),
+        FfiConverterSequenceTypeRotationLink.lower(links),
+        FfiConverterSequenceTypeCarryTier.lower(previous),$0
     )
 })
 }
@@ -2479,6 +2703,25 @@ public func fitProvisional(srcId: UInt32, rays: [FitRay], apexLat: Double?, apex
         FfiConverterOptionDouble.lower(apexLon),
         FfiConverterInt64.lower(nowMs),
         FfiConverterBool.lower(focused),$0
+    )
+})
+}
+public func fuseWinner(srcId: UInt32, rays: [FitRay], nowMs: Int64) -> ProvisionalEllipse? {
+    return try!  FfiConverterOptionTypeProvisionalEllipse.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_fuse_winner(
+        FfiConverterUInt32.lower(srcId),
+        FfiConverterSequenceTypeFitRay.lower(rays),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+public func isDroneFeature(hasR2cProp: Bool, folderId: String, folderTitle: String, ownFolderId: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_is_drone_feature(
+        FfiConverterBool.lower(hasR2cProp),
+        FfiConverterString.lower(folderId),
+        FfiConverterString.lower(folderTitle),
+        FfiConverterOptionString.lower(ownFolderId),$0
     )
 })
 }
@@ -2520,6 +2763,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_bearing_abi_version() != 12456) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_estimate_display_allows() != 37677) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2527,6 +2773,12 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_fit_provisional() != 16880) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_fuse_winner() != 26515) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462) {

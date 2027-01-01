@@ -6,6 +6,20 @@ namespace r2c_ffi {
     u32 bearing_abi_version();
     ModuleFlags shipping_flags();
     ProvisionalEllipse? fit_provisional(u32 src_id, sequence<FitRay> rays, f64? apex_lat, f64? apex_lon, i64 now_ms, boolean focused);
+    boolean is_drone_feature(boolean has_r2c_prop, string folder_id, string folder_title, string? own_folder_id);
+    i32 carry_rotation_tier(i32 new_src, i32 fresh_tier, sequence<RotationLink> links, sequence<CarryTier> previous);
+    ProvisionalEllipse? fuse_winner(u32 src_id, sequence<FitRay> rays, i64 now_ms);
+};
+
+dictionary RotationLink {
+    i32 new_src;
+    i32 old_src;
+};
+
+dictionary CarryTier {
+    i32 src_id;
+    i32 tier;
+    boolean override_subject;
 };
 
 dictionary FitRay {

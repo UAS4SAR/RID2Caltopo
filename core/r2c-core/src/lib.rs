@@ -14,6 +14,7 @@ pub mod engine;
 pub mod fits;
 pub mod flags;
 pub mod replay;
+pub mod searcher;
 
 pub use callbacks::{
     HostClock, HostFilePaths, HostHttp, HostLog, HostScheduler, HostStorage, HostTransport, HttpRequest,

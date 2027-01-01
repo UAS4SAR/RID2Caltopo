@@ -904,6 +904,12 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -958,12 +964,18 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_r2c_ffi_fn_func_bearing_abi_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_carry_rotation_tier(`newSrc`: Int,`freshTier`: Int,`links`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     fun uniffi_r2c_ffi_fn_func_estimate_display_allows(`plusMinus2sM`: Double,`previouslyShown`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_r2c_ffi_fn_func_estimate_display_cap_m(`previouslyShown`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
     fun uniffi_r2c_ffi_fn_func_fit_provisional(`srcId`: Int,`rays`: RustBuffer.ByValue,`apexLat`: RustBuffer.ByValue,`apexLon`: RustBuffer.ByValue,`nowMs`: Long,`focused`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_fuse_winner(`srcId`: Int,`rays`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_is_drone_feature(`hasR2cProp`: Byte,`folderId`: RustBuffer.ByValue,`folderTitle`: RustBuffer.ByValue,`ownFolderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_r2c_core_version(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_r2c_ping(`nonce`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1084,11 +1096,17 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_r2c_ffi_checksum_func_bearing_abi_version(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_carry_rotation_tier(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_estimate_display_allows(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_estimate_display_cap_m(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_fit_provisional(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_fuse_winner(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_is_drone_feature(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_r2c_core_version(
     ): Short
@@ -1144,6 +1162,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_bearing_abi_version() != 12456.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_estimate_display_allows() != 37677.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1151,6 +1172,12 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_fit_provisional() != 16880.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_fuse_winner() != 26515.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_is_drone_feature() != 47058.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_r2c_core_version() != 5462.toShort()) {
@@ -1822,6 +1849,42 @@ public object FfiConverterTypeR2cCore: FfiConverter<R2cCore, Pointer> {
 
 
 
+data class CarryTier (
+    var `srcId`: kotlin.Int, 
+    var `tier`: kotlin.Int, 
+    var `overrideSubject`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCarryTier: FfiConverterRustBuffer<CarryTier> {
+    override fun read(buf: ByteBuffer): CarryTier {
+        return CarryTier(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CarryTier) = (
+            FfiConverterInt.allocationSize(value.`srcId`) +
+            FfiConverterInt.allocationSize(value.`tier`) +
+            FfiConverterBoolean.allocationSize(value.`overrideSubject`)
+    )
+
+    override fun write(value: CarryTier, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`srcId`, buf)
+            FfiConverterInt.write(value.`tier`, buf)
+            FfiConverterBoolean.write(value.`overrideSubject`, buf)
+    }
+}
+
+
+
 data class CoreResult (
     var `kind`: kotlin.String, 
     var `text`: kotlin.String, 
@@ -2125,6 +2188,38 @@ public object FfiConverterTypeProvisionalEllipse: FfiConverterRustBuffer<Provisi
             FfiConverterDouble.write(value.`axisDeg`, buf)
             FfiConverterDouble.write(value.`spreadDeg`, buf)
             FfiConverterUInt.write(value.`rays`, buf)
+    }
+}
+
+
+
+data class RotationLink (
+    var `newSrc`: kotlin.Int, 
+    var `oldSrc`: kotlin.Int
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRotationLink: FfiConverterRustBuffer<RotationLink> {
+    override fun read(buf: ByteBuffer): RotationLink {
+        return RotationLink(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RotationLink) = (
+            FfiConverterInt.allocationSize(value.`newSrc`) +
+            FfiConverterInt.allocationSize(value.`oldSrc`)
+    )
+
+    override fun write(value: RotationLink, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`newSrc`, buf)
+            FfiConverterInt.write(value.`oldSrc`, buf)
     }
 }
 
@@ -2835,6 +2930,38 @@ public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
     override fun read(buf: ByteBuffer): kotlin.ByteArray? {
         if (buf.get().toInt() == 0) {
@@ -2927,6 +3054,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeCarryTier: FfiConverterRustBuffer<List<CarryTier>> {
+    override fun read(buf: ByteBuffer): List<CarryTier> {
+        val len = buf.getInt()
+        return List<CarryTier>(len) {
+            FfiConverterTypeCarryTier.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CarryTier>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCarryTier.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CarryTier>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCarryTier.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFitRay: FfiConverterRustBuffer<List<FitRay>> {
     override fun read(buf: ByteBuffer): List<FitRay> {
         val len = buf.getInt()
@@ -2975,11 +3130,48 @@ public object FfiConverterSequenceTypeHttpHeader: FfiConverterRustBuffer<List<Ht
             FfiConverterTypeHttpHeader.write(it, buf)
         }
     }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<RotationLink>> {
+    override fun read(buf: ByteBuffer): List<RotationLink> {
+        val len = buf.getInt()
+        return List<RotationLink>(len) {
+            FfiConverterTypeRotationLink.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RotationLink>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRotationLink.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RotationLink>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRotationLink.write(it, buf)
+        }
+    }
 } fun `bearingAbiVersion`(): kotlin.UInt {
             return FfiConverterUInt.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_bearing_abi_version(
         _status)
+}
+    )
+    }
+    
+ fun `carryRotationTier`(`newSrc`: kotlin.Int, `freshTier`: kotlin.Int, `links`: List<RotationLink>, `previous`: List<CarryTier>): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_carry_rotation_tier(
+        FfiConverterInt.lower(`newSrc`),FfiConverterInt.lower(`freshTier`),FfiConverterSequenceTypeRotationLink.lower(`links`),FfiConverterSequenceTypeCarryTier.lower(`previous`),_status)
 }
     )
     }
@@ -3007,6 +3199,24 @@ public object FfiConverterSequenceTypeHttpHeader: FfiConverterRustBuffer<List<Ht
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_fit_provisional(
         FfiConverterUInt.lower(`srcId`),FfiConverterSequenceTypeFitRay.lower(`rays`),FfiConverterOptionalDouble.lower(`apexLat`),FfiConverterOptionalDouble.lower(`apexLon`),FfiConverterLong.lower(`nowMs`),FfiConverterBoolean.lower(`focused`),_status)
+}
+    )
+    }
+    
+ fun `fuseWinner`(`srcId`: kotlin.UInt, `rays`: List<FitRay>, `nowMs`: kotlin.Long): ProvisionalEllipse? {
+            return FfiConverterOptionalTypeProvisionalEllipse.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_fuse_winner(
+        FfiConverterUInt.lower(`srcId`),FfiConverterSequenceTypeFitRay.lower(`rays`),FfiConverterLong.lower(`nowMs`),_status)
+}
+    )
+    }
+    
+ fun `isDroneFeature`(`hasR2cProp`: kotlin.Boolean, `folderId`: kotlin.String, `folderTitle`: kotlin.String, `ownFolderId`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_is_drone_feature(
+        FfiConverterBoolean.lower(`hasR2cProp`),FfiConverterString.lower(`folderId`),FfiConverterString.lower(`folderTitle`),FfiConverterOptionalString.lower(`ownFolderId`),_status)
 }
     )
     }

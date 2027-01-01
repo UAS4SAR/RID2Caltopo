@@ -328,9 +328,13 @@ public final class CaltopoSearcherContext: @unchecked Sendable {
     }
 
     private func isDroneFeature(_ props: [String: Any]) -> Bool {
-        if props["r2c_prop"] != nil && !(props["r2c_prop"] is NSNull) { return true }
+        let hasProp = props["r2c_prop"] != nil && !(props["r2c_prop"] is NSNull)
         let folderId = props["folderId"] as? String ?? ""
         let folderTitle = folders[folderId] ?? ""
+        if CoreFlags.btrxSearcher, let rust = R2cNative.isDroneFeature(hasR2cProp: hasProp, folderId: folderId, folderTitle: folderTitle, ownFolderId: nil) {
+            return rust
+        }
+        if hasProp { return true }
         return folderTitle.caseInsensitiveCompare(droneFolderTitle) == .orderedSame
     }
 

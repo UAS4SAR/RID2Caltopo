@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(R2CCoreFFI)
+import R2CCoreFFI
+#endif
 
 /// Client-side multi-drone LOB relay. Cross-drone identity is src_id.
 public final class BtrxLobRelay: @unchecked Sendable {
@@ -194,8 +197,17 @@ public final class BtrxLobRelay: @unchecked Sendable {
         for r in remotes {
             obs.append(BtrxRayFit.Obs(lat: r.lob.lat, lon: r.lob.lng, bearingDeg: r.lob.brg, sigmaDeg: max(r.lob.hw, 10)))
         }
-        guard crossingOk(localRays, remotes), let fit = BtrxRayFit.fit(obs) else { return nil }
-        guard let ell = BtrxRayFit.provisionalEllipse(fit, apexLat: localRays.last?.lat, apexLon: localRays.last?.lon) else { return nil }
+        guard crossingOk(localRays, remotes) else { return nil }
+        let ell: BtrxRayFit.Ellipse
+        if CoreFlags.btrxSearcher {
+            let fitRays = obs.map { FitRay(lat: $0.lat, lon: $0.lon, bearingDeg: $0.bearingDeg, tMs: nowMs, sigmaDeg: $0.sigmaDeg, detect2: $0.detect2) }
+            guard let rust = R2cNative.fuseWinner(srcId: UInt32(max(srcId, 0)), rays: fitRays, nowMs: nowMs) else { return nil }
+            ell = BtrxRayFit.Ellipse(lat: rust.lat, lon: rust.lon, majorM: rust.majorM, minorM: rust.minorM, axisDeg: rust.axisDeg, spreadDeg: rust.spreadDeg, rays: Int(rust.rays))
+        } else {
+            guard let fit = BtrxRayFit.fit(obs),
+                  let drawn = BtrxRayFit.provisionalEllipse(fit, apexLat: localRays.last?.lat, apexLon: localRays.last?.lon) else { return nil }
+            ell = drawn
+        }
         if behindAny(ell.lat, ell.lon, obs) { return nil }
         for ray in obs where BtrxSearcherGeo.metersBetween(ell.lat, ell.lon, ray.lat, ray.lon) > 3_000 { return nil }
         return FusedFix(srcId: srcId, lat: ell.lat, lon: ell.lon, major2sM: ell.majorM, minor2sM: ell.minorM,

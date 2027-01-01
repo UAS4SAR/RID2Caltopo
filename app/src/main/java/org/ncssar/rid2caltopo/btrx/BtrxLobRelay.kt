@@ -224,7 +224,7 @@ class BtrxLobRelay {
             rays += BtrxRc35.RayObs(r.lob.lat, r.lob.lng, r.lob.brg, r.lob.ts, sigmaDeg = max(r.lob.hw, 10.0))
         }
         if (!crossingOk(localRays, remotes)) return null
-        val ell = BtrxRc35.provisionalEllipse(rays, nowMs, focused = true, rgb = 0, lines = emptyList()) ?: return null
+        val ell = fusedEllipse(srcId, rays, nowMs) ?: return null
         if (behindAny(ell.lat, ell.lon, rays)) return null
         for (ray in rays) {
             if (BtrxSearcherGeo.metersBetween(ell.lat, ell.lon, ray.lat, ray.lon) > 3_000) return null
@@ -240,11 +240,22 @@ class BtrxLobRelay {
             val peers = rows.map { it.fromZoneId }.toSet()
             if (peers.size < 2) continue
             val rays = rows.map { BtrxRc35.RayObs(it.lob.lat, it.lob.lng, it.lob.brg, it.lob.ts, sigmaDeg = max(it.lob.hw, 10.0)) }
-            val ell = BtrxRc35.provisionalEllipse(rays, nowMs, focused = true, rgb = 0, lines = emptyList()) ?: continue
+            val ell = fusedEllipse(srcId, rays, nowMs) ?: continue
             out += FusedFix(srcId, ell.lat, ell.lon, ell.majorM, ell.minorM, ell.axisDeg, peers.size, BtrxSearcherClassifier.Origin.PEER)
             if (out.size >= 8) break
         }
         return out
+    }
+
+    private fun fusedEllipse(srcId: Int, rays: List<BtrxRc35.RayObs>, nowMs: Long): BtrxRc35.SearchEllipse? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxSearcher && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val fit = org.ncssar.rid2caltopo.core.R2cNative.fuseWinner(srcId, rays, nowMs) ?: return null
+            return BtrxRc35.SearchEllipse(
+                lat = fit.lat, lon = fit.lon, majorM = fit.majorM, minorM = fit.minorM, axisDeg = fit.axisDeg,
+                rgb = 0, lines = emptyList(), provisional = true, faint = false,
+            )
+        }
+        return BtrxRc35.provisionalEllipse(rays, nowMs, focused = true, rgb = 0, lines = emptyList())
     }
 
     companion object {

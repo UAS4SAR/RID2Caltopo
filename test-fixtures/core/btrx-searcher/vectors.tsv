@@ -1,0 +1,7 @@
+# kind	args	winner
+folder	0	other	Drone Tracks 2		1
+folder	0	drone-folder	Team	drone-folder	1
+folder	0	other	Team 3		0
+rotation	11	1	11:10	10:3	3
+rotation	11	1			1
+fuse	60811	39.15	-121.13	200	3	40

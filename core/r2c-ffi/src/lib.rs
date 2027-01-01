@@ -59,6 +59,72 @@ pub struct ProvisionalEllipse {
     pub rays: u32,
 }
 
+#[derive(Clone, Debug)]
+pub struct RotationLink {
+    pub new_src: i32,
+    pub old_src: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct CarryTier {
+    pub src_id: i32,
+    pub tier: i32,
+    pub override_subject: bool,
+}
+
+fn tier_from_i32(tier: i32) -> r2c_core::searcher::Tier {
+    match tier {
+        2 => r2c_core::searcher::Tier::T2Possible,
+        3 => r2c_core::searcher::Tier::T3Likely,
+        _ => r2c_core::searcher::Tier::T1Priority,
+    }
+}
+
+pub fn is_drone_feature(has_r2c_prop: bool, folder_id: String, folder_title: String, own_folder_id: Option<String>) -> bool {
+    r2c_core::searcher::is_drone_feature(
+        has_r2c_prop,
+        &folder_id,
+        &folder_title,
+        own_folder_id.as_deref(),
+    )
+}
+
+pub fn carry_rotation_tier(new_src: i32, fresh_tier: i32, links: Vec<RotationLink>, previous: Vec<CarryTier>) -> i32 {
+    let links: Vec<(i32, i32)> = links.into_iter().map(|l| (l.new_src, l.old_src)).collect();
+    let previous: Vec<r2c_core::searcher::CarryIn> = previous
+        .into_iter()
+        .map(|p| r2c_core::searcher::CarryIn {
+            src_id: p.src_id,
+            tier: tier_from_i32(p.tier),
+            override_subject: p.override_subject,
+        })
+        .collect();
+    r2c_core::searcher::carry_rotation(new_src, tier_from_i32(fresh_tier), &links, &previous) as i32
+}
+
+pub fn fuse_winner(src_id: u32, rays: Vec<FitRay>, now_ms: i64) -> Option<ProvisionalEllipse> {
+    let native: Vec<r2c_core::fits::FitRay> = rays
+        .into_iter()
+        .map(|r| r2c_core::fits::FitRay {
+            lat: r.lat,
+            lon: r.lon,
+            bearing_deg: r.bearing_deg,
+            t_ms: r.t_ms,
+            sigma_deg: r.sigma_deg,
+            detect2: r.detect2,
+        })
+        .collect();
+    r2c_core::searcher::fuse_winner(src_id, &native, now_ms).map(|f| ProvisionalEllipse {
+        lat: f.lat,
+        lon: f.lon,
+        major_m: f.major_m,
+        minor_m: f.minor_m,
+        axis_deg: f.axis_deg,
+        spread_deg: f.spread_deg,
+        rays: f.rays,
+    })
+}
+
 pub fn fit_provisional(
     src_id: u32,
     rays: Vec<FitRay>,
