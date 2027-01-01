@@ -42,6 +42,9 @@ object CluePhotoUploadPolicy {
     /** True when auto-upload must stop and wait for an explicit operator action. */
     @JvmStatic
     fun stopsAutoRetry(lastUploadError: String?): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueStopsAutoRetry(lastUploadError)?.let { return it }
+        }
         val text = lastUploadError?.trim().orEmpty()
         if (text.isEmpty()) return false
         return text.contains(NEEDS_ATTENTION_MESSAGE, ignoreCase = true) ||
@@ -51,6 +54,9 @@ object CluePhotoUploadPolicy {
     /** True when the durable last-error means the JPEG is gone. */
     @JvmStatic
     fun isPhotoMissing(lastUploadError: String?): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueIsPhotoMissing(lastUploadError)?.let { return it }
+        }
         val text = lastUploadError?.trim().orEmpty()
         if (text.isEmpty()) return false
         return text.contains(PHOTO_MISSING_MESSAGE, ignoreCase = true) ||
@@ -65,6 +71,9 @@ object CluePhotoUploadPolicy {
 
     @JvmStatic
     fun descriptionWithLostPhotoNote(description: String?): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueDescriptionWithLostPhoto(description)?.let { return it }
+        }
         val base = description?.trim().orEmpty()
         if (descriptionNotesLostPhoto(base)) return base
         return if (base.isEmpty()) PHOTO_LOST_DESCRIPTION_NOTE else "$base\n\n$PHOTO_LOST_DESCRIPTION_NOTE"
@@ -78,6 +87,9 @@ object CluePhotoUploadPolicy {
     /** Seconds for the media `/data` HTTP call from JPEG byte length. */
     @JvmStatic
     fun photoUploadTimeoutSeconds(jpegBytes: Int): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.cluePhotoTimeoutSeconds(jpegBytes)?.let { return it }
+        }
         val bytes = max(0, jpegBytes)
         val megabytes = bytes / (1024.0 * 1024.0)
         val scaled = PHOTO_TIMEOUT_BASE_SECONDS + ceil(megabytes).toInt() * PHOTO_TIMEOUT_PER_MEGABYTE_SECONDS
@@ -87,6 +99,9 @@ object CluePhotoUploadPolicy {
     /** Multi-step publish budget measured from when PublishStoredPhoto starts. */
     @JvmStatic
     fun attemptBudgetSeconds(jpegBytes: Int): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueAttemptBudgetSeconds(jpegBytes)?.let { return it }
+        }
         return min(
             PHOTO_TIMEOUT_CAP_SECONDS + ATTEMPT_BUDGET_OVERHEAD_SECONDS,
             photoUploadTimeoutSeconds(jpegBytes) + ATTEMPT_BUDGET_OVERHEAD_SECONDS,
@@ -102,6 +117,9 @@ object CluePhotoUploadPolicy {
     /** CalTopo rejects re-POSTing an id that already has backend media (common after client timeout). */
     @JvmStatic
     fun isExistingBackendMediaError(statusCode: Int, message: String?): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueExistingBackendMedia(statusCode, message)?.let { return it }
+        }
         if (statusCode != 400) return false
         val text = message.orEmpty()
         return text.contains(EXISTING_BACKEND_MEDIA_TOKEN, ignoreCase = true)
@@ -110,6 +128,9 @@ object CluePhotoUploadPolicy {
     /** Media create/data failed in a way that must not reuse the same media id. */
     @JvmStatic
     fun isAmbiguousMediaState(statusCode: Int, message: String?): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueAmbiguousMediaState(statusCode, message)?.let { return it }
+        }
         val text = message.orEmpty()
         if (text.contains(AMBIGUOUS_MEDIA_STATE_TOKEN, ignoreCase = true)) return true
         return statusCode == 409 && text.contains(EXISTING_BACKEND_MEDIA_TOKEN, ignoreCase = true)
@@ -118,6 +139,9 @@ object CluePhotoUploadPolicy {
     /** Deterministic client errors that will not succeed by blind retry of the same payload. */
     @JvmStatic
     fun isPermanentClientFailure(statusCode: Int): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.cluePermanentClientFailure(statusCode)?.let { return it }
+        }
         return statusCode == 400 || statusCode == 401 || statusCode == 403 || statusCode == 404 ||
             statusCode == 409 || statusCode == 410 || statusCode == 413 || statusCode == 422
     }
@@ -131,6 +155,9 @@ object CluePhotoUploadPolicy {
     /** Plain-language last-error text for the pending-clues sheet. */
     @JvmStatic
     fun plainUploadError(raw: String?): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.cluePlainUploadError(raw)?.let { return it }
+        }
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return "Waiting to upload"
         if (text.contains(NEEDS_ATTENTION_MESSAGE, ignoreCase = true)) {

@@ -28,6 +28,14 @@ public enum ClueUploadConfirmation: Sendable {
         partsReconciled: Bool,
         hasLegacyCaltopoIds: Bool = false
     ) -> Bool {
+        if CoreFlags.clues,
+           let rust = R2cNative.clueIsConfirmed(
+            uploadState: uploadState.rawValue,
+            partsReconciled: partsReconciled,
+            hasLegacyIds: hasLegacyCaltopoIds
+           ) {
+            return rust
+        }
         if partsReconciled { return true }
         if uploadState == .published { return true }
         guard hasLegacyCaltopoIds else { return false }
@@ -45,6 +53,14 @@ public enum ClueUploadConfirmation: Sendable {
         confirmed: Bool,
         remotelyDeleted: Bool
     ) -> Bool {
+        if CoreFlags.clues,
+           let rust = R2cNative.clueMayAutoUpload(
+            uploadState: uploadState.rawValue,
+            confirmed: confirmed,
+            remotelyDeleted: remotelyDeleted
+           ) {
+            return rust
+        }
         if confirmed || remotelyDeleted { return false }
         switch uploadState {
         case .pending, .failed, .uploading:
@@ -62,6 +78,16 @@ public enum ClueUploadConfirmation: Sendable {
         mediaPresent: Bool,
         linkPresent: Bool
     ) -> ProbeDecision {
+        if CoreFlags.clues,
+           let rust = R2cNative.clueDecideProbe(
+            confirmed: confirmed,
+            marker: markerPresent,
+            media: mediaPresent,
+            link: linkPresent
+           ),
+           let decision = ProbeDecision(rawValue: rust) {
+            return decision
+        }
         let allPresent = markerPresent && mediaPresent && linkPresent
         if confirmed {
             if allPresent { return .confirmReconciled }

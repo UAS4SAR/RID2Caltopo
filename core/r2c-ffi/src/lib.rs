@@ -1488,3 +1488,192 @@ pub fn tracker_enrollment_reauth_url(body: String) -> Option<String> {
 pub fn tracker_http_error_reauth_url(status: i64, body: String) -> Option<String> {
     r2c_core::tracker_wire::http_error_reauth_url(status, &body)
 }
+
+pub fn clue_photo_timeout_seconds(jpeg_bytes: i32) -> i32 {
+    r2c_core::clues::photo_upload_timeout_seconds(jpeg_bytes)
+}
+pub fn clue_attempt_budget_seconds(jpeg_bytes: i32) -> i32 {
+    r2c_core::clues::attempt_budget_seconds(jpeg_bytes)
+}
+pub fn clue_stops_auto_retry(last_upload_error: Option<String>) -> bool {
+    r2c_core::clues::stops_auto_retry(last_upload_error.as_deref())
+}
+pub fn clue_is_photo_missing(last_upload_error: Option<String>) -> bool {
+    r2c_core::clues::is_photo_missing(last_upload_error.as_deref())
+}
+pub fn clue_description_with_lost_photo(description: Option<String>) -> String {
+    r2c_core::clues::description_with_lost_photo_note(description.as_deref())
+}
+pub fn clue_existing_backend_media(status: i32, message: Option<String>) -> bool {
+    r2c_core::clues::is_existing_backend_media_error(status, message.as_deref())
+}
+pub fn clue_ambiguous_media_state(status: i32, message: Option<String>) -> bool {
+    r2c_core::clues::is_ambiguous_media_state(status, message.as_deref())
+}
+pub fn clue_permanent_client_failure(status: i32) -> bool {
+    r2c_core::clues::is_permanent_client_failure(status)
+}
+pub fn clue_plain_upload_error(raw: Option<String>) -> String {
+    r2c_core::clues::plain_upload_error(raw.as_deref())
+}
+pub fn clue_failure_fingerprint(status: i32, message: Option<String>) -> String {
+    r2c_core::clues::permanent_failure_fingerprint(status, message.as_deref())
+}
+pub fn clue_backoff_delay_ms(attempt_index: i32) -> i64 {
+    r2c_core::clues::backoff_delay_ms(attempt_index)
+}
+pub fn clue_is_confirmed(upload_state: String, parts_reconciled: bool, has_legacy_ids: bool) -> bool {
+    r2c_core::clues::is_confirmed(&upload_state, parts_reconciled, has_legacy_ids)
+}
+pub fn clue_may_auto_upload(upload_state: String, confirmed: bool, remotely_deleted: bool) -> bool {
+    r2c_core::clues::may_auto_upload(&upload_state, confirmed, remotely_deleted)
+}
+pub fn clue_decide_probe(confirmed: bool, marker: bool, media: bool, link: bool) -> String {
+    r2c_core::clues::decide_probe(confirmed, marker, media, link).to_string()
+}
+pub fn clue_needs_auto_reverify(upload_state: String, parts_reconciled: bool) -> bool {
+    r2c_core::clues::needs_auto_reverify(&upload_state, parts_reconciled)
+}
+pub fn clue_wake_start_owner(owner_active: bool) -> bool {
+    r2c_core::clues::wake_start_owner(owner_active)
+}
+pub fn clue_folder_id_for_send(
+    initial_read_completed: bool,
+    cached: Option<String>,
+    ensured: Option<String>,
+) -> Option<String> {
+    r2c_core::clues::folder_id_for_send(initial_read_completed, cached.as_deref(), ensured.as_deref())
+}
+pub fn clue_normalized_folder_name(name: Option<String>) -> String {
+    r2c_core::clues::normalized_track_folder_name(name.as_deref())
+}
+pub fn clue_folder_titles_match(title: Option<String>, expected: Option<String>) -> bool {
+    r2c_core::clues::folder_titles_match(title.as_deref(), expected.as_deref())
+}
+pub fn clue_archive_folder_name(track_folder_name: Option<String>, day_stamp: String) -> String {
+    r2c_core::clues::archive_folder_name(track_folder_name.as_deref(), &day_stamp)
+}
+pub fn clue_media_id(marker_id: String) -> String {
+    r2c_core::clues::clue_media_id(&marker_id)
+}
+pub fn clue_link_id(marker_id: String) -> String {
+    r2c_core::clues::clue_link_id(&marker_id)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn clue_marker_json(
+    marker_id: String,
+    title: String,
+    description: String,
+    created_ms: i64,
+    lat: f64,
+    lon: f64,
+    folder_id: Option<String>,
+) -> String {
+    r2c_core::clues::marker_json(
+        &marker_id,
+        &title,
+        &description,
+        created_ms,
+        lat,
+        lon,
+        folder_id.as_deref(),
+    )
+}
+pub fn clue_media_json(creator: String) -> String {
+    r2c_core::clues::media_json(&creator)
+}
+pub fn clue_media_data_json(creator: String, base64_jpeg: String) -> String {
+    r2c_core::clues::media_data_json(&creator, &base64_jpeg)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn clue_link_json(
+    link_id: String,
+    marker_id: String,
+    media_id: String,
+    title: String,
+    description: String,
+    created_ms: i64,
+    lat: f64,
+    lon: f64,
+) -> String {
+    r2c_core::clues::link_json(&link_id, &marker_id, &media_id, &title, &description, created_ms, lat, lon)
+}
+pub fn clue_live_track_json(
+    live_track_id: String,
+    label: String,
+    folder_id: Option<String>,
+    description: Option<String>,
+    device_id: String,
+    zone_id: Option<String>,
+) -> String {
+    r2c_core::clues::live_track_json(
+        &live_track_id,
+        &label,
+        folder_id.as_deref(),
+        description.as_deref(),
+        &device_id,
+        zone_id.as_deref(),
+    )
+}
+pub fn clue_folder_json(title: String, visible: bool, label_visible: bool) -> String {
+    r2c_core::clues::folder_json(&title, visible, label_visible)
+}
+pub fn clue_shape_archive_json(
+    shape_id: String,
+    title: String,
+    folder_id: String,
+    updated: String,
+    coordinates_json: String,
+) -> String {
+    r2c_core::clues::shape_archive_json(&shape_id, &title, &folder_id, &updated, &coordinates_json)
+}
+pub fn clue_archive_confirmed(decision: String, archive_confirmed: bool, has_archive_id: bool) -> bool {
+    r2c_core::clues::archive_confirmed(&decision, archive_confirmed, has_archive_id)
+}
+pub fn clue_may_auto_archive(confirmed: bool, remotely_deleted: bool) -> bool {
+    r2c_core::clues::may_auto_archive(confirmed, remotely_deleted)
+}
+pub fn clue_shows_in_awaiting_inbox(decision: String, confirmed: bool) -> bool {
+    r2c_core::clues::shows_in_awaiting_inbox(&decision, confirmed)
+}
+pub fn clue_may_attach_live_track(id: String, created_by_this_tablet: bool, already_archived: bool) -> bool {
+    r2c_core::clues::may_attach_live_track(&id, created_by_this_tablet, already_archived)
+}
+pub fn clue_shape_id_for_archive(
+    current_id: String,
+    created_by_this_tablet: bool,
+    already_archived: bool,
+    minted: String,
+) -> String {
+    r2c_core::clues::shape_id_for_archive(&current_id, created_by_this_tablet, already_archived, &minted)
+}
+pub fn clue_flight_already_started(publication_started: bool, interrupted_present: bool) -> bool {
+    r2c_core::clues::flight_already_started(publication_started, interrupted_present)
+}
+pub fn clue_restart_should_recover(started_on_map: bool, journal_point_count: i32, live_track_id: String) -> bool {
+    r2c_core::clues::restart_should_recover(started_on_map, journal_point_count, &live_track_id)
+}
+pub fn clue_restart_upload_once(may_auto_publish: bool, requires_hold: bool) -> bool {
+    r2c_core::clues::restart_upload_once(may_auto_publish, requires_hold)
+}
+pub fn clue_awaiting_finish_decision(
+    decision: String,
+    map_nonempty: bool,
+    publication_started: bool,
+    ownership_review: bool,
+    automatic_blocked: bool,
+) -> String {
+    r2c_core::clues::awaiting_finish_decision(
+        &decision,
+        map_nonempty,
+        publication_started,
+        ownership_review,
+        automatic_blocked,
+    )
+}
+pub fn clue_awaiting_operator_decision(map_present: bool) -> String {
+    r2c_core::clues::awaiting_operator_decision(map_present).to_string()
+}
+pub fn clue_awaiting_publication_id(decision: String, map_matches: bool, flight_id: String) -> Option<String> {
+    r2c_core::clues::awaiting_publication_id(&decision, map_matches, &flight_id)
+}

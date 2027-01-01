@@ -675,4 +675,236 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func cluePhotoTimeoutSeconds(_ jpegBytes: Int32) -> Int32? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.cluePhotoTimeoutSeconds(jpegBytes: jpegBytes)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAttemptBudgetSeconds(_ jpegBytes: Int32) -> Int32? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAttemptBudgetSeconds(jpegBytes: jpegBytes)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueStopsAutoRetry(_ lastUploadError: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueStopsAutoRetry(lastUploadError: lastUploadError)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueIsPhotoMissing(_ lastUploadError: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueIsPhotoMissing(lastUploadError: lastUploadError)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueDescriptionWithLostPhoto(_ description: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueDescriptionWithLostPhoto(description: description)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueExistingBackendMedia(status: Int32, message: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueExistingBackendMedia(status: status, message: message)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueAmbiguousMediaState(status: Int32, message: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueAmbiguousMediaState(status: status, message: message)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func cluePermanentClientFailure(_ status: Int32) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.cluePermanentClientFailure(status: status)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func cluePlainUploadError(_ raw: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.cluePlainUploadError(raw: raw)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueBackoffDelayMs(_ attemptIndex: Int32) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueBackoffDelayMs(attemptIndex: attemptIndex)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueIsConfirmed(uploadState: String, partsReconciled: Bool, hasLegacyIds: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueIsConfirmed(uploadState: uploadState, partsReconciled: partsReconciled, hasLegacyIds: hasLegacyIds)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueMayAutoUpload(uploadState: String, confirmed: Bool, remotelyDeleted: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueMayAutoUpload(uploadState: uploadState, confirmed: confirmed, remotelyDeleted: remotelyDeleted)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueDecideProbe(confirmed: Bool, marker: Bool, media: Bool, link: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueDecideProbe(confirmed: confirmed, marker: marker, media: media, link: link)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueNeedsAutoReverify(uploadState: String, partsReconciled: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueNeedsAutoReverify(uploadState: uploadState, partsReconciled: partsReconciled)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueWakeStartOwner(_ ownerActive: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueWakeStartOwner(ownerActive: ownerActive)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueFolderIdForSend(initialReadCompleted: Bool, cached: String?, ensured: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueFolderIdForSend(initialReadCompleted: initialReadCompleted, cached: cached, ensured: ensured)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueNormalizedFolderName(_ name: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueNormalizedFolderName(name: name)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueFolderTitlesMatch(title: String?, expected: String?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueFolderTitlesMatch(title: title, expected: expected)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueArchiveFolderName(trackFolderName: String?, dayStamp: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueArchiveFolderName(trackFolderName: trackFolderName, dayStamp: dayStamp)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueMarkerJson(markerId: String, title: String, description: String, createdMs: Int64, lat: Double, lon: Double, folderId: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueMarkerJson(markerId: markerId, title: title, description: description, createdMs: createdMs, lat: lat, lon: lon, folderId: folderId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueMediaJson(_ creator: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueMediaJson(creator: creator)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueMediaDataJson(creator: String, base64Jpeg: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueMediaDataJson(creator: creator, base64Jpeg: base64Jpeg)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueLinkJson(linkId: String, markerId: String, mediaId: String, title: String, description: String, createdMs: Int64, lat: Double, lon: Double) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueLinkJson(linkId: linkId, markerId: markerId, mediaId: mediaId, title: title, description: description, createdMs: createdMs, lat: lat, lon: lon)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueLiveTrackJson(liveTrackId: String, label: String, folderId: String?, description: String?, deviceId: String, zoneId: String?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueLiveTrackJson(liveTrackId: liveTrackId, label: label, folderId: folderId, description: description, deviceId: deviceId, zoneId: zoneId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueFolderJson(title: String, visible: Bool, labelVisible: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueFolderJson(title: title, visible: visible, labelVisible: labelVisible)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueShapeArchiveJson(shapeId: shapeId, title: title, folderId: folderId, updated: updated, coordinatesJson: coordinatesJson)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueFlightAlreadyStarted(publicationStarted: Bool, interruptedPresent: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueFlightAlreadyStarted(publicationStarted: publicationStarted, interruptedPresent: interruptedPresent)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueRestartShouldRecover(startedOnMap: Bool, journalPointCount: Int32, liveTrackId: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueRestartShouldRecover(startedOnMap: startedOnMap, journalPointCount: journalPointCount, liveTrackId: liveTrackId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func clueRestartUploadOnce(mayAutoPublish: Bool, requiresHold: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.clueRestartUploadOnce(mayAutoPublish: mayAutoPublish, requiresHold: requiresHold)
+        #else
+        return nil
+        #endif
+    }
 }

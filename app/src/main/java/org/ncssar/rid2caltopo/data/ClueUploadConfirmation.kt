@@ -34,6 +34,9 @@ internal object ClueUploadConfirmation {
         partsReconciled: Boolean,
         hasLegacyCaltopoIds: Boolean = false,
     ): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueIsConfirmed(uploadState, partsReconciled, hasLegacyCaltopoIds)?.let { return it }
+        }
         if (partsReconciled) return true
         if (uploadState.equals("published", ignoreCase = true)) return true
         // Older indexes may retain a success marker id without uploadState=published.
@@ -49,6 +52,9 @@ internal object ClueUploadConfirmation {
         confirmed: Boolean,
         remotelyDeleted: Boolean,
     ): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueMayAutoUpload(uploadState, confirmed, remotelyDeleted)?.let { return it }
+        }
         if (confirmed || remotelyDeleted) return false
         return uploadState == "pending" || uploadState == "failed" || uploadState == "uploading"
     }
@@ -63,6 +69,15 @@ internal object ClueUploadConfirmation {
         mediaPresent: Boolean,
         linkPresent: Boolean,
     ): ProbeDecision {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            when (org.ncssar.rid2caltopo.core.R2cNative.clueDecideProbe(confirmed, markerPresent, mediaPresent, linkPresent)) {
+                "confirmReconciled" -> return ProbeDecision.ConfirmReconciled
+                "markRemotelyDeleted" -> return ProbeDecision.MarkRemotelyDeleted
+                "leaveAlone" -> return ProbeDecision.LeaveAlone
+                "mayAutoUpload" -> return ProbeDecision.MayAutoUpload
+                "repairPartial" -> return ProbeDecision.RepairPartial
+            }
+        }
         val allPresent = markerPresent && mediaPresent && linkPresent
         if (confirmed) {
             if (allPresent) return ProbeDecision.ConfirmReconciled

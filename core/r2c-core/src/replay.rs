@@ -510,6 +510,88 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_clue_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let blank = |value: &str| -> Option<String> {
+            if value == "-" {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        };
+        let ok = match parts.first().copied() {
+            Some("timeout") if parts.len() >= 3 => {
+                crate::clues::photo_upload_timeout_seconds(parts[1].parse().unwrap_or(0))
+                    == parts[2].parse().unwrap_or(-1)
+            }
+            Some("budget") if parts.len() >= 3 => {
+                crate::clues::attempt_budget_seconds(parts[1].parse().unwrap_or(0))
+                    == parts[2].parse().unwrap_or(-1)
+            }
+            Some("backoff") if parts.len() >= 3 => {
+                crate::clues::backoff_delay_ms(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("probe") if parts.len() >= 6 => {
+                crate::clues::decide_probe(parts[1] == "1", parts[2] == "1", parts[3] == "1", parts[4] == "1")
+                    == parts[5]
+            }
+            Some("folder") if parts.len() >= 4 => {
+                crate::clues::folder_titles_match(Some(parts[1]), Some(parts[2])) == (parts[3] == "1")
+            }
+            Some("send") if parts.len() >= 5 => {
+                crate::clues::folder_id_for_send(
+                    parts[1] == "1",
+                    blank(parts[2]).as_deref(),
+                    blank(parts[3]).as_deref(),
+                ) == blank(parts[4])
+            }
+            Some("marker") if parts.len() >= 2 => crate::clues::marker_json(
+                "m1", "Clue", "note", 10, 39.0, -75.0, None,
+            )
+            .starts_with(parts[1]),
+            Some("live") if parts.len() >= 2 => crate::clues::live_track_json(
+                "track", "Drone", None, None, "FLEET:key-remote", Some("zone"),
+            )
+            .contains(parts[1]),
+            Some("restart") if parts.len() >= 5 => {
+                crate::clues::restart_should_recover(parts[1] == "1", parts[2].parse().unwrap_or(0), parts[3])
+                    == (parts[4] == "1")
+            }
+            Some("finish") if parts.len() >= 7 => {
+                crate::clues::awaiting_finish_decision(
+                    parts[1],
+                    parts[2] == "1",
+                    parts[3] == "1",
+                    parts[4] == "1",
+                    parts[5] == "1",
+                ) == parts[6]
+            }
+            _ => false,
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_stage6_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

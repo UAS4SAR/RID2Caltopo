@@ -1482,11 +1482,19 @@ public class CaltopoMap {
     }
 
     static String normalizedTrackFolderName(@Nullable String name) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueNormalizedFolderName(name);
+            if (rust != null) return rust;
+        }
         return name == null || name.trim().isEmpty() ? "Drone Tracks" : name.trim();
     }
 
     /** Trimmed, case-insensitive folder title match for connect adoption. */
     static boolean folderTitlesMatch(@Nullable String title, @Nullable String expected) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueFolderTitlesMatch(title, expected);
+            if (rust != null) return rust;
+        }
         if (title == null || expected == null) return false;
         String left = title.trim();
         String right = expected.trim();
@@ -1495,6 +1503,10 @@ public class CaltopoMap {
 
     static String archiveFolderName(String trackFolderName, Date date) {
         SimpleDateFormat formatter = new SimpleDateFormat("ddMMM", Locale.US);
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueArchiveFolderName(trackFolderName, formatter.format(date));
+            if (rust != null) return rust;
+        }
         return normalizedTrackFolderName(trackFolderName) + " " + formatter.format(date);
     }
 

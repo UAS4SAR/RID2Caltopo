@@ -17,6 +17,9 @@ public enum ClueUploadWakeGate: Sendable {
     }
 
     public static func decide(ownerActive: Bool, inFlightIds: [String]) -> Decision {
+        if CoreFlags.clues, let start = R2cNative.clueWakeStartOwner(ownerActive), start {
+            return Decision(startOwner: true)
+        }
         if !ownerActive { return Decision(startOwner: true) }
         let ids = inFlightIds.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if ids.isEmpty {

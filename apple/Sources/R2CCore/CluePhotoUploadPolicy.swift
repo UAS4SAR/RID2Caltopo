@@ -31,6 +31,9 @@ public enum CluePhotoUploadPolicy {
 
     /// True when auto-upload must stop and wait for an explicit operator action.
     public static func stopsAutoRetry(_ lastUploadError: String?) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.clueStopsAutoRetry(lastUploadError) {
+            return rust
+        }
         let text = (lastUploadError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return false }
         if text.localizedCaseInsensitiveContains(needsAttentionMessage) { return true }
@@ -40,6 +43,9 @@ public enum CluePhotoUploadPolicy {
 
     /// True when the last-error text means the JPEG is gone (pending-row badge / marker-only).
     public static func isPhotoMissing(_ lastUploadError: String?) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.clueIsPhotoMissing(lastUploadError) {
+            return rust
+        }
         let text = (lastUploadError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return false }
         if text.localizedCaseInsensitiveContains(photoMissingMessage) { return true }
@@ -54,6 +60,9 @@ public enum CluePhotoUploadPolicy {
     }
 
     public static func descriptionWithLostPhotoNote(_ description: String?) -> String {
+        if CoreFlags.clues, let rust = R2cNative.clueDescriptionWithLostPhoto(description) {
+            return rust
+        }
         let base = (description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if descriptionNotesLostPhoto(base) { return base }
         if base.isEmpty { return photoLostDescriptionNote }
@@ -62,6 +71,9 @@ public enum CluePhotoUploadPolicy {
 
     /// Seconds for the media `/data` HTTP call from JPEG byte length.
     public static func photoUploadTimeoutSeconds(jpegBytes: Int) -> TimeInterval {
+        if CoreFlags.clues, let rust = R2cNative.cluePhotoTimeoutSeconds(Int32(jpegBytes)) {
+            return TimeInterval(rust)
+        }
         let bytes = max(0, jpegBytes)
         let megabytes = Double(bytes) / (1024.0 * 1024.0)
         let scaled = photoTimeoutBaseSeconds + ceil(megabytes) * photoTimeoutPerMegabyteSeconds
@@ -70,7 +82,10 @@ public enum CluePhotoUploadPolicy {
 
     /// Multi-step publish budget measured from when the first clue request is sent.
     public static func attemptBudgetSeconds(jpegBytes: Int) -> TimeInterval {
-        min(
+        if CoreFlags.clues, let rust = R2cNative.clueAttemptBudgetSeconds(Int32(jpegBytes)) {
+            return TimeInterval(rust)
+        }
+        return min(
             photoTimeoutCapSeconds + attemptBudgetOverheadSeconds,
             photoUploadTimeoutSeconds(jpegBytes: jpegBytes) + attemptBudgetOverheadSeconds
         )
@@ -83,6 +98,9 @@ public enum CluePhotoUploadPolicy {
 
     /// CalTopo rejects re-POSTing an id that already has backend media (common after client timeout).
     public static func isExistingBackendMediaError(statusCode: Int, message: String?) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.clueExistingBackendMedia(status: Int32(statusCode), message: message) {
+            return rust
+        }
         guard statusCode == 400 else { return false }
         let text = message ?? ""
         return text.range(of: existingBackendMediaToken, options: .caseInsensitive) != nil
@@ -90,6 +108,9 @@ public enum CluePhotoUploadPolicy {
 
     /// Media create/data failed in a way that must not reuse the same media id.
     public static func isAmbiguousMediaState(statusCode: Int, message: String?) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.clueAmbiguousMediaState(status: Int32(statusCode), message: message) {
+            return rust
+        }
         let text = message ?? ""
         if text.range(of: ambiguousMediaStateToken, options: .caseInsensitive) != nil { return true }
         if statusCode == 409 && text.range(of: existingBackendMediaToken, options: .caseInsensitive) != nil {
@@ -100,6 +121,9 @@ public enum CluePhotoUploadPolicy {
 
     /// Deterministic client errors that will not succeed by blind retry of the same payload.
     public static func isPermanentClientFailure(statusCode: Int) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.cluePermanentClientFailure(Int32(statusCode)) {
+            return rust
+        }
         switch statusCode {
         case 400, 401, 403, 404, 409, 410, 413, 422: return true
         default: return false
@@ -114,6 +138,9 @@ public enum CluePhotoUploadPolicy {
 
     /// Plain-language last-error text for the pending-clues sheet.
     public static func plainUploadError(_ raw: String?) -> String {
+        if CoreFlags.clues, let rust = R2cNative.cluePlainUploadError(raw) {
+            return rust
+        }
         let text = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return "Waiting to upload" }
         if text.localizedCaseInsensitiveContains(needsAttentionMessage) {

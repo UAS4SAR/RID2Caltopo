@@ -16,6 +16,11 @@ internal object ClueUploadWakeGate {
     )
 
     fun decide(ownerActive: Boolean, inFlightIds: Collection<String>): Decision {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueWakeStartOwner(ownerActive)?.let { start ->
+                if (start) return Decision(startOwner = true)
+            }
+        }
         if (!ownerActive) return Decision(startOwner = true)
         val ids = inFlightIds.filter { it.isNotBlank() }
         return if (ids.isEmpty()) {

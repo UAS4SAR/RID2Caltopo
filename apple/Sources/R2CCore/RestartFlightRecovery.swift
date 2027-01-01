@@ -34,7 +34,14 @@ public enum RestartFlightRecovery {
     /// the first load marks every saved row finished, and that must not retire a journal
     /// before the flight file is written.
     public static func flightAlreadyStarted(publicationStarted: Bool, interruptedRecordPresent: Bool) -> Bool {
-        publicationStarted || interruptedRecordPresent
+        if CoreFlags.clues,
+           let rust = R2cNative.clueFlightAlreadyStarted(
+            publicationStarted: publicationStarted,
+            interruptedPresent: interruptedRecordPresent
+           ) {
+            return rust
+        }
+        return publicationStarted || interruptedRecordPresent
     }
 
     public static func decide(
@@ -45,11 +52,29 @@ public enum RestartFlightRecovery {
         ownership: FlightOwnershipContext,
         startedOnMap: Bool
     ) -> Decision? {
+        if CoreFlags.clues,
+           let recover = R2cNative.clueRestartShouldRecover(
+            startedOnMap: startedOnMap,
+            journalPointCount: Int32(journalPointCount),
+            liveTrackId: liveTrackID
+           ),
+           !recover {
+            return nil
+        }
         guard startedOnMap, journalPointCount > 0 else { return nil }
         let id = liveTrackID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return nil }
         _ = interruptedPointCount
-        let upload = ownership.mayAutoPublish && !ownership.requiresHold
+        let upload: Bool
+        if CoreFlags.clues,
+           let rust = R2cNative.clueRestartUploadOnce(
+            mayAutoPublish: ownership.mayAutoPublish,
+            requiresHold: ownership.requiresHold
+           ) {
+            upload = rust
+        } else {
+            upload = ownership.mayAutoPublish && !ownership.requiresHold
+        }
         return Decision(
             filePointCount: journalPointCount,
             uploadOnce: upload,

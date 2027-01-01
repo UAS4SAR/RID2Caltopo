@@ -951,6 +951,11 @@ public class CaltopoSession {
 			prop.put("labelVisible", contentLabelsVisible);
 			top.put("type", "Feature");
 			top.put("properties", prop);
+            if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueFolderJson(
+                        folderName, contentsVisible, contentLabelsVisible);
+                if (rust != null) top = new JSONObject(rust);
+            }
 		} catch (Exception e) {
 			CTError(TAG, "addFolder() raised." + " (" + e.getClass().getSimpleName() + ")");
 			return null;
@@ -1265,6 +1270,12 @@ public class CaltopoSession {
 			top.put("id", liveTrackId);
 			top.put("type", "Feature");
 			top.put("properties", prop);
+            if (org.ncssar.rid2caltopo.core.CoreFlags.clues && lineProp == LiveTrackLineProp) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueLiveTrackJson(
+                        liveTrackId, label, folderId, description,
+                        liveTrackDeviceId(deviceId, CaltopoClient.GetConnectKey()), zoneId);
+                if (rust != null) top = new JSONObject(rust);
+            }
 		} catch (Exception e) {
 			CTError(TAG, "startLiveTrack(): raised." + " (" + e.getClass().getSimpleName() + ")");
 			return null;
@@ -2040,13 +2051,38 @@ public class CaltopoSession {
         return outer;
     }
 
+    private static JSONObject clueMediaPayload(String mediaOwner) throws Exception {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMediaJson(mediaOwner);
+            if (rust != null) return new JSONObject(rust);
+        }
+        return new JSONObject().put("properties", new JSONObject().put("creator", mediaOwner));
+    }
+
+    private static JSONObject clueMediaDataPayload(String mediaOwner, byte[] jpeg) throws Exception {
+        String encoded = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP);
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMediaDataJson(mediaOwner, encoded);
+            if (rust != null) return new JSONObject(rust);
+        }
+        return new JSONObject().put("creator", mediaOwner).put("data", encoded);
+    }
+
     /** Deterministic media id for a clue marker (override stored on the record when regenerated). */
     public static String defaultStoredPhotoMediaId(String markerId) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMediaId(markerId);
+            if (rust != null) return rust;
+        }
         return UUID.nameUUIDFromBytes((markerId + ":media").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     }
 
     /** Deterministic MapMediaObject id for a clue marker. */
     public static String defaultStoredPhotoLinkId(String markerId) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueLinkId(markerId);
+            if (rust != null) return rust;
+        }
         return UUID.nameUUIDFromBytes((markerId + ":link").getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     }
 
@@ -2109,6 +2145,11 @@ public class CaltopoSession {
                     props.put("folderId", folderId);
                 }
                 JSONObject marker = new JSONObject().put("id", markerId).put("type", "Feature").put("geometry", geometry).put("properties", props);
+                if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                    String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMarkerJson(
+                            markerId, title, description, createdAt, lat, lng, folderId);
+                    if (rust != null) marker = new JSONObject(rust);
+                }
                 result = PhotoOp(personal, teamId, CtsMethod_t.POST, CALTOPO_MAP_API_V1 + mapId + "/Marker/" + markerId,
                         marker, false, null, CluePhotoUploadPolicy.JSON_TIMEOUT_SECONDS, "marker-post");
                 boolean markerPresent = result.success();
@@ -2139,7 +2180,7 @@ public class CaltopoSession {
                         result = existing;
                     } else if (existing.responseCode == 400 || existing.responseCode == 404) {
                         result = PhotoOp(personal, teamId, CtsMethod_t.POST, CALTOPO_MEDIA_API_V1 + mediaId,
-                            new JSONObject().put("properties", new JSONObject().put("creator", mediaOwner)), false,
+                            clueMediaPayload(mediaOwner), false,
                             null, CluePhotoUploadPolicy.JSON_TIMEOUT_SECONDS, "media-post");
                         if (!result.success() && isExistingBackendMediaConflict(result)) {
                             // Timed-out create may have landed, or CalTopo retained a bad id.
@@ -2167,8 +2208,7 @@ public class CaltopoSession {
                 if (result.success() && !mediaReady) {
                     int photoTimeout = CluePhotoUploadPolicy.photoUploadTimeoutSeconds(jpeg == null ? 0 : jpeg.length);
                     result = PhotoOp(personal, teamId, CtsMethod_t.POST, CALTOPO_MEDIA_API_V1 + mediaId + "/data",
-                        new JSONObject().put("creator", mediaOwner).put("data",
-                                android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)),
+                        clueMediaDataPayload(mediaOwner, jpeg),
                         false, null, photoTimeout, "data-post");
                     if (!result.success() && isExistingBackendMediaConflict(result)) {
                         CaltopoOp recovered = PhotoOp(personal, teamId, CtsMethod_t.GET, CALTOPO_MEDIA_API_V1 + mediaId,
@@ -2205,8 +2245,14 @@ public class CaltopoSession {
                         JSONObject linkProps = new JSONObject().put("class", "MapMediaObject").put("title", title)
                             .put("description", description).put("parentId", "Marker:" + markerId).put("backendMediaId", mediaId)
                             .put("created", createdAt).put("marker-symbol", "aperture");
+                        JSONObject linkBody = new JSONObject().put("id", linkId).put("type", "Feature").put("geometry", geometry).put("properties", linkProps);
+                        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueLinkJson(
+                                    linkId, markerId, mediaId, title, description, createdAt, lat, lng);
+                            if (rust != null) linkBody = new JSONObject(rust);
+                        }
                         result = PhotoOp(personal, teamId, CtsMethod_t.POST, CALTOPO_MAP_API_V1 + mapId + "/MapMediaObject/" + linkId,
-                            new JSONObject().put("id", linkId).put("type", "Feature").put("geometry", geometry).put("properties", linkProps),
+                            linkBody,
                             false, null, CluePhotoUploadPolicy.JSON_TIMEOUT_SECONDS, "link");
                         if (!result.success()) {
                             CTWarn(TAG, "PublishStoredPhoto() MapMediaObject POST code=" + result.responseCode +

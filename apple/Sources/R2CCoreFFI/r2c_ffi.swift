@@ -5464,6 +5464,345 @@ public func carryRotationTier(newSrc: Int32, freshTier: Int32, links: [RotationL
     )
 })
 }
+public func clueAmbiguousMediaState(status: Int32, message: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_ambiguous_media_state(
+        FfiConverterInt32.lower(status),
+        FfiConverterOptionString.lower(message),$0
+    )
+})
+}
+public func clueArchiveConfirmed(decision: String, archiveConfirmed: Bool, hasArchiveId: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_archive_confirmed(
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(archiveConfirmed),
+        FfiConverterBool.lower(hasArchiveId),$0
+    )
+})
+}
+public func clueArchiveFolderName(trackFolderName: String?, dayStamp: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_archive_folder_name(
+        FfiConverterOptionString.lower(trackFolderName),
+        FfiConverterString.lower(dayStamp),$0
+    )
+})
+}
+public func clueAttemptBudgetSeconds(jpegBytes: Int32) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(
+        FfiConverterInt32.lower(jpegBytes),$0
+    )
+})
+}
+public func clueAwaitingFinishDecision(decision: String, mapNonempty: Bool, publicationStarted: Bool, ownershipReview: Bool, automaticBlocked: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(mapNonempty),
+        FfiConverterBool.lower(publicationStarted),
+        FfiConverterBool.lower(ownershipReview),
+        FfiConverterBool.lower(automaticBlocked),$0
+    )
+})
+}
+public func clueAwaitingOperatorDecision(mapPresent: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_operator_decision(
+        FfiConverterBool.lower(mapPresent),$0
+    )
+})
+}
+public func clueAwaitingPublicationId(decision: String, mapMatches: Bool, flightId: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_awaiting_publication_id(
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(mapMatches),
+        FfiConverterString.lower(flightId),$0
+    )
+})
+}
+public func clueBackoffDelayMs(attemptIndex: Int32) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_backoff_delay_ms(
+        FfiConverterInt32.lower(attemptIndex),$0
+    )
+})
+}
+public func clueDecideProbe(confirmed: Bool, marker: Bool, media: Bool, link: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_decide_probe(
+        FfiConverterBool.lower(confirmed),
+        FfiConverterBool.lower(marker),
+        FfiConverterBool.lower(media),
+        FfiConverterBool.lower(link),$0
+    )
+})
+}
+public func clueDescriptionWithLostPhoto(description: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_description_with_lost_photo(
+        FfiConverterOptionString.lower(description),$0
+    )
+})
+}
+public func clueExistingBackendMedia(status: Int32, message: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_existing_backend_media(
+        FfiConverterInt32.lower(status),
+        FfiConverterOptionString.lower(message),$0
+    )
+})
+}
+public func clueFailureFingerprint(status: Int32, message: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_failure_fingerprint(
+        FfiConverterInt32.lower(status),
+        FfiConverterOptionString.lower(message),$0
+    )
+})
+}
+public func clueFlightAlreadyStarted(publicationStarted: Bool, interruptedPresent: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_flight_already_started(
+        FfiConverterBool.lower(publicationStarted),
+        FfiConverterBool.lower(interruptedPresent),$0
+    )
+})
+}
+public func clueFolderIdForSend(initialReadCompleted: Bool, cached: String?, ensured: String?) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_folder_id_for_send(
+        FfiConverterBool.lower(initialReadCompleted),
+        FfiConverterOptionString.lower(cached),
+        FfiConverterOptionString.lower(ensured),$0
+    )
+})
+}
+public func clueFolderJson(title: String, visible: Bool, labelVisible: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_folder_json(
+        FfiConverterString.lower(title),
+        FfiConverterBool.lower(visible),
+        FfiConverterBool.lower(labelVisible),$0
+    )
+})
+}
+public func clueFolderTitlesMatch(title: String?, expected: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_folder_titles_match(
+        FfiConverterOptionString.lower(title),
+        FfiConverterOptionString.lower(expected),$0
+    )
+})
+}
+public func clueIsConfirmed(uploadState: String, partsReconciled: Bool, hasLegacyIds: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_is_confirmed(
+        FfiConverterString.lower(uploadState),
+        FfiConverterBool.lower(partsReconciled),
+        FfiConverterBool.lower(hasLegacyIds),$0
+    )
+})
+}
+public func clueIsPhotoMissing(lastUploadError: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_is_photo_missing(
+        FfiConverterOptionString.lower(lastUploadError),$0
+    )
+})
+}
+public func clueLinkId(markerId: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_link_id(
+        FfiConverterString.lower(markerId),$0
+    )
+})
+}
+public func clueLinkJson(linkId: String, markerId: String, mediaId: String, title: String, description: String, createdMs: Int64, lat: Double, lon: Double) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_link_json(
+        FfiConverterString.lower(linkId),
+        FfiConverterString.lower(markerId),
+        FfiConverterString.lower(mediaId),
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(description),
+        FfiConverterInt64.lower(createdMs),
+        FfiConverterDouble.lower(lat),
+        FfiConverterDouble.lower(lon),$0
+    )
+})
+}
+public func clueLiveTrackJson(liveTrackId: String, label: String, folderId: String?, description: String?, deviceId: String, zoneId: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_live_track_json(
+        FfiConverterString.lower(liveTrackId),
+        FfiConverterString.lower(label),
+        FfiConverterOptionString.lower(folderId),
+        FfiConverterOptionString.lower(description),
+        FfiConverterString.lower(deviceId),
+        FfiConverterOptionString.lower(zoneId),$0
+    )
+})
+}
+public func clueMarkerJson(markerId: String, title: String, description: String, createdMs: Int64, lat: Double, lon: Double, folderId: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_marker_json(
+        FfiConverterString.lower(markerId),
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(description),
+        FfiConverterInt64.lower(createdMs),
+        FfiConverterDouble.lower(lat),
+        FfiConverterDouble.lower(lon),
+        FfiConverterOptionString.lower(folderId),$0
+    )
+})
+}
+public func clueMayAttachLiveTrack(id: String, createdByThisTablet: Bool, alreadyArchived: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_may_attach_live_track(
+        FfiConverterString.lower(id),
+        FfiConverterBool.lower(createdByThisTablet),
+        FfiConverterBool.lower(alreadyArchived),$0
+    )
+})
+}
+public func clueMayAutoArchive(confirmed: Bool, remotelyDeleted: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_may_auto_archive(
+        FfiConverterBool.lower(confirmed),
+        FfiConverterBool.lower(remotelyDeleted),$0
+    )
+})
+}
+public func clueMayAutoUpload(uploadState: String, confirmed: Bool, remotelyDeleted: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_may_auto_upload(
+        FfiConverterString.lower(uploadState),
+        FfiConverterBool.lower(confirmed),
+        FfiConverterBool.lower(remotelyDeleted),$0
+    )
+})
+}
+public func clueMediaDataJson(creator: String, base64Jpeg: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_media_data_json(
+        FfiConverterString.lower(creator),
+        FfiConverterString.lower(base64Jpeg),$0
+    )
+})
+}
+public func clueMediaId(markerId: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_media_id(
+        FfiConverterString.lower(markerId),$0
+    )
+})
+}
+public func clueMediaJson(creator: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_media_json(
+        FfiConverterString.lower(creator),$0
+    )
+})
+}
+public func clueNeedsAutoReverify(uploadState: String, partsReconciled: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_needs_auto_reverify(
+        FfiConverterString.lower(uploadState),
+        FfiConverterBool.lower(partsReconciled),$0
+    )
+})
+}
+public func clueNormalizedFolderName(name: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_normalized_folder_name(
+        FfiConverterOptionString.lower(name),$0
+    )
+})
+}
+public func cluePermanentClientFailure(status: Int32) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_permanent_client_failure(
+        FfiConverterInt32.lower(status),$0
+    )
+})
+}
+public func cluePhotoTimeoutSeconds(jpegBytes: Int32) -> Int32 {
+    return try!  FfiConverterInt32.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_photo_timeout_seconds(
+        FfiConverterInt32.lower(jpegBytes),$0
+    )
+})
+}
+public func cluePlainUploadError(raw: String?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_plain_upload_error(
+        FfiConverterOptionString.lower(raw),$0
+    )
+})
+}
+public func clueRestartShouldRecover(startedOnMap: Bool, journalPointCount: Int32, liveTrackId: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_restart_should_recover(
+        FfiConverterBool.lower(startedOnMap),
+        FfiConverterInt32.lower(journalPointCount),
+        FfiConverterString.lower(liveTrackId),$0
+    )
+})
+}
+public func clueRestartUploadOnce(mayAutoPublish: Bool, requiresHold: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_restart_upload_once(
+        FfiConverterBool.lower(mayAutoPublish),
+        FfiConverterBool.lower(requiresHold),$0
+    )
+})
+}
+public func clueShapeArchiveJson(shapeId: String, title: String, folderId: String, updated: String, coordinatesJson: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_shape_archive_json(
+        FfiConverterString.lower(shapeId),
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(folderId),
+        FfiConverterString.lower(updated),
+        FfiConverterString.lower(coordinatesJson),$0
+    )
+})
+}
+public func clueShapeIdForArchive(currentId: String, createdByThisTablet: Bool, alreadyArchived: Bool, minted: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_shape_id_for_archive(
+        FfiConverterString.lower(currentId),
+        FfiConverterBool.lower(createdByThisTablet),
+        FfiConverterBool.lower(alreadyArchived),
+        FfiConverterString.lower(minted),$0
+    )
+})
+}
+public func clueShowsInAwaitingInbox(decision: String, confirmed: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_shows_in_awaiting_inbox(
+        FfiConverterString.lower(decision),
+        FfiConverterBool.lower(confirmed),$0
+    )
+})
+}
+public func clueStopsAutoRetry(lastUploadError: String?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_stops_auto_retry(
+        FfiConverterOptionString.lower(lastUploadError),$0
+    )
+})
+}
+public func clueWakeStartOwner(ownerActive: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_clue_wake_start_owner(
+        FfiConverterBool.lower(ownerActive),$0
+    )
+})
+}
 public func coverageCellIndex(lat: Double, lon: Double, originLat: Double, originLon: Double, cellM: Double) -> CellIndex {
     return try!  FfiConverterTypeCellIndex.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_coverage_cell_index(
@@ -6310,6 +6649,126 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_ambiguous_media_state() != 33371) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_archive_confirmed() != 12075) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_archive_folder_name() != 8733) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds() != 30468) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision() != 47250) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision() != 51337) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_awaiting_publication_id() != 46505) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_backoff_delay_ms() != 15640) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_decide_probe() != 64619) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_description_with_lost_photo() != 22351) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_existing_backend_media() != 23322) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_failure_fingerprint() != 23091) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_flight_already_started() != 57613) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_folder_id_for_send() != 64620) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_folder_json() != 20101) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_folder_titles_match() != 10208) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_is_confirmed() != 40269) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_is_photo_missing() != 56269) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_link_id() != 3969) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_link_json() != 2061) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_live_track_json() != 32706) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_marker_json() != 29418) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_may_attach_live_track() != 51026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_may_auto_archive() != 36263) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_may_auto_upload() != 48442) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_media_data_json() != 23681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_media_id() != 16132) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_media_json() != 56581) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_needs_auto_reverify() != 27845) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_normalized_folder_name() != 17517) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_permanent_client_failure() != 1724) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_photo_timeout_seconds() != 3854) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_plain_upload_error() != 10238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_restart_should_recover() != 41588) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_restart_upload_once() != 42018) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 2523) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive() != 21714) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_shows_in_awaiting_inbox() != 41542) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_stops_auto_retry() != 64836) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_clue_wake_start_owner() != 27207) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176) {

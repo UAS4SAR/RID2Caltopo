@@ -7,6 +7,9 @@ package org.ncssar.rid2caltopo.data
  */
 internal object CluePartsReconcilePolicy {
     fun needsAutoReverify(uploadState: String, partsReconciled: Boolean): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueNeedsAutoReverify(uploadState, partsReconciled)?.let { return it }
+        }
         if (uploadState != "published") return false
         return !partsReconciled
     }

@@ -18,6 +18,9 @@ internal object TrackArchiveConfirmation {
         archiveConfirmed: Boolean,
         hasArchiveId: Boolean = false,
     ): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            org.ncssar.rid2caltopo.core.R2cNative.clueArchiveConfirmed(decision, archiveConfirmed, hasArchiveId)?.let { return it }
+        }
         if (archiveConfirmed) return true
         if (decision.equals("published", ignoreCase = true)) return true
         return hasArchiveId

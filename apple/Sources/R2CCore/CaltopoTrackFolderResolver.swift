@@ -131,7 +131,11 @@ public actor CaltopoTrackFolderResolver {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "ddMMM"
-        return normalizedTrackFolderName(trackFolderName) + " " + formatter.string(from: date)
+        let day = formatter.string(from: date)
+        if CoreFlags.clues, let rust = R2cNative.clueArchiveFolderName(trackFolderName: trackFolderName, dayStamp: day) {
+            return rust
+        }
+        return normalizedTrackFolderName(trackFolderName) + " " + day
     }
 
     /// Calendar day used for "Drone Tracks &lt;ddMMM&gt;": earliest observation, else fallback.
@@ -176,6 +180,9 @@ public actor CaltopoTrackFolderResolver {
 
     /// Match CalTopo folder titles by trimmed, case-insensitive comparison.
     public static func folderTitlesMatch(_ title: String, expected: String) -> Bool {
+        if CoreFlags.clues, let rust = R2cNative.clueFolderTitlesMatch(title: title, expected: expected) {
+            return rust
+        }
         let left = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let right = expected.trimmingCharacters(in: .whitespacesAndNewlines)
         return left.compare(right, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
@@ -200,6 +207,9 @@ public actor CaltopoTrackFolderResolver {
     }
 
     private static func normalizedTrackFolderName(_ value: String) -> String {
+        if CoreFlags.clues, let rust = R2cNative.clueNormalizedFolderName(value) {
+            return rust
+        }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Drone Tracks" : trimmed
     }

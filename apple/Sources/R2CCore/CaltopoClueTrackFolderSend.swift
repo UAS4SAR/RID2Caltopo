@@ -34,6 +34,13 @@ public enum CaltopoClueTrackFolderSend {
         cachedFolderID: String?,
         ensuredFolderID: String?
     ) -> String? {
+        if CoreFlags.clues, R2cNative.clueNormalizedFolderName("Drone Tracks") != nil {
+            return R2cNative.clueFolderIdForSend(
+                initialReadCompleted: initialReadCompleted,
+                cached: cachedFolderID,
+                ensured: ensuredFolderID
+            )
+        }
         if let cached = normalized(cachedFolderID) {
             return cached
         }

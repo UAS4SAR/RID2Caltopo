@@ -562,6 +562,206 @@ RustBuffer uniffi_r2c_ffi_fn_func_btrx_parse_health(RustBuffer payload, RustCall
 int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fresh_tier, RustBuffer links, RustBuffer previous, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AMBIGUOUS_MEDIA_STATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AMBIGUOUS_MEDIA_STATE
+int8_t uniffi_r2c_ffi_fn_func_clue_ambiguous_media_state(int32_t status, RustBuffer message, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ARCHIVE_CONFIRMED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ARCHIVE_CONFIRMED
+int8_t uniffi_r2c_ffi_fn_func_clue_archive_confirmed(RustBuffer decision, int8_t archive_confirmed, int8_t has_archive_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ARCHIVE_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ARCHIVE_FOLDER_NAME
+RustBuffer uniffi_r2c_ffi_fn_func_clue_archive_folder_name(RustBuffer track_folder_name, RustBuffer day_stamp, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ATTEMPT_BUDGET_SECONDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_ATTEMPT_BUDGET_SECONDS
+int32_t uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(int32_t jpeg_bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_FINISH_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_FINISH_DECISION
+RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(RustBuffer decision, int8_t map_nonempty, int8_t publication_started, int8_t ownership_review, int8_t automatic_blocked, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_OPERATOR_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_OPERATOR_DECISION
+RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_operator_decision(int8_t map_present, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_PUBLICATION_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_AWAITING_PUBLICATION_ID
+RustBuffer uniffi_r2c_ffi_fn_func_clue_awaiting_publication_id(RustBuffer decision, int8_t map_matches, RustBuffer flight_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_BACKOFF_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_BACKOFF_DELAY_MS
+int64_t uniffi_r2c_ffi_fn_func_clue_backoff_delay_ms(int32_t attempt_index, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_DECIDE_PROBE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_DECIDE_PROBE
+RustBuffer uniffi_r2c_ffi_fn_func_clue_decide_probe(int8_t confirmed, int8_t marker, int8_t media, int8_t link, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_DESCRIPTION_WITH_LOST_PHOTO
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_DESCRIPTION_WITH_LOST_PHOTO
+RustBuffer uniffi_r2c_ffi_fn_func_clue_description_with_lost_photo(RustBuffer description, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_EXISTING_BACKEND_MEDIA
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_EXISTING_BACKEND_MEDIA
+int8_t uniffi_r2c_ffi_fn_func_clue_existing_backend_media(int32_t status, RustBuffer message, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FAILURE_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FAILURE_FINGERPRINT
+RustBuffer uniffi_r2c_ffi_fn_func_clue_failure_fingerprint(int32_t status, RustBuffer message, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FLIGHT_ALREADY_STARTED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FLIGHT_ALREADY_STARTED
+int8_t uniffi_r2c_ffi_fn_func_clue_flight_already_started(int8_t publication_started, int8_t interrupted_present, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_ID_FOR_SEND
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_ID_FOR_SEND
+RustBuffer uniffi_r2c_ffi_fn_func_clue_folder_id_for_send(int8_t initial_read_completed, RustBuffer cached, RustBuffer ensured, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_folder_json(RustBuffer title, int8_t visible, int8_t label_visible, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_TITLES_MATCH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_FOLDER_TITLES_MATCH
+int8_t uniffi_r2c_ffi_fn_func_clue_folder_titles_match(RustBuffer title, RustBuffer expected, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_IS_CONFIRMED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_IS_CONFIRMED
+int8_t uniffi_r2c_ffi_fn_func_clue_is_confirmed(RustBuffer upload_state, int8_t parts_reconciled, int8_t has_legacy_ids, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_IS_PHOTO_MISSING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_IS_PHOTO_MISSING
+int8_t uniffi_r2c_ffi_fn_func_clue_is_photo_missing(RustBuffer last_upload_error, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LINK_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LINK_ID
+RustBuffer uniffi_r2c_ffi_fn_func_clue_link_id(RustBuffer marker_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LINK_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LINK_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_link_json(RustBuffer link_id, RustBuffer marker_id, RustBuffer media_id, RustBuffer title, RustBuffer description, int64_t created_ms, double lat, double lon, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LIVE_TRACK_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_LIVE_TRACK_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_live_track_json(RustBuffer live_track_id, RustBuffer label, RustBuffer folder_id, RustBuffer description, RustBuffer device_id, RustBuffer zone_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MARKER_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MARKER_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_marker_json(RustBuffer marker_id, RustBuffer title, RustBuffer description, int64_t created_ms, double lat, double lon, RustBuffer folder_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_ATTACH_LIVE_TRACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_ATTACH_LIVE_TRACK
+int8_t uniffi_r2c_ffi_fn_func_clue_may_attach_live_track(RustBuffer id, int8_t created_by_this_tablet, int8_t already_archived, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_AUTO_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_AUTO_ARCHIVE
+int8_t uniffi_r2c_ffi_fn_func_clue_may_auto_archive(int8_t confirmed, int8_t remotely_deleted, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_AUTO_UPLOAD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MAY_AUTO_UPLOAD
+int8_t uniffi_r2c_ffi_fn_func_clue_may_auto_upload(RustBuffer upload_state, int8_t confirmed, int8_t remotely_deleted, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_DATA_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_DATA_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_media_data_json(RustBuffer creator, RustBuffer base64_jpeg, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_ID
+RustBuffer uniffi_r2c_ffi_fn_func_clue_media_id(RustBuffer marker_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_MEDIA_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_media_json(RustBuffer creator, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_NEEDS_AUTO_REVERIFY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_NEEDS_AUTO_REVERIFY
+int8_t uniffi_r2c_ffi_fn_func_clue_needs_auto_reverify(RustBuffer upload_state, int8_t parts_reconciled, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_NORMALIZED_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_NORMALIZED_FOLDER_NAME
+RustBuffer uniffi_r2c_ffi_fn_func_clue_normalized_folder_name(RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PERMANENT_CLIENT_FAILURE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PERMANENT_CLIENT_FAILURE
+int8_t uniffi_r2c_ffi_fn_func_clue_permanent_client_failure(int32_t status, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PHOTO_TIMEOUT_SECONDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PHOTO_TIMEOUT_SECONDS
+int32_t uniffi_r2c_ffi_fn_func_clue_photo_timeout_seconds(int32_t jpeg_bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PLAIN_UPLOAD_ERROR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_PLAIN_UPLOAD_ERROR
+RustBuffer uniffi_r2c_ffi_fn_func_clue_plain_upload_error(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_RESTART_SHOULD_RECOVER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_RESTART_SHOULD_RECOVER
+int8_t uniffi_r2c_ffi_fn_func_clue_restart_should_recover(int8_t started_on_map, int32_t journal_point_count, RustBuffer live_track_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_RESTART_UPLOAD_ONCE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_RESTART_UPLOAD_ONCE
+int8_t uniffi_r2c_ffi_fn_func_clue_restart_upload_once(int8_t may_auto_publish, int8_t requires_hold, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ARCHIVE_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ARCHIVE_JSON
+RustBuffer uniffi_r2c_ffi_fn_func_clue_shape_archive_json(RustBuffer shape_id, RustBuffer title, RustBuffer folder_id, RustBuffer updated, RustBuffer coordinates_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ID_FOR_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHAPE_ID_FOR_ARCHIVE
+RustBuffer uniffi_r2c_ffi_fn_func_clue_shape_id_for_archive(RustBuffer current_id, int8_t created_by_this_tablet, int8_t already_archived, RustBuffer minted, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHOWS_IN_AWAITING_INBOX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_SHOWS_IN_AWAITING_INBOX
+int8_t uniffi_r2c_ffi_fn_func_clue_shows_in_awaiting_inbox(RustBuffer decision, int8_t confirmed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_STOPS_AUTO_RETRY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_STOPS_AUTO_RETRY
+int8_t uniffi_r2c_ffi_fn_func_clue_stops_auto_retry(RustBuffer last_upload_error, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_WAKE_START_OWNER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CLUE_WAKE_START_OWNER
+int8_t uniffi_r2c_ffi_fn_func_clue_wake_start_owner(int8_t owner_active, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_COVERAGE_CELL_INDEX
 RustBuffer uniffi_r2c_ffi_fn_func_coverage_cell_index(double lat, double lon, double origin_lat, double origin_lon, double cell_m, RustCallStatus *_Nonnull out_status
@@ -1332,6 +1532,246 @@ uint16_t uniffi_r2c_ffi_checksum_func_btrx_parse_health(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CARRY_ROTATION_TIER
 uint16_t uniffi_r2c_ffi_checksum_func_carry_rotation_tier(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AMBIGUOUS_MEDIA_STATE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AMBIGUOUS_MEDIA_STATE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_ambiguous_media_state(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ARCHIVE_CONFIRMED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ARCHIVE_CONFIRMED
+uint16_t uniffi_r2c_ffi_checksum_func_clue_archive_confirmed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ARCHIVE_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ARCHIVE_FOLDER_NAME
+uint16_t uniffi_r2c_ffi_checksum_func_clue_archive_folder_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ATTEMPT_BUDGET_SECONDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_ATTEMPT_BUDGET_SECONDS
+uint16_t uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_FINISH_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_FINISH_DECISION
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_OPERATOR_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_OPERATOR_DECISION
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_PUBLICATION_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_AWAITING_PUBLICATION_ID
+uint16_t uniffi_r2c_ffi_checksum_func_clue_awaiting_publication_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_BACKOFF_DELAY_MS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_BACKOFF_DELAY_MS
+uint16_t uniffi_r2c_ffi_checksum_func_clue_backoff_delay_ms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_DECIDE_PROBE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_DECIDE_PROBE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_decide_probe(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_DESCRIPTION_WITH_LOST_PHOTO
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_DESCRIPTION_WITH_LOST_PHOTO
+uint16_t uniffi_r2c_ffi_checksum_func_clue_description_with_lost_photo(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_EXISTING_BACKEND_MEDIA
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_EXISTING_BACKEND_MEDIA
+uint16_t uniffi_r2c_ffi_checksum_func_clue_existing_backend_media(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FAILURE_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FAILURE_FINGERPRINT
+uint16_t uniffi_r2c_ffi_checksum_func_clue_failure_fingerprint(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FLIGHT_ALREADY_STARTED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FLIGHT_ALREADY_STARTED
+uint16_t uniffi_r2c_ffi_checksum_func_clue_flight_already_started(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_ID_FOR_SEND
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_ID_FOR_SEND
+uint16_t uniffi_r2c_ffi_checksum_func_clue_folder_id_for_send(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_folder_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_TITLES_MATCH
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_FOLDER_TITLES_MATCH
+uint16_t uniffi_r2c_ffi_checksum_func_clue_folder_titles_match(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_IS_CONFIRMED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_IS_CONFIRMED
+uint16_t uniffi_r2c_ffi_checksum_func_clue_is_confirmed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_IS_PHOTO_MISSING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_IS_PHOTO_MISSING
+uint16_t uniffi_r2c_ffi_checksum_func_clue_is_photo_missing(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LINK_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LINK_ID
+uint16_t uniffi_r2c_ffi_checksum_func_clue_link_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LINK_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LINK_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_link_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LIVE_TRACK_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_LIVE_TRACK_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_live_track_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MARKER_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MARKER_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_marker_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_ATTACH_LIVE_TRACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_ATTACH_LIVE_TRACK
+uint16_t uniffi_r2c_ffi_checksum_func_clue_may_attach_live_track(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_AUTO_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_AUTO_ARCHIVE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_may_auto_archive(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_AUTO_UPLOAD
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MAY_AUTO_UPLOAD
+uint16_t uniffi_r2c_ffi_checksum_func_clue_may_auto_upload(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_DATA_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_DATA_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_media_data_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_ID
+uint16_t uniffi_r2c_ffi_checksum_func_clue_media_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_MEDIA_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_media_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_NEEDS_AUTO_REVERIFY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_NEEDS_AUTO_REVERIFY
+uint16_t uniffi_r2c_ffi_checksum_func_clue_needs_auto_reverify(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_NORMALIZED_FOLDER_NAME
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_NORMALIZED_FOLDER_NAME
+uint16_t uniffi_r2c_ffi_checksum_func_clue_normalized_folder_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PERMANENT_CLIENT_FAILURE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PERMANENT_CLIENT_FAILURE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_permanent_client_failure(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PHOTO_TIMEOUT_SECONDS
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PHOTO_TIMEOUT_SECONDS
+uint16_t uniffi_r2c_ffi_checksum_func_clue_photo_timeout_seconds(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PLAIN_UPLOAD_ERROR
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_PLAIN_UPLOAD_ERROR
+uint16_t uniffi_r2c_ffi_checksum_func_clue_plain_upload_error(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_RESTART_SHOULD_RECOVER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_RESTART_SHOULD_RECOVER
+uint16_t uniffi_r2c_ffi_checksum_func_clue_restart_should_recover(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_RESTART_UPLOAD_ONCE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_RESTART_UPLOAD_ONCE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_restart_upload_once(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHAPE_ARCHIVE_JSON
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHAPE_ARCHIVE_JSON
+uint16_t uniffi_r2c_ffi_checksum_func_clue_shape_archive_json(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHAPE_ID_FOR_ARCHIVE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHAPE_ID_FOR_ARCHIVE
+uint16_t uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHOWS_IN_AWAITING_INBOX
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_SHOWS_IN_AWAITING_INBOX
+uint16_t uniffi_r2c_ffi_checksum_func_clue_shows_in_awaiting_inbox(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_STOPS_AUTO_RETRY
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_STOPS_AUTO_RETRY
+uint16_t uniffi_r2c_ffi_checksum_func_clue_stops_auto_retry(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_WAKE_START_OWNER
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CLUE_WAKE_START_OWNER
+uint16_t uniffi_r2c_ffi_checksum_func_clue_wake_start_owner(void
     
 );
 #endif

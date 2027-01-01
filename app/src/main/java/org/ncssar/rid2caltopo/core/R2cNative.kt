@@ -312,6 +312,63 @@ object R2cNative {
         call { uniffi.r2c_ffi.trackerEnrollmentReauthUrl(body) }
     fun trackerHttpErrorReauthUrl(status: Long, body: String): String? =
         call { uniffi.r2c_ffi.trackerHttpErrorReauthUrl(status, body) }
+    fun cluePhotoTimeoutSeconds(jpegBytes: Int): Int? = call { uniffi.r2c_ffi.cluePhotoTimeoutSeconds(jpegBytes) }
+    fun clueAttemptBudgetSeconds(jpegBytes: Int): Int? = call { uniffi.r2c_ffi.clueAttemptBudgetSeconds(jpegBytes) }
+    fun clueStopsAutoRetry(lastUploadError: String?): Boolean? = call { uniffi.r2c_ffi.clueStopsAutoRetry(lastUploadError) }
+    fun clueIsPhotoMissing(lastUploadError: String?): Boolean? = call { uniffi.r2c_ffi.clueIsPhotoMissing(lastUploadError) }
+    fun clueDescriptionWithLostPhoto(description: String?): String? = call { uniffi.r2c_ffi.clueDescriptionWithLostPhoto(description) }
+    fun clueExistingBackendMedia(status: Int, message: String?): Boolean? = call { uniffi.r2c_ffi.clueExistingBackendMedia(status, message) }
+    fun clueAmbiguousMediaState(status: Int, message: String?): Boolean? = call { uniffi.r2c_ffi.clueAmbiguousMediaState(status, message) }
+    fun cluePermanentClientFailure(status: Int): Boolean? = call { uniffi.r2c_ffi.cluePermanentClientFailure(status) }
+    fun cluePlainUploadError(raw: String?): String? = call { uniffi.r2c_ffi.cluePlainUploadError(raw) }
+    fun clueFailureFingerprint(status: Int, message: String?): String? = call { uniffi.r2c_ffi.clueFailureFingerprint(status, message) }
+    fun clueBackoffDelayMs(attemptIndex: Int): Long? = call { uniffi.r2c_ffi.clueBackoffDelayMs(attemptIndex) }
+    fun clueIsConfirmed(uploadState: String, partsReconciled: Boolean, hasLegacyIds: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueIsConfirmed(uploadState, partsReconciled, hasLegacyIds) }
+    fun clueMayAutoUpload(uploadState: String, confirmed: Boolean, remotelyDeleted: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueMayAutoUpload(uploadState, confirmed, remotelyDeleted) }
+    fun clueDecideProbe(confirmed: Boolean, marker: Boolean, media: Boolean, link: Boolean): String? =
+        call { uniffi.r2c_ffi.clueDecideProbe(confirmed, marker, media, link) }
+    fun clueNeedsAutoReverify(uploadState: String, partsReconciled: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueNeedsAutoReverify(uploadState, partsReconciled) }
+    fun clueWakeStartOwner(ownerActive: Boolean): Boolean? = call { uniffi.r2c_ffi.clueWakeStartOwner(ownerActive) }
+    fun clueFolderIdForSend(initialReadCompleted: Boolean, cached: String?, ensured: String?): String? =
+        call { uniffi.r2c_ffi.clueFolderIdForSend(initialReadCompleted, cached, ensured) }
+    fun clueNormalizedFolderName(name: String?): String? = call { uniffi.r2c_ffi.clueNormalizedFolderName(name) }
+    fun clueFolderTitlesMatch(title: String?, expected: String?): Boolean? = call { uniffi.r2c_ffi.clueFolderTitlesMatch(title, expected) }
+    fun clueArchiveFolderName(trackFolderName: String?, dayStamp: String): String? =
+        call { uniffi.r2c_ffi.clueArchiveFolderName(trackFolderName, dayStamp) }
+    fun clueMediaId(markerId: String): String? = call { uniffi.r2c_ffi.clueMediaId(markerId) }
+    fun clueLinkId(markerId: String): String? = call { uniffi.r2c_ffi.clueLinkId(markerId) }
+    fun clueMarkerJson(markerId: String, title: String, description: String, createdMs: Long, lat: Double, lon: Double, folderId: String?): String? =
+        call { uniffi.r2c_ffi.clueMarkerJson(markerId, title, description, createdMs, lat, lon, folderId) }
+    fun clueMediaJson(creator: String): String? = call { uniffi.r2c_ffi.clueMediaJson(creator) }
+    fun clueMediaDataJson(creator: String, base64Jpeg: String): String? = call { uniffi.r2c_ffi.clueMediaDataJson(creator, base64Jpeg) }
+    fun clueLinkJson(linkId: String, markerId: String, mediaId: String, title: String, description: String, createdMs: Long, lat: Double, lon: Double): String? =
+        call { uniffi.r2c_ffi.clueLinkJson(linkId, markerId, mediaId, title, description, createdMs, lat, lon) }
+    fun clueLiveTrackJson(liveTrackId: String, label: String, folderId: String?, description: String?, deviceId: String, zoneId: String?): String? =
+        call { uniffi.r2c_ffi.clueLiveTrackJson(liveTrackId, label, folderId, description, deviceId, zoneId) }
+    fun clueFolderJson(title: String, visible: Boolean, labelVisible: Boolean): String? =
+        call { uniffi.r2c_ffi.clueFolderJson(title, visible, labelVisible) }
+    fun clueArchiveConfirmed(decision: String, archiveConfirmed: Boolean, hasArchiveId: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueArchiveConfirmed(decision, archiveConfirmed, hasArchiveId) }
+    fun clueMayAutoArchive(confirmed: Boolean, remotelyDeleted: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueMayAutoArchive(confirmed, remotelyDeleted) }
+    fun clueShowsInAwaitingInbox(decision: String, confirmed: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueShowsInAwaitingInbox(decision, confirmed) }
+    fun clueMayAttachLiveTrack(id: String, createdByThisTablet: Boolean, alreadyArchived: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueMayAttachLiveTrack(id, createdByThisTablet, alreadyArchived) }
+    fun clueShapeIdForArchive(currentId: String, createdByThisTablet: Boolean, alreadyArchived: Boolean, minted: String): String? =
+        call { uniffi.r2c_ffi.clueShapeIdForArchive(currentId, createdByThisTablet, alreadyArchived, minted) }
+    fun clueFlightAlreadyStarted(publicationStarted: Boolean, interruptedPresent: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueFlightAlreadyStarted(publicationStarted, interruptedPresent) }
+    fun clueRestartShouldRecover(startedOnMap: Boolean, journalPointCount: Int, liveTrackId: String): Boolean? =
+        call { uniffi.r2c_ffi.clueRestartShouldRecover(startedOnMap, journalPointCount, liveTrackId) }
+    fun clueRestartUploadOnce(mayAutoPublish: Boolean, requiresHold: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.clueRestartUploadOnce(mayAutoPublish, requiresHold) }
+    fun clueAwaitingFinishDecision(decision: String, mapNonempty: Boolean, publicationStarted: Boolean, ownershipReview: Boolean, automaticBlocked: Boolean): String? =
+        call { uniffi.r2c_ffi.clueAwaitingFinishDecision(decision, mapNonempty, publicationStarted, ownershipReview, automaticBlocked) }
+    fun clueAwaitingOperatorDecision(mapPresent: Boolean): String? = call { uniffi.r2c_ffi.clueAwaitingOperatorDecision(mapPresent) }
 
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null

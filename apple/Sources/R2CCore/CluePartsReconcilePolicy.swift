@@ -5,6 +5,10 @@ import Foundation
 /// for clues still pending confirmation — never for already-reconciled rows.
 public enum CluePartsReconcilePolicy: Sendable {
     public static func needsAutoReverify(uploadState: OperationalClueUploadState, partsReconciled: Bool) -> Bool {
+        if CoreFlags.clues,
+           let rust = R2cNative.clueNeedsAutoReverify(uploadState: uploadState.rawValue, partsReconciled: partsReconciled) {
+            return rust
+        }
         guard uploadState == .published else { return false }
         return !partsReconciled
     }

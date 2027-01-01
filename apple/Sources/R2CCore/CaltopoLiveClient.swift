@@ -1339,6 +1339,35 @@ public actor CaltopoLiveClient {
                 "created": Int64(now.timeIntervalSince1970 * 1_000),
             ],
         ]
+        if CoreFlags.clues,
+           let markerJSON = R2cNative.clueMarkerJson(
+            markerId: markerID,
+            title: clue.title,
+            description: clue.description,
+            createdMs: clue.createdMilliseconds,
+            lat: clue.latitude,
+            lon: clue.longitude,
+            folderId: clue.folderID
+           ),
+           let mediaJSON = R2cNative.clueMediaJson(mediaOwner),
+           let dataJSON = R2cNative.clueMediaDataJson(creator: mediaOwner, base64Jpeg: clue.jpegData.base64EncodedString()),
+           let linkJSON = R2cNative.clueLinkJson(
+            linkId: mediaID,
+            markerId: markerID,
+            mediaId: mediaID,
+            title: clue.title,
+            description: clue.description,
+            createdMs: clue.createdMilliseconds,
+            lat: clue.latitude,
+            lon: clue.longitude
+           ) {
+            return try [
+                makeSignedPostPayload(path: markerPath, payload: markerJSON, now: now),
+                makeSignedPostPayload(path: mediaPath, payload: mediaJSON, now: now),
+                makeSignedPostPayload(path: dataPath, payload: dataJSON, now: now),
+                makeSignedPostPayload(path: linkPath, payload: linkJSON, now: now),
+            ]
+        }
         return try [
             makeSignedPostRequest(path: markerPath, object: markerPayload, now: now),
             makeSignedPostRequest(path: mediaPath, object: mediaPayload, now: now),
@@ -1386,6 +1415,17 @@ public actor CaltopoLiveClient {
     ) throws -> URLRequest {
         guard UUID(uuidString: liveTrackID) != nil else { throw CaltopoLiveClientError.missingLiveTrackID }
         let path = "/api/v1/map/\(configuration.mapID)/LiveTrack/\(liveTrackID)"
+        if CoreFlags.clues,
+           let payload = R2cNative.clueLiveTrackJson(
+            liveTrackId: liveTrackID,
+            label: label,
+            folderId: folderID,
+            description: nil,
+            deviceId: "FLEET:\(effectiveConnectKey)-\(remoteID)",
+            zoneId: nil
+           ) {
+            return try makeSignedPostPayload(path: path, payload: payload, now: now)
+        }
         var properties: [String: Any] = [
             "title": label,
             "stroke-width": 2,
@@ -1435,6 +1475,9 @@ public actor CaltopoLiveClient {
         now: Date
     ) throws -> URLRequest {
         let path = "/api/v1/map/\(configuration.mapID)/Folder"
+        if CoreFlags.clues, let payload = R2cNative.clueFolderJson(title: title, visible: visible, labelVisible: labelVisible) {
+            return try makeSignedPostPayload(path: path, payload: payload, now: now)
+        }
         return try makeSignedPostRequest(
             path: path,
             object: [
@@ -1530,6 +1573,10 @@ public actor CaltopoLiveClient {
     private func makeSignedPostRequest(path: String, object: [String: Any], now: Date) throws -> URLRequest {
         let payloadData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         let payload = String(decoding: payloadData, as: UTF8.self)
+        return try makeSignedPostPayload(path: path, payload: payload, now: now)
+    }
+
+    private func makeSignedPostPayload(path: String, payload: String, now: Date) throws -> URLRequest {
         let expires = Int64(now.timeIntervalSince1970 * 1_000)
             + CaltopoRequestSigner.validityMilliseconds
         let signature = try configuration.personalSessionID == nil ? CaltopoRequestSigner.signature(

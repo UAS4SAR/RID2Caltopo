@@ -1116,6 +1116,86 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1214,6 +1294,86 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_carry_rotation_tier(`newSrc`: Int,`freshTier`: Int,`links`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_r2c_ffi_fn_func_clue_ambiguous_media_state(`status`: Int,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_archive_confirmed(`decision`: RustBuffer.ByValue,`archiveConfirmed`: Byte,`hasArchiveId`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_archive_folder_name(`trackFolderName`: RustBuffer.ByValue,`dayStamp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(`jpegBytes`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(`decision`: RustBuffer.ByValue,`mapNonempty`: Byte,`publicationStarted`: Byte,`ownershipReview`: Byte,`automaticBlocked`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_operator_decision(`mapPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_awaiting_publication_id(`decision`: RustBuffer.ByValue,`mapMatches`: Byte,`flightId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_backoff_delay_ms(`attemptIndex`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    fun uniffi_r2c_ffi_fn_func_clue_decide_probe(`confirmed`: Byte,`marker`: Byte,`media`: Byte,`link`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_description_with_lost_photo(`description`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_existing_backend_media(`status`: Int,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_failure_fingerprint(`status`: Int,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_flight_already_started(`publicationStarted`: Byte,`interruptedPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_folder_id_for_send(`initialReadCompleted`: Byte,`cached`: RustBuffer.ByValue,`ensured`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_folder_json(`title`: RustBuffer.ByValue,`visible`: Byte,`labelVisible`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_folder_titles_match(`title`: RustBuffer.ByValue,`expected`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_is_confirmed(`uploadState`: RustBuffer.ByValue,`partsReconciled`: Byte,`hasLegacyIds`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_is_photo_missing(`lastUploadError`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_link_id(`markerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_link_json(`linkId`: RustBuffer.ByValue,`markerId`: RustBuffer.ByValue,`mediaId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`createdMs`: Long,`lat`: Double,`lon`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_live_track_json(`liveTrackId`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,`folderId`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_marker_json(`markerId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`createdMs`: Long,`lat`: Double,`lon`: Double,`folderId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_may_attach_live_track(`id`: RustBuffer.ByValue,`createdByThisTablet`: Byte,`alreadyArchived`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_may_auto_archive(`confirmed`: Byte,`remotelyDeleted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_may_auto_upload(`uploadState`: RustBuffer.ByValue,`confirmed`: Byte,`remotelyDeleted`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_media_data_json(`creator`: RustBuffer.ByValue,`base64Jpeg`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_media_id(`markerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_media_json(`creator`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_needs_auto_reverify(`uploadState`: RustBuffer.ByValue,`partsReconciled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_normalized_folder_name(`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_permanent_client_failure(`status`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_photo_timeout_seconds(`jpegBytes`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    fun uniffi_r2c_ffi_fn_func_clue_plain_upload_error(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_restart_should_recover(`startedOnMap`: Byte,`journalPointCount`: Int,`liveTrackId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_restart_upload_once(`mayAutoPublish`: Byte,`requiresHold`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_shape_archive_json(`shapeId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`folderId`: RustBuffer.ByValue,`updated`: RustBuffer.ByValue,`coordinatesJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_shape_id_for_archive(`currentId`: RustBuffer.ByValue,`createdByThisTablet`: Byte,`alreadyArchived`: Byte,`minted`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_clue_shows_in_awaiting_inbox(`decision`: RustBuffer.ByValue,`confirmed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_stops_auto_retry(`lastUploadError`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_clue_wake_start_owner(`ownerActive`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_coverage_cell_index(`lat`: Double,`lon`: Double,`originLat`: Double,`originLon`: Double,`cellM`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_coverage_cell_shade(`visiblePpf`: Double,`irPpf`: Double,`requiredPpf`: Double,`requiredIrPpf`: Double,`minDwellSeconds`: Double,`bidirectional`: Byte,`bidirectionalCovered`: Byte,`passes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1520,6 +1680,86 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_carry_rotation_tier(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_ambiguous_media_state(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_archive_confirmed(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_archive_folder_name(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_awaiting_publication_id(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_backoff_delay_ms(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_decide_probe(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_description_with_lost_photo(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_existing_backend_media(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_failure_fingerprint(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_flight_already_started(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_folder_id_for_send(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_folder_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_folder_titles_match(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_is_confirmed(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_is_photo_missing(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_link_id(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_link_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_live_track_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_marker_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_may_attach_live_track(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_may_auto_archive(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_may_auto_upload(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_media_data_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_media_id(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_media_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_needs_auto_reverify(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_normalized_folder_name(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_permanent_client_failure(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_photo_timeout_seconds(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_plain_upload_error(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_restart_should_recover(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_restart_upload_once(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_shape_archive_json(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_shows_in_awaiting_inbox(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_stops_auto_retry(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_clue_wake_start_owner(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_coverage_cell_index(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_coverage_cell_shade(
@@ -1793,6 +2033,126 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_ambiguous_media_state() != 33371.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_archive_confirmed() != 12075.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_archive_folder_name() != 8733.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_attempt_budget_seconds() != 30468.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_finish_decision() != 47250.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_operator_decision() != 51337.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_awaiting_publication_id() != 46505.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_backoff_delay_ms() != 15640.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_decide_probe() != 64619.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_description_with_lost_photo() != 22351.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_existing_backend_media() != 23322.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_failure_fingerprint() != 23091.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_flight_already_started() != 57613.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_folder_id_for_send() != 64620.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_folder_json() != 20101.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_folder_titles_match() != 10208.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_is_confirmed() != 40269.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_is_photo_missing() != 56269.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_link_id() != 3969.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_link_json() != 2061.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_live_track_json() != 32706.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_marker_json() != 29418.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_may_attach_live_track() != 51026.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_may_auto_archive() != 36263.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_may_auto_upload() != 48442.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_media_data_json() != 23681.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_media_id() != 16132.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_media_json() != 56581.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_needs_auto_reverify() != 27845.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_normalized_folder_name() != 17517.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_permanent_client_failure() != 1724.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_photo_timeout_seconds() != 3854.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_plain_upload_error() != 10238.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_restart_should_recover() != 41588.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_restart_upload_once() != 42018.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_shape_archive_json() != 2523.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_shape_id_for_archive() != 21714.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_shows_in_awaiting_inbox() != 41542.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_stops_auto_retry() != 64836.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_clue_wake_start_owner() != 27207.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_coverage_cell_index() != 45176.toShort()) {
@@ -6225,6 +6585,366 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_carry_rotation_tier(
         FfiConverterInt.lower(`newSrc`),FfiConverterInt.lower(`freshTier`),FfiConverterSequenceTypeRotationLink.lower(`links`),FfiConverterSequenceTypeCarryTier.lower(`previous`),_status)
+}
+    )
+    }
+    
+ fun `clueAmbiguousMediaState`(`status`: kotlin.Int, `message`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_ambiguous_media_state(
+        FfiConverterInt.lower(`status`),FfiConverterOptionalString.lower(`message`),_status)
+}
+    )
+    }
+    
+ fun `clueArchiveConfirmed`(`decision`: kotlin.String, `archiveConfirmed`: kotlin.Boolean, `hasArchiveId`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_archive_confirmed(
+        FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`archiveConfirmed`),FfiConverterBoolean.lower(`hasArchiveId`),_status)
+}
+    )
+    }
+    
+ fun `clueArchiveFolderName`(`trackFolderName`: kotlin.String?, `dayStamp`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_archive_folder_name(
+        FfiConverterOptionalString.lower(`trackFolderName`),FfiConverterString.lower(`dayStamp`),_status)
+}
+    )
+    }
+    
+ fun `clueAttemptBudgetSeconds`(`jpegBytes`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_attempt_budget_seconds(
+        FfiConverterInt.lower(`jpegBytes`),_status)
+}
+    )
+    }
+    
+ fun `clueAwaitingFinishDecision`(`decision`: kotlin.String, `mapNonempty`: kotlin.Boolean, `publicationStarted`: kotlin.Boolean, `ownershipReview`: kotlin.Boolean, `automaticBlocked`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_finish_decision(
+        FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`mapNonempty`),FfiConverterBoolean.lower(`publicationStarted`),FfiConverterBoolean.lower(`ownershipReview`),FfiConverterBoolean.lower(`automaticBlocked`),_status)
+}
+    )
+    }
+    
+ fun `clueAwaitingOperatorDecision`(`mapPresent`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_operator_decision(
+        FfiConverterBoolean.lower(`mapPresent`),_status)
+}
+    )
+    }
+    
+ fun `clueAwaitingPublicationId`(`decision`: kotlin.String, `mapMatches`: kotlin.Boolean, `flightId`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_awaiting_publication_id(
+        FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`mapMatches`),FfiConverterString.lower(`flightId`),_status)
+}
+    )
+    }
+    
+ fun `clueBackoffDelayMs`(`attemptIndex`: kotlin.Int): kotlin.Long {
+            return FfiConverterLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_backoff_delay_ms(
+        FfiConverterInt.lower(`attemptIndex`),_status)
+}
+    )
+    }
+    
+ fun `clueDecideProbe`(`confirmed`: kotlin.Boolean, `marker`: kotlin.Boolean, `media`: kotlin.Boolean, `link`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_decide_probe(
+        FfiConverterBoolean.lower(`confirmed`),FfiConverterBoolean.lower(`marker`),FfiConverterBoolean.lower(`media`),FfiConverterBoolean.lower(`link`),_status)
+}
+    )
+    }
+    
+ fun `clueDescriptionWithLostPhoto`(`description`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_description_with_lost_photo(
+        FfiConverterOptionalString.lower(`description`),_status)
+}
+    )
+    }
+    
+ fun `clueExistingBackendMedia`(`status`: kotlin.Int, `message`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_existing_backend_media(
+        FfiConverterInt.lower(`status`),FfiConverterOptionalString.lower(`message`),_status)
+}
+    )
+    }
+    
+ fun `clueFailureFingerprint`(`status`: kotlin.Int, `message`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_failure_fingerprint(
+        FfiConverterInt.lower(`status`),FfiConverterOptionalString.lower(`message`),_status)
+}
+    )
+    }
+    
+ fun `clueFlightAlreadyStarted`(`publicationStarted`: kotlin.Boolean, `interruptedPresent`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_flight_already_started(
+        FfiConverterBoolean.lower(`publicationStarted`),FfiConverterBoolean.lower(`interruptedPresent`),_status)
+}
+    )
+    }
+    
+ fun `clueFolderIdForSend`(`initialReadCompleted`: kotlin.Boolean, `cached`: kotlin.String?, `ensured`: kotlin.String?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_folder_id_for_send(
+        FfiConverterBoolean.lower(`initialReadCompleted`),FfiConverterOptionalString.lower(`cached`),FfiConverterOptionalString.lower(`ensured`),_status)
+}
+    )
+    }
+    
+ fun `clueFolderJson`(`title`: kotlin.String, `visible`: kotlin.Boolean, `labelVisible`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_folder_json(
+        FfiConverterString.lower(`title`),FfiConverterBoolean.lower(`visible`),FfiConverterBoolean.lower(`labelVisible`),_status)
+}
+    )
+    }
+    
+ fun `clueFolderTitlesMatch`(`title`: kotlin.String?, `expected`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_folder_titles_match(
+        FfiConverterOptionalString.lower(`title`),FfiConverterOptionalString.lower(`expected`),_status)
+}
+    )
+    }
+    
+ fun `clueIsConfirmed`(`uploadState`: kotlin.String, `partsReconciled`: kotlin.Boolean, `hasLegacyIds`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_is_confirmed(
+        FfiConverterString.lower(`uploadState`),FfiConverterBoolean.lower(`partsReconciled`),FfiConverterBoolean.lower(`hasLegacyIds`),_status)
+}
+    )
+    }
+    
+ fun `clueIsPhotoMissing`(`lastUploadError`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_is_photo_missing(
+        FfiConverterOptionalString.lower(`lastUploadError`),_status)
+}
+    )
+    }
+    
+ fun `clueLinkId`(`markerId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_link_id(
+        FfiConverterString.lower(`markerId`),_status)
+}
+    )
+    }
+    
+ fun `clueLinkJson`(`linkId`: kotlin.String, `markerId`: kotlin.String, `mediaId`: kotlin.String, `title`: kotlin.String, `description`: kotlin.String, `createdMs`: kotlin.Long, `lat`: kotlin.Double, `lon`: kotlin.Double): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_link_json(
+        FfiConverterString.lower(`linkId`),FfiConverterString.lower(`markerId`),FfiConverterString.lower(`mediaId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`description`),FfiConverterLong.lower(`createdMs`),FfiConverterDouble.lower(`lat`),FfiConverterDouble.lower(`lon`),_status)
+}
+    )
+    }
+    
+ fun `clueLiveTrackJson`(`liveTrackId`: kotlin.String, `label`: kotlin.String, `folderId`: kotlin.String?, `description`: kotlin.String?, `deviceId`: kotlin.String, `zoneId`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_live_track_json(
+        FfiConverterString.lower(`liveTrackId`),FfiConverterString.lower(`label`),FfiConverterOptionalString.lower(`folderId`),FfiConverterOptionalString.lower(`description`),FfiConverterString.lower(`deviceId`),FfiConverterOptionalString.lower(`zoneId`),_status)
+}
+    )
+    }
+    
+ fun `clueMarkerJson`(`markerId`: kotlin.String, `title`: kotlin.String, `description`: kotlin.String, `createdMs`: kotlin.Long, `lat`: kotlin.Double, `lon`: kotlin.Double, `folderId`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_marker_json(
+        FfiConverterString.lower(`markerId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`description`),FfiConverterLong.lower(`createdMs`),FfiConverterDouble.lower(`lat`),FfiConverterDouble.lower(`lon`),FfiConverterOptionalString.lower(`folderId`),_status)
+}
+    )
+    }
+    
+ fun `clueMayAttachLiveTrack`(`id`: kotlin.String, `createdByThisTablet`: kotlin.Boolean, `alreadyArchived`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_may_attach_live_track(
+        FfiConverterString.lower(`id`),FfiConverterBoolean.lower(`createdByThisTablet`),FfiConverterBoolean.lower(`alreadyArchived`),_status)
+}
+    )
+    }
+    
+ fun `clueMayAutoArchive`(`confirmed`: kotlin.Boolean, `remotelyDeleted`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_may_auto_archive(
+        FfiConverterBoolean.lower(`confirmed`),FfiConverterBoolean.lower(`remotelyDeleted`),_status)
+}
+    )
+    }
+    
+ fun `clueMayAutoUpload`(`uploadState`: kotlin.String, `confirmed`: kotlin.Boolean, `remotelyDeleted`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_may_auto_upload(
+        FfiConverterString.lower(`uploadState`),FfiConverterBoolean.lower(`confirmed`),FfiConverterBoolean.lower(`remotelyDeleted`),_status)
+}
+    )
+    }
+    
+ fun `clueMediaDataJson`(`creator`: kotlin.String, `base64Jpeg`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_media_data_json(
+        FfiConverterString.lower(`creator`),FfiConverterString.lower(`base64Jpeg`),_status)
+}
+    )
+    }
+    
+ fun `clueMediaId`(`markerId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_media_id(
+        FfiConverterString.lower(`markerId`),_status)
+}
+    )
+    }
+    
+ fun `clueMediaJson`(`creator`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_media_json(
+        FfiConverterString.lower(`creator`),_status)
+}
+    )
+    }
+    
+ fun `clueNeedsAutoReverify`(`uploadState`: kotlin.String, `partsReconciled`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_needs_auto_reverify(
+        FfiConverterString.lower(`uploadState`),FfiConverterBoolean.lower(`partsReconciled`),_status)
+}
+    )
+    }
+    
+ fun `clueNormalizedFolderName`(`name`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_normalized_folder_name(
+        FfiConverterOptionalString.lower(`name`),_status)
+}
+    )
+    }
+    
+ fun `cluePermanentClientFailure`(`status`: kotlin.Int): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_permanent_client_failure(
+        FfiConverterInt.lower(`status`),_status)
+}
+    )
+    }
+    
+ fun `cluePhotoTimeoutSeconds`(`jpegBytes`: kotlin.Int): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_photo_timeout_seconds(
+        FfiConverterInt.lower(`jpegBytes`),_status)
+}
+    )
+    }
+    
+ fun `cluePlainUploadError`(`raw`: kotlin.String?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_plain_upload_error(
+        FfiConverterOptionalString.lower(`raw`),_status)
+}
+    )
+    }
+    
+ fun `clueRestartShouldRecover`(`startedOnMap`: kotlin.Boolean, `journalPointCount`: kotlin.Int, `liveTrackId`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_restart_should_recover(
+        FfiConverterBoolean.lower(`startedOnMap`),FfiConverterInt.lower(`journalPointCount`),FfiConverterString.lower(`liveTrackId`),_status)
+}
+    )
+    }
+    
+ fun `clueRestartUploadOnce`(`mayAutoPublish`: kotlin.Boolean, `requiresHold`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_restart_upload_once(
+        FfiConverterBoolean.lower(`mayAutoPublish`),FfiConverterBoolean.lower(`requiresHold`),_status)
+}
+    )
+    }
+    
+ fun `clueShapeArchiveJson`(`shapeId`: kotlin.String, `title`: kotlin.String, `folderId`: kotlin.String, `updated`: kotlin.String, `coordinatesJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_shape_archive_json(
+        FfiConverterString.lower(`shapeId`),FfiConverterString.lower(`title`),FfiConverterString.lower(`folderId`),FfiConverterString.lower(`updated`),FfiConverterString.lower(`coordinatesJson`),_status)
+}
+    )
+    }
+    
+ fun `clueShapeIdForArchive`(`currentId`: kotlin.String, `createdByThisTablet`: kotlin.Boolean, `alreadyArchived`: kotlin.Boolean, `minted`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_shape_id_for_archive(
+        FfiConverterString.lower(`currentId`),FfiConverterBoolean.lower(`createdByThisTablet`),FfiConverterBoolean.lower(`alreadyArchived`),FfiConverterString.lower(`minted`),_status)
+}
+    )
+    }
+    
+ fun `clueShowsInAwaitingInbox`(`decision`: kotlin.String, `confirmed`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_shows_in_awaiting_inbox(
+        FfiConverterString.lower(`decision`),FfiConverterBoolean.lower(`confirmed`),_status)
+}
+    )
+    }
+    
+ fun `clueStopsAutoRetry`(`lastUploadError`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_stops_auto_retry(
+        FfiConverterOptionalString.lower(`lastUploadError`),_status)
+}
+    )
+    }
+    
+ fun `clueWakeStartOwner`(`ownerActive`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_clue_wake_start_owner(
+        FfiConverterBoolean.lower(`ownerActive`),_status)
 }
     )
     }
