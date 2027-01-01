@@ -11,6 +11,7 @@ REPLAY="$ROOT/core/target/release/r2c-replay"
 "$REPLAY" protocol "$ROOT/test-fixtures/core/btrx-protocol/vectors.tsv"
 "$REPLAY" stage3b "$ROOT/test-fixtures/core/btrx-stage3b/vectors.tsv"
 "$REPLAY" stage45 "$ROOT/test-fixtures/core/stage45/vectors.tsv"
+"$REPLAY" stage6 "$ROOT/test-fixtures/core/stage6/vectors.tsv"
 "$REPLAY" bbv1 "$ROOT/test-fixtures/btrx/nov20-backdeck.bbv1" --json /tmp/r2c-bbv1.json
 python3 - <<'PY'
 import json

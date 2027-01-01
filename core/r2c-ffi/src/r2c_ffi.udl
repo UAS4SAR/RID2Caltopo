@@ -66,6 +66,40 @@ namespace r2c_ffi {
     boolean tile_hash_blocked(string hash, sequence<string> blocked);
     sequence<string> tile_evict_victims(sequence<CacheEntry> entries, i64 created_before_ms, i64 trim_to_bytes, i64 used_bytes);
     i32 tile_offline_count(f64 north, f64 south, f64 west, f64 east, i32 min_zoom, i32 max_zoom);
+    i64 tracker_equal_jitter_ms(i64 delay_ms, f64 random_unit);
+    RetryDelay tracker_retry_delay(i64 next_delay_ms, boolean ack_timeout, boolean legacy_immediate_ack_retry, boolean commit);
+    i64 tracker_delay_after_open(i64 next_delay_ms, boolean legacy_immediate_ack_retry);
+    i64 tracker_hello_ack_timeout_ms(boolean socket_open, boolean legacy_immediate_ack_retry);
+    boolean tracker_hello_ack_timed_out(i64 sent_at_ms, i64 now_ms, boolean socket_open, boolean legacy_immediate_ack_retry);
+    f64 tracker_ownership_score(f64 dist_m, i64 caltopo_rtt_ms);
+    OwnerPick? tracker_select_owner(sequence<OwnershipObservation> observations);
+    string tracker_tablet_code(string organization, string tablet_name);
+    string tracker_stream_code(string organization, string tablet_name, string video_stream);
+    string tracker_recording_code(string organization, string tablet_name, string session_id);
+    string? tracker_organization_designator(string tracker_url_prefix);
+    string tracker_websocket_url(string tracker_url_prefix);
+    i64 tracker_standby_delay_ms(i64 advertised_seconds);
+    string? tracker_startup_block_reason(string state);
+    string? tracker_message_type(string json);
+};
+
+dictionary RetryDelay {
+    i64 delay_ms;
+    i64 next_delay_ms;
+};
+
+dictionary OwnershipObservation {
+    string observer_guid;
+    f64 dist_m;
+    i64 first_seen_ts;
+    boolean expired;
+    i64 caltopo_rtt_ms;
+};
+
+dictionary OwnerPick {
+    string owner_guid;
+    f64 score;
+    i64 first_seen_ts;
 };
 
 dictionary ReadinessOut {

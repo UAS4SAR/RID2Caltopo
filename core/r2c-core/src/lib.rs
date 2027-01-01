@@ -12,6 +12,7 @@ pub mod callbacks;
 pub mod coverage;
 pub mod publisher;
 pub mod tile_cache;
+pub mod tracker;
 pub mod desk_pod;
 pub mod display;
 pub mod display_gate;

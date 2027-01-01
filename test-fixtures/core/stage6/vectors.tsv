@@ -1,0 +1,13 @@
+# Stage 6 tracker and peer-coordination decision vectors.
+# kind	fields
+retry	2000	0	0	2000
+retry	2000	1	1	0
+hello_timeout	1	0	30000
+hello_timeout	1	1	10000
+tablet	ncssar	Kjt A5 Pro	Bz2DZg
+stream	ncssar	Kjt A5 Pro	NCS1m3	QHkyEQ
+ws	https://r2c-tracker.com/ncssar/	wss://r2c-tracker.com/ncssar/ws/r2c
+standby	1	5000
+standby	30	30000
+owner	unused	alpha
+type	{"type":"hello_ack"}	hello_ack

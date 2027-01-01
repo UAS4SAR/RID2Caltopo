@@ -256,6 +256,9 @@ public enum TrackerCoordinationEndpoint {
     }
 
     public static func webSocketURL(from trackerURLPrefix: String) throws -> URL {
+        if CoreFlags.tracker, let rust = R2cNative.trackerWebsocketUrl(trackerURLPrefix), let url = URL(string: rust) {
+            return url
+        }
         var value = trackerURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
         while value.hasSuffix("/") { value.removeLast() }
         if value.hasPrefix("https://") {

@@ -237,6 +237,37 @@ object R2cNative {
         )
     }
 
+    fun trackerEqualJitterMs(delayMs: Long, randomUnit: Double): Long? =
+        call { uniffi.r2c_ffi.trackerEqualJitterMs(delayMs, randomUnit) }
+    fun trackerRetryDelay(nextDelayMs: Long, ackTimeout: Boolean, legacy: Boolean, commit: Boolean): uniffi.r2c_ffi.RetryDelay? =
+        call { uniffi.r2c_ffi.trackerRetryDelay(nextDelayMs, ackTimeout, legacy, commit) }
+    fun trackerDelayAfterOpen(nextDelayMs: Long, legacy: Boolean): Long? =
+        call { uniffi.r2c_ffi.trackerDelayAfterOpen(nextDelayMs, legacy) }
+    fun trackerHelloAckTimeoutMs(socketOpen: Boolean, legacy: Boolean): Long? =
+        call { uniffi.r2c_ffi.trackerHelloAckTimeoutMs(socketOpen, legacy) }
+    fun trackerHelloAckTimedOut(sentAtMs: Long, nowMs: Long, socketOpen: Boolean, legacy: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.trackerHelloAckTimedOut(sentAtMs, nowMs, socketOpen, legacy) }
+    fun trackerOwnershipScore(distM: Double, caltopoRttMs: Long): Double? =
+        call { uniffi.r2c_ffi.trackerOwnershipScore(distM, caltopoRttMs) }
+    fun trackerSelectOwner(observations: List<uniffi.r2c_ffi.OwnershipObservation>): uniffi.r2c_ffi.OwnerPick? =
+        call { uniffi.r2c_ffi.trackerSelectOwner(observations) }
+    fun trackerTabletCode(organization: String, tabletName: String): String? =
+        call { uniffi.r2c_ffi.trackerTabletCode(organization, tabletName) }
+    fun trackerStreamCode(organization: String, tabletName: String, videoStream: String): String? =
+        call { uniffi.r2c_ffi.trackerStreamCode(organization, tabletName, videoStream) }
+    fun trackerRecordingCode(organization: String, tabletName: String, sessionId: String): String? =
+        call { uniffi.r2c_ffi.trackerRecordingCode(organization, tabletName, sessionId) }
+    fun trackerOrganizationDesignator(trackerUrlPrefix: String): String? =
+        call { uniffi.r2c_ffi.trackerOrganizationDesignator(trackerUrlPrefix) }
+    fun trackerWebsocketUrl(trackerUrlPrefix: String): String? =
+        call { uniffi.r2c_ffi.trackerWebsocketUrl(trackerUrlPrefix) }
+    fun trackerStandbyDelayMs(advertisedSeconds: Long): Long? =
+        call { uniffi.r2c_ffi.trackerStandbyDelayMs(advertisedSeconds) }
+    fun trackerStartupBlockReason(state: String): String? =
+        call { uniffi.r2c_ffi.trackerStartupBlockReason(state) }
+    fun trackerMessageType(json: String): String? =
+        call { uniffi.r2c_ffi.trackerMessageType(json) }
+
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null
         return try {

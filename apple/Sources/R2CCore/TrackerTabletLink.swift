@@ -7,6 +7,9 @@ public enum TrackerTabletLink {
     public static func organizationDesignator(from trackerURLPrefix: String) -> String? {
         let trimmed = trackerURLPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: trimmed) else { return nil }
+        if CoreFlags.tracker, R2cNative.trackerWebsocketUrl(trackerURLPrefix) != nil {
+            return R2cNative.trackerOrganizationDesignator(trackerURLPrefix)
+        }
         return components.path
             .split(separator: "/")
             .last
@@ -120,6 +123,9 @@ public enum TrackerTabletLink {
         organization: String,
         tabletName: String
     ) -> String {
+        if CoreFlags.tracker, let rust = R2cNative.trackerTabletCode(organization: organization, tabletName: tabletName) {
+            return rust
+        }
         let material = "/\(normalize(organization))/streams/\(normalize(tabletName))"
         let digest = SHA256.hash(data: Data(material.utf8))
         return Data(digest.prefix(codeDigestBytes))
@@ -134,6 +140,9 @@ public enum TrackerTabletLink {
         tabletName: String,
         videoStream: String
     ) -> String {
+        if CoreFlags.tracker, let rust = R2cNative.trackerStreamCode(organization: organization, tabletName: tabletName, videoStream: videoStream) {
+            return rust
+        }
         let material = "/\(normalize(organization))/streams/\(normalize(tabletName))/\(normalize(videoStream))"
         let digest = SHA256.hash(data: Data(material.utf8))
         return Data(digest.prefix(codeDigestBytes))
@@ -148,6 +157,9 @@ public enum TrackerTabletLink {
         tabletName: String,
         sessionID: String
     ) -> String {
+        if CoreFlags.tracker, let rust = R2cNative.trackerRecordingCode(organization: organization, tabletName: tabletName, sessionId: sessionID) {
+            return rust
+        }
         let material = "/\(normalize(organization))/streams/\(normalize(tabletName))/session/\(normalize(sessionID))"
         let digest = SHA256.hash(data: Data(material.utf8))
         return Data(digest.prefix(codeDigestBytes))

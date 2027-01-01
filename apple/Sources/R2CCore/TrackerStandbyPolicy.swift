@@ -1,6 +1,9 @@
 public enum TrackerStandbyPolicy {
     public static func normalizedDelaySeconds(_ advertisedSeconds: Int?) -> Int {
-        max(5, min(advertisedSeconds ?? 30, 3_600))
+        if CoreFlags.tracker, let rust = R2cNative.trackerStandbyDelayMs(Int64(advertisedSeconds ?? 30)) {
+            return Int(rust / 1_000)
+        }
+        return max(5, min(advertisedSeconds ?? 30, 3_600))
     }
 
     public static func isEligible(

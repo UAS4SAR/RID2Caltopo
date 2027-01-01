@@ -510,6 +510,80 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_stage6_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let ok = match parts.first().copied() {
+            Some("retry") if parts.len() >= 5 => {
+                let got = crate::tracker::retry_delay(
+                    parts[1].parse().unwrap_or(0),
+                    parts[2] == "1",
+                    parts[3] == "1",
+                    true,
+                );
+                got.0 == parts[4].parse().unwrap_or(-1)
+            }
+            Some("hello_timeout") if parts.len() >= 4 => {
+                crate::tracker::hello_ack_timeout_ms(parts[1] == "1", parts[2] == "1")
+                    == parts[3].parse().unwrap_or(-1)
+            }
+            Some("tablet") if parts.len() >= 4 => {
+                crate::tracker::tablet_code(parts[1], parts[2]) == parts[3]
+            }
+            Some("stream") if parts.len() >= 5 => {
+                crate::tracker::stream_code(parts[1], parts[2], parts[3]) == parts[4]
+            }
+            Some("ws") if parts.len() >= 3 => crate::tracker::websocket_url(parts[1]) == parts[2],
+            Some("standby") if parts.len() >= 3 => {
+                crate::tracker::standby_delay_ms(parts[1].parse().unwrap_or(0)) == parts[2].parse().unwrap_or(-1)
+            }
+            Some("owner") if parts.len() >= 3 => {
+                let owner = crate::tracker::select_owner(&[
+                    crate::tracker::OwnershipObservation {
+                        observer_guid: "alpha".into(),
+                        dist_m: 20.0,
+                        first_seen_ts: 100,
+                        expired: false,
+                        caltopo_rtt_ms: 900,
+                    },
+                    crate::tracker::OwnershipObservation {
+                        observer_guid: "bravo".into(),
+                        dist_m: 200.0,
+                        first_seen_ts: 50,
+                        expired: false,
+                        caltopo_rtt_ms: 100,
+                    },
+                ]);
+                owner.map(|o| o.0).as_deref() == Some(parts[2])
+            }
+            Some("type") if parts.len() >= 3 => {
+                crate::tracker::message_type(parts[1]).as_deref() == Some(parts[2])
+            }
+            _ => false,
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_stage45_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

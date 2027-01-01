@@ -2406,6 +2406,170 @@ public func FfiConverterTypeOverzoomTile_lower(_ value: OverzoomTile) -> RustBuf
 }
 
 
+public struct OwnerPick {
+    public var ownerGuid: String
+    public var score: Double
+    public var firstSeenTs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ownerGuid: String, score: Double, firstSeenTs: Int64) {
+        self.ownerGuid = ownerGuid
+        self.score = score
+        self.firstSeenTs = firstSeenTs
+    }
+}
+
+
+
+extension OwnerPick: Equatable, Hashable {
+    public static func ==(lhs: OwnerPick, rhs: OwnerPick) -> Bool {
+        if lhs.ownerGuid != rhs.ownerGuid {
+            return false
+        }
+        if lhs.score != rhs.score {
+            return false
+        }
+        if lhs.firstSeenTs != rhs.firstSeenTs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(ownerGuid)
+        hasher.combine(score)
+        hasher.combine(firstSeenTs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOwnerPick: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnerPick {
+        return
+            try OwnerPick(
+                ownerGuid: FfiConverterString.read(from: &buf), 
+                score: FfiConverterDouble.read(from: &buf), 
+                firstSeenTs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OwnerPick, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.ownerGuid, into: &buf)
+        FfiConverterDouble.write(value.score, into: &buf)
+        FfiConverterInt64.write(value.firstSeenTs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnerPick_lift(_ buf: RustBuffer) throws -> OwnerPick {
+    return try FfiConverterTypeOwnerPick.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnerPick_lower(_ value: OwnerPick) -> RustBuffer {
+    return FfiConverterTypeOwnerPick.lower(value)
+}
+
+
+public struct OwnershipObservation {
+    public var observerGuid: String
+    public var distM: Double
+    public var firstSeenTs: Int64
+    public var expired: Bool
+    public var caltopoRttMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(observerGuid: String, distM: Double, firstSeenTs: Int64, expired: Bool, caltopoRttMs: Int64) {
+        self.observerGuid = observerGuid
+        self.distM = distM
+        self.firstSeenTs = firstSeenTs
+        self.expired = expired
+        self.caltopoRttMs = caltopoRttMs
+    }
+}
+
+
+
+extension OwnershipObservation: Equatable, Hashable {
+    public static func ==(lhs: OwnershipObservation, rhs: OwnershipObservation) -> Bool {
+        if lhs.observerGuid != rhs.observerGuid {
+            return false
+        }
+        if lhs.distM != rhs.distM {
+            return false
+        }
+        if lhs.firstSeenTs != rhs.firstSeenTs {
+            return false
+        }
+        if lhs.expired != rhs.expired {
+            return false
+        }
+        if lhs.caltopoRttMs != rhs.caltopoRttMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(observerGuid)
+        hasher.combine(distM)
+        hasher.combine(firstSeenTs)
+        hasher.combine(expired)
+        hasher.combine(caltopoRttMs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOwnershipObservation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnershipObservation {
+        return
+            try OwnershipObservation(
+                observerGuid: FfiConverterString.read(from: &buf), 
+                distM: FfiConverterDouble.read(from: &buf), 
+                firstSeenTs: FfiConverterInt64.read(from: &buf), 
+                expired: FfiConverterBool.read(from: &buf), 
+                caltopoRttMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OwnershipObservation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.observerGuid, into: &buf)
+        FfiConverterDouble.write(value.distM, into: &buf)
+        FfiConverterInt64.write(value.firstSeenTs, into: &buf)
+        FfiConverterBool.write(value.expired, into: &buf)
+        FfiConverterInt64.write(value.caltopoRttMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnershipObservation_lift(_ buf: RustBuffer) throws -> OwnershipObservation {
+    return try FfiConverterTypeOwnershipObservation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnershipObservation_lower(_ value: OwnershipObservation) -> RustBuffer {
+    return FfiConverterTypeOwnershipObservation.lower(value)
+}
+
+
 public struct ParsedHealth {
     public var uptimeS: UInt32
     public var buildHash: UInt16
@@ -2869,6 +3033,72 @@ public func FfiConverterTypeReadinessOut_lift(_ buf: RustBuffer) throws -> Readi
 #endif
 public func FfiConverterTypeReadinessOut_lower(_ value: ReadinessOut) -> RustBuffer {
     return FfiConverterTypeReadinessOut.lower(value)
+}
+
+
+public struct RetryDelay {
+    public var delayMs: Int64
+    public var nextDelayMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(delayMs: Int64, nextDelayMs: Int64) {
+        self.delayMs = delayMs
+        self.nextDelayMs = nextDelayMs
+    }
+}
+
+
+
+extension RetryDelay: Equatable, Hashable {
+    public static func ==(lhs: RetryDelay, rhs: RetryDelay) -> Bool {
+        if lhs.delayMs != rhs.delayMs {
+            return false
+        }
+        if lhs.nextDelayMs != rhs.nextDelayMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(delayMs)
+        hasher.combine(nextDelayMs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRetryDelay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RetryDelay {
+        return
+            try RetryDelay(
+                delayMs: FfiConverterInt64.read(from: &buf), 
+                nextDelayMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RetryDelay, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.delayMs, into: &buf)
+        FfiConverterInt64.write(value.nextDelayMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRetryDelay_lift(_ buf: RustBuffer) throws -> RetryDelay {
+    return try FfiConverterTypeRetryDelay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRetryDelay_lower(_ value: RetryDelay) -> RustBuffer {
+    return FfiConverterTypeRetryDelay.lower(value)
 }
 
 
@@ -4281,6 +4511,30 @@ fileprivate struct FfiConverterOptionTypeOverzoomTile: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeOwnerPick: FfiConverterRustBuffer {
+    typealias SwiftType = OwnerPick?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOwnerPick.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOwnerPick.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeParsedHealth: FfiConverterRustBuffer {
     typealias SwiftType = ParsedHealth?
 
@@ -4619,6 +4873,31 @@ fileprivate struct FfiConverterSequenceTypeMuteSource: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMuteSource.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOwnershipObservation: FfiConverterRustBuffer {
+    typealias SwiftType = [OwnershipObservation]
+
+    public static func write(_ value: [OwnershipObservation], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOwnershipObservation.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OwnershipObservation] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OwnershipObservation]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOwnershipObservation.read(from: &buf))
         }
         return seq
     }
@@ -5268,6 +5547,126 @@ public func tileTrimBytes(maxBytes: Int64) -> Int64 {
     )
 })
 }
+public func trackerDelayAfterOpen(nextDelayMs: Int64, legacyImmediateAckRetry: Bool) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_delay_after_open(
+        FfiConverterInt64.lower(nextDelayMs),
+        FfiConverterBool.lower(legacyImmediateAckRetry),$0
+    )
+})
+}
+public func trackerEqualJitterMs(delayMs: Int64, randomUnit: Double) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_equal_jitter_ms(
+        FfiConverterInt64.lower(delayMs),
+        FfiConverterDouble.lower(randomUnit),$0
+    )
+})
+}
+public func trackerHelloAckTimedOut(sentAtMs: Int64, nowMs: Int64, socketOpen: Bool, legacyImmediateAckRetry: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_hello_ack_timed_out(
+        FfiConverterInt64.lower(sentAtMs),
+        FfiConverterInt64.lower(nowMs),
+        FfiConverterBool.lower(socketOpen),
+        FfiConverterBool.lower(legacyImmediateAckRetry),$0
+    )
+})
+}
+public func trackerHelloAckTimeoutMs(socketOpen: Bool, legacyImmediateAckRetry: Bool) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_hello_ack_timeout_ms(
+        FfiConverterBool.lower(socketOpen),
+        FfiConverterBool.lower(legacyImmediateAckRetry),$0
+    )
+})
+}
+public func trackerMessageType(json: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_message_type(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+public func trackerOrganizationDesignator(trackerUrlPrefix: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_organization_designator(
+        FfiConverterString.lower(trackerUrlPrefix),$0
+    )
+})
+}
+public func trackerOwnershipScore(distM: Double, caltopoRttMs: Int64) -> Double {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_ownership_score(
+        FfiConverterDouble.lower(distM),
+        FfiConverterInt64.lower(caltopoRttMs),$0
+    )
+})
+}
+public func trackerRecordingCode(organization: String, tabletName: String, sessionId: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_recording_code(
+        FfiConverterString.lower(organization),
+        FfiConverterString.lower(tabletName),
+        FfiConverterString.lower(sessionId),$0
+    )
+})
+}
+public func trackerRetryDelay(nextDelayMs: Int64, ackTimeout: Bool, legacyImmediateAckRetry: Bool, commit: Bool) -> RetryDelay {
+    return try!  FfiConverterTypeRetryDelay.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_retry_delay(
+        FfiConverterInt64.lower(nextDelayMs),
+        FfiConverterBool.lower(ackTimeout),
+        FfiConverterBool.lower(legacyImmediateAckRetry),
+        FfiConverterBool.lower(commit),$0
+    )
+})
+}
+public func trackerSelectOwner(observations: [OwnershipObservation]) -> OwnerPick? {
+    return try!  FfiConverterOptionTypeOwnerPick.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_select_owner(
+        FfiConverterSequenceTypeOwnershipObservation.lower(observations),$0
+    )
+})
+}
+public func trackerStandbyDelayMs(advertisedSeconds: Int64) -> Int64 {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_standby_delay_ms(
+        FfiConverterInt64.lower(advertisedSeconds),$0
+    )
+})
+}
+public func trackerStartupBlockReason(state: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_startup_block_reason(
+        FfiConverterString.lower(state),$0
+    )
+})
+}
+public func trackerStreamCode(organization: String, tabletName: String, videoStream: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_stream_code(
+        FfiConverterString.lower(organization),
+        FfiConverterString.lower(tabletName),
+        FfiConverterString.lower(videoStream),$0
+    )
+})
+}
+public func trackerTabletCode(organization: String, tabletName: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_tablet_code(
+        FfiConverterString.lower(organization),
+        FfiConverterString.lower(tabletName),$0
+    )
+})
+}
+public func trackerWebsocketUrl(trackerUrlPrefix: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_websocket_url(
+        FfiConverterString.lower(trackerUrlPrefix),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -5483,6 +5882,51 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tile_trim_bytes() != 26453) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_delay_after_open() != 50847) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_equal_jitter_ms() != 4520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timed_out() != 9707) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timeout_ms() != 58665) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_message_type() != 2748) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_organization_designator() != 27150) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_ownership_score() != 18982) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_recording_code() != 56806) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_retry_delay() != 22239) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_select_owner() != 36472) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_standby_delay_ms() != 18764) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_startup_block_reason() != 7338) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_stream_code() != 65393) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_tablet_code() != 41711) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_websocket_url() != 34575) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_method_r2ccore_flags() != 44717) {

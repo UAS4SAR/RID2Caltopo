@@ -17,8 +17,20 @@ cargo build -p r2c-ffi --release --target aarch64-apple-darwin
 # earlier layout and copy them into every xcframework slice.
 rm -rf "$OUT/headers" "$OUT/R2CCoreNative.xcframework"
 # Existing clones can keep stale header copies from an earlier flat layout.
+# Delete only files that belong to r2c_ffiFFI. Other products also ship
+# Products/*/include/module.modulemap.
 if [[ -d "$ROOT/apple/.build" ]]; then
-  find "$ROOT/apple/.build" \( -path '*/Products/*/include/module.modulemap' -o -path '*/Products/*/include/r2c_ffiFFI.h' -o -path '*/Products/*/include/r2c_ffiFFI/*' \) -exec rm -rf {} +
+  while IFS= read -r -d '' header; do
+    rm -f "$header"
+  done < <(find "$ROOT/apple/.build" -path '*/Products/*/include/r2c_ffiFFI.h' -print0)
+  while IFS= read -r -d '' nested; do
+    rm -rf "$nested"
+  done < <(find "$ROOT/apple/.build" -path '*/Products/*/include/r2c_ffiFFI' -type d -print0)
+  while IFS= read -r -d '' modulemap; do
+    if grep -q 'r2c_ffiFFI' "$modulemap"; then
+      rm -f "$modulemap"
+    fi
+  done < <(find "$ROOT/apple/.build" -path '*/Products/*/include/module.modulemap' -print0)
 fi
 mkdir -p "$OUT/headers/r2c_ffiFFI" "$OUT/device" "$OUT/sim" "$OUT/macos"
 # Headers come from the last generate-bindings run.

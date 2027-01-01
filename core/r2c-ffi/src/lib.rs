@@ -1165,3 +1165,114 @@ pub fn tile_evict_victims(
 pub fn tile_offline_count(north: f64, south: f64, west: f64, east: f64, min_zoom: i32, max_zoom: i32) -> i32 {
     r2c_core::tile_cache::offline_tile_count(north, south, west, east, min_zoom, max_zoom)
 }
+
+pub fn tracker_equal_jitter_ms(delay_ms: i64, random_unit: f64) -> i64 {
+    r2c_core::tracker::equal_jitter_ms(delay_ms, random_unit)
+}
+
+#[derive(Clone, Debug)]
+pub struct RetryDelay {
+    pub delay_ms: i64,
+    pub next_delay_ms: i64,
+}
+
+pub fn tracker_retry_delay(
+    next_delay_ms: i64,
+    ack_timeout: bool,
+    legacy_immediate_ack_retry: bool,
+    commit: bool,
+) -> RetryDelay {
+    let (delay_ms, next_delay_ms) =
+        r2c_core::tracker::retry_delay(next_delay_ms, ack_timeout, legacy_immediate_ack_retry, commit);
+    RetryDelay {
+        delay_ms,
+        next_delay_ms,
+    }
+}
+
+pub fn tracker_delay_after_open(next_delay_ms: i64, legacy_immediate_ack_retry: bool) -> i64 {
+    r2c_core::tracker::delay_after_open(next_delay_ms, legacy_immediate_ack_retry)
+}
+
+pub fn tracker_hello_ack_timeout_ms(socket_open: bool, legacy_immediate_ack_retry: bool) -> i64 {
+    r2c_core::tracker::hello_ack_timeout_ms(socket_open, legacy_immediate_ack_retry)
+}
+
+pub fn tracker_hello_ack_timed_out(
+    sent_at_ms: i64,
+    now_ms: i64,
+    socket_open: bool,
+    legacy_immediate_ack_retry: bool,
+) -> bool {
+    r2c_core::tracker::hello_ack_timed_out(sent_at_ms, now_ms, socket_open, legacy_immediate_ack_retry)
+}
+
+pub fn tracker_ownership_score(dist_m: f64, caltopo_rtt_ms: i64) -> f64 {
+    r2c_core::tracker::ownership_score(dist_m, caltopo_rtt_ms)
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnershipObservation {
+    pub observer_guid: String,
+    pub dist_m: f64,
+    pub first_seen_ts: i64,
+    pub expired: bool,
+    pub caltopo_rtt_ms: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnerPick {
+    pub owner_guid: String,
+    pub score: f64,
+    pub first_seen_ts: i64,
+}
+
+pub fn tracker_select_owner(observations: Vec<OwnershipObservation>) -> Option<OwnerPick> {
+    let native: Vec<r2c_core::tracker::OwnershipObservation> = observations
+        .into_iter()
+        .map(|o| r2c_core::tracker::OwnershipObservation {
+            observer_guid: o.observer_guid,
+            dist_m: o.dist_m,
+            first_seen_ts: o.first_seen_ts,
+            expired: o.expired,
+            caltopo_rtt_ms: o.caltopo_rtt_ms,
+        })
+        .collect();
+    r2c_core::tracker::select_owner(&native).map(|(owner_guid, score, first_seen_ts)| OwnerPick {
+        owner_guid,
+        score,
+        first_seen_ts,
+    })
+}
+
+pub fn tracker_tablet_code(organization: String, tablet_name: String) -> String {
+    r2c_core::tracker::tablet_code(&organization, &tablet_name)
+}
+
+pub fn tracker_stream_code(organization: String, tablet_name: String, video_stream: String) -> String {
+    r2c_core::tracker::stream_code(&organization, &tablet_name, &video_stream)
+}
+
+pub fn tracker_recording_code(organization: String, tablet_name: String, session_id: String) -> String {
+    r2c_core::tracker::recording_code(&organization, &tablet_name, &session_id)
+}
+
+pub fn tracker_organization_designator(tracker_url_prefix: String) -> Option<String> {
+    r2c_core::tracker::organization_designator(&tracker_url_prefix)
+}
+
+pub fn tracker_websocket_url(tracker_url_prefix: String) -> String {
+    r2c_core::tracker::websocket_url(&tracker_url_prefix)
+}
+
+pub fn tracker_standby_delay_ms(advertised_seconds: i64) -> i64 {
+    r2c_core::tracker::standby_delay_ms(advertised_seconds)
+}
+
+pub fn tracker_startup_block_reason(state: String) -> Option<String> {
+    r2c_core::tracker::startup_block_reason(&state).map(str::to_string)
+}
+
+pub fn tracker_message_type(json: String) -> Option<String> {
+    r2c_core::tracker::message_type(&json)
+}

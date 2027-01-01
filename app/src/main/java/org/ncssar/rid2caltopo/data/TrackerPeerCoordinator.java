@@ -1866,6 +1866,10 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         try {
             JSONObject jo = new JSONObject(text);
             String type = jo.optString("type");
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerMessageType(text);
+                if (rust != null) type = rust;
+            }
             switch (type) {
                 case "hello_ack":
                     helloAckAtMs = nowMs();
@@ -1886,6 +1890,10 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
                     idleParkDelayMs = Math.max(
                             5_000L,
                             Math.min(advertisedStandbySeconds * 1_000L, 3_600_000L));
+                    if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                        Long rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerStandbyDelayMs(advertisedStandbySeconds);
+                        if (rust != null) idleParkDelayMs = rust;
+                    }
                     long managedConfigVersionMs = jo.optLong(
                             "organizationConfigVersionMs", 0L);
                     if (managedConfigVersionMs != 0L
@@ -3006,6 +3014,10 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
 
     @NonNull
     private static String buildTrackerWebSocketUrl(@NonNull String trackerUrlPrefix) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerWebsocketUrl(trackerUrlPrefix);
+            if (rust != null) return rust;
+        }
         String url = trackerUrlPrefix.trim();
         while (url.endsWith("/")) {
             url = url.substring(0, url.length() - 1);

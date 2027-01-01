@@ -29,7 +29,7 @@ python3 tools/core_replay/run.py --bbv1 test-fixtures/btrx/nov20-backdeck.bbv1
 swift test --package-path apple
 ```
 
-`R2CCoreFFI` compiles in Swift 5 language mode because UniFFI 0.28.3 emits nonisolated global mutable state. `core/scripts/build-apple.sh` deletes `$OUT/headers` and any previous `R2CCoreNative.xcframework`, then nests the new headers under `Headers/r2c_ffiFFI/` so the module map does not collide with `MediaMTXMobile.xcframework`. The script also removes stale `apple/.build/out/Products/*/include/module.modulemap` and `r2c_ffiFFI.h` copies left by an earlier layout. On an existing clone, delete those copies before `swift test` if the script has not been run yet.
+`R2CCoreFFI` compiles in Swift 5 language mode because UniFFI 0.28.3 emits nonisolated global mutable state. `core/scripts/build-apple.sh` deletes `$OUT/headers` and any previous `R2CCoreNative.xcframework`, then nests the new headers under `Headers/r2c_ffiFFI/` so the module map does not collide with `MediaMTXMobile.xcframework`. The script also removes stale `apple/.build` copies of `r2c_ffiFFI.h` and any `Products/*/include/module.modulemap` whose contents declare `r2c_ffiFFI`. Other products' module maps are left in place. On an existing clone, delete those `r2c_ffiFFI` copies before `swift test` if the script has not been run yet.
 
 A fresh checkout has no `apple/Build/Mapping/Fixture`. Generate it before mapping tests that consume the fixture:
 

@@ -474,4 +474,117 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func trackerEqualJitterMs(delayMs: Int64, randomUnit: Double) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerEqualJitterMs(delayMs: delayMs, randomUnit: randomUnit)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerRetryDelay(nextDelayMs: Int64, ackTimeout: Bool, legacyImmediateAckRetry: Bool, commit: Bool) -> (delayMs: Int64, nextDelayMs: Int64)? {
+        #if canImport(R2CCoreFFI)
+        let delay = R2CCoreFFI.trackerRetryDelay(nextDelayMs: nextDelayMs, ackTimeout: ackTimeout, legacyImmediateAckRetry: legacyImmediateAckRetry, commit: commit)
+        return (delay.delayMs, delay.nextDelayMs)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerDelayAfterOpen(nextDelayMs: Int64, legacyImmediateAckRetry: Bool) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerDelayAfterOpen(nextDelayMs: nextDelayMs, legacyImmediateAckRetry: legacyImmediateAckRetry)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerHelloAckTimeoutMs(socketOpen: Bool, legacyImmediateAckRetry: Bool) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerHelloAckTimeoutMs(socketOpen: socketOpen, legacyImmediateAckRetry: legacyImmediateAckRetry)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerHelloAckTimedOut(sentAtMs: Int64, nowMs: Int64, socketOpen: Bool, legacyImmediateAckRetry: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerHelloAckTimedOut(sentAtMs: sentAtMs, nowMs: nowMs, socketOpen: socketOpen, legacyImmediateAckRetry: legacyImmediateAckRetry)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerOwnershipScore(distM: Double, caltopoRttMs: Int64) -> Double? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerOwnershipScore(distM: distM, caltopoRttMs: caltopoRttMs)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerTabletCode(organization: String, tabletName: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerTabletCode(organization: organization, tabletName: tabletName)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerStreamCode(organization: String, tabletName: String, videoStream: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerStreamCode(organization: organization, tabletName: tabletName, videoStream: videoStream)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerRecordingCode(organization: String, tabletName: String, sessionId: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerRecordingCode(organization: organization, tabletName: tabletName, sessionId: sessionId)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerOrganizationDesignator(_ trackerUrlPrefix: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerOrganizationDesignator(trackerUrlPrefix: trackerUrlPrefix)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerWebsocketUrl(_ trackerUrlPrefix: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerWebsocketUrl(trackerUrlPrefix: trackerUrlPrefix)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerStandbyDelayMs(_ advertisedSeconds: Int64) -> Int64? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerStandbyDelayMs(advertisedSeconds: advertisedSeconds)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerStartupBlockReason(_ state: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerStartupBlockReason(state: state)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerMessageType(_ json: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerMessageType(json: json)
+        #else
+        return nil
+        #endif
+    }
 }

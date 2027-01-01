@@ -75,6 +75,17 @@ public final class TrackerStartupGate: @unchecked Sendable {
 
     /// Nil when team access may proceed; otherwise the reason it may not.
     public static func blockReason(_ state: State) -> String? {
+        if CoreFlags.tracker, R2cNative.trackerWebsocketUrl("https://tracker.example") != nil {
+            let key: String
+            switch state {
+            case .notRequired: key = "NOT_REQUIRED"
+            case .pending: key = "PENDING"
+            case .checkedIn: key = "CHECKED_IN"
+            case .unreachable: key = "UNREACHABLE"
+            case .rejected: key = "REJECTED"
+            }
+            return R2cNative.trackerStartupBlockReason(key)
+        }
         switch state {
         case .notRequired, .checkedIn: nil
         case .pending: waitingMessage

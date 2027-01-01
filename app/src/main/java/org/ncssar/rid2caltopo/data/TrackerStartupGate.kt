@@ -77,7 +77,14 @@ object TrackerStartupGate {
     }
 
     /** Null when team access may proceed; otherwise the reason it may not. */
-    @JvmStatic fun blockReason(state: State): String? = when (state) {
+    @JvmStatic fun blockReason(state: State): String? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            return org.ncssar.rid2caltopo.core.R2cNative.trackerStartupBlockReason(state.name)
+        }
+        return legacyBlockReason(state)
+    }
+
+    private fun legacyBlockReason(state: State): String? = when (state) {
         State.NOT_REQUIRED, State.CHECKED_IN -> null
         State.PENDING -> WAITING_MESSAGE
         State.UNREACHABLE -> UNREACHABLE_MESSAGE
