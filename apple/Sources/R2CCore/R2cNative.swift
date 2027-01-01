@@ -955,4 +955,36 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func caltopoTeamUsable(teamCredentialsPresent: Bool, teamAccessRefused: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoTeamUsable(teamCredentialsPresent: teamCredentialsPresent, teamAccessRefused: teamAccessRefused)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoInitialUsesPersonal(stored: Bool, teamCredentialsPresent: Bool) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoInitialUsesPersonal(stored: stored, teamCredentialsPresent: teamCredentialsPresent)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoResolveRestoredProfileId(lastSelected: String, personalAvailable: Bool, defaultTeam: String, knownTeams: [String]) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoResolveRestoredProfileId(lastSelected: lastSelected, personalAvailable: personalAvailable, defaultTeam: defaultTeam, knownTeams: knownTeams)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func caltopoResolveOpenProfileId(lastSelected: String, personalAvailable: Bool, defaultTeam: String, knownTeams: [String], teamUsable: Bool) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.caltopoResolveOpenProfileId(lastSelected: lastSelected, personalAvailable: personalAvailable, defaultTeam: defaultTeam, knownTeams: knownTeams, teamUsable: teamUsable)
+        #else
+        return nil
+        #endif
+    }
 }

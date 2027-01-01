@@ -1202,6 +1202,14 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1298,6 +1306,14 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_btrx_parse_health(`payload`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(`stored`: Byte,`teamCredentialsPresent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_caltopo_resolve_open_profile_id(`lastSelected`: RustBuffer.ByValue,`personalAvailable`: Byte,`defaultTeam`: RustBuffer.ByValue,`knownTeams`: RustBuffer.ByValue,`teamUsable`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_resolve_restored_profile_id(`lastSelected`: RustBuffer.ByValue,`personalAvailable`: Byte,`defaultTeam`: RustBuffer.ByValue,`knownTeams`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_caltopo_team_usable(`teamCredentialsPresent`: Byte,`teamAccessRefused`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_carry_rotation_tier(`newSrc`: Int,`freshTier`: Int,`links`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     fun uniffi_r2c_ffi_fn_func_clue_ambiguous_media_state(`status`: Int,`message`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1690,6 +1706,14 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_btrx_parse_health(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_resolve_restored_profile_id(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_caltopo_team_usable(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_carry_rotation_tier(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_clue_ambiguous_media_state(
@@ -2048,6 +2072,18 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_btrx_parse_health() != 35148.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal() != 35026.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id() != 59007.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_resolve_restored_profile_id() != 38032.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_caltopo_team_usable() != 56051.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175.toShort()) {
@@ -6603,6 +6639,42 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_btrx_parse_health(
         FfiConverterByteArray.lower(`payload`),_status)
+}
+    )
+    }
+    
+ fun `caltopoInitialUsesPersonal`(`stored`: kotlin.Boolean, `teamCredentialsPresent`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(
+        FfiConverterBoolean.lower(`stored`),FfiConverterBoolean.lower(`teamCredentialsPresent`),_status)
+}
+    )
+    }
+    
+ fun `caltopoResolveOpenProfileId`(`lastSelected`: kotlin.String, `personalAvailable`: kotlin.Boolean, `defaultTeam`: kotlin.String, `knownTeams`: List<kotlin.String>, `teamUsable`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_resolve_open_profile_id(
+        FfiConverterString.lower(`lastSelected`),FfiConverterBoolean.lower(`personalAvailable`),FfiConverterString.lower(`defaultTeam`),FfiConverterSequenceString.lower(`knownTeams`),FfiConverterBoolean.lower(`teamUsable`),_status)
+}
+    )
+    }
+    
+ fun `caltopoResolveRestoredProfileId`(`lastSelected`: kotlin.String, `personalAvailable`: kotlin.Boolean, `defaultTeam`: kotlin.String, `knownTeams`: List<kotlin.String>): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_resolve_restored_profile_id(
+        FfiConverterString.lower(`lastSelected`),FfiConverterBoolean.lower(`personalAvailable`),FfiConverterString.lower(`defaultTeam`),FfiConverterSequenceString.lower(`knownTeams`),_status)
+}
+    )
+    }
+    
+ fun `caltopoTeamUsable`(`teamCredentialsPresent`: kotlin.Boolean, `teamAccessRefused`: kotlin.Boolean): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_caltopo_team_usable(
+        FfiConverterBoolean.lower(`teamCredentialsPresent`),FfiConverterBoolean.lower(`teamAccessRefused`),_status)
 }
     )
     }

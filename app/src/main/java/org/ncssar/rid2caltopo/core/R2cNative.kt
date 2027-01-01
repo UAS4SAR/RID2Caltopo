@@ -378,6 +378,14 @@ object R2cNative {
         call { uniffi.r2c_ffi.clueAwaitingCanBindOpenReview(finished, decision, mapEmpty, ownershipReview, automaticBlocked, connectedMapNonempty) }
     fun clueAwaitingOperatorDecision(mapPresent: Boolean): String? =
         call { uniffi.r2c_ffi.clueAwaitingOperatorDecision(mapPresent) }
+    fun caltopoTeamUsable(teamCredentialsPresent: Boolean, teamAccessRefused: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoTeamUsable(teamCredentialsPresent, teamAccessRefused) }
+    fun caltopoInitialUsesPersonal(stored: Boolean, teamCredentialsPresent: Boolean): Boolean? =
+        call { uniffi.r2c_ffi.caltopoInitialUsesPersonal(stored, teamCredentialsPresent) }
+    fun caltopoResolveRestoredProfileId(lastSelected: String, personalAvailable: Boolean, defaultTeam: String, knownTeams: List<String>): String? =
+        call { uniffi.r2c_ffi.caltopoResolveRestoredProfileId(lastSelected, personalAvailable, defaultTeam, knownTeams) }
+    fun caltopoResolveOpenProfileId(lastSelected: String, personalAvailable: Boolean, defaultTeam: String, knownTeams: List<String>, teamUsable: Boolean): String? =
+        call { uniffi.r2c_ffi.caltopoResolveOpenProfileId(lastSelected, personalAvailable, defaultTeam, knownTeams, teamUsable) }
 
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null

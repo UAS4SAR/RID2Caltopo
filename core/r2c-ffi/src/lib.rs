@@ -1710,3 +1710,33 @@ pub fn clue_awaiting_operator_decision(map_present: bool) -> String {
 pub fn clue_awaiting_publication_id(decision: String, map_matches: bool, flight_id: String) -> Option<String> {
     r2c_core::clues::awaiting_publication_id(&decision, map_matches, &flight_id)
 }
+
+pub fn caltopo_team_usable(team_credentials_present: bool, team_access_refused: bool) -> bool {
+    r2c_core::caltopo::team_usable(team_credentials_present, team_access_refused)
+}
+pub fn caltopo_initial_uses_personal(stored: bool, team_credentials_present: bool) -> bool {
+    r2c_core::caltopo::initial_uses_personal(stored, team_credentials_present)
+}
+pub fn caltopo_resolve_restored_profile_id(
+    last_selected: String,
+    personal_available: bool,
+    default_team: String,
+    known_teams: Vec<String>,
+) -> String {
+    r2c_core::caltopo::resolve_restored_profile_id(&last_selected, personal_available, &default_team, &known_teams)
+}
+pub fn caltopo_resolve_open_profile_id(
+    last_selected: String,
+    personal_available: bool,
+    default_team: String,
+    known_teams: Vec<String>,
+    team_usable: bool,
+) -> String {
+    r2c_core::caltopo::resolve_open_profile_id(
+        &last_selected,
+        personal_available,
+        &default_team,
+        &known_teams,
+        team_usable,
+    )
+}

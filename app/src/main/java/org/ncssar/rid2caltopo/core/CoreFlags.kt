@@ -14,6 +14,7 @@ object CoreFlags {
     @JvmField @Volatile var tileCache: Boolean = false
     @JvmField @Volatile var tracker: Boolean = false
     @JvmField @Volatile var clues: Boolean = false
+    @JvmField @Volatile var caltopo: Boolean = false
 
     fun resetToShippingDefaults() {
         ping = false
@@ -25,5 +26,6 @@ object CoreFlags {
         tileCache = false
         tracker = false
         clues = false
+        caltopo = false
     }
 }

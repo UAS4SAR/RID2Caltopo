@@ -128,6 +128,10 @@ namespace r2c_ffi {
     string clue_awaiting_initial_decision(boolean map_nonempty, boolean automatic_blocked);
     string clue_awaiting_cold_load_decision(string decision, boolean publication_started);
     boolean clue_awaiting_can_bind_open_review(boolean finished, string decision, boolean map_empty, boolean ownership_review, boolean automatic_blocked, boolean connected_map_nonempty);
+    boolean caltopo_team_usable(boolean team_credentials_present, boolean team_access_refused);
+    boolean caltopo_initial_uses_personal(boolean stored, boolean team_credentials_present);
+    string caltopo_resolve_restored_profile_id(string last_selected, boolean personal_available, string default_team, sequence<string> known_teams);
+    string caltopo_resolve_open_profile_id(string last_selected, boolean personal_available, string default_team, sequence<string> known_teams, boolean team_usable);
     boolean clue_archive_confirmed(string decision, boolean archive_confirmed, boolean has_archive_id);
     boolean clue_may_auto_archive(boolean confirmed, boolean remotely_deleted);
     boolean clue_shows_in_awaiting_inbox(string decision, boolean confirmed);

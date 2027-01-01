@@ -510,6 +510,57 @@ fn frame_type(line: &str) -> Option<String> {
     }
 }
 
+pub fn run_caltopo_vectors(path: &Path) -> Result<VectorResult, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut failures = Vec::new();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        let opt = |value: &str| -> String {
+            if value == "-" {
+                String::new()
+            } else {
+                value.to_string()
+            }
+        };
+        let ok = if parts.len() >= 7 {
+            let known_text = opt(parts[3]);
+            let known: Vec<String> = known_text
+                .split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect();
+            let usable = crate::caltopo::team_usable(parts[4] == "1", parts[5] == "1");
+            crate::caltopo::resolve_open_profile_id(
+                &opt(parts[0]),
+                parts[1] == "1",
+                &opt(parts[2]),
+                &known,
+                usable,
+            ) == parts[6]
+        } else {
+            false
+        };
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+            failures.push(format!("line {}: {line}", lineno + 1));
+        }
+    }
+    Ok(VectorResult {
+        name: path.display().to_string(),
+        passed,
+        failed,
+        failures,
+    })
+}
+
 pub fn run_clue_vectors(path: &Path) -> Result<VectorResult, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut passed = 0;

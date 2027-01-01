@@ -5454,6 +5454,43 @@ public func btrxParseHealth(payload: Data) -> ParsedHealth? {
     )
 })
 }
+public func caltopoInitialUsesPersonal(stored: Bool, teamCredentialsPresent: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(
+        FfiConverterBool.lower(stored),
+        FfiConverterBool.lower(teamCredentialsPresent),$0
+    )
+})
+}
+public func caltopoResolveOpenProfileId(lastSelected: String, personalAvailable: Bool, defaultTeam: String, knownTeams: [String], teamUsable: Bool) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_resolve_open_profile_id(
+        FfiConverterString.lower(lastSelected),
+        FfiConverterBool.lower(personalAvailable),
+        FfiConverterString.lower(defaultTeam),
+        FfiConverterSequenceString.lower(knownTeams),
+        FfiConverterBool.lower(teamUsable),$0
+    )
+})
+}
+public func caltopoResolveRestoredProfileId(lastSelected: String, personalAvailable: Bool, defaultTeam: String, knownTeams: [String]) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_resolve_restored_profile_id(
+        FfiConverterString.lower(lastSelected),
+        FfiConverterBool.lower(personalAvailable),
+        FfiConverterString.lower(defaultTeam),
+        FfiConverterSequenceString.lower(knownTeams),$0
+    )
+})
+}
+public func caltopoTeamUsable(teamCredentialsPresent: Bool, teamAccessRefused: Bool) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_caltopo_team_usable(
+        FfiConverterBool.lower(teamCredentialsPresent),
+        FfiConverterBool.lower(teamAccessRefused),$0
+    )
+})
+}
 public func carryRotationTier(newSrc: Int32, freshTier: Int32, links: [RotationLink], previous: [CarryTier]) -> Int32 {
     return try!  FfiConverterInt32.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_carry_rotation_tier(
@@ -6676,6 +6713,18 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_btrx_parse_health() != 35148) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal() != 35026) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id() != 59007) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_resolve_restored_profile_id() != 38032) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_caltopo_team_usable() != 56051) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_carry_rotation_tier() != 25175) {

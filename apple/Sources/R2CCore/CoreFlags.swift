@@ -11,6 +11,7 @@ public enum CoreFlags {
     nonisolated(unsafe) public static var tileCache = false
     nonisolated(unsafe) public static var tracker = false
     nonisolated(unsafe) public static var clues = false
+    nonisolated(unsafe) public static var caltopo = false
 
     public static func resetToShippingDefaults() {
         ping = false
@@ -22,5 +23,6 @@ public enum CoreFlags {
         tileCache = false
         tracker = false
         clues = false
+        caltopo = false
     }
 }

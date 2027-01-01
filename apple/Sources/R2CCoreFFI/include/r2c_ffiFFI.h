@@ -557,6 +557,26 @@ RustBuffer uniffi_r2c_ffi_fn_func_btrx_encode_frame(uint8_t msg_type, uint8_t se
 RustBuffer uniffi_r2c_ffi_fn_func_btrx_parse_health(RustBuffer payload, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_INITIAL_USES_PERSONAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_INITIAL_USES_PERSONAL
+int8_t uniffi_r2c_ffi_fn_func_caltopo_initial_uses_personal(int8_t stored, int8_t team_credentials_present, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_RESOLVE_OPEN_PROFILE_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_RESOLVE_OPEN_PROFILE_ID
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_resolve_open_profile_id(RustBuffer last_selected, int8_t personal_available, RustBuffer default_team, RustBuffer known_teams, int8_t team_usable, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_RESOLVE_RESTORED_PROFILE_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_RESOLVE_RESTORED_PROFILE_ID
+RustBuffer uniffi_r2c_ffi_fn_func_caltopo_resolve_restored_profile_id(RustBuffer last_selected, int8_t personal_available, RustBuffer default_team, RustBuffer known_teams, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_TEAM_USABLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CALTOPO_TEAM_USABLE
+int8_t uniffi_r2c_ffi_fn_func_caltopo_team_usable(int8_t team_credentials_present, int8_t team_access_refused, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_CARRY_ROTATION_TIER
 int32_t uniffi_r2c_ffi_fn_func_carry_rotation_tier(int32_t new_src, int32_t fresh_tier, RustBuffer links, RustBuffer previous, RustCallStatus *_Nonnull out_status
@@ -1541,6 +1561,30 @@ uint16_t uniffi_r2c_ffi_checksum_func_btrx_encode_frame(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_PARSE_HEALTH
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_BTRX_PARSE_HEALTH
 uint16_t uniffi_r2c_ffi_checksum_func_btrx_parse_health(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_INITIAL_USES_PERSONAL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_INITIAL_USES_PERSONAL
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_initial_uses_personal(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_RESOLVE_OPEN_PROFILE_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_RESOLVE_OPEN_PROFILE_ID
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_resolve_open_profile_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_RESOLVE_RESTORED_PROFILE_ID
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_RESOLVE_RESTORED_PROFILE_ID
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_resolve_restored_profile_id(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_TEAM_USABLE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_CALTOPO_TEAM_USABLE
+uint16_t uniffi_r2c_ffi_checksum_func_caltopo_team_usable(void
     
 );
 #endif

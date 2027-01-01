@@ -1,6 +1,7 @@
 use r2c_core::replay::{
     legacy_display_allows, replay_bbv1_fits_path, replay_bbv1_path, replay_framelog_path, run_display_gate_vectors,
-    run_clue_vectors, run_protocol_vectors, run_stage3b_vectors, run_stage45_vectors, run_stage6_vectors,
+    run_caltopo_vectors, run_clue_vectors, run_protocol_vectors, run_stage3b_vectors, run_stage45_vectors,
+    run_stage6_vectors,
 };
 use std::env;
 use std::fs;
@@ -19,6 +20,7 @@ fn usage() -> ! {
   r2c-replay stage45 <stage45/vectors.tsv>
   r2c-replay stage6 <stage6/vectors.tsv>
   r2c-replay clues <clues/vectors.tsv>
+  r2c-replay caltopo <caltopo/vectors.tsv>
   r2c-replay diff-gate <display-gate.tsv>
   r2c-replay ping <nonce>"
     );
@@ -105,6 +107,25 @@ fn main() -> ExitCode {
                 Ok(result) => {
                     write_json(json.as_deref(), &result);
                     ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "caltopo" => {
+            if args.len() != 2 {
+                usage();
+            }
+            match run_caltopo_vectors(Path::new(&args[1])) {
+                Ok(result) => {
+                    write_json(None, &result);
+                    if result.failed == 0 {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::from(1)
+                    }
                 }
                 Err(err) => {
                     eprintln!("{err}");

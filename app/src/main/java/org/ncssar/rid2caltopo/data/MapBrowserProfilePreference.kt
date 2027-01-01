@@ -63,6 +63,11 @@ object MapBrowserProfilePreference {
         defaultTeamProfileId: String,
         knownTeamProfileIds: Collection<String> = emptyList()
     ): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoResolveRestoredProfileId(
+                lastSelectedProfileId, personalCredentialAvailable, defaultTeamProfileId, knownTeamProfileIds.toList(),
+            )?.let { return it }
+        }
         val last = lastSelectedProfileId.trim()
         if (last == PERSONAL_PROFILE_ID) {
             return if (personalCredentialAvailable) PERSONAL_PROFILE_ID else defaultTeamProfileId
@@ -77,12 +82,20 @@ object MapBrowserProfilePreference {
      * Team credentials can open maps only when they are configured and the Tracker has not
      * refused team access for this organization device. Same rule as iOS.
      */
-    fun teamUsable(teamCredentialsPresent: Boolean, teamAccessRefused: Boolean): Boolean =
-        teamCredentialsPresent && !teamAccessRefused
+    fun teamUsable(teamCredentialsPresent: Boolean, teamAccessRefused: Boolean): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoTeamUsable(teamCredentialsPresent, teamAccessRefused)?.let { return it }
+        }
+        return teamCredentialsPresent && !teamAccessRefused
+    }
 
     /** Credential selection at launch: personal whenever no Teams credentials are configured. Same as iOS. */
-    fun initialUsesPersonal(stored: Boolean, teamCredentialsPresent: Boolean): Boolean =
-        stored || !teamCredentialsPresent
+    fun initialUsesPersonal(stored: Boolean, teamCredentialsPresent: Boolean): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoInitialUsesPersonal(stored, teamCredentialsPresent)?.let { return it }
+        }
+        return stored || !teamCredentialsPresent
+    }
 
     /**
      * Profile the Map Browser opens with. Personal whenever team credentials cannot work, even
@@ -97,6 +110,11 @@ object MapBrowserProfilePreference {
         knownTeamProfileIds: Collection<String> = emptyList(),
         teamUsable: Boolean
     ): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoResolveOpenProfileId(
+                lastSelectedProfileId, personalCredentialAvailable, defaultTeamProfileId, knownTeamProfileIds.toList(), teamUsable,
+            )?.let { return it }
+        }
         if (!teamUsable) return PERSONAL_PROFILE_ID
         return resolveRestoredProfileId(lastSelectedProfileId, personalCredentialAvailable, defaultTeamProfileId, knownTeamProfileIds)
             .ifEmpty { PERSONAL_PROFILE_ID }

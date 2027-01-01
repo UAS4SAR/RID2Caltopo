@@ -1,0 +1,12 @@
+# Stage 8 CalTopo credential selection. Same cases as test-fixtures/caltopo/credential-selection.tsv.
+# last	personal	default	known	teamPresent	refused	expected
+-	0	-	-	0	0	personal
+personal	0	-	-	0	0	personal
+personal	1	-	-	0	0	personal
+home	0	home	home	1	1	personal
+personal	1	home	home	1	1	personal
+-	0	home	home	1	0	home
+personal	0	home	home	1	0	home
+personal	1	home	home	1	0	personal
+ma	0	home	home,ma	1	0	ma
+gone	0	-	home	1	0	personal

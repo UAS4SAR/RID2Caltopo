@@ -15,6 +15,7 @@ pub mod tile_cache;
 pub mod tracker;
 pub mod tracker_wire;
 pub mod clues;
+pub mod caltopo;
 pub mod desk_pod;
 pub mod display;
 pub mod display_gate;
