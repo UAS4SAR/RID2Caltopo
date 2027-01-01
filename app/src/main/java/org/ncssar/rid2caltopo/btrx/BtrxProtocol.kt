@@ -463,7 +463,8 @@ object BtrxProtocol {
             if (decoded != null) {
                 if (!decoded.ok) {
                     val reason = Rejection.entries.firstOrNull { it.name == decoded.rejection } ?: Rejection.CRC_MISMATCH
-                    throw FrameException(reason, decoded.rejection, decoded.version.toInt().takeIf { reason == Rejection.UNSUPPORTED_VERSION })
+                    val message = decoded.message.ifBlank { decoded.rejection }
+                    throw FrameException(reason, message, decoded.version.toInt().takeIf { reason == Rejection.UNSUPPORTED_VERSION })
                 }
                 return Frame(
                     decoded.version.toInt(),

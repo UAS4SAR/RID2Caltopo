@@ -1623,6 +1623,7 @@ public func FfiConverterTypeCoveragePass_lower(_ value: CoveragePass) -> RustBuf
 public struct DecodedFrame {
     public var ok: Bool
     public var rejection: String
+    public var message: String
     public var version: UInt8
     public var msgType: UInt8
     public var seq: UInt8
@@ -1633,9 +1634,10 @@ public struct DecodedFrame {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(ok: Bool, rejection: String, version: UInt8, msgType: UInt8, seq: UInt8, podId: UInt32, flags: UInt8, payload: Data, typeName: String) {
+    public init(ok: Bool, rejection: String, message: String, version: UInt8, msgType: UInt8, seq: UInt8, podId: UInt32, flags: UInt8, payload: Data, typeName: String) {
         self.ok = ok
         self.rejection = rejection
+        self.message = message
         self.version = version
         self.msgType = msgType
         self.seq = seq
@@ -1654,6 +1656,9 @@ extension DecodedFrame: Equatable, Hashable {
             return false
         }
         if lhs.rejection != rhs.rejection {
+            return false
+        }
+        if lhs.message != rhs.message {
             return false
         }
         if lhs.version != rhs.version {
@@ -1683,6 +1688,7 @@ extension DecodedFrame: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(ok)
         hasher.combine(rejection)
+        hasher.combine(message)
         hasher.combine(version)
         hasher.combine(msgType)
         hasher.combine(seq)
@@ -1703,6 +1709,7 @@ public struct FfiConverterTypeDecodedFrame: FfiConverterRustBuffer {
             try DecodedFrame(
                 ok: FfiConverterBool.read(from: &buf), 
                 rejection: FfiConverterString.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
                 version: FfiConverterUInt8.read(from: &buf), 
                 msgType: FfiConverterUInt8.read(from: &buf), 
                 seq: FfiConverterUInt8.read(from: &buf), 
@@ -1716,6 +1723,7 @@ public struct FfiConverterTypeDecodedFrame: FfiConverterRustBuffer {
     public static func write(_ value: DecodedFrame, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.ok, into: &buf)
         FfiConverterString.write(value.rejection, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
         FfiConverterUInt8.write(value.version, into: &buf)
         FfiConverterUInt8.write(value.msgType, into: &buf)
         FfiConverterUInt8.write(value.seq, into: &buf)

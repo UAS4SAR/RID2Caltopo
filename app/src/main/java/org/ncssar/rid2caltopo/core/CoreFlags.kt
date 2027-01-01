@@ -3,6 +3,9 @@ package org.ncssar.rid2caltopo.core
 /**
  * Per-module shared-core flags. Every flag defaults to the existing Kotlin path
  * so shipping behavior does not change. Developer Tools can override later.
+ *
+ * Test-only: set environment variable `R2C_CORE_ALL_FLAGS=1` to run a suite with
+ * every module flag on. [resetToShippingDefaults] restores that same run mode.
  */
 object CoreFlags {
     @JvmField @Volatile var ping: Boolean = false
@@ -21,6 +24,33 @@ object CoreFlags {
     @JvmField @Volatile var alerts: Boolean = false
     @JvmField @Volatile var mediamtx: Boolean = false
 
+    init {
+        applyRunMode()
+    }
+
+    @JvmStatic
+    fun allFlagsRequested(): Boolean =
+        System.getenv("R2C_CORE_ALL_FLAGS") == "1" || System.getProperty("r2c.core.allFlags") == "true"
+
+    @JvmStatic
+    fun enableAll() {
+        ping = true
+        btrxDisplayGate = true
+        btrxFits = true
+        btrxSearcher = true
+        btrxProtocol = true
+        mapCoverage = true
+        tileCache = true
+        tracker = true
+        clues = true
+        caltopo = true
+        remoteId = true
+        notam = true
+        config = true
+        alerts = true
+        mediamtx = true
+    }
+
     fun resetToShippingDefaults() {
         ping = false
         btrxDisplayGate = false
@@ -37,5 +67,10 @@ object CoreFlags {
         config = false
         alerts = false
         mediamtx = false
+        applyRunMode()
+    }
+
+    private fun applyRunMode() {
+        if (allFlagsRequested()) enableAll()
     }
 }

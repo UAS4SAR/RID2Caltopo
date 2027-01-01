@@ -2061,6 +2061,8 @@ public class CaltopoSession {
 
     private static JSONObject clueMediaDataPayload(String mediaOwner, byte[] jpeg) throws Exception {
         String encoded = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP);
+        // Unit tests stub android.util.Base64 and get null. Keep the shared-core call non-null.
+        if (encoded == null) encoded = java.util.Base64.getEncoder().encodeToString(jpeg);
         if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
             String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMediaDataJson(mediaOwner, encoded);
             if (rust != null) return new JSONObject(rust);

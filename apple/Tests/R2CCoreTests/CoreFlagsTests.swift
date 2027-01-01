@@ -7,9 +7,10 @@ final class CoreFlagsTests: XCTestCase {
     }
 
     func testShippingDefaultsKeepLegacyPath() {
-        XCTAssertFalse(CoreFlags.ping)
-        XCTAssertFalse(CoreFlags.btrxDisplayGate)
-        XCTAssertFalse(CoreFlags.mapCoverage)
+        let expected = CoreFlags.allFlagsRequested()
+        XCTAssertEqual(expected, CoreFlags.ping)
+        XCTAssertEqual(expected, CoreFlags.btrxDisplayGate)
+        XCTAssertEqual(expected, CoreFlags.mapCoverage)
     }
 
     func testDisplayGateLegacyUnchangedWhenFlagOff() {

@@ -386,7 +386,8 @@ public enum BtrxProtocol {
         if CoreFlags.btrxProtocol, let decoded = R2cNative.btrxDecodeFrame(buf) {
             if !decoded.ok {
                 let reason = Rejection(rawValue: decoded.rejection) ?? .CRC_MISMATCH
-                throw FrameError(reason: reason, message: decoded.rejection, version: reason == .UNSUPPORTED_VERSION ? Int(decoded.version) : nil)
+                let message = decoded.message.isEmpty ? decoded.rejection : decoded.message
+                throw FrameError(reason: reason, message: message, version: reason == .UNSUPPORTED_VERSION ? Int(decoded.version) : nil)
             }
             return Frame(version: Int(decoded.version), type: Int(decoded.msgType), seq: Int(decoded.seq), podId: decoded.podId, flags: Int(decoded.flags), payload: Array(decoded.payload))
         }

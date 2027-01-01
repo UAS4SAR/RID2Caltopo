@@ -71,7 +71,7 @@ impl CoreEngine {
                         Err(err) => {
                             return CoreResult {
                                 kind: "btrx_reject".into(),
-                                text: err.reason.as_str().into(),
+                                text: err.message,
                                 flag: false,
                                 number: bytes.len() as f64,
                             };

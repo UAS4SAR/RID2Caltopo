@@ -4339,6 +4339,7 @@ public object FfiConverterTypeCoveragePass: FfiConverterRustBuffer<CoveragePass>
 data class DecodedFrame (
     var `ok`: kotlin.Boolean, 
     var `rejection`: kotlin.String, 
+    var `message`: kotlin.String, 
     var `version`: kotlin.UByte, 
     var `msgType`: kotlin.UByte, 
     var `seq`: kotlin.UByte, 
@@ -4359,6 +4360,7 @@ public object FfiConverterTypeDecodedFrame: FfiConverterRustBuffer<DecodedFrame>
         return DecodedFrame(
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterUByte.read(buf),
             FfiConverterUByte.read(buf),
             FfiConverterUByte.read(buf),
@@ -4372,6 +4374,7 @@ public object FfiConverterTypeDecodedFrame: FfiConverterRustBuffer<DecodedFrame>
     override fun allocationSize(value: DecodedFrame) = (
             FfiConverterBoolean.allocationSize(value.`ok`) +
             FfiConverterString.allocationSize(value.`rejection`) +
+            FfiConverterString.allocationSize(value.`message`) +
             FfiConverterUByte.allocationSize(value.`version`) +
             FfiConverterUByte.allocationSize(value.`msgType`) +
             FfiConverterUByte.allocationSize(value.`seq`) +
@@ -4384,6 +4387,7 @@ public object FfiConverterTypeDecodedFrame: FfiConverterRustBuffer<DecodedFrame>
     override fun write(value: DecodedFrame, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`ok`, buf)
             FfiConverterString.write(value.`rejection`, buf)
+            FfiConverterString.write(value.`message`, buf)
             FfiConverterUByte.write(value.`version`, buf)
             FfiConverterUByte.write(value.`msgType`, buf)
             FfiConverterUByte.write(value.`seq`, buf)

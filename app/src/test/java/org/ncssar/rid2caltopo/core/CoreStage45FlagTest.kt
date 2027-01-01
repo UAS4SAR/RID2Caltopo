@@ -12,8 +12,8 @@ import org.ncssar.rid2caltopo.video.mapcache.MapTileUsagePolicy
 class CoreStage45FlagTest {
     @Test fun shippingDefaultsKeepLegacyDecisions() {
         CoreFlags.resetToShippingDefaults()
-        assertFalse(CoreFlags.mapCoverage)
-        assertFalse(CoreFlags.tileCache)
+        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.mapCoverage)
+        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.tileCache)
         assertEquals("Tablet Visual Coverage", MapCoveragePublisher.sheetTitle("Tablet", CoverageSensorMode.VISUAL))
         assertEquals(10_000_000_000L, MapCacheBudgetPolicy.defaultLimit(100_000_000_000L))
         assertFalse(MapTileUsagePolicy.allowsOfflineDownload("OSM-Standard", "https://tile.openstreetmap.org/1/2/3.png"))

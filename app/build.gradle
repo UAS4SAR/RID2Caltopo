@@ -399,6 +399,8 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.all {
+            environment "R2C_CORE_ALL_FLAGS", System.getenv("R2C_CORE_ALL_FLAGS") ?: ""
+            systemProperty "r2c.core.allFlags", System.getProperty("r2c.core.allFlags") ?: "false"
             jacoco {
                 includeNoLocationClasses = true
                 // JDK 25 (class file 69) platform classes break older Jacoco agents and hang

@@ -9,7 +9,7 @@ import org.ncssar.rid2caltopo.data.ClueUploadConfirmation
 class CoreStage7FlagTest {
     @Test fun shippingDefaultsKeepLegacyDecisions() {
         CoreFlags.resetToShippingDefaults()
-        assertFalse(CoreFlags.clues)
+        org.junit.Assert.assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.clues)
         assertEquals(45, CluePhotoUploadPolicy.photoUploadTimeoutSeconds(0))
         assertEquals(
             ClueUploadConfirmation.ProbeDecision.MayAutoUpload,

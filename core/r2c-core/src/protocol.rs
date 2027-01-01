@@ -78,6 +78,13 @@ pub struct Frame {
 pub struct DecodeError {
     pub reason: Rejection,
     pub version: Option<u8>,
+    pub message: String,
+}
+
+impl DecodeError {
+    fn new(reason: Rejection, version: Option<u8>, message: String) -> Self {
+        Self { reason, version, message }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,44 +249,42 @@ pub fn encode_frame(msg_type: u8, seq: u8, pod_id: u32, flags: u8, payload: &[u8
 
 pub fn decode_frame(buf: &[u8]) -> Result<Frame, DecodeError> {
     if buf.len() < FRAME_MIN {
-        return Err(DecodeError {
-            reason: Rejection::TooShort,
-            version: None,
-        });
+        return Err(DecodeError::new(
+            Rejection::TooShort,
+            None,
+            format!("frame too short ({} bytes)", buf.len()),
+        ));
     }
     if buf[0] != PREAMBLE_0 || buf[1] != PREAMBLE_1 {
-        return Err(DecodeError {
-            reason: Rejection::BadPreamble,
-            version: None,
-        });
+        return Err(DecodeError::new(Rejection::BadPreamble, None, "bad preamble".to_string()));
     }
     let version = buf[2];
     if version != PROTO_VERSION {
-        return Err(DecodeError {
-            reason: Rejection::UnsupportedVersion,
-            version: Some(version),
-        });
+        return Err(DecodeError::new(
+            Rejection::UnsupportedVersion,
+            Some(version),
+            format!("unsupported version {version}"),
+        ));
     }
     let len = buf[10] as usize;
     if len > PAYLOAD_MAX {
-        return Err(DecodeError {
-            reason: Rejection::LengthTooLarge,
-            version: None,
-        });
+        return Err(DecodeError::new(
+            Rejection::LengthTooLarge,
+            None,
+            format!("payload length {len} too large"),
+        ));
     }
     if buf.len() < FRAME_MIN + len {
-        return Err(DecodeError {
-            reason: Rejection::Truncated,
-            version: None,
-        });
+        return Err(DecodeError::new(Rejection::Truncated, None, "truncated frame".to_string()));
     }
     let expect = crc16(&buf[2..HEADER_LEN + len]);
     let got = u16_le(buf, HEADER_LEN + len);
     if expect != got {
-        return Err(DecodeError {
-            reason: Rejection::CrcMismatch,
-            version: None,
-        });
+        return Err(DecodeError::new(
+            Rejection::CrcMismatch,
+            None,
+            format!("crc mismatch expect=0x{expect:04x} got=0x{got:04x}"),
+        ));
     }
     Ok(Frame {
         version,
@@ -545,6 +550,15 @@ mod tests {
         let mut ver = from_hex(HELLO).unwrap();
         ver[2] = 2;
         assert_eq!(decode_frame(&ver).unwrap_err().reason, Rejection::UnsupportedVersion);
+        let short = decode_frame(&from_hex("b75201200100000000").unwrap()).unwrap_err();
+        assert_eq!(short.message, "frame too short (9 bytes)");
+        let mut crc = from_hex(HELLO).unwrap();
+        let last = crc.len() - 1;
+        crc[last] ^= 1;
+        let mismatch = decode_frame(&crc).unwrap_err();
+        assert_eq!(mismatch.reason, Rejection::CrcMismatch);
+        assert!(mismatch.message.starts_with("crc mismatch expect=0x"));
+        assert!(mismatch.message.contains(" got=0x"));
     }
 
     #[test]

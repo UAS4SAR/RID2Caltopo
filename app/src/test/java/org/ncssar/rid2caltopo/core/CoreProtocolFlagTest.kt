@@ -9,7 +9,7 @@ import org.ncssar.rid2caltopo.btrx.BtrxStaleness
 class CoreProtocolFlagTest {
     @Test fun shippingDefaultKeepsLegacyProtocol() {
         CoreFlags.resetToShippingDefaults()
-        assertFalse(CoreFlags.btrxProtocol)
+        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.btrxProtocol)
         assertEquals(0x29B1, BtrxProtocol.crc16("123456789".toByteArray()))
         assertEquals(1f, BtrxStaleness.presence(25f))
     }

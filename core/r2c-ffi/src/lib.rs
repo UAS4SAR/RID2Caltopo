@@ -469,6 +469,7 @@ pub fn btrx_encode_frame(msg_type: u8, seq: u8, pod_id: u32, flags: u8, payload:
 pub struct DecodedFrame {
     pub ok: bool,
     pub rejection: String,
+    pub message: String,
     pub version: u8,
     pub msg_type: u8,
     pub seq: u8,
@@ -483,6 +484,7 @@ pub fn btrx_decode_frame(buf: Vec<u8>) -> DecodedFrame {
         Ok(frame) => DecodedFrame {
             ok: true,
             rejection: String::new(),
+            message: String::new(),
             version: frame.version,
             msg_type: frame.msg_type,
             seq: frame.seq,
@@ -494,6 +496,7 @@ pub fn btrx_decode_frame(buf: Vec<u8>) -> DecodedFrame {
         Err(err) => DecodedFrame {
             ok: false,
             rejection: err.reason.as_str().to_string(),
+            message: err.message,
             version: err.version.unwrap_or(0),
             msg_type: 0,
             seq: 0,
