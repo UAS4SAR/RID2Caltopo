@@ -279,6 +279,11 @@ public enum TrackerCoordinationEndpoint {
 
 public enum TrackerReauthenticationChallenge {
     public static func url(fromEnrollmentResponse data: Data) -> URL? {
+        if CoreFlags.tracker,
+           let body = String(data: data, encoding: .utf8),
+           let rawURL = R2cNative.trackerEnrollmentReauthUrl(body) {
+            return trustedURL(rawURL)
+        }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let credential = root["credential"] as? [String: Any],
               credential["state"] as? String == "reauth_required",
@@ -288,6 +293,11 @@ public enum TrackerReauthenticationChallenge {
     }
 
     public static func url(fromHTTPError data: Data, statusCode: Int) -> URL? {
+        if CoreFlags.tracker,
+           let body = String(data: data, encoding: .utf8),
+           let rawURL = R2cNative.trackerHttpErrorReauthUrl(status: Int64(statusCode), body: body) {
+            return trustedURL(rawURL)
+        }
         guard statusCode == 401 || statusCode == 403,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let detail = root["detail"] as? [String: Any],
@@ -298,6 +308,9 @@ public enum TrackerReauthenticationChallenge {
     }
 
     private static func trustedURL(_ rawURL: String) -> URL? {
+        if CoreFlags.tracker, let trusted = R2cNative.trackerTrustedReauthUrl(rawURL), !trusted {
+            return nil
+        }
         guard let url = URL(string: rawURL),
               url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased(),
@@ -322,7 +335,24 @@ public enum TrackerCoordinationWire {
         client: TrackerCoordinationClient,
         position: TrackerCoordinationPosition
     ) throws -> Data {
-        try encode([
+        if CoreFlags.tracker,
+           let json = R2cNative.trackerEncodeHello(
+            mapId: client.mapID,
+            zoneId: client.zoneID,
+            name: client.name,
+            deviceModel: client.deviceModel,
+            platform: client.platform,
+            lat: position.latitude.flatMap { $0.isFinite ? $0 : nil },
+            lon: position.longitude.flatMap { $0.isFinite ? $0 : nil },
+            appVersion: client.appVersion,
+            appVersionCode: Int64(client.appVersionCode),
+            functionalityRelease: Int64(TrackerCoordinationClient.trackerFunctionalityRelease),
+            caltopoRttMs: Int64(position.caltopoRTTMilliseconds),
+            btrxActive: BtrxIncidentScope.hasIncidentMap(client.mapID) ? btrxActive : nil
+           ) {
+            return Data(json.utf8)
+        }
+        return try encode([
             "type": "hello",
             "mapId": client.mapID,
             "incidentId": client.mapID,
@@ -354,7 +384,20 @@ public enum TrackerCoordinationWire {
         position: TrackerCoordinationPosition,
         sequence: Int64
     ) throws -> Data {
-        try encode([
+        if CoreFlags.tracker,
+           let json = R2cNative.trackerEncodeHeartbeat(
+            seq: sequence,
+            mapId: client.mapID,
+            zoneId: client.zoneID,
+            name: client.name,
+            lat: position.latitude,
+            lon: position.longitude,
+            caltopoRttMs: position.caltopoRTTMilliseconds,
+            btrxActive: BtrxIncidentScope.hasIncidentMap(client.mapID) ? btrxActive : nil
+           ) {
+            return Data(json.utf8)
+        }
+        return try encode([
             "type": "heartbeat",
             "seq": sequence,
             "mapId": client.mapID,
@@ -372,6 +415,29 @@ public enum TrackerCoordinationWire {
         client: TrackerCoordinationClient,
         sighting: TrackerCoordinationSighting
     ) throws -> Data {
+        if CoreFlags.tracker,
+           let json = R2cNative.trackerEncodeSighting(
+            first: true,
+            mapId: client.mapID,
+            zoneId: client.zoneID,
+            name: client.name,
+            remoteId: sighting.identity.remoteID,
+            mappedId: sighting.identity.mappedID,
+            trackLabel: sighting.identity.mappedID,
+            droneTs: sighting.droneTimestampMilliseconds,
+            lat: sighting.latitude,
+            lon: sighting.longitude,
+            altM: sighting.altitudeMeters,
+            distanceM: sighting.distanceFromZoneMeters,
+            headingDeg: nil,
+            groundSpeedKnots: nil,
+            verticalRateFpm: nil,
+            org: sighting.identity.organization,
+            model: sighting.identity.model,
+            ownerName: sighting.identity.ownerName
+           ) {
+            return Data(json.utf8)
+        }
         var object = baseSighting(client: client, sighting: sighting)
         object["type"] = "first_sighting"
         object["incidentId"] = client.mapID
@@ -386,6 +452,29 @@ public enum TrackerCoordinationWire {
         client: TrackerCoordinationClient,
         sighting: TrackerCoordinationSighting
     ) throws -> Data {
+        if CoreFlags.tracker,
+           let json = R2cNative.trackerEncodeSighting(
+            first: false,
+            mapId: client.mapID,
+            zoneId: client.zoneID,
+            name: client.name,
+            remoteId: sighting.identity.remoteID,
+            mappedId: sighting.identity.mappedID,
+            trackLabel: sighting.identity.mappedID,
+            droneTs: sighting.droneTimestampMilliseconds,
+            lat: sighting.latitude,
+            lon: sighting.longitude,
+            altM: sighting.altitudeMeters,
+            distanceM: sighting.distanceFromZoneMeters,
+            headingDeg: sighting.headingDegrees,
+            groundSpeedKnots: sighting.groundSpeedKnots,
+            verticalRateFpm: sighting.verticalRateFeetPerMinute,
+            org: "",
+            model: "",
+            ownerName: ""
+           ) {
+            return Data(json.utf8)
+        }
         var object = baseSighting(client: client, sighting: sighting)
         object["type"] = "sighting"
         return try encode(object)
@@ -639,6 +728,11 @@ public struct TrackerCoordinationProtocolState: Sendable {
             let owner = firstNonEmpty(string(object["ownerGuid"]), string(object["ownerZoneId"]))
             guard !remoteID.isEmpty, !owner.isEmpty else { throw TrackerCoordinationWireError.invalidMessage }
             let leaseSequence = number(object["leaseSeq"])?.int64Value ?? -1
+            if CoreFlags.tracker,
+               let stale = R2cNative.trackerLeaseIsStale(incoming: leaseSequence, previous: leaseSequencesByRemoteID[remoteID]),
+               stale {
+                return [.ignored(messageType: "stale owner_assigned")]
+            }
             if let previous = leaseSequencesByRemoteID[remoteID], leaseSequence >= 0, leaseSequence < previous {
                 return [.ignored(messageType: "stale owner_assigned")]
             }
@@ -692,6 +786,20 @@ public struct TrackerCoordinationProtocolState: Sendable {
         receivedAtMilliseconds: Int64
     ) -> TrackerCoordinationEvent {
         let sequence = number(object["clientSeq"])?.int64Value ?? -1
+        if CoreFlags.tracker,
+           let decision = R2cNative.trackerHeartbeatAckDecision(
+            clientSeq: sequence,
+            lastSent: lastHeartbeatSequenceSent,
+            lastAcked: lastHeartbeatSequenceAcknowledged
+           ) {
+            if decision == "missing" { return .reconnectRequired(reason: "heartbeat_ack missing clientSeq") }
+            if decision == "stale" { return .ignored(messageType: "stale heartbeat_ack") }
+            if decision == "mismatch" {
+                return .reconnectRequired(
+                    reason: "heartbeat_ack seq mismatch ack=\(sequence) expected=\(lastHeartbeatSequenceSent)"
+                )
+            }
+        }
         guard sequence > 0 else { return .reconnectRequired(reason: "heartbeat_ack missing clientSeq") }
         if sequence < lastHeartbeatSequenceAcknowledged {
             return .ignored(messageType: "stale heartbeat_ack")

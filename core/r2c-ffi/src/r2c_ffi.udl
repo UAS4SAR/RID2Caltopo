@@ -81,6 +81,54 @@ namespace r2c_ffi {
     i64 tracker_standby_delay_ms(i64 advertised_seconds);
     string? tracker_startup_block_reason(string state);
     string? tracker_message_type(string json);
+    string tracker_encode_hello(string map_id, string zone_id, string name, string device_model, string platform, f64? lat, f64? lon, string app_version, i64 app_version_code, i64 functionality_release, i64 caltopo_rtt_ms, boolean? btrx_active);
+    string tracker_encode_heartbeat(i64 seq, string map_id, string zone_id, string name, f64? lat, f64? lon, i64 caltopo_rtt_ms, boolean? btrx_active);
+    string tracker_encode_sighting(boolean first, string map_id, string zone_id, string name, string remote_id, string mapped_id, string track_label, i64 drone_ts, f64? lat, f64? lon, f64? alt_m, f64? distance_m, f64? heading_deg, f64? ground_speed_knots, f64? vertical_rate_fpm, string org, string model, string owner_name);
+    ClientMessage? tracker_decode_client_message(string json);
+    HelloAck? tracker_decode_hello_ack(string json);
+    HeartbeatAck? tracker_decode_heartbeat_ack(string json);
+    OwnerAssigned? tracker_decode_owner_assigned(string json);
+    boolean tracker_lease_is_stale(i64 incoming, i64? previous);
+    string tracker_heartbeat_ack_decision(i64 client_seq, i64 last_sent, i64 last_acked);
+    boolean tracker_sighting_throttled(boolean local_owner, i64? last_sent_ms, i64 now_ms, i64 interval_ms);
+    boolean tracker_trusted_reauth_url(string url);
+    boolean tracker_is_enrollment_url(string url);
+    string? tracker_normalized_enrollment_url(string value);
+    string? tracker_enrollment_reauth_url(string body);
+    string? tracker_http_error_reauth_url(i64 status, string body);
+};
+
+dictionary ClientMessage {
+    string message_type;
+    string map_id;
+    string zone_id;
+    string remote_id;
+    string mapped_id;
+    i64 seq;
+    i64 drone_ts;
+    f64? lat;
+    f64? lon;
+};
+
+dictionary HelloAck {
+    string canonical_device_name;
+    i64? recommended_app_version_code;
+    string? update_url;
+    i64? standby_park_sec;
+    i64? idle_park_sec;
+    i64 organization_config_version_ms;
+};
+
+dictionary HeartbeatAck {
+    i64 client_seq;
+    i64 owner_lease_expire_ts;
+};
+
+dictionary OwnerAssigned {
+    string remote_id;
+    string owner_guid;
+    i64 lease_seq;
+    i64 lease_expire_ts;
 };
 
 dictionary RetryDelay {

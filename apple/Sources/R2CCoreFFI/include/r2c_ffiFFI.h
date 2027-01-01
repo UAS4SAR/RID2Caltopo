@@ -869,14 +869,59 @@ RustBuffer uniffi_r2c_ffi_fn_func_tile_overzoom(int32_t requested_zoom, int32_t 
 int64_t uniffi_r2c_ffi_fn_func_tile_trim_bytes(int64_t max_bytes, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_CLIENT_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_CLIENT_MESSAGE
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_decode_client_message(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_HEARTBEAT_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_HEARTBEAT_ACK
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_decode_heartbeat_ack(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_HELLO_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_HELLO_ACK
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_decode_hello_ack(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_OWNER_ASSIGNED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DECODE_OWNER_ASSIGNED
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_decode_owner_assigned(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DELAY_AFTER_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_DELAY_AFTER_OPEN
 int64_t uniffi_r2c_ffi_fn_func_tracker_delay_after_open(int64_t next_delay_ms, int8_t legacy_immediate_ack_retry, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_HEARTBEAT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_HEARTBEAT
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_heartbeat(int64_t seq, RustBuffer map_id, RustBuffer zone_id, RustBuffer name, RustBuffer lat, RustBuffer lon, int64_t caltopo_rtt_ms, RustBuffer btrx_active, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_HELLO
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_HELLO
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_hello(RustBuffer map_id, RustBuffer zone_id, RustBuffer name, RustBuffer device_model, RustBuffer platform, RustBuffer lat, RustBuffer lon, RustBuffer app_version, int64_t app_version_code, int64_t functionality_release, int64_t caltopo_rtt_ms, RustBuffer btrx_active, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_SIGHTING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_SIGHTING
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_sighting(int8_t first, RustBuffer map_id, RustBuffer zone_id, RustBuffer name, RustBuffer remote_id, RustBuffer mapped_id, RustBuffer track_label, int64_t drone_ts, RustBuffer lat, RustBuffer lon, RustBuffer alt_m, RustBuffer distance_m, RustBuffer heading_deg, RustBuffer ground_speed_knots, RustBuffer vertical_rate_fpm, RustBuffer org, RustBuffer model, RustBuffer owner_name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENROLLMENT_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENROLLMENT_REAUTH_URL
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_enrollment_reauth_url(RustBuffer body, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_EQUAL_JITTER_MS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_EQUAL_JITTER_MS
 int64_t uniffi_r2c_ffi_fn_func_tracker_equal_jitter_ms(int64_t delay_ms, double random_unit, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_HEARTBEAT_ACK_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_HEARTBEAT_ACK_DECISION
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_heartbeat_ack_decision(int64_t client_seq, int64_t last_sent, int64_t last_acked, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_HELLO_ACK_TIMED_OUT
@@ -889,9 +934,29 @@ int8_t uniffi_r2c_ffi_fn_func_tracker_hello_ack_timed_out(int64_t sent_at_ms, in
 int64_t uniffi_r2c_ffi_fn_func_tracker_hello_ack_timeout_ms(int8_t socket_open, int8_t legacy_immediate_ack_retry, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_HTTP_ERROR_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_HTTP_ERROR_REAUTH_URL
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_http_error_reauth_url(int64_t status, RustBuffer body, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_IS_ENROLLMENT_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_IS_ENROLLMENT_URL
+int8_t uniffi_r2c_ffi_fn_func_tracker_is_enrollment_url(RustBuffer url, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_LEASE_IS_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_LEASE_IS_STALE
+int8_t uniffi_r2c_ffi_fn_func_tracker_lease_is_stale(int64_t incoming, RustBuffer previous, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_MESSAGE_TYPE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_MESSAGE_TYPE
 RustBuffer uniffi_r2c_ffi_fn_func_tracker_message_type(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_NORMALIZED_ENROLLMENT_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_NORMALIZED_ENROLLMENT_URL
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_normalized_enrollment_url(RustBuffer value, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ORGANIZATION_DESIGNATOR
@@ -919,6 +984,11 @@ RustBuffer uniffi_r2c_ffi_fn_func_tracker_retry_delay(int64_t next_delay_ms, int
 RustBuffer uniffi_r2c_ffi_fn_func_tracker_select_owner(RustBuffer observations, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_SIGHTING_THROTTLED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_SIGHTING_THROTTLED
+int8_t uniffi_r2c_ffi_fn_func_tracker_sighting_throttled(int8_t local_owner, RustBuffer last_sent_ms, int64_t now_ms, int64_t interval_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_STANDBY_DELAY_MS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_STANDBY_DELAY_MS
 int64_t uniffi_r2c_ffi_fn_func_tracker_standby_delay_ms(int64_t advertised_seconds, RustCallStatus *_Nonnull out_status
@@ -937,6 +1007,11 @@ RustBuffer uniffi_r2c_ffi_fn_func_tracker_stream_code(RustBuffer organization, R
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_TABLET_CODE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_TABLET_CODE
 RustBuffer uniffi_r2c_ffi_fn_func_tracker_tablet_code(RustBuffer organization, RustBuffer tablet_name, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_TRUSTED_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_TRUSTED_REAUTH_URL
+int8_t uniffi_r2c_ffi_fn_func_tracker_trusted_reauth_url(RustBuffer url, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_WEBSOCKET_URL
@@ -1626,15 +1701,69 @@ uint16_t uniffi_r2c_ffi_checksum_func_tile_trim_bytes(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_CLIENT_MESSAGE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_CLIENT_MESSAGE
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_decode_client_message(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_HEARTBEAT_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_HEARTBEAT_ACK
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_decode_heartbeat_ack(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_HELLO_ACK
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_HELLO_ACK
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_decode_hello_ack(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_OWNER_ASSIGNED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DECODE_OWNER_ASSIGNED
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_decode_owner_assigned(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DELAY_AFTER_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_DELAY_AFTER_OPEN
 uint16_t uniffi_r2c_ffi_checksum_func_tracker_delay_after_open(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_HEARTBEAT
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_HEARTBEAT
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_encode_heartbeat(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_HELLO
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_HELLO
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_encode_hello(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_SIGHTING
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENCODE_SIGHTING
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_encode_sighting(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENROLLMENT_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_ENROLLMENT_REAUTH_URL
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_EQUAL_JITTER_MS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_EQUAL_JITTER_MS
 uint16_t uniffi_r2c_ffi_checksum_func_tracker_equal_jitter_ms(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_HEARTBEAT_ACK_DECISION
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_HEARTBEAT_ACK_DECISION
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_heartbeat_ack_decision(void
     
 );
 #endif
@@ -1650,9 +1779,33 @@ uint16_t uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timeout_ms(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_HTTP_ERROR_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_HTTP_ERROR_REAUTH_URL
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_http_error_reauth_url(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_IS_ENROLLMENT_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_IS_ENROLLMENT_URL
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_is_enrollment_url(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_LEASE_IS_STALE
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_LEASE_IS_STALE
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_lease_is_stale(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_MESSAGE_TYPE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_MESSAGE_TYPE
 uint16_t uniffi_r2c_ffi_checksum_func_tracker_message_type(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_NORMALIZED_ENROLLMENT_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_NORMALIZED_ENROLLMENT_URL
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_normalized_enrollment_url(void
     
 );
 #endif
@@ -1686,6 +1839,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_tracker_select_owner(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_SIGHTING_THROTTLED
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_SIGHTING_THROTTLED
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_sighting_throttled(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_STANDBY_DELAY_MS
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_STANDBY_DELAY_MS
 uint16_t uniffi_r2c_ffi_checksum_func_tracker_standby_delay_ms(void
@@ -1707,6 +1866,12 @@ uint16_t uniffi_r2c_ffi_checksum_func_tracker_stream_code(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_TABLET_CODE
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_TABLET_CODE
 uint16_t uniffi_r2c_ffi_checksum_func_tracker_tablet_code(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_TRUSTED_REAUTH_URL
+#define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_CHECKSUM_FUNC_TRACKER_TRUSTED_REAUTH_URL
+uint16_t uniffi_r2c_ffi_checksum_func_tracker_trusted_reauth_url(void
     
 );
 #endif

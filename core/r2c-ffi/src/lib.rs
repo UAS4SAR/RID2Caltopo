@@ -1276,3 +1276,215 @@ pub fn tracker_startup_block_reason(state: String) -> Option<String> {
 pub fn tracker_message_type(json: String) -> Option<String> {
     r2c_core::tracker::message_type(&json)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn tracker_encode_hello(
+    map_id: String,
+    zone_id: String,
+    name: String,
+    device_model: String,
+    platform: String,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    app_version: String,
+    app_version_code: i64,
+    functionality_release: i64,
+    caltopo_rtt_ms: i64,
+    btrx_active: Option<bool>,
+) -> String {
+    r2c_core::tracker_wire::encode_hello(&r2c_core::tracker_wire::HelloFields {
+        map_id: &map_id,
+        zone_id: &zone_id,
+        name: &name,
+        device_model: &device_model,
+        platform: &platform,
+        lat,
+        lon,
+        app_version: &app_version,
+        app_version_code,
+        functionality_release,
+        caltopo_rtt_ms,
+        btrx_active,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tracker_encode_heartbeat(
+    seq: i64,
+    map_id: String,
+    zone_id: String,
+    name: String,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    caltopo_rtt_ms: i64,
+    btrx_active: Option<bool>,
+) -> String {
+    r2c_core::tracker_wire::encode_heartbeat(&r2c_core::tracker_wire::HeartbeatFields {
+        seq,
+        map_id: &map_id,
+        zone_id: &zone_id,
+        name: &name,
+        lat,
+        lon,
+        caltopo_rtt_ms,
+        btrx_active,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tracker_encode_sighting(
+    first: bool,
+    map_id: String,
+    zone_id: String,
+    name: String,
+    remote_id: String,
+    mapped_id: String,
+    track_label: String,
+    drone_ts: i64,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    alt_m: Option<f64>,
+    distance_m: Option<f64>,
+    heading_deg: Option<f64>,
+    ground_speed_knots: Option<f64>,
+    vertical_rate_fpm: Option<f64>,
+    org: String,
+    model: String,
+    owner_name: String,
+) -> String {
+    r2c_core::tracker_wire::encode_sighting(&r2c_core::tracker_wire::SightingFields {
+        first,
+        map_id: &map_id,
+        zone_id: &zone_id,
+        name: &name,
+        remote_id: &remote_id,
+        mapped_id: &mapped_id,
+        track_label: &track_label,
+        drone_ts,
+        lat,
+        lon,
+        alt_m,
+        distance_m,
+        heading_deg,
+        ground_speed_knots,
+        vertical_rate_fpm,
+        org: &org,
+        model: &model,
+        owner_name: &owner_name,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct HelloAck {
+    pub canonical_device_name: String,
+    pub recommended_app_version_code: Option<i64>,
+    pub update_url: Option<String>,
+    pub standby_park_sec: Option<i64>,
+    pub idle_park_sec: Option<i64>,
+    pub organization_config_version_ms: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClientMessage {
+    pub message_type: String,
+    pub map_id: String,
+    pub zone_id: String,
+    pub remote_id: String,
+    pub mapped_id: String,
+    pub seq: i64,
+    pub drone_ts: i64,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+}
+
+pub fn tracker_decode_client_message(json: String) -> Option<ClientMessage> {
+    r2c_core::tracker_wire::decode_client_message(&json).map(|msg| ClientMessage {
+        message_type: msg.message_type,
+        map_id: msg.map_id,
+        zone_id: msg.zone_id,
+        remote_id: msg.remote_id,
+        mapped_id: msg.mapped_id,
+        seq: msg.seq,
+        drone_ts: msg.drone_ts,
+        lat: msg.lat,
+        lon: msg.lon,
+    })
+}
+
+pub fn tracker_decode_hello_ack(json: String) -> Option<HelloAck> {
+    r2c_core::tracker_wire::decode_hello_ack(&json).map(|ack| HelloAck {
+        canonical_device_name: ack.canonical_device_name,
+        recommended_app_version_code: ack.recommended_app_version_code,
+        update_url: ack.update_url,
+        standby_park_sec: ack.standby_park_sec,
+        idle_park_sec: ack.idle_park_sec,
+        organization_config_version_ms: ack.organization_config_version_ms,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct HeartbeatAck {
+    pub client_seq: i64,
+    pub owner_lease_expire_ts: i64,
+}
+
+pub fn tracker_decode_heartbeat_ack(json: String) -> Option<HeartbeatAck> {
+    r2c_core::tracker_wire::decode_heartbeat_ack(&json).map(|ack| HeartbeatAck {
+        client_seq: ack.client_seq,
+        owner_lease_expire_ts: ack.owner_lease_expire_ts,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnerAssigned {
+    pub remote_id: String,
+    pub owner_guid: String,
+    pub lease_seq: i64,
+    pub lease_expire_ts: i64,
+}
+
+pub fn tracker_decode_owner_assigned(json: String) -> Option<OwnerAssigned> {
+    r2c_core::tracker_wire::decode_owner_assigned(&json).map(|msg| OwnerAssigned {
+        remote_id: msg.remote_id,
+        owner_guid: msg.owner_guid,
+        lease_seq: msg.lease_seq,
+        lease_expire_ts: msg.lease_expire_ts,
+    })
+}
+
+pub fn tracker_lease_is_stale(incoming: i64, previous: Option<i64>) -> bool {
+    r2c_core::tracker_wire::lease_is_stale(incoming, previous)
+}
+
+pub fn tracker_heartbeat_ack_decision(client_seq: i64, last_sent: i64, last_acked: i64) -> String {
+    r2c_core::tracker_wire::heartbeat_ack_decision(client_seq, last_sent, last_acked).to_string()
+}
+
+pub fn tracker_sighting_throttled(
+    local_owner: bool,
+    last_sent_ms: Option<i64>,
+    now_ms: i64,
+    interval_ms: i64,
+) -> bool {
+    r2c_core::tracker_wire::sighting_throttled(local_owner, last_sent_ms, now_ms, interval_ms)
+}
+
+pub fn tracker_trusted_reauth_url(url: String) -> bool {
+    r2c_core::tracker_wire::trusted_reauth_url(&url)
+}
+
+pub fn tracker_is_enrollment_url(url: String) -> bool {
+    r2c_core::tracker_wire::is_enrollment_url(&url)
+}
+
+pub fn tracker_normalized_enrollment_url(value: String) -> Option<String> {
+    r2c_core::tracker_wire::normalized_enrollment_url(&value)
+}
+
+pub fn tracker_enrollment_reauth_url(body: String) -> Option<String> {
+    r2c_core::tracker_wire::enrollment_reauth_url(&body)
+}
+
+pub fn tracker_http_error_reauth_url(status: i64, body: String) -> Option<String> {
+    r2c_core::tracker_wire::http_error_reauth_url(status, &body)
+}

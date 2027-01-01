@@ -1086,6 +1086,36 @@ internal open class UniffiVTableCallbackInterfaceR2cTransport(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1306,15 +1336,41 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tile_trim_bytes(`maxBytes`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    fun uniffi_r2c_ffi_fn_func_tracker_decode_client_message(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_decode_heartbeat_ack(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_decode_hello_ack(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_decode_owner_assigned(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_delay_after_open(`nextDelayMs`: Long,`legacyImmediateAckRetry`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    fun uniffi_r2c_ffi_fn_func_tracker_encode_heartbeat(`seq`: Long,`mapId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`lat`: RustBuffer.ByValue,`lon`: RustBuffer.ByValue,`caltopoRttMs`: Long,`btrxActive`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_encode_hello(`mapId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`deviceModel`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,`lat`: RustBuffer.ByValue,`lon`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,`appVersionCode`: Long,`functionalityRelease`: Long,`caltopoRttMs`: Long,`btrxActive`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_encode_sighting(`first`: Byte,`mapId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`remoteId`: RustBuffer.ByValue,`mappedId`: RustBuffer.ByValue,`trackLabel`: RustBuffer.ByValue,`droneTs`: Long,`lat`: RustBuffer.ByValue,`lon`: RustBuffer.ByValue,`altM`: RustBuffer.ByValue,`distanceM`: RustBuffer.ByValue,`headingDeg`: RustBuffer.ByValue,`groundSpeedKnots`: RustBuffer.ByValue,`verticalRateFpm`: RustBuffer.ByValue,`org`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`ownerName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_enrollment_reauth_url(`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_equal_jitter_ms(`delayMs`: Long,`randomUnit`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    fun uniffi_r2c_ffi_fn_func_tracker_heartbeat_ack_decision(`clientSeq`: Long,`lastSent`: Long,`lastAcked`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_hello_ack_timed_out(`sentAtMs`: Long,`nowMs`: Long,`socketOpen`: Byte,`legacyImmediateAckRetry`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_r2c_ffi_fn_func_tracker_hello_ack_timeout_ms(`socketOpen`: Byte,`legacyImmediateAckRetry`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    fun uniffi_r2c_ffi_fn_func_tracker_http_error_reauth_url(`status`: Long,`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_is_enrollment_url(`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    fun uniffi_r2c_ffi_fn_func_tracker_lease_is_stale(`incoming`: Long,`previous`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_tracker_message_type(`json`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_normalized_enrollment_url(`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_organization_designator(`trackerUrlPrefix`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1326,6 +1382,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_select_owner(`observations`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_sighting_throttled(`localOwner`: Byte,`lastSentMs`: RustBuffer.ByValue,`nowMs`: Long,`intervalMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_tracker_standby_delay_ms(`advertisedSeconds`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     fun uniffi_r2c_ffi_fn_func_tracker_startup_block_reason(`state`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1334,6 +1392,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_tablet_code(`organization`: RustBuffer.ByValue,`tabletName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_r2c_ffi_fn_func_tracker_trusted_reauth_url(`url`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_r2c_ffi_fn_func_tracker_websocket_url(`trackerUrlPrefix`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun ffi_r2c_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1582,15 +1642,41 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tile_trim_bytes(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_decode_client_message(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_decode_heartbeat_ack(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_decode_hello_ack(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_decode_owner_assigned(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_delay_after_open(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_encode_heartbeat(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_encode_hello(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_encode_sighting(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_equal_jitter_ms(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_heartbeat_ack_decision(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timed_out(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timeout_ms(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_http_error_reauth_url(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_is_enrollment_url(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_lease_is_stale(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_message_type(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_normalized_enrollment_url(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_organization_designator(
     ): Short
@@ -1602,6 +1688,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_select_owner(
     ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_sighting_throttled(
+    ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_standby_delay_ms(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_startup_block_reason(
@@ -1609,6 +1697,8 @@ internal interface UniffiLib : Library {
     fun uniffi_r2c_ffi_checksum_func_tracker_stream_code(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_tablet_code(
+    ): Short
+    fun uniffi_r2c_ffi_checksum_func_tracker_trusted_reauth_url(
     ): Short
     fun uniffi_r2c_ffi_checksum_func_tracker_websocket_url(
     ): Short
@@ -1888,10 +1978,37 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_tile_trim_bytes() != 26453.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_decode_client_message() != 21186.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_decode_heartbeat_ack() != 26544.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_decode_hello_ack() != 27937.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_decode_owner_assigned() != 43802.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_delay_after_open() != 50847.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_heartbeat() != 56207.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_hello() != 51576.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 14681.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url() != 46836.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_equal_jitter_ms() != 4520.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_heartbeat_ack_decision() != 41552.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timed_out() != 9707.toShort()) {
@@ -1900,7 +2017,19 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timeout_ms() != 58665.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_http_error_reauth_url() != 28204.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_is_enrollment_url() != 23880.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_lease_is_stale() != 14760.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_message_type() != 2748.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_normalized_enrollment_url() != 34271.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_organization_designator() != 27150.toShort()) {
@@ -1918,6 +2047,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_select_owner() != 36472.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_sighting_throttled() != 44892.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_standby_delay_ms() != 18764.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1928,6 +2060,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_tablet_code() != 41711.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_trusted_reauth_url() != 420.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_websocket_url() != 34575.toShort()) {
@@ -3259,6 +3394,66 @@ public object FfiConverterTypeCellShade: FfiConverterRustBuffer<CellShade> {
 
 
 
+data class ClientMessage (
+    var `messageType`: kotlin.String, 
+    var `mapId`: kotlin.String, 
+    var `zoneId`: kotlin.String, 
+    var `remoteId`: kotlin.String, 
+    var `mappedId`: kotlin.String, 
+    var `seq`: kotlin.Long, 
+    var `droneTs`: kotlin.Long, 
+    var `lat`: kotlin.Double?, 
+    var `lon`: kotlin.Double?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeClientMessage: FfiConverterRustBuffer<ClientMessage> {
+    override fun read(buf: ByteBuffer): ClientMessage {
+        return ClientMessage(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ClientMessage) = (
+            FfiConverterString.allocationSize(value.`messageType`) +
+            FfiConverterString.allocationSize(value.`mapId`) +
+            FfiConverterString.allocationSize(value.`zoneId`) +
+            FfiConverterString.allocationSize(value.`remoteId`) +
+            FfiConverterString.allocationSize(value.`mappedId`) +
+            FfiConverterLong.allocationSize(value.`seq`) +
+            FfiConverterLong.allocationSize(value.`droneTs`) +
+            FfiConverterOptionalDouble.allocationSize(value.`lat`) +
+            FfiConverterOptionalDouble.allocationSize(value.`lon`)
+    )
+
+    override fun write(value: ClientMessage, buf: ByteBuffer) {
+            FfiConverterString.write(value.`messageType`, buf)
+            FfiConverterString.write(value.`mapId`, buf)
+            FfiConverterString.write(value.`zoneId`, buf)
+            FfiConverterString.write(value.`remoteId`, buf)
+            FfiConverterString.write(value.`mappedId`, buf)
+            FfiConverterLong.write(value.`seq`, buf)
+            FfiConverterLong.write(value.`droneTs`, buf)
+            FfiConverterOptionalDouble.write(value.`lat`, buf)
+            FfiConverterOptionalDouble.write(value.`lon`, buf)
+    }
+}
+
+
+
 data class CoreResult (
     var `kind`: kotlin.String, 
     var `text`: kotlin.String, 
@@ -3482,6 +3677,86 @@ public object FfiConverterTypeFitRay: FfiConverterRustBuffer<FitRay> {
             FfiConverterLong.write(value.`tMs`, buf)
             FfiConverterDouble.write(value.`sigmaDeg`, buf)
             FfiConverterBoolean.write(value.`detect2`, buf)
+    }
+}
+
+
+
+data class HeartbeatAck (
+    var `clientSeq`: kotlin.Long, 
+    var `ownerLeaseExpireTs`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHeartbeatAck: FfiConverterRustBuffer<HeartbeatAck> {
+    override fun read(buf: ByteBuffer): HeartbeatAck {
+        return HeartbeatAck(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HeartbeatAck) = (
+            FfiConverterLong.allocationSize(value.`clientSeq`) +
+            FfiConverterLong.allocationSize(value.`ownerLeaseExpireTs`)
+    )
+
+    override fun write(value: HeartbeatAck, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`clientSeq`, buf)
+            FfiConverterLong.write(value.`ownerLeaseExpireTs`, buf)
+    }
+}
+
+
+
+data class HelloAck (
+    var `canonicalDeviceName`: kotlin.String, 
+    var `recommendedAppVersionCode`: kotlin.Long?, 
+    var `updateUrl`: kotlin.String?, 
+    var `standbyParkSec`: kotlin.Long?, 
+    var `idleParkSec`: kotlin.Long?, 
+    var `organizationConfigVersionMs`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHelloAck: FfiConverterRustBuffer<HelloAck> {
+    override fun read(buf: ByteBuffer): HelloAck {
+        return HelloAck(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HelloAck) = (
+            FfiConverterString.allocationSize(value.`canonicalDeviceName`) +
+            FfiConverterOptionalLong.allocationSize(value.`recommendedAppVersionCode`) +
+            FfiConverterOptionalString.allocationSize(value.`updateUrl`) +
+            FfiConverterOptionalLong.allocationSize(value.`standbyParkSec`) +
+            FfiConverterOptionalLong.allocationSize(value.`idleParkSec`) +
+            FfiConverterLong.allocationSize(value.`organizationConfigVersionMs`)
+    )
+
+    override fun write(value: HelloAck, buf: ByteBuffer) {
+            FfiConverterString.write(value.`canonicalDeviceName`, buf)
+            FfiConverterOptionalLong.write(value.`recommendedAppVersionCode`, buf)
+            FfiConverterOptionalString.write(value.`updateUrl`, buf)
+            FfiConverterOptionalLong.write(value.`standbyParkSec`, buf)
+            FfiConverterOptionalLong.write(value.`idleParkSec`, buf)
+            FfiConverterLong.write(value.`organizationConfigVersionMs`, buf)
     }
 }
 
@@ -3770,6 +4045,46 @@ public object FfiConverterTypeOverzoomTile: FfiConverterRustBuffer<OverzoomTile>
             FfiConverterInt.write(value.`zoomDelta`, buf)
             FfiConverterInt.write(value.`childX`, buf)
             FfiConverterInt.write(value.`childY`, buf)
+    }
+}
+
+
+
+data class OwnerAssigned (
+    var `remoteId`: kotlin.String, 
+    var `ownerGuid`: kotlin.String, 
+    var `leaseSeq`: kotlin.Long, 
+    var `leaseExpireTs`: kotlin.Long
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOwnerAssigned: FfiConverterRustBuffer<OwnerAssigned> {
+    override fun read(buf: ByteBuffer): OwnerAssigned {
+        return OwnerAssigned(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OwnerAssigned) = (
+            FfiConverterString.allocationSize(value.`remoteId`) +
+            FfiConverterString.allocationSize(value.`ownerGuid`) +
+            FfiConverterLong.allocationSize(value.`leaseSeq`) +
+            FfiConverterLong.allocationSize(value.`leaseExpireTs`)
+    )
+
+    override fun write(value: OwnerAssigned, buf: ByteBuffer) {
+            FfiConverterString.write(value.`remoteId`, buf)
+            FfiConverterString.write(value.`ownerGuid`, buf)
+            FfiConverterLong.write(value.`leaseSeq`, buf)
+            FfiConverterLong.write(value.`leaseExpireTs`, buf)
     }
 }
 
@@ -5184,6 +5499,102 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeClientMessage: FfiConverterRustBuffer<ClientMessage?> {
+    override fun read(buf: ByteBuffer): ClientMessage? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeClientMessage.read(buf)
+    }
+
+    override fun allocationSize(value: ClientMessage?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeClientMessage.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ClientMessage?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeClientMessage.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeHeartbeatAck: FfiConverterRustBuffer<HeartbeatAck?> {
+    override fun read(buf: ByteBuffer): HeartbeatAck? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHeartbeatAck.read(buf)
+    }
+
+    override fun allocationSize(value: HeartbeatAck?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHeartbeatAck.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HeartbeatAck?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHeartbeatAck.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeHelloAck: FfiConverterRustBuffer<HelloAck?> {
+    override fun read(buf: ByteBuffer): HelloAck? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHelloAck.read(buf)
+    }
+
+    override fun allocationSize(value: HelloAck?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHelloAck.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HelloAck?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHelloAck.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeOverzoomTile: FfiConverterRustBuffer<OverzoomTile?> {
     override fun read(buf: ByteBuffer): OverzoomTile? {
         if (buf.get().toInt() == 0) {
@@ -5206,6 +5617,38 @@ public object FfiConverterOptionalTypeOverzoomTile: FfiConverterRustBuffer<Overz
         } else {
             buf.put(1)
             FfiConverterTypeOverzoomTile.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeOwnerAssigned: FfiConverterRustBuffer<OwnerAssigned?> {
+    override fun read(buf: ByteBuffer): OwnerAssigned? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeOwnerAssigned.read(buf)
+    }
+
+    override fun allocationSize(value: OwnerAssigned?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeOwnerAssigned.allocationSize(value)
+        }
+    }
+
+    override fun write(value: OwnerAssigned?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeOwnerAssigned.write(value, buf)
         }
     }
 }
@@ -6335,6 +6778,42 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `trackerDecodeClientMessage`(`json`: kotlin.String): ClientMessage? {
+            return FfiConverterOptionalTypeClientMessage.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_decode_client_message(
+        FfiConverterString.lower(`json`),_status)
+}
+    )
+    }
+    
+ fun `trackerDecodeHeartbeatAck`(`json`: kotlin.String): HeartbeatAck? {
+            return FfiConverterOptionalTypeHeartbeatAck.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_decode_heartbeat_ack(
+        FfiConverterString.lower(`json`),_status)
+}
+    )
+    }
+    
+ fun `trackerDecodeHelloAck`(`json`: kotlin.String): HelloAck? {
+            return FfiConverterOptionalTypeHelloAck.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_decode_hello_ack(
+        FfiConverterString.lower(`json`),_status)
+}
+    )
+    }
+    
+ fun `trackerDecodeOwnerAssigned`(`json`: kotlin.String): OwnerAssigned? {
+            return FfiConverterOptionalTypeOwnerAssigned.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_decode_owner_assigned(
+        FfiConverterString.lower(`json`),_status)
+}
+    )
+    }
+    
  fun `trackerDelayAfterOpen`(`nextDelayMs`: kotlin.Long, `legacyImmediateAckRetry`: kotlin.Boolean): kotlin.Long {
             return FfiConverterLong.lift(
     uniffiRustCall() { _status ->
@@ -6344,11 +6823,56 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `trackerEncodeHeartbeat`(`seq`: kotlin.Long, `mapId`: kotlin.String, `zoneId`: kotlin.String, `name`: kotlin.String, `lat`: kotlin.Double?, `lon`: kotlin.Double?, `caltopoRttMs`: kotlin.Long, `btrxActive`: kotlin.Boolean?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_encode_heartbeat(
+        FfiConverterLong.lower(`seq`),FfiConverterString.lower(`mapId`),FfiConverterString.lower(`zoneId`),FfiConverterString.lower(`name`),FfiConverterOptionalDouble.lower(`lat`),FfiConverterOptionalDouble.lower(`lon`),FfiConverterLong.lower(`caltopoRttMs`),FfiConverterOptionalBoolean.lower(`btrxActive`),_status)
+}
+    )
+    }
+    
+ fun `trackerEncodeHello`(`mapId`: kotlin.String, `zoneId`: kotlin.String, `name`: kotlin.String, `deviceModel`: kotlin.String, `platform`: kotlin.String, `lat`: kotlin.Double?, `lon`: kotlin.Double?, `appVersion`: kotlin.String, `appVersionCode`: kotlin.Long, `functionalityRelease`: kotlin.Long, `caltopoRttMs`: kotlin.Long, `btrxActive`: kotlin.Boolean?): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_encode_hello(
+        FfiConverterString.lower(`mapId`),FfiConverterString.lower(`zoneId`),FfiConverterString.lower(`name`),FfiConverterString.lower(`deviceModel`),FfiConverterString.lower(`platform`),FfiConverterOptionalDouble.lower(`lat`),FfiConverterOptionalDouble.lower(`lon`),FfiConverterString.lower(`appVersion`),FfiConverterLong.lower(`appVersionCode`),FfiConverterLong.lower(`functionalityRelease`),FfiConverterLong.lower(`caltopoRttMs`),FfiConverterOptionalBoolean.lower(`btrxActive`),_status)
+}
+    )
+    }
+    
+ fun `trackerEncodeSighting`(`first`: kotlin.Boolean, `mapId`: kotlin.String, `zoneId`: kotlin.String, `name`: kotlin.String, `remoteId`: kotlin.String, `mappedId`: kotlin.String, `trackLabel`: kotlin.String, `droneTs`: kotlin.Long, `lat`: kotlin.Double?, `lon`: kotlin.Double?, `altM`: kotlin.Double?, `distanceM`: kotlin.Double?, `headingDeg`: kotlin.Double?, `groundSpeedKnots`: kotlin.Double?, `verticalRateFpm`: kotlin.Double?, `org`: kotlin.String, `model`: kotlin.String, `ownerName`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_encode_sighting(
+        FfiConverterBoolean.lower(`first`),FfiConverterString.lower(`mapId`),FfiConverterString.lower(`zoneId`),FfiConverterString.lower(`name`),FfiConverterString.lower(`remoteId`),FfiConverterString.lower(`mappedId`),FfiConverterString.lower(`trackLabel`),FfiConverterLong.lower(`droneTs`),FfiConverterOptionalDouble.lower(`lat`),FfiConverterOptionalDouble.lower(`lon`),FfiConverterOptionalDouble.lower(`altM`),FfiConverterOptionalDouble.lower(`distanceM`),FfiConverterOptionalDouble.lower(`headingDeg`),FfiConverterOptionalDouble.lower(`groundSpeedKnots`),FfiConverterOptionalDouble.lower(`verticalRateFpm`),FfiConverterString.lower(`org`),FfiConverterString.lower(`model`),FfiConverterString.lower(`ownerName`),_status)
+}
+    )
+    }
+    
+ fun `trackerEnrollmentReauthUrl`(`body`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_enrollment_reauth_url(
+        FfiConverterString.lower(`body`),_status)
+}
+    )
+    }
+    
  fun `trackerEqualJitterMs`(`delayMs`: kotlin.Long, `randomUnit`: kotlin.Double): kotlin.Long {
             return FfiConverterLong.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_equal_jitter_ms(
         FfiConverterLong.lower(`delayMs`),FfiConverterDouble.lower(`randomUnit`),_status)
+}
+    )
+    }
+    
+ fun `trackerHeartbeatAckDecision`(`clientSeq`: kotlin.Long, `lastSent`: kotlin.Long, `lastAcked`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_heartbeat_ack_decision(
+        FfiConverterLong.lower(`clientSeq`),FfiConverterLong.lower(`lastSent`),FfiConverterLong.lower(`lastAcked`),_status)
 }
     )
     }
@@ -6371,11 +6895,47 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `trackerHttpErrorReauthUrl`(`status`: kotlin.Long, `body`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_http_error_reauth_url(
+        FfiConverterLong.lower(`status`),FfiConverterString.lower(`body`),_status)
+}
+    )
+    }
+    
+ fun `trackerIsEnrollmentUrl`(`url`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_is_enrollment_url(
+        FfiConverterString.lower(`url`),_status)
+}
+    )
+    }
+    
+ fun `trackerLeaseIsStale`(`incoming`: kotlin.Long, `previous`: kotlin.Long?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_lease_is_stale(
+        FfiConverterLong.lower(`incoming`),FfiConverterOptionalLong.lower(`previous`),_status)
+}
+    )
+    }
+    
  fun `trackerMessageType`(`json`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_message_type(
         FfiConverterString.lower(`json`),_status)
+}
+    )
+    }
+    
+ fun `trackerNormalizedEnrollmentUrl`(`value`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_normalized_enrollment_url(
+        FfiConverterString.lower(`value`),_status)
 }
     )
     }
@@ -6425,6 +6985,15 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
+ fun `trackerSightingThrottled`(`localOwner`: kotlin.Boolean, `lastSentMs`: kotlin.Long?, `nowMs`: kotlin.Long, `intervalMs`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_sighting_throttled(
+        FfiConverterBoolean.lower(`localOwner`),FfiConverterOptionalLong.lower(`lastSentMs`),FfiConverterLong.lower(`nowMs`),FfiConverterLong.lower(`intervalMs`),_status)
+}
+    )
+    }
+    
  fun `trackerStandbyDelayMs`(`advertisedSeconds`: kotlin.Long): kotlin.Long {
             return FfiConverterLong.lift(
     uniffiRustCall() { _status ->
@@ -6457,6 +7026,15 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_tablet_code(
         FfiConverterString.lower(`organization`),FfiConverterString.lower(`tabletName`),_status)
+}
+    )
+    }
+    
+ fun `trackerTrustedReauthUrl`(`url`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_trusted_reauth_url(
+        FfiConverterString.lower(`url`),_status)
 }
     )
     }

@@ -1350,6 +1350,128 @@ public func FfiConverterTypeCellShade_lower(_ value: CellShade) -> RustBuffer {
 }
 
 
+public struct ClientMessage {
+    public var messageType: String
+    public var mapId: String
+    public var zoneId: String
+    public var remoteId: String
+    public var mappedId: String
+    public var seq: Int64
+    public var droneTs: Int64
+    public var lat: Double?
+    public var lon: Double?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(messageType: String, mapId: String, zoneId: String, remoteId: String, mappedId: String, seq: Int64, droneTs: Int64, lat: Double?, lon: Double?) {
+        self.messageType = messageType
+        self.mapId = mapId
+        self.zoneId = zoneId
+        self.remoteId = remoteId
+        self.mappedId = mappedId
+        self.seq = seq
+        self.droneTs = droneTs
+        self.lat = lat
+        self.lon = lon
+    }
+}
+
+
+
+extension ClientMessage: Equatable, Hashable {
+    public static func ==(lhs: ClientMessage, rhs: ClientMessage) -> Bool {
+        if lhs.messageType != rhs.messageType {
+            return false
+        }
+        if lhs.mapId != rhs.mapId {
+            return false
+        }
+        if lhs.zoneId != rhs.zoneId {
+            return false
+        }
+        if lhs.remoteId != rhs.remoteId {
+            return false
+        }
+        if lhs.mappedId != rhs.mappedId {
+            return false
+        }
+        if lhs.seq != rhs.seq {
+            return false
+        }
+        if lhs.droneTs != rhs.droneTs {
+            return false
+        }
+        if lhs.lat != rhs.lat {
+            return false
+        }
+        if lhs.lon != rhs.lon {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(messageType)
+        hasher.combine(mapId)
+        hasher.combine(zoneId)
+        hasher.combine(remoteId)
+        hasher.combine(mappedId)
+        hasher.combine(seq)
+        hasher.combine(droneTs)
+        hasher.combine(lat)
+        hasher.combine(lon)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeClientMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ClientMessage {
+        return
+            try ClientMessage(
+                messageType: FfiConverterString.read(from: &buf), 
+                mapId: FfiConverterString.read(from: &buf), 
+                zoneId: FfiConverterString.read(from: &buf), 
+                remoteId: FfiConverterString.read(from: &buf), 
+                mappedId: FfiConverterString.read(from: &buf), 
+                seq: FfiConverterInt64.read(from: &buf), 
+                droneTs: FfiConverterInt64.read(from: &buf), 
+                lat: FfiConverterOptionDouble.read(from: &buf), 
+                lon: FfiConverterOptionDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ClientMessage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.messageType, into: &buf)
+        FfiConverterString.write(value.mapId, into: &buf)
+        FfiConverterString.write(value.zoneId, into: &buf)
+        FfiConverterString.write(value.remoteId, into: &buf)
+        FfiConverterString.write(value.mappedId, into: &buf)
+        FfiConverterInt64.write(value.seq, into: &buf)
+        FfiConverterInt64.write(value.droneTs, into: &buf)
+        FfiConverterOptionDouble.write(value.lat, into: &buf)
+        FfiConverterOptionDouble.write(value.lon, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClientMessage_lift(_ buf: RustBuffer) throws -> ClientMessage {
+    return try FfiConverterTypeClientMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClientMessage_lower(_ value: ClientMessage) -> RustBuffer {
+    return FfiConverterTypeClientMessage.lower(value)
+}
+
+
 public struct CoreResult {
     public var kind: String
     public var text: String
@@ -1813,6 +1935,170 @@ public func FfiConverterTypeFitRay_lift(_ buf: RustBuffer) throws -> FitRay {
 #endif
 public func FfiConverterTypeFitRay_lower(_ value: FitRay) -> RustBuffer {
     return FfiConverterTypeFitRay.lower(value)
+}
+
+
+public struct HeartbeatAck {
+    public var clientSeq: Int64
+    public var ownerLeaseExpireTs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(clientSeq: Int64, ownerLeaseExpireTs: Int64) {
+        self.clientSeq = clientSeq
+        self.ownerLeaseExpireTs = ownerLeaseExpireTs
+    }
+}
+
+
+
+extension HeartbeatAck: Equatable, Hashable {
+    public static func ==(lhs: HeartbeatAck, rhs: HeartbeatAck) -> Bool {
+        if lhs.clientSeq != rhs.clientSeq {
+            return false
+        }
+        if lhs.ownerLeaseExpireTs != rhs.ownerLeaseExpireTs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(clientSeq)
+        hasher.combine(ownerLeaseExpireTs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHeartbeatAck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HeartbeatAck {
+        return
+            try HeartbeatAck(
+                clientSeq: FfiConverterInt64.read(from: &buf), 
+                ownerLeaseExpireTs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HeartbeatAck, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.clientSeq, into: &buf)
+        FfiConverterInt64.write(value.ownerLeaseExpireTs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeartbeatAck_lift(_ buf: RustBuffer) throws -> HeartbeatAck {
+    return try FfiConverterTypeHeartbeatAck.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeartbeatAck_lower(_ value: HeartbeatAck) -> RustBuffer {
+    return FfiConverterTypeHeartbeatAck.lower(value)
+}
+
+
+public struct HelloAck {
+    public var canonicalDeviceName: String
+    public var recommendedAppVersionCode: Int64?
+    public var updateUrl: String?
+    public var standbyParkSec: Int64?
+    public var idleParkSec: Int64?
+    public var organizationConfigVersionMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(canonicalDeviceName: String, recommendedAppVersionCode: Int64?, updateUrl: String?, standbyParkSec: Int64?, idleParkSec: Int64?, organizationConfigVersionMs: Int64) {
+        self.canonicalDeviceName = canonicalDeviceName
+        self.recommendedAppVersionCode = recommendedAppVersionCode
+        self.updateUrl = updateUrl
+        self.standbyParkSec = standbyParkSec
+        self.idleParkSec = idleParkSec
+        self.organizationConfigVersionMs = organizationConfigVersionMs
+    }
+}
+
+
+
+extension HelloAck: Equatable, Hashable {
+    public static func ==(lhs: HelloAck, rhs: HelloAck) -> Bool {
+        if lhs.canonicalDeviceName != rhs.canonicalDeviceName {
+            return false
+        }
+        if lhs.recommendedAppVersionCode != rhs.recommendedAppVersionCode {
+            return false
+        }
+        if lhs.updateUrl != rhs.updateUrl {
+            return false
+        }
+        if lhs.standbyParkSec != rhs.standbyParkSec {
+            return false
+        }
+        if lhs.idleParkSec != rhs.idleParkSec {
+            return false
+        }
+        if lhs.organizationConfigVersionMs != rhs.organizationConfigVersionMs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(canonicalDeviceName)
+        hasher.combine(recommendedAppVersionCode)
+        hasher.combine(updateUrl)
+        hasher.combine(standbyParkSec)
+        hasher.combine(idleParkSec)
+        hasher.combine(organizationConfigVersionMs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHelloAck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HelloAck {
+        return
+            try HelloAck(
+                canonicalDeviceName: FfiConverterString.read(from: &buf), 
+                recommendedAppVersionCode: FfiConverterOptionInt64.read(from: &buf), 
+                updateUrl: FfiConverterOptionString.read(from: &buf), 
+                standbyParkSec: FfiConverterOptionInt64.read(from: &buf), 
+                idleParkSec: FfiConverterOptionInt64.read(from: &buf), 
+                organizationConfigVersionMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HelloAck, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.canonicalDeviceName, into: &buf)
+        FfiConverterOptionInt64.write(value.recommendedAppVersionCode, into: &buf)
+        FfiConverterOptionString.write(value.updateUrl, into: &buf)
+        FfiConverterOptionInt64.write(value.standbyParkSec, into: &buf)
+        FfiConverterOptionInt64.write(value.idleParkSec, into: &buf)
+        FfiConverterInt64.write(value.organizationConfigVersionMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHelloAck_lift(_ buf: RustBuffer) throws -> HelloAck {
+    return try FfiConverterTypeHelloAck.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHelloAck_lower(_ value: HelloAck) -> RustBuffer {
+    return FfiConverterTypeHelloAck.lower(value)
 }
 
 
@@ -2403,6 +2689,88 @@ public func FfiConverterTypeOverzoomTile_lift(_ buf: RustBuffer) throws -> Overz
 #endif
 public func FfiConverterTypeOverzoomTile_lower(_ value: OverzoomTile) -> RustBuffer {
     return FfiConverterTypeOverzoomTile.lower(value)
+}
+
+
+public struct OwnerAssigned {
+    public var remoteId: String
+    public var ownerGuid: String
+    public var leaseSeq: Int64
+    public var leaseExpireTs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(remoteId: String, ownerGuid: String, leaseSeq: Int64, leaseExpireTs: Int64) {
+        self.remoteId = remoteId
+        self.ownerGuid = ownerGuid
+        self.leaseSeq = leaseSeq
+        self.leaseExpireTs = leaseExpireTs
+    }
+}
+
+
+
+extension OwnerAssigned: Equatable, Hashable {
+    public static func ==(lhs: OwnerAssigned, rhs: OwnerAssigned) -> Bool {
+        if lhs.remoteId != rhs.remoteId {
+            return false
+        }
+        if lhs.ownerGuid != rhs.ownerGuid {
+            return false
+        }
+        if lhs.leaseSeq != rhs.leaseSeq {
+            return false
+        }
+        if lhs.leaseExpireTs != rhs.leaseExpireTs {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(remoteId)
+        hasher.combine(ownerGuid)
+        hasher.combine(leaseSeq)
+        hasher.combine(leaseExpireTs)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOwnerAssigned: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwnerAssigned {
+        return
+            try OwnerAssigned(
+                remoteId: FfiConverterString.read(from: &buf), 
+                ownerGuid: FfiConverterString.read(from: &buf), 
+                leaseSeq: FfiConverterInt64.read(from: &buf), 
+                leaseExpireTs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OwnerAssigned, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.remoteId, into: &buf)
+        FfiConverterString.write(value.ownerGuid, into: &buf)
+        FfiConverterInt64.write(value.leaseSeq, into: &buf)
+        FfiConverterInt64.write(value.leaseExpireTs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnerAssigned_lift(_ buf: RustBuffer) throws -> OwnerAssigned {
+    return try FfiConverterTypeOwnerAssigned.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwnerAssigned_lower(_ value: OwnerAssigned) -> RustBuffer {
+    return FfiConverterTypeOwnerAssigned.lower(value)
 }
 
 
@@ -4487,6 +4855,78 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeClientMessage: FfiConverterRustBuffer {
+    typealias SwiftType = ClientMessage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeClientMessage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeClientMessage.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeHeartbeatAck: FfiConverterRustBuffer {
+    typealias SwiftType = HeartbeatAck?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHeartbeatAck.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHeartbeatAck.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeHelloAck: FfiConverterRustBuffer {
+    typealias SwiftType = HelloAck?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHelloAck.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHelloAck.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeOverzoomTile: FfiConverterRustBuffer {
     typealias SwiftType = OverzoomTile?
 
@@ -4503,6 +4943,30 @@ fileprivate struct FfiConverterOptionTypeOverzoomTile: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeOverzoomTile.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeOwnerAssigned: FfiConverterRustBuffer {
+    typealias SwiftType = OwnerAssigned?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOwnerAssigned.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOwnerAssigned.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5547,6 +6011,34 @@ public func tileTrimBytes(maxBytes: Int64) -> Int64 {
     )
 })
 }
+public func trackerDecodeClientMessage(json: String) -> ClientMessage? {
+    return try!  FfiConverterOptionTypeClientMessage.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_decode_client_message(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+public func trackerDecodeHeartbeatAck(json: String) -> HeartbeatAck? {
+    return try!  FfiConverterOptionTypeHeartbeatAck.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_decode_heartbeat_ack(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+public func trackerDecodeHelloAck(json: String) -> HelloAck? {
+    return try!  FfiConverterOptionTypeHelloAck.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_decode_hello_ack(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
+public func trackerDecodeOwnerAssigned(json: String) -> OwnerAssigned? {
+    return try!  FfiConverterOptionTypeOwnerAssigned.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_decode_owner_assigned(
+        FfiConverterString.lower(json),$0
+    )
+})
+}
 public func trackerDelayAfterOpen(nextDelayMs: Int64, legacyImmediateAckRetry: Bool) -> Int64 {
     return try!  FfiConverterInt64.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_tracker_delay_after_open(
@@ -5555,11 +6047,83 @@ public func trackerDelayAfterOpen(nextDelayMs: Int64, legacyImmediateAckRetry: B
     )
 })
 }
+public func trackerEncodeHeartbeat(seq: Int64, mapId: String, zoneId: String, name: String, lat: Double?, lon: Double?, caltopoRttMs: Int64, btrxActive: Bool?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_encode_heartbeat(
+        FfiConverterInt64.lower(seq),
+        FfiConverterString.lower(mapId),
+        FfiConverterString.lower(zoneId),
+        FfiConverterString.lower(name),
+        FfiConverterOptionDouble.lower(lat),
+        FfiConverterOptionDouble.lower(lon),
+        FfiConverterInt64.lower(caltopoRttMs),
+        FfiConverterOptionBool.lower(btrxActive),$0
+    )
+})
+}
+public func trackerEncodeHello(mapId: String, zoneId: String, name: String, deviceModel: String, platform: String, lat: Double?, lon: Double?, appVersion: String, appVersionCode: Int64, functionalityRelease: Int64, caltopoRttMs: Int64, btrxActive: Bool?) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_encode_hello(
+        FfiConverterString.lower(mapId),
+        FfiConverterString.lower(zoneId),
+        FfiConverterString.lower(name),
+        FfiConverterString.lower(deviceModel),
+        FfiConverterString.lower(platform),
+        FfiConverterOptionDouble.lower(lat),
+        FfiConverterOptionDouble.lower(lon),
+        FfiConverterString.lower(appVersion),
+        FfiConverterInt64.lower(appVersionCode),
+        FfiConverterInt64.lower(functionalityRelease),
+        FfiConverterInt64.lower(caltopoRttMs),
+        FfiConverterOptionBool.lower(btrxActive),$0
+    )
+})
+}
+public func trackerEncodeSighting(first: Bool, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String, trackLabel: String, droneTs: Int64, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?, headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?, org: String, model: String, ownerName: String) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_encode_sighting(
+        FfiConverterBool.lower(first),
+        FfiConverterString.lower(mapId),
+        FfiConverterString.lower(zoneId),
+        FfiConverterString.lower(name),
+        FfiConverterString.lower(remoteId),
+        FfiConverterString.lower(mappedId),
+        FfiConverterString.lower(trackLabel),
+        FfiConverterInt64.lower(droneTs),
+        FfiConverterOptionDouble.lower(lat),
+        FfiConverterOptionDouble.lower(lon),
+        FfiConverterOptionDouble.lower(altM),
+        FfiConverterOptionDouble.lower(distanceM),
+        FfiConverterOptionDouble.lower(headingDeg),
+        FfiConverterOptionDouble.lower(groundSpeedKnots),
+        FfiConverterOptionDouble.lower(verticalRateFpm),
+        FfiConverterString.lower(org),
+        FfiConverterString.lower(model),
+        FfiConverterString.lower(ownerName),$0
+    )
+})
+}
+public func trackerEnrollmentReauthUrl(body: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_enrollment_reauth_url(
+        FfiConverterString.lower(body),$0
+    )
+})
+}
 public func trackerEqualJitterMs(delayMs: Int64, randomUnit: Double) -> Int64 {
     return try!  FfiConverterInt64.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_tracker_equal_jitter_ms(
         FfiConverterInt64.lower(delayMs),
         FfiConverterDouble.lower(randomUnit),$0
+    )
+})
+}
+public func trackerHeartbeatAckDecision(clientSeq: Int64, lastSent: Int64, lastAcked: Int64) -> String {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_heartbeat_ack_decision(
+        FfiConverterInt64.lower(clientSeq),
+        FfiConverterInt64.lower(lastSent),
+        FfiConverterInt64.lower(lastAcked),$0
     )
 })
 }
@@ -5581,10 +6145,40 @@ public func trackerHelloAckTimeoutMs(socketOpen: Bool, legacyImmediateAckRetry: 
     )
 })
 }
+public func trackerHttpErrorReauthUrl(status: Int64, body: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_http_error_reauth_url(
+        FfiConverterInt64.lower(status),
+        FfiConverterString.lower(body),$0
+    )
+})
+}
+public func trackerIsEnrollmentUrl(url: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_is_enrollment_url(
+        FfiConverterString.lower(url),$0
+    )
+})
+}
+public func trackerLeaseIsStale(incoming: Int64, previous: Int64?) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_lease_is_stale(
+        FfiConverterInt64.lower(incoming),
+        FfiConverterOptionInt64.lower(previous),$0
+    )
+})
+}
 public func trackerMessageType(json: String) -> String? {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_tracker_message_type(
         FfiConverterString.lower(json),$0
+    )
+})
+}
+public func trackerNormalizedEnrollmentUrl(value: String) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_normalized_enrollment_url(
+        FfiConverterString.lower(value),$0
     )
 })
 }
@@ -5629,6 +6223,16 @@ public func trackerSelectOwner(observations: [OwnershipObservation]) -> OwnerPic
     )
 })
 }
+public func trackerSightingThrottled(localOwner: Bool, lastSentMs: Int64?, nowMs: Int64, intervalMs: Int64) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_sighting_throttled(
+        FfiConverterBool.lower(localOwner),
+        FfiConverterOptionInt64.lower(lastSentMs),
+        FfiConverterInt64.lower(nowMs),
+        FfiConverterInt64.lower(intervalMs),$0
+    )
+})
+}
 public func trackerStandbyDelayMs(advertisedSeconds: Int64) -> Int64 {
     return try!  FfiConverterInt64.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_tracker_standby_delay_ms(
@@ -5657,6 +6261,13 @@ public func trackerTabletCode(organization: String, tabletName: String) -> Strin
     uniffi_r2c_ffi_fn_func_tracker_tablet_code(
         FfiConverterString.lower(organization),
         FfiConverterString.lower(tabletName),$0
+    )
+})
+}
+public func trackerTrustedReauthUrl(url: String) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_r2c_ffi_fn_func_tracker_trusted_reauth_url(
+        FfiConverterString.lower(url),$0
     )
 })
 }
@@ -5884,10 +6495,37 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_tile_trim_bytes() != 26453) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_tracker_decode_client_message() != 21186) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_decode_heartbeat_ack() != 26544) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_decode_hello_ack() != 27937) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_decode_owner_assigned() != 43802) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_tracker_delay_after_open() != 50847) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_tracker_encode_heartbeat() != 56207) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_encode_hello() != 51576) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 14681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url() != 46836) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_tracker_equal_jitter_ms() != 4520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_heartbeat_ack_decision() != 41552) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timed_out() != 9707) {
@@ -5896,7 +6534,19 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_tracker_hello_ack_timeout_ms() != 58665) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_tracker_http_error_reauth_url() != 28204) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_is_enrollment_url() != 23880) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_lease_is_stale() != 14760) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_tracker_message_type() != 2748) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_normalized_enrollment_url() != 34271) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tracker_organization_designator() != 27150) {
@@ -5914,6 +6564,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_tracker_select_owner() != 36472) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_r2c_ffi_checksum_func_tracker_sighting_throttled() != 44892) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_r2c_ffi_checksum_func_tracker_standby_delay_ms() != 18764) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5924,6 +6577,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tracker_tablet_code() != 41711) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_r2c_ffi_checksum_func_tracker_trusted_reauth_url() != 420) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tracker_websocket_url() != 34575) {

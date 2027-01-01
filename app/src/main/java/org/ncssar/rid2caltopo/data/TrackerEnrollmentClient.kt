@@ -44,14 +44,20 @@ object TrackerEnrollmentClient {
             // An old in-flight response must not challenge a newly enrolled credential.
             if (rejectedToken != CaltopoClient.GetTrackerUploadApiKey()) return@runOnUiThread
             val detail = runCatching { JSONObject(body).optJSONObject("detail") }.getOrNull()
-            val url = detail?.takeIf { it.optString("code") == "reauthentication_required" }
+            var url = detail?.takeIf { it.optString("code") == "reauthentication_required" }
                 ?.optString("reauthentication_url")?.takeIf(::isTrustedReauthenticationUrl)
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                org.ncssar.rid2caltopo.core.R2cNative.trackerHttpErrorReauthUrl(status.toLong(), body)?.let { url = it }
+            }
             if (url != null) activity.beginTrackerReauthentication(url)
             else activity.showTrackerReenrollmentRequired()
         }
     }
 
     fun normalizedEnrollmentUrl(value: String): String? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            org.ncssar.rid2caltopo.core.R2cNative.trackerNormalizedEnrollmentUrl(value)?.let { return it }
+        }
         val trimmed = value.trim()
         if (isEnrollmentUrl(trimmed)) return trimmed
         val wrapper = runCatching { URI(trimmed) }.getOrNull() ?: return null
@@ -72,6 +78,9 @@ object TrackerEnrollmentClient {
     }
 
     fun isEnrollmentUrl(value: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            org.ncssar.rid2caltopo.core.R2cNative.trackerIsEnrollmentUrl(value)?.let { return it }
+        }
         val url = value.trim().toHttpUrlOrNull() ?: return false
         return url.isHttps &&
             trustedHost(url.host) &&
@@ -299,6 +308,9 @@ object TrackerEnrollmentClient {
             host.endsWith(".r2c-tracker.com", ignoreCase = true)
 
     private fun isTrustedReauthenticationUrl(value: String): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            org.ncssar.rid2caltopo.core.R2cNative.trackerTrustedReauthUrl(value)?.let { return it }
+        }
         val url = value.trim().toHttpUrlOrNull() ?: return false
         return url.isHttps && trustedHost(url.host)
     }

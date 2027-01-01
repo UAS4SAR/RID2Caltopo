@@ -553,7 +553,13 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         long nowMs = nowMs();
         if (!localOwner) {
             Long lastSentAtMs = lastSightingSentByRemoteId.get(remoteId);
-            if (lastSentAtMs != null && nowMs - lastSentAtMs < SIGHTING_SEND_INTERVAL_MS) {
+            boolean throttled = lastSentAtMs != null && nowMs - lastSentAtMs < SIGHTING_SEND_INTERVAL_MS;
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerSightingThrottled(
+                        false, lastSentAtMs, nowMs, SIGHTING_SEND_INTERVAL_MS);
+                if (rust != null) throttled = rust;
+            }
+            if (throttled) {
                 CTDebug(TAG, String.format(Locale.US,
                         "onWaypointReceived(%s): throttling sighting ageMs=%d",
                         remoteId, nowMs - lastSentAtMs));
@@ -562,6 +568,24 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         }
         JSONObject jo = new JSONObject();
         try {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerEncodeSighting(
+                        false, mapId, myGuid, myName, remoteId, droneSpec.getMappedId(), droneSpec.trackLabel(),
+                        timestampMsec, finiteOrNull(droneLat), finiteOrNull(droneLon), finiteOrNull(droneAlt),
+                        finiteOrNull(distMeters),
+                        telemetry == null ? null : telemetry.aircraftTrackDeg,
+                        telemetry == null ? null : telemetry.aircraftGsKnots,
+                        telemetry == null ? null : telemetry.aircraftAltitudeRateFpm,
+                        "", "", "");
+                if (rust != null) {
+                    if (sendEncoded(rust)) {
+                        lastSightingSentByRemoteId.put(remoteId, nowMs);
+                        if (localOwner) lastOwnerActivityAtMs = nowMs;
+                    }
+                    scheduleIdleParkIfEligible();
+                    return;
+                }
+            }
             jo.put("type", "sighting");
             jo.put("mapId", mapId);
             jo.put("zoneId", myGuid);
@@ -1574,6 +1598,18 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         JSONObject jo = new JSONObject();
         try {
             helloSeqSentAtMs = nowMs();
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerEncodeHello(
+                        mapId, myGuid, myName, AndroidDeviceIdentity.modelName(), "android",
+                        finiteOrNull(myLat), finiteOrNull(myLon),
+                        BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                        BuildConfig.TRACKER_FUNCTIONALITY_RELEASE, myCaltopoRttMs,
+                        hasIncidentMap() ? btrxActive : null);
+                if (rust != null) {
+                    sendEncoded(rust);
+                    return;
+                }
+            }
             jo.put("type", "hello");
             jo.put("mapId", mapId);
             jo.put("incidentId", mapId);
@@ -1626,6 +1662,15 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
             long seq = ++heartbeatSeqCounter;
             lastHeartbeatSeqSent = seq;
             lastHeartbeatSentAtMs = nowMs();
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerEncodeHeartbeat(
+                        seq, mapId, myGuid, myName, finiteOrNull(myLat), finiteOrNull(myLon), myCaltopoRttMs,
+                        hasIncidentMap() ? btrxActive : null);
+                if (rust != null) {
+                    sendEncoded(rust);
+                    return;
+                }
+            }
             jo.put("type", "heartbeat");
             jo.put("seq", seq);
             jo.put("mapId", mapId);
@@ -1677,6 +1722,22 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         }
         JSONObject jo = new JSONObject();
         try {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerEncodeSighting(
+                        true, mapId, myGuid, myName,
+                        pending.droneSpec.getRemoteId(), pending.droneSpec.getMappedId(),
+                        pending.droneSpec.trackLabel(), pending.firstSeenTs,
+                        finiteOrNull(pending.droneSpec.lastLat), finiteOrNull(pending.droneSpec.lastLng),
+                        finiteOrNull(pending.droneSpec.lastAlt), finiteOrNull(pending.distMeters),
+                        null, null, null,
+                        pending.droneSpec.getOrg(), pending.droneSpec.getModel(), pending.droneSpec.getOwner());
+                if (rust != null) {
+                    sendEncoded(rust);
+                    pending.firstSightingSent = true;
+                    scheduleIdleParkIfEligible();
+                    return;
+                }
+            }
             jo.put("type", "first_sighting");
             jo.put("mapId", mapId);
             jo.put("incidentId", mapId);
@@ -1709,10 +1770,19 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
     }
 
     private boolean sendJson(@NonNull JSONObject jo) {
-        lastOutboundJsonForTesting = jo.toString();
+        return sendEncoded(jo.toString());
+    }
+
+    private boolean sendEncoded(@NonNull String json) {
+        lastOutboundJsonForTesting = json;
         TrackerCoordinationTransport activeTransport = transport;
         if (activeTransport == null || !activeTransport.isConnected()) return false;
-        return activeTransport.send(jo.toString());
+        return activeTransport.send(json);
+    }
+
+    @Nullable
+    private static Double finiteOrNull(double value) {
+        return Double.isFinite(value) ? value : null;
     }
 
     private void sendManagedVideoPresence() {
@@ -1876,6 +1946,10 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
                     lastServerAcknowledgementAtMs = helloAckAtMs;
                     reconnectPolicy.onHelloAcknowledged();
                     String canonicalDeviceName = jo.optString("canonicalDeviceName", "").trim();
+                    if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+                        uniffi.r2c_ffi.HelloAck rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerDecodeHelloAck(jo.toString());
+                        if (rust != null) canonicalDeviceName = rust.getCanonicalDeviceName().trim();
+                    }
                     Context identityContext = R2CApplication.getAppCtxt();
                     if (!canonicalDeviceName.isEmpty() && identityContext != null) {
                         AndroidDeviceIdentity.applyManagedDisplayName(
@@ -2522,6 +2596,24 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
         long nowMs = nowMs();
         long ackSeq = jo.optLong("clientSeq", -1L);
         long ownerLeaseExpireTs = jo.optLong("ownerLeaseExpireTs", 0L);
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            String decision = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerHeartbeatAckDecision(
+                    ackSeq, lastHeartbeatSeqSent, lastHeartbeatSeqAcked);
+            if ("missing".equals(decision)) {
+                CTWarn(TAG, "heartbeat_ack missing/invalid clientSeq");
+                return;
+            }
+            if ("stale".equals(decision)) {
+                CTWarn(TAG, String.format(Locale.US,
+                        "heartbeat_ack stale seq=%d lastAckSeq=%d", ackSeq, lastHeartbeatSeqAcked));
+                return;
+            }
+            if ("mismatch".equals(decision)) {
+                forceReconnect(String.format(Locale.US,
+                        "heartbeat_ack seq mismatch ack=%d expected=%d", ackSeq, lastHeartbeatSeqSent));
+                return;
+            }
+        }
         if (ackSeq <= 0) {
             CTWarn(TAG, "heartbeat_ack missing/invalid clientSeq");
             return;
@@ -2566,7 +2658,12 @@ public final class TrackerPeerCoordinator implements PeerCoordinator {
     private void applyOwnerAssignment(@NonNull String remoteId, @Nullable String ownerGuid, long leaseSeq, long leaseExpireTs) {
         if (remoteId.isEmpty() || ownerGuid == null || ownerGuid.isEmpty()) return;
         Long previousLeaseSeq = leaseSeqByRemoteId.get(remoteId);
-        if (leaseSeq >= 0 && previousLeaseSeq != null && leaseSeq < previousLeaseSeq) {
+        boolean staleLease = leaseSeq >= 0 && previousLeaseSeq != null && leaseSeq < previousLeaseSeq;
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerLeaseIsStale(leaseSeq, previousLeaseSeq);
+            if (rust != null) staleLease = rust;
+        }
+        if (staleLease) {
             CTWarn(TAG, String.format(Locale.US,
                     "applyOwnerAssignment(%s): ignoring stale leaseSeq=%d previousLeaseSeq=%d ownerGuid='%s'",
                     remoteId, leaseSeq, previousLeaseSeq, ownerGuid));

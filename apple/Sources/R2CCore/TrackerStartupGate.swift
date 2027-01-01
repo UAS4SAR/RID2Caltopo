@@ -86,7 +86,7 @@ public final class TrackerStartupGate: @unchecked Sendable {
             }
             return R2cNative.trackerStartupBlockReason(key)
         }
-        switch state {
+        return switch state {
         case .notRequired, .checkedIn: nil
         case .pending: waitingMessage
         case .unreachable: unreachableMessage

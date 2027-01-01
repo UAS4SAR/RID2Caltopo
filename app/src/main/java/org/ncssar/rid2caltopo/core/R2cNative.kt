@@ -267,6 +267,51 @@ object R2cNative {
         call { uniffi.r2c_ffi.trackerStartupBlockReason(state) }
     fun trackerMessageType(json: String): String? =
         call { uniffi.r2c_ffi.trackerMessageType(json) }
+    fun trackerEncodeHello(
+        mapId: String, zoneId: String, name: String, deviceModel: String, platform: String,
+        lat: Double?, lon: Double?, appVersion: String, appVersionCode: Long, functionalityRelease: Long,
+        caltopoRttMs: Long, btrxActive: Boolean?,
+    ): String? = call {
+        uniffi.r2c_ffi.trackerEncodeHello(
+            mapId, zoneId, name, deviceModel, platform, lat, lon, appVersion, appVersionCode,
+            functionalityRelease, caltopoRttMs, btrxActive,
+        )
+    }
+    fun trackerEncodeHeartbeat(
+        seq: Long, mapId: String, zoneId: String, name: String, lat: Double?, lon: Double?,
+        caltopoRttMs: Long, btrxActive: Boolean?,
+    ): String? = call {
+        uniffi.r2c_ffi.trackerEncodeHeartbeat(seq, mapId, zoneId, name, lat, lon, caltopoRttMs, btrxActive)
+    }
+    fun trackerEncodeSighting(
+        first: Boolean, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String,
+        trackLabel: String, droneTs: Long, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?,
+        headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?,
+        org: String, model: String, ownerName: String,
+    ): String? = call {
+        uniffi.r2c_ffi.trackerEncodeSighting(
+            first, mapId, zoneId, name, remoteId, mappedId, trackLabel, droneTs, lat, lon, altM, distanceM,
+            headingDeg, groundSpeedKnots, verticalRateFpm, org, model, ownerName,
+        )
+    }
+    fun trackerDecodeHelloAck(json: String): uniffi.r2c_ffi.HelloAck? =
+        call { uniffi.r2c_ffi.trackerDecodeHelloAck(json) }
+    fun trackerLeaseIsStale(incoming: Long, previous: Long?): Boolean? =
+        call { uniffi.r2c_ffi.trackerLeaseIsStale(incoming, previous) }
+    fun trackerHeartbeatAckDecision(clientSeq: Long, lastSent: Long, lastAcked: Long): String? =
+        call { uniffi.r2c_ffi.trackerHeartbeatAckDecision(clientSeq, lastSent, lastAcked) }
+    fun trackerSightingThrottled(localOwner: Boolean, lastSentMs: Long?, nowMs: Long, intervalMs: Long): Boolean? =
+        call { uniffi.r2c_ffi.trackerSightingThrottled(localOwner, lastSentMs, nowMs, intervalMs) }
+    fun trackerTrustedReauthUrl(url: String): Boolean? =
+        call { uniffi.r2c_ffi.trackerTrustedReauthUrl(url) }
+    fun trackerIsEnrollmentUrl(url: String): Boolean? =
+        call { uniffi.r2c_ffi.trackerIsEnrollmentUrl(url) }
+    fun trackerNormalizedEnrollmentUrl(value: String): String? =
+        call { uniffi.r2c_ffi.trackerNormalizedEnrollmentUrl(value) }
+    fun trackerEnrollmentReauthUrl(body: String): String? =
+        call { uniffi.r2c_ffi.trackerEnrollmentReauthUrl(body) }
+    fun trackerHttpErrorReauthUrl(status: Long, body: String): String? =
+        call { uniffi.r2c_ffi.trackerHttpErrorReauthUrl(status, body) }
 
     private inline fun <T> call(block: () -> T): T? {
         if (!available) return null

@@ -310,6 +310,9 @@ enum AppleTrackerEnrollmentClient {
     }()
 
     static func normalizedEnrollmentURL(_ value: String) -> String? {
+        if CoreFlags.tracker, let rust = R2cNative.trackerNormalizedEnrollmentUrl(value) {
+            return rust
+        }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if isEnrollmentURL(trimmed) { return trimmed }
         guard let wrapper = URLComponents(string: trimmed),
@@ -321,6 +324,9 @@ enum AppleTrackerEnrollmentClient {
     }
 
     static func isEnrollmentURL(_ value: String) -> Bool {
+        if CoreFlags.tracker, let rust = R2cNative.trackerIsEnrollmentUrl(value) {
+            return rust
+        }
         guard let components = URLComponents(
             string: value.trimmingCharacters(in: .whitespacesAndNewlines)
         ),

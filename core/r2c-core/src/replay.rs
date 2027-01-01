@@ -567,6 +567,54 @@ pub fn run_stage6_vectors(path: &Path) -> Result<VectorResult, String> {
             Some("type") if parts.len() >= 3 => {
                 crate::tracker::message_type(parts[1]).as_deref() == Some(parts[2])
             }
+            Some("decode") if parts.len() >= 3 => {
+                crate::tracker_wire::decode_client_message(parts[1])
+                    .map(|msg| msg.message_type)
+                    .as_deref()
+                    == Some(parts[2])
+            }
+            Some("hello") if parts.len() >= 4 => {
+                let json = crate::tracker_wire::encode_hello(&crate::tracker_wire::HelloFields {
+                    map_id: parts[1],
+                    zone_id: parts[2],
+                    name: "Alpha",
+                    device_model: "Pixel",
+                    platform: "android",
+                    lat: Some(39.1),
+                    lon: Some(-104.2),
+                    app_version: "2.7.0",
+                    app_version_code: 504,
+                    functionality_release: 148,
+                    caltopo_rtt_ms: 750,
+                    btrx_active: None,
+                });
+                json.starts_with(parts[3]) && json.contains("\"trackerFunctionalityRelease\":148")
+            }
+            Some("enroll") if parts.len() >= 3 => {
+                crate::tracker_wire::is_enrollment_url(parts[1]) == (parts[2] == "1")
+            }
+            Some("reauth") if parts.len() >= 3 => {
+                crate::tracker_wire::trusted_reauth_url(parts[1]) == (parts[2] == "1")
+            }
+            Some("lease") if parts.len() >= 4 => {
+                crate::tracker_wire::lease_is_stale(parts[1].parse().unwrap_or(0), parts[2].parse().ok())
+                    == (parts[3] == "1")
+            }
+            Some("hb") if parts.len() >= 5 => {
+                crate::tracker_wire::heartbeat_ack_decision(
+                    parts[1].parse().unwrap_or(0),
+                    parts[2].parse().unwrap_or(0),
+                    parts[3].parse().unwrap_or(0),
+                ) == parts[4]
+            }
+            Some("throttle") if parts.len() >= 6 => {
+                crate::tracker_wire::sighting_throttled(
+                    parts[1] == "1",
+                    parts[2].parse().ok(),
+                    parts[3].parse().unwrap_or(0),
+                    parts[4].parse().unwrap_or(0),
+                ) == (parts[5] == "1")
+            }
             _ => false,
         };
         if ok {

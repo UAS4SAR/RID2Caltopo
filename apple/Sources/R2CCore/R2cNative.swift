@@ -587,4 +587,92 @@ public enum R2cNative {
         return nil
         #endif
     }
+
+    public static func trackerEncodeHello(mapId: String, zoneId: String, name: String, deviceModel: String, platform: String, lat: Double?, lon: Double?, appVersion: String, appVersionCode: Int64, functionalityRelease: Int64, caltopoRttMs: Int64, btrxActive: Bool?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerEncodeHello(mapId: mapId, zoneId: zoneId, name: name, deviceModel: deviceModel, platform: platform, lat: lat, lon: lon, appVersion: appVersion, appVersionCode: appVersionCode, functionalityRelease: functionalityRelease, caltopoRttMs: caltopoRttMs, btrxActive: btrxActive)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerEncodeHeartbeat(seq: Int64, mapId: String, zoneId: String, name: String, lat: Double?, lon: Double?, caltopoRttMs: Int64, btrxActive: Bool?) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerEncodeHeartbeat(seq: seq, mapId: mapId, zoneId: zoneId, name: name, lat: lat, lon: lon, caltopoRttMs: caltopoRttMs, btrxActive: btrxActive)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerEncodeSighting(first: Bool, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String, trackLabel: String, droneTs: Int64, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?, headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?, org: String, model: String, ownerName: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerEncodeSighting(first: first, mapId: mapId, zoneId: zoneId, name: name, remoteId: remoteId, mappedId: mappedId, trackLabel: trackLabel, droneTs: droneTs, lat: lat, lon: lon, altM: altM, distanceM: distanceM, headingDeg: headingDeg, groundSpeedKnots: groundSpeedKnots, verticalRateFpm: verticalRateFpm, org: org, model: model, ownerName: ownerName)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerLeaseIsStale(incoming: Int64, previous: Int64?) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerLeaseIsStale(incoming: incoming, previous: previous)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerHeartbeatAckDecision(clientSeq: Int64, lastSent: Int64, lastAcked: Int64) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerHeartbeatAckDecision(clientSeq: clientSeq, lastSent: lastSent, lastAcked: lastAcked)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerSightingThrottled(localOwner: Bool, lastSentMs: Int64?, nowMs: Int64, intervalMs: Int64) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerSightingThrottled(localOwner: localOwner, lastSentMs: lastSentMs, nowMs: nowMs, intervalMs: intervalMs)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerTrustedReauthUrl(_ url: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerTrustedReauthUrl(url: url)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerIsEnrollmentUrl(_ url: String) -> Bool? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerIsEnrollmentUrl(url: url)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerNormalizedEnrollmentUrl(_ value: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerNormalizedEnrollmentUrl(value: value)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerEnrollmentReauthUrl(_ body: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerEnrollmentReauthUrl(body: body)
+        #else
+        return nil
+        #endif
+    }
+
+    public static func trackerHttpErrorReauthUrl(status: Int64, body: String) -> String? {
+        #if canImport(R2CCoreFFI)
+        return R2CCoreFFI.trackerHttpErrorReauthUrl(status: status, body: body)
+        #else
+        return nil
+        #endif
+    }
 }
