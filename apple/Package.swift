@@ -16,7 +16,14 @@ let package = Package(
     targets: [
         .binaryTarget(name: "R2CMappingNative", path: "Build/Mapping/R2CMappingNative.xcframework"),
         .binaryTarget(name: "R2CCoreNative", path: "Build/R2CCore/R2CCoreNative.xcframework"),
-        .target(name: "R2CCoreFFI", dependencies: ["R2CCoreNative"], path: "Sources/R2CCoreFFI", publicHeadersPath: "include"),
+        .target(
+            name: "R2CCoreFFI",
+            dependencies: ["R2CCoreNative"],
+            path: "Sources/R2CCoreFFI",
+            publicHeadersPath: "include",
+            // UniFFI 0.28.3 emits nonisolated global mutable state that Swift 6 rejects.
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .target(name: "R2CMapping", dependencies: ["R2CCore", "R2CMappingNative"], linkerSettings: [.linkedLibrary("c++"), .linkedFramework("Accelerate")]),
         .target(name: "CAOL", exclude: ["README.md", "LAZPERF-LICENSE", "GEOGRAPHICLIB-LICENSE"], publicHeadersPath: "include", cxxSettings: [.define("LAZPERF_VENDORED"), .headerSearchPath("geographiclib/include")]),
         .target(name: "CBtrxBearing", exclude: ["README.md"], publicHeadersPath: "include"),

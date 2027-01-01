@@ -11,11 +11,13 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.0
 cargo build -p r2c-ffi --release --target aarch64-apple-ios
 cargo build -p r2c-ffi --release --target aarch64-apple-ios-sim
 cargo build -p r2c-ffi --release --target aarch64-apple-darwin
-mkdir -p "$OUT/headers" "$OUT/device" "$OUT/sim" "$OUT/macos"
+# Nest the module map so it does not collide with MediaMTXMobile.xcframework,
+# which also ships Headers/module.modulemap. Same layout as R2CMappingNative.
+mkdir -p "$OUT/headers/r2c_ffiFFI" "$OUT/device" "$OUT/sim" "$OUT/macos"
 # Headers come from the last generate-bindings run.
 if [[ -f "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" ]]; then
-  cp "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" "$OUT/headers/"
-  cp "$ROOT/apple/Sources/R2CCoreFFI/include/module.modulemap" "$OUT/headers/"
+  cp "$ROOT/apple/Sources/R2CCoreFFI/include/r2c_ffiFFI.h" "$OUT/headers/r2c_ffiFFI/"
+  cp "$ROOT/apple/Sources/R2CCoreFFI/include/module.modulemap" "$OUT/headers/r2c_ffiFFI/"
 fi
 libtool -static -o "$OUT/device/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios/release/libr2c_ffi.a"
 libtool -static -o "$OUT/sim/libr2c_ffi.a" "$CORE/target/aarch64-apple-ios-sim/release/libr2c_ffi.a"

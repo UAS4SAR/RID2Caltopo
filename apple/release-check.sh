@@ -188,6 +188,9 @@ echo "[5/10] Color and person-relevance qualifications"
 )
 
 echo "[6/10] Shared Swift and mapping parity tests"
+# A fresh checkout has no apple/Build/Mapping/Fixture. R2CMappingPipelineTests writes
+# that directory when given the path; mapping tests and test_jni_host.py then read it.
+echo "Generating mapping fixture at $script_dir/Build/Mapping/Fixture (required on a fresh checkout)"
 cmake_binary="${CMAKE:-$(command -v cmake || echo "$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake")}"
 "$cmake_binary" --build "$script_dir/Build/Mapping/macos" --target R2CMappingNativeTests R2CMappingPipelineTests R2CSurfaceRefinementTests -j4
 "$script_dir/Build/Mapping/macos/bin/R2CMappingNativeTests"

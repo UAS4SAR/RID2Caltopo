@@ -19,5 +19,7 @@ cargo run -p r2c-replay --manifest-path core/Cargo.toml -- fits test-fixtures/bt
 ```
 core/scripts/generate-bindings.sh
 core/scripts/build-apple.sh
+# Fresh checkout: generate apple/Build/Mapping/Fixture before mapping tests.
+# apple/Build/Mapping/macos/bin/R2CMappingPipelineTests apple/Build/Mapping/Fixture
 swift test --package-path apple
 ```

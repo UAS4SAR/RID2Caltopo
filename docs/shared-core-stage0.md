@@ -29,7 +29,15 @@ python3 tools/core_replay/run.py --bbv1 test-fixtures/btrx/nov20-backdeck.bbv1
 swift test --package-path apple
 ```
 
-`apple/release-check.sh` still runs `swift test`. Build `apple/Build/R2CCore/R2CCoreNative.xcframework` first, the same way the other native xcframeworks are prepared.
+`R2CCoreFFI` compiles in Swift 5 language mode because UniFFI 0.28.3 emits nonisolated global mutable state. `core/scripts/build-apple.sh` nests the xcframework headers under `Headers/r2c_ffiFFI/` so the module map does not collide with `MediaMTXMobile.xcframework`.
+
+A fresh checkout has no `apple/Build/Mapping/Fixture`. Generate it before mapping tests that consume the fixture:
+
+```
+apple/Build/Mapping/macos/bin/R2CMappingPipelineTests apple/Build/Mapping/Fixture
+```
+
+`apple/release-check.sh` runs that generator, then `swift test`. Build `apple/Build/R2CCore/R2CCoreNative.xcframework` first, the same way the other native xcframeworks are prepared.
 
 ## Flags
 
