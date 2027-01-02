@@ -918,7 +918,7 @@ def buildR2cCoreAndroid = tasks.register("buildR2cCoreAndroid", Exec) {
 tasks.matching { it.name.startsWith("compile") && it.name.endsWith("Kotlin") }.configureEach {
     dependsOn(buildR2cCoreHost)
 }
-tasks.matching { it.name == "mergeDebugJniLibFolders" || it.name == "mergeReleaseJniLibFolders" }.configureEach {
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
     dependsOn(buildR2cCoreAndroid)
 }
 tasks.withType(Test).configureEach {
