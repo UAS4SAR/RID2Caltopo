@@ -130,6 +130,10 @@ public enum OperationalMapTileSourceRegistry {
     }
 
     public static func clampZoomRange(sourceId: String, minZoom: Int, maxZoom: Int) -> ClosedRange<Int>? {
+        if CoreFlags.tileCache, R2cNative.tileCacheAgeDays(30) != nil {
+            guard let range = R2cNative.tileClampZoom(sourceId: sourceId, minZoom: minZoom, maxZoom: maxZoom) else { return nil }
+            return range.0...range.1
+        }
         guard let source = byId[sourceId] else { return nil }
         let lo = min(source.maxZoom, max(source.minZoom, minZoom))
         let hi = min(source.maxZoom, max(source.minZoom, maxZoom))

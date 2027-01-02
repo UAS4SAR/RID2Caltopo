@@ -70,6 +70,7 @@ public enum AlertBellThresholdPolicy {
         aglFeet: Double?,
         limitFeet: Double = altitudeLimitFeet
     ) -> AlertBellColor {
+        if let rust = rustColor(R2cNative.alertsAltitudeColor(aglFt: aglFeet, limitFt: limitFeet)) { return rust }
         guard let aglFeet, aglFeet.isFinite, limitFeet > 0 else { return .white }
         if aglFeet >= limitFeet { return .red }
         if aglFeet >= limitFeet * approachRatio { return .orange }
@@ -80,6 +81,7 @@ public enum AlertBellThresholdPolicy {
         rangeFeet: Double?,
         limitFeet: Double = distanceLimitFeet
     ) -> AlertBellColor {
+        if let rust = rustColor(R2cNative.alertsDistanceColor(rangeFt: rangeFeet, limitFt: limitFeet)) { return rust }
         guard let rangeFeet, rangeFeet.isFinite, limitFeet > 0 else { return .white }
         if rangeFeet >= limitFeet { return .red }
         if rangeFeet >= limitFeet * approachRatio { return .orange }
@@ -94,6 +96,7 @@ public enum AlertBellThresholdPolicy {
         // Red is reserved for an engine alert that has actually been announced
         // (spoken). Geometry alone — including separation at/inside the minimum —
         // is at most "approaching" so the bell never shows red without speech.
+        if let rust = rustColor(R2cNative.alertsProximityColor(separationFt: separationFeet, thresholdFt: thresholdFeet, activelyAlerting: isActivelyAlerting)) { return rust }
         if isActivelyAlerting { return .red }
         guard let separationFeet, separationFeet.isFinite, thresholdFeet > 0 else { return .white }
         if separationFeet <= thresholdFeet * proximityApproachMultiplier { return .orange }
@@ -107,6 +110,9 @@ public enum AlertBellThresholdPolicy {
         announcedAlertInstanceID: Int64?,
         suspended: Bool
     ) -> Bool {
+        if CoreFlags.alerts, let rust = R2cNative.alertsProximityAlarmAnnounced(activeId: activeAlertInstanceID, announcedId: announcedAlertInstanceID, suspended: suspended) {
+            return rust
+        }
         guard !suspended, let activeAlertInstanceID else { return false }
         return announcedAlertInstanceID == activeAlertInstanceID
     }
@@ -115,6 +121,7 @@ public enum AlertBellThresholdPolicy {
         signalPercent: Int?,
         weakThresholdPercent: Int = wifiWeakPercent
     ) -> AlertBellColor {
+        if let rust = rustColor(R2cNative.alertsWifiColor(signalPercent: signalPercent.map { Int32($0) }, weakThresholdPercent: Int32(weakThresholdPercent))) { return rust }
         guard let signalPercent else { return .white }
         let clamped = min(100, max(0, signalPercent))
         if clamped < weakThresholdPercent { return .red }
@@ -128,6 +135,7 @@ public enum AlertBellThresholdPolicy {
         monitoringActive: Bool,
         lossThresholdSeconds: Double = bridgeLossSeconds
     ) -> AlertBellColor {
+        if let rust = rustColor(R2cNative.alertsBridgeColor(secondsSinceLastPing: secondsSinceLastPing, monitoringActive: monitoringActive, lossThresholdSeconds: lossThresholdSeconds)) { return rust }
         guard monitoringActive, lossThresholdSeconds > 0 else { return .white }
         let age = secondsSinceLastPing ?? .greatestFiniteMagnitude
         if age >= lossThresholdSeconds { return .red }
@@ -136,11 +144,23 @@ public enum AlertBellThresholdPolicy {
     }
 
     public static func droneSignalLossColor(isAlerting: Bool) -> AlertBellColor {
-        isAlerting ? .red : .white
+        if let rust = rustColor(R2cNative.alertsDroneSignalLossColor(isAlerting)) { return rust }
+        return isAlerting ? .red : .white
     }
 
     public static func videoColor(pendingRequest: Bool) -> AlertBellColor {
-        pendingRequest ? .red : .white
+        if let rust = rustColor(R2cNative.alertsVideoColor(pendingRequest)) { return rust }
+        return pendingRequest ? .red : .white
+    }
+
+    private static func rustColor(_ value: String?) -> AlertBellColor? {
+        guard CoreFlags.alerts, let value else { return nil }
+        switch value {
+        case "red": return .red
+        case "orange": return .orange
+        case "white": return .white
+        default: return nil
+        }
     }
 
     public static func aggregate(_ colors: [AlertBellKind: AlertBellColor]) -> AlertBellColor {

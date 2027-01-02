@@ -6,11 +6,21 @@ public struct MediaMTXLogEventParser: Sendable {
     private var connectionPaths: [String: String] = [:]
     private var pathConnections: [String: String] = [:]
     private var intentionalCloseConnections: Set<String> = []
+    private var rustStateJSON = "{}"
 
     public init() {}
 
     public mutating func parse(line rawLine: String) -> MediaServerEvent? {
         let line = unwrapStructuredLog(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+        if CoreFlags.mediamtx, let rust = R2cNative.mediamtxParseLine(stateJson: rustStateJSON, line: line),
+           let object = try? JSONSerialization.jsonObject(with: Data(rust.utf8)) as? [String: Any] {
+            if let state = object["state"],
+               let data = try? JSONSerialization.data(withJSONObject: state),
+               let text = String(data: data, encoding: .utf8) {
+                rustStateJSON = text
+            }
+            return rustEvent(object["event"] as? [String: Any])
+        }
 
         if let captures = captures(#"MediaMTX (v[0-9]+\.[0-9]+\.[0-9]+)"#, in: line) {
             return .serverStarted(version: captures[0])
@@ -122,6 +132,46 @@ public struct MediaMTXLogEventParser: Sendable {
             return "RTMP closed: publisher disconnected unexpectedly"
         }
         return "RTMP closed: \(reason)"
+    }
+
+    private func rustEvent(_ event: [String: Any]?) -> MediaServerEvent? {
+        guard let event, let type = event["type"] as? String else { return nil }
+        let path = event["path"] as? String ?? ""
+        let conn = event["publisherConnId"] as? String
+        switch type {
+        case "server_started":
+            return .serverStarted(version: event["version"] as? String ?? "")
+        case "stream_started":
+            return .streamStarted(path: path, publisherConnectionID: conn)
+        case "stream_publisher_handoff":
+            return .streamPublisherHandoff(path: path, publisherConnectionID: conn)
+        case "stream_stopped":
+            return .streamStopped(path: path, publisherConnectionID: conn)
+        case "stream_error":
+            return .streamError(path: path, publisherConnectionID: conn, detail: event["reason"] as? String ?? "")
+        case "rtmp_publish_diagnostic":
+            return .rtmpPublishDiagnostic(
+                path: path,
+                publisherConnectionID: conn,
+                phase: event["phase"] as? String ?? "",
+                elapsedMilliseconds: event["elapsedMs"] as? Int,
+                detail: event["detail"] as? String
+            )
+        case "hls_started":
+            return .hlsStreamStarted(path: path)
+        case "record_file_completed":
+            return .recordFileCompleted(
+                path: path,
+                filePath: event["filePath"] as? String ?? "",
+                durationMilliseconds: event["durationMs"] as? Int ?? 0
+            )
+        case "recorder_started":
+            return .recorderStarted(path: path)
+        case "recorder_stopped":
+            return .recorderStopped(path: path)
+        default:
+            return nil
+        }
     }
 
     private func captures(_ pattern: String, in line: String) -> [String]? {

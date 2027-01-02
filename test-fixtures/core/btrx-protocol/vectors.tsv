@@ -1,0 +1,20 @@
+# Stage 3 protocol, display, mute, and desk-pod vectors.
+# kind	fields...
+crc	123456789	29b1
+frame	ROLE_GET	b7520120010000000000005830
+frame	DESK_PAIR	b75201152500000000000401013c0090ff
+frame	HELLO	b752010101d4c3b2a1000c425452580102000144332211ccbb
+frame	HEALTH	b7520180af00000000001e4c010000000102020140000000011805000600e20c000000000000020001d190
+presence	0	1
+presence	25	1
+presence	30	0.857143
+presence	42.5	0.5
+presence	60	0
+mute_limit	none	8
+mute_limit	010f	8
+mute_limit	0110	32
+accept	0	1	9	1	9	ACCEPT
+accept	1	1	9	1	9	BACKLOG
+accept	0	none	0	1	0	UNPAIRED
+accept	0	1	9	2	9	OTHER_NODE
+accept	0	1	9	1	8	POD_ID_MISMATCH

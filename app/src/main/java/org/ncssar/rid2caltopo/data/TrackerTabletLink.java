@@ -19,6 +19,10 @@ public final class TrackerTabletLink {
     @Nullable
     public static String organizationDesignator(@Nullable String trackerUrlPrefix) {
         String value = trackerUrlPrefix == null ? "" : trackerUrlPrefix.trim();
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker
+                && org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.getAvailable()) {
+            return org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerOrganizationDesignator(value);
+        }
         if (value.isEmpty()) return null;
         try {
             URI uri = URI.create(value);
@@ -161,6 +165,10 @@ public final class TrackerTabletLink {
             @NonNull String organization,
             @NonNull String tabletName
     ) throws Exception {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerTabletCode(organization, tabletName);
+            if (rust != null) return rust;
+        }
         String material = "/" + normalize(organization)
                 + "/streams/" + normalize(tabletName);
         byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -176,6 +184,10 @@ public final class TrackerTabletLink {
             @NonNull String tabletName,
             @NonNull String videoStream
     ) throws Exception {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerStreamCode(organization, tabletName, videoStream);
+            if (rust != null) return rust;
+        }
         String material = "/" + normalize(organization)
                 + "/streams/" + normalize(tabletName)
                 + "/" + normalize(videoStream);
@@ -192,6 +204,10 @@ public final class TrackerTabletLink {
             @NonNull String tabletName,
             @NonNull String sessionId
     ) throws Exception {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerRecordingCode(organization, tabletName, sessionId);
+            if (rust != null) return rust;
+        }
         String material = "/" + normalize(organization)
                 + "/streams/" + normalize(tabletName)
                 + "/session/" + normalize(sessionId);

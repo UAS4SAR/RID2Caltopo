@@ -18,6 +18,10 @@ public final class OwnedFlightLiveTrack {
 
     /** This tablet may keep sending points to an id only when it created that LiveTrack. */
     public static boolean mayAttach(@NonNull String id, boolean createdByThisTablet, boolean alreadyArchived) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueMayAttachLiveTrack(id, createdByThisTablet, alreadyArchived);
+            if (rust != null) return rust;
+        }
         return !id.isEmpty() && createdByThisTablet && !alreadyArchived;
     }
 
@@ -29,6 +33,10 @@ public final class OwnedFlightLiveTrack {
     @NonNull
     public static String shapeIdForArchive(@NonNull String currentId, boolean createdByThisTablet,
                                            boolean alreadyArchived, @NonNull String minted) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueShapeIdForArchive(currentId, createdByThisTablet, alreadyArchived, minted);
+            if (rust != null) return rust;
+        }
         if (!alreadyArchived || createdByThisTablet) return currentId;
         return minted;
     }

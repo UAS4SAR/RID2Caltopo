@@ -93,6 +93,13 @@ class BtrxProtocolTest {
         val badCrc = h(EXAMPLES.getValue("HELLO"))
         badCrc[badCrc.size - 1] = (badCrc[badCrc.size - 1].toInt() xor 0xFF).toByte()
         assertEquals(P.Rejection.CRC_MISMATCH, rejection(badCrc))
+        try {
+            P.decodeFrame(badCrc)
+            fail("bad crc accepted")
+        } catch (e: P.FrameException) {
+            assertTrue(e.message!!.startsWith("crc mismatch expect=0x"))
+            assertTrue(e.message!!.contains(" got=0x"))
+        }
     }
 
     @Test

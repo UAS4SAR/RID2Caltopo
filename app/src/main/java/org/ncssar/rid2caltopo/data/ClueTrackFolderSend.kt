@@ -19,6 +19,14 @@ object ClueTrackFolderSend {
         cachedFolderId: String?,
         ensureFolderId: () -> String?,
     ): String? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            val cached = cachedFolderId?.trim()?.takeIf { it.isNotEmpty() }
+            if (cached != null) return cached
+            if (!initialReadCompleted) return null
+            val ensured = ensureFolderId()
+            return org.ncssar.rid2caltopo.core.R2cNative.clueFolderIdForSend(true, null, ensured)
+                ?: ensured?.trim()?.takeIf { it.isNotEmpty() }
+        }
         cachedFolderId?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         if (!initialReadCompleted) return null
         return ensureFolderId()?.trim()?.takeIf { it.isNotEmpty() }

@@ -4,3 +4,5 @@ Latest changes:
 - With an incident map and more than one BTRX drone online, tablets share compact bearing lines so a source can be located from two aircraft.
 - Standalone mode keeps single-drone BTRX unchanged and does not use tracker coordination for BTRX.
 - Bundled Drone Pod firmware is fw-v0.1.12 (0x0121). Over-the-air updates flash Port before Starboard.
+- A BTRX location circle appears only after the uncertainty is 100 m or less, and stays until it grows past 110 m. A wider estimate keeps the direction cue and does not draw the circle.
+- Typing a clue no longer waits on video thumbnail refresh or rapid map redraws.

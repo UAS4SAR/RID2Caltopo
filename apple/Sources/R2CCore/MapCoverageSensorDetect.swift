@@ -86,5 +86,8 @@ extension MapCoverageSettings {
 /// Legend / TIFF text, e.g. "Sensor: Visual - Target: Person (10 px/ft)".
 public func mapCoverageSensorTargetText(_ settings: MapCoverageSettings, mode: CoverageSensorMode, imperial: Bool) -> String {
     let ppf = mode == .ir ? settings.requiredIRPixelsPerFoot : settings.requiredPixelsPerFoot
+    if CoreFlags.mapCoverage, let rust = R2cNative.coverageSensorTargetText(mode: mode.displayName, targetName: settings.targetPresetEnum.displayName, pxPerFoot: ppf, imperial: imperial) {
+        return rust
+    }
     return "Sensor: \(mode.displayName) - Target: \(settings.targetPresetEnum.displayName) (\(MapCoverageTargetUnits.displayText(ppf, imperial: imperial)))"
 }

@@ -42,6 +42,10 @@
 # Eclipse Paho MQTT client — uses reflection internally; preserve all classes.
 -keep class org.eclipse.paho.** { *; }
 
+# JNA references desktop AWT types that are absent on Android. UniFFI loads the
+# shared core through JNA, so a minified release must ignore those missing classes.
+-dontwarn java.awt.**
+
 -keep class org.ncssar.rid2caltopo.video.surface.SurfaceNative { *; }
 -keep class org.opencv.** { *; }
 -keep class org.ncssar.rid2caltopo.mapping.MappingSurfaceNative { *; }

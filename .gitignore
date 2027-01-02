@@ -40,6 +40,7 @@ local.properties
 /app/src/main/assets/mediamtx-*
 /app/src/main/mediamtx_*
 /app/src/main/jniLibs/
+/app/google-services.json
 /app/src/main/cpp/ffmpeg/include/
 
 # Local editor and Codex working state
@@ -56,6 +57,11 @@ app/src/test/resources/vidcap/
 
 # Native test build output
 tools/anomaly_test/build/
+
+# Shared Rust core
+/core/target/
+/app/src/main/jniLibs/arm64-v8a/libr2c_ffi.so
+/app/src/main/jniLibs/x86_64/libr2c_ffi.so
 
 # Apple/Xcode per-user and generated build state
 DerivedData/

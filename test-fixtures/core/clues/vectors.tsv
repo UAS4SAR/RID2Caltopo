@@ -1,0 +1,23 @@
+# Stage 7 clue and CalTopo publishing vectors.
+# kind	fields
+timeout	0	45
+timeout	100000	75
+timeout	20971520	180
+budget	0	345
+backoff	0	2000
+backoff	5	60000
+probe	1	0	1	1	markRemotelyDeleted
+probe	0	0	0	0	mayAutoUpload
+folder	Drone Tracks	Drone Tracks	1
+folder	Drone Tracks 2	Drone Tracks	0
+send	0	cached	ensured	cached
+send	0	-	ensured	-
+send	1	-	ensured	ensured
+marker	{"id":"m1"
+live	"class":"LiveTrack"
+restart	1	65	shape-1	1
+finish	bound	1	0	0	0	publish
+shape	"class":"Shape"
+initial	0	0	review
+cold	bound	0	review
+bind	0	review	1	0	0	1	1

@@ -19,6 +19,9 @@ public enum CaltopoEmbeddedSignInPolicy {
     """
 
     public static func isGoogleSignIn(_ url: URL) -> Bool {
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoIsGoogleSignIn(url.absoluteString) {
+            return rust
+        }
         let host = (url.host ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         let path = url.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if host == "accounts.google.com" || host.hasSuffix(".accounts.google.com") || host == "oauth2.googleapis.com" { return true }
@@ -35,7 +38,10 @@ public enum CaltopoEmbeddedSignInPolicy {
     }
 
     public static func allowsEmbedded(_ url: URL) -> Bool {
-        (url.scheme?.lowercased() == "https" || url.absoluteString == "about:blank") && !isGoogleSignIn(url)
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoAllowsEmbedded(url.absoluteString) {
+            return rust
+        }
+        return (url.scheme?.lowercased() == "https" || url.absoluteString == "about:blank") && !isGoogleSignIn(url)
     }
 
     /// WebKit request-level protection also covers frames, POST and fetch requests.

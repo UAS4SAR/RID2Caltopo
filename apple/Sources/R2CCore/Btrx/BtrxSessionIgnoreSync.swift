@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(R2CCoreFFI)
+import R2CCoreFFI
+#endif
 
 /// Pod session-ignore batching and sync (build 0x0120). Pure state machine.
 public final class BtrxSessionIgnoreSync {
@@ -42,8 +45,29 @@ public final class BtrxSessionIgnoreSync {
     public static let retryMs: Int64 = 3_000
     public static let maxSends = 3
 
-    public private(set) var podSync: PodSync = .appOnly
-    public private(set) var mismatchText: String?
+    private var rust: R2cSessionIgnore?
+
+    private func rustOrNil() -> R2cSessionIgnore? {
+        guard CoreFlags.btrxProtocol else { return nil }
+        if rust == nil { rust = R2cNative.newSessionIgnore() }
+        return rust
+    }
+
+    private var storedPodSync: PodSync = .appOnly
+    private var storedMismatchText: String?
+
+    public var podSync: PodSync {
+        switch rustOrNil()?.podSync() {
+        case "SUPPORTED": return .supported
+        case "PORT_MISMATCH": return .portMismatch
+        case "APP_ONLY": return .appOnly
+        default: return storedPodSync
+        }
+    }
+
+    public var mismatchText: String? {
+        rustOrNil()?.mismatchText() ?? storedMismatchText
+    }
 
     private var desired: [Int: Entry] = [:]
     private var held: [Int: Entry] = [:]
@@ -68,17 +92,26 @@ public final class BtrxSessionIgnoreSync {
         sawHealth = false; firstHealthCleared = false
         logs.removeAll(); frameTimes.removeAll(); lastSessFrameMs = 0
         pendingClear = false; pendingVoRemove = false; pendingResend = nil
-        podSync = .appOnly; mismatchText = nil
+        storedPodSync = .appOnly; storedMismatchText = nil
+        rustOrNil()?.reset()
     }
 
     public func noteBuild(buildHash: Int?, healthLen: Int, portBuild: Int?) {
+        if let rust = rustOrNil() {
+            rust.noteBuild(buildHash: buildHash.map { UInt16(truncatingIfNeeded: $0) }, healthLen: UInt32(healthLen), portBuild: portBuild.map { UInt16(truncatingIfNeeded: $0) })
+            return
+        }
         let supported = BtrxProtocol.sessionIgnoreSupported(buildHash) && healthLen >= BtrxProtocol.healthSessLen
         let mismatch = supported && (portBuild ?? 0) != 0 && (portBuild ?? 0) < BtrxProtocol.buildSessionIgnore
-        podSync = mismatch ? .portMismatch : (supported ? .supported : .appOnly)
-        mismatchText = mismatch ? "Update both Drone Pod boards to use searcher filtering on the pod" : nil
+        storedPodSync = mismatch ? .portMismatch : (supported ? .supported : .appOnly)
+        storedMismatchText = mismatch ? "Update both Drone Pod boards to use searcher filtering on the pod" : nil
     }
 
     public func queueAdd(srcId: Int, addr: Addr, nowMs: Int64, remainingMs: Int64 = BtrxSessionIgnoreSync.ttlMs) {
+        if let rust = rustOrNil() {
+            rust.queueAdd(srcId: UInt16(truncatingIfNeeded: srcId), addrType: UInt8(truncatingIfNeeded: addr.type), mac: Data(addr.mac), nowMs: nowMs, remainingMs: remainingMs)
+            return
+        }
         guard srcId != 0 else { return }
         desired[srcId] = Entry(srcId: srcId, addr: addr, expiresAtMs: nowMs + remainingMs, state: .pendingAdd, ackAtMs: 0)
         lastAddQueuedMs = nowMs
@@ -86,6 +119,10 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func queueRemove(srcId: Int, vo: Bool = false) {
+        if let rust = rustOrNil() {
+            rust.queueRemove(srcId: UInt16(truncatingIfNeeded: srcId), vo: vo)
+            return
+        }
         guard srcId != 0 else { return }
         let addr = desired[srcId]?.addr ?? held[srcId]?.addr ?? Addr(type: 0, mac: [UInt8](repeating: 0, count: 6))
         desired[srcId] = Entry(srcId: srcId, addr: addr, expiresAtMs: 0, state: .pendingRemove, ackAtMs: 0)
@@ -93,11 +130,16 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func queueClear() {
+        if let rust = rustOrNil() { rust.queueClear(); return }
         desired.removeAll()
         pendingClear = true
     }
 
     public func noteHeard(srcId: Int, nowMs: Int64) {
+        if let rust = rustOrNil() {
+            rust.noteHeard(srcId: UInt16(truncatingIfNeeded: srcId), nowMs: nowMs)
+            return
+        }
         if var d = desired[srcId], d.state == .awaitHeard {
             d.state = .pendingAdd
             desired[srcId] = d
@@ -114,6 +156,7 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func onPodRestart() {
+        if let rust = rustOrNil() { rust.onPodRestart(); return }
         held.removeAll()
         inflight = nil
         for (id, var e) in desired where e.state != .pendingRemove {
@@ -123,6 +166,11 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func onHealth(_ session: BtrxProtocol.HealthSession?, nowMs: Int64) {
+        if let rust = rustOrNil() {
+            guard let session else { return }
+            rust.onHealth(gen: UInt16(truncatingIfNeeded: session.gen), count: UInt16(truncatingIfNeeded: session.count), crc: UInt16(truncatingIfNeeded: session.crc), nowMs: nowMs)
+            return
+        }
         guard let session else { return }
         if !sawHealth {
             sawHealth = true
@@ -142,6 +190,10 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func onAck(_ ack: BtrxRc37Wire.SessionIgnoreAck, nowMs: Int64) {
+        if let rust = rustOrNil() {
+            rust.onAck(op: UInt8(truncatingIfNeeded: ack.op), batchSeq: UInt8(truncatingIfNeeded: ack.batchSeq), ok: UInt8(truncatingIfNeeded: ack.ok), total: UInt16(truncatingIfNeeded: ack.total), crc: UInt16(truncatingIfNeeded: ack.crc16), sessGen: UInt16(truncatingIfNeeded: ack.sessGen), nowMs: nowMs)
+            return
+        }
         guard let batch = inflight, ack.batchSeq == batch.batchSeq, ack.op == batch.op else { return }
         inflight = nil
         if ack.ok == 0 {
@@ -167,12 +219,16 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func tick(nowMs: Int64, muteFramesInWindow: Int, maxIds: Int = BtrxRc37Wire.sessMaxIds) -> OutFrame? {
+        if let rust = rustOrNil() {
+            guard let frame = rust.tick(nowMs: nowMs, muteFramesInWindow: UInt32(muteFramesInWindow), maxIds: UInt32(maxIds)) else { return nil }
+            return OutFrame(op: Int(frame.op), batchSeq: Int(frame.batchSeq), ttlMin: Int(frame.ttlMin), ids: frame.ids.map { Int($0) }, voRemove: frame.voRemove)
+        }
         dropExpired(nowMs)
         retryOrTimeout(nowMs)
         if let resend = takeResend() { return resend }
         if inflight != nil { return nil }
         if nowMs < backoffUntilMs { return nil }
-        if podSync != .supported { return nil }
+        if storedPodSync != .supported { return nil }
         frameTimes.removeAll { nowMs - $0 >= 1_000 }
         if muteFramesInWindow + frameTimes.count >= 4 { return nil }
         if !pendingVoRemove && lastSessFrameMs != 0 && nowMs - lastSessFrameMs < 1_000 { return nil }
@@ -191,12 +247,16 @@ public final class BtrxSessionIgnoreSync {
     }
 
     public func takeLogs() -> [String] {
+        if let rust = rustOrNil() { return rust.takeLogs() }
         let out = logs
         logs.removeAll()
         return out
     }
 
-    public func heldIds() -> Set<Int> { Set(held.keys) }
+    public func heldIds() -> Set<Int> {
+        if let rust = rustOrNil() { return Set(rust.heldIds().map { Int($0) }) }
+        return Set(held.keys)
+    }
 
     private func nextFrame(_ nowMs: Int64, _ maxIds: Int) -> OutFrame? {
         let cap = min(BtrxRc37Wire.sessMaxIds, max(0, maxIds))

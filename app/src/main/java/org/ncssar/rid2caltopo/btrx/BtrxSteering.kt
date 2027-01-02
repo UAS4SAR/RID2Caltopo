@@ -363,8 +363,12 @@ class BtrxSteering {
         }
 
         /** Unsmoothed arrow length for a sum signal: 0 at [LENGTH_NEAR_DBM] or stronger, 1 at [LENGTH_FAR_DBM] or weaker. */
-        fun lengthFor(sumDbm: Double): Double =
-            ((LENGTH_NEAR_DBM - sumDbm) / (LENGTH_NEAR_DBM - LENGTH_FAR_DBM)).coerceIn(0.0, 1.0)
+        fun lengthFor(sumDbm: Double): Double {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+                org.ncssar.rid2caltopo.core.R2cNative.steeringLengthFor(sumDbm)?.let { return it }
+            }
+            return ((LENGTH_NEAR_DBM - sumDbm) / (LENGTH_NEAR_DBM - LENGTH_FAR_DBM)).coerceIn(0.0, 1.0)
+        }
 
         /** One section 17.2 smoothing step: EMA toward [target], slew-limited over [dtS] seconds. */
         fun smoothLength(previous: Double?, target: Double, dtS: Double): Double {
@@ -438,6 +442,9 @@ class BtrxSteering {
 
         /** Port minus starboard, roll-corrected when [rollCorrection] is on and the pod's IMU is OK. */
         fun deltaDb(s: BtrxSteerSample, rollCorrection: Boolean = ROLL_CORRECTION_DEFAULT): Double {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+                org.ncssar.rid2caltopo.core.R2cNative.steeringDeltaDb(s.rssiPort, s.rssiStbd, rollCorrection, s.imuOk, s.rollX2)?.let { return it }
+            }
             val raw = (s.rssiPort - s.rssiStbd).toDouble()
             return if (rollCorrection && s.imuOk) raw + ROLL_DB_PER_DEG * (s.rollX2 / 2.0) else raw
         }

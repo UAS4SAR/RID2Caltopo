@@ -55,11 +55,31 @@ public enum ManagedConfigurationRefreshPolicy {
         appliedByAppVersion: String? = nil,
         currentAppVersion: String? = nil
     ) -> Bool {
-        remoteVersion != localVersion || !hasCredentials || readinessSchemaVersion < 1
+        if CoreFlags.config {
+            // Callers that omit the current app version keep the iPad skip for that
+            // check. Android always supplies BuildConfig, so a provided version still
+            // uses the Rust/Android comparison.
+            let rustCurrent = currentAppVersion ?? ""
+            let rustApplied = currentAppVersion == nil ? (appliedByAppVersion ?? "") : appliedByAppVersion
+            if let rust = R2cNative.configNeedsApply(
+                remoteVersionMs: remoteVersion,
+                localVersionMs: localVersion,
+                readinessSchemaVersion: Int32(readinessSchemaVersion),
+                hasTeamCredentials: hasCredentials,
+                appliedByAppVersion: rustApplied,
+                currentAppVersion: rustCurrent
+            ) {
+                return rust
+            }
+        }
+        return remoteVersion != localVersion || !hasCredentials || readinessSchemaVersion < 1
             || (currentAppVersion != nil && appliedByAppVersion != currentAppVersion)
     }
 
     public static func appVersionLabel(shortVersion: String, build: String) -> String {
-        "\(shortVersion)(\(build))"
+        if CoreFlags.config, let rust = R2cNative.configAppVersionLabel(shortVersion: shortVersion, build: build) {
+            return rust
+        }
+        return "\(shortVersion)(\(build))"
     }
 }

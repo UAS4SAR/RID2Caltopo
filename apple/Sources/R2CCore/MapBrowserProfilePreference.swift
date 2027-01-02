@@ -44,13 +44,19 @@ public struct MapBrowserProfilePreference {
     /// Team credentials can open maps only when they are configured and the Tracker has not
     /// refused team access for this organization device. Same rule as Android.
     public static func teamUsable(teamCredentialsPresent: Bool, teamAccessRefused: Bool) -> Bool {
-        teamCredentialsPresent && !teamAccessRefused
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoTeamUsable(teamCredentialsPresent: teamCredentialsPresent, teamAccessRefused: teamAccessRefused) {
+            return rust
+        }
+        return teamCredentialsPresent && !teamAccessRefused
     }
 
     /// Credential selection at launch: personal whenever no Teams credentials are configured
     /// (Ken, 2026-11-19: 2.5.7 selected an empty team on a fresh install). Same as Android.
     public static func initialUsesPersonal(stored: Bool, teamCredentialsPresent: Bool) -> Bool {
-        stored || !teamCredentialsPresent
+        if CoreFlags.caltopo, let rust = R2cNative.caltopoInitialUsesPersonal(stored: stored, teamCredentialsPresent: teamCredentialsPresent) {
+            return rust
+        }
+        return stored || !teamCredentialsPresent
     }
 
     /// Profile the Map Browser opens with. Personal whenever team credentials cannot work, even
@@ -64,6 +70,16 @@ public struct MapBrowserProfilePreference {
         knownTeamProfileIDs: [String] = [],
         teamUsable: Bool
     ) -> String {
+        if CoreFlags.caltopo,
+           let rust = R2cNative.caltopoResolveOpenProfileId(
+            lastSelected: lastSelectedProfileID,
+            personalAvailable: personalCredentialAvailable,
+            defaultTeam: defaultTeamProfileID,
+            knownTeams: knownTeamProfileIDs,
+            teamUsable: teamUsable
+           ) {
+            return rust
+        }
         guard teamUsable else { return personalProfileID }
         let restored = resolveRestoredProfileID(
             lastSelectedProfileID: lastSelectedProfileID,
@@ -80,6 +96,15 @@ public struct MapBrowserProfilePreference {
         defaultTeamProfileID: String,
         knownTeamProfileIDs: [String] = []
     ) -> String {
+        if CoreFlags.caltopo,
+           let rust = R2cNative.caltopoResolveRestoredProfileId(
+            lastSelected: lastSelectedProfileID,
+            personalAvailable: personalCredentialAvailable,
+            defaultTeam: defaultTeamProfileID,
+            knownTeams: knownTeamProfileIDs
+           ) {
+            return rust
+        }
         let last = lastSelectedProfileID.trimmingCharacters(in: .whitespacesAndNewlines)
         if last == personalProfileID {
             return personalCredentialAvailable ? personalProfileID : defaultTeamProfileID

@@ -8,8 +8,12 @@ import java.util.UUID
 
 /** Durable per-flight destination choices; only unassigned Publish decisions are offered for review. */
 object AwaitingMapFlights {
-    internal fun destinationScope(personalAccountId: String?, teamId: String): String =
-        personalAccountId?.trim()?.let { if (it.isEmpty()) "" else "personal:$it" } ?: teamId
+    internal fun destinationScope(personalAccountId: String?, teamId: String): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoDestinationScope(personalAccountId, teamId)?.let { return it }
+        }
+        return personalAccountId?.trim()?.let { if (it.isEmpty()) "" else "personal:$it" } ?: teamId
+    }
 
     @JvmStatic fun selectedPublicationScope(): String = CluePublicationIdentity.publicationTeamId()
 
@@ -56,7 +60,13 @@ object AwaitingMapFlights {
         entries = runCatching { JSONArray(file.readText()) }.getOrDefault(JSONArray())
         all().forEach {
             it.put("finished", true)
-            if (it.optString("decision") == "bound" && !it.optBoolean("publicationStarted")) it.put("decision", "review")
+            if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                org.ncssar.rid2caltopo.core.R2cNative.clueAwaitingColdLoadDecision(
+                    it.optString("decision"), it.optBoolean("publicationStarted"),
+                )?.let { decision -> it.put("decision", decision) }
+            } else if (it.optString("decision") == "bound" && !it.optBoolean("publicationStarted")) {
+                it.put("decision", "review")
+            }
         }
         loaded = true
         publishChoices()
@@ -116,7 +126,12 @@ object AwaitingMapFlights {
         if (existing == null && FlightPublicationLedger.blocksAwaitingMapPromotion(id)) return
         val initialMap = selectedMap
         val item = existing ?: JSONObject().put("id", id).put("remote", remote).put("map", initialMap)
-            .put("team", selectedTeam).put("decision", if (initialMap.isEmpty()) "review" else "bound").also { entries.put(it) }
+            .put("team", selectedTeam).put("decision", run {
+                if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                    org.ncssar.rid2caltopo.core.R2cNative.clueAwaitingInitialDecision(initialMap.isNotEmpty(), blockAutomaticPublication)
+                        ?: if (initialMap.isEmpty()) "review" else "bound"
+                } else if (initialMap.isEmpty()) "review" else "bound"
+            }).also { entries.put(it) }
         item.put("label", label).put("points", JSONArray(points.toString())).put("finished", finished)
         if (ownershipReviewPending != null) item.put("ownershipReviewPending", ownershipReviewPending)
         if (recordedPilot != null) {
@@ -140,7 +155,12 @@ object AwaitingMapFlights {
         if (finished && item.optString("decision") == "bound" && !item.optBoolean("publicationStarted")) {
             // A flight that already had a connected map should publish through the archive,
             // not wait in the review inbox while that same map is still up.
-            item.put("decision", if (item.optString("map").isNotEmpty()) "publish" else "review")
+            val next = if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                org.ncssar.rid2caltopo.core.R2cNative.clueAwaitingFinishDecision(
+                    "bound", item.optString("map").isNotEmpty(), false, false, false,
+                )
+            } else null
+            item.put("decision", next ?: if (item.optString("map").isNotEmpty()) "publish" else "review")
         }
         if (blockAutomaticPublication || item.optBoolean("automaticPublicationBlocked")) {
             item.put("automaticPublicationBlocked", true)
@@ -319,7 +339,10 @@ object AwaitingMapFlights {
             check(map == null || !item.optBoolean("automaticPublicationBlocked")) { "This flight was not confirmed and cannot be published." }
             if (map != null) require(map.isNotBlank() && team.isNotBlank())
             val prior = entries.toString()
-            item.put("decision", if (map == null) "local" else "publish").put("map", map ?: "").put("team", team)
+            val decided = if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                org.ncssar.rid2caltopo.core.R2cNative.clueAwaitingOperatorDecision(map != null)
+            } else null
+            item.put("decision", decided ?: if (map == null) "local" else "publish").put("map", map ?: "").put("team", team)
             try { saveOffMainIfNeeded() } catch (error: Exception) { entries = JSONArray(prior); throw error }
             publishChoices()
             if (map == null) {

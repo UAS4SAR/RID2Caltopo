@@ -44,6 +44,9 @@ object MediaMtxLogParser {
     )
 
     fun parseLine(state: MediaMtxParserState, line: String): MediaMtxParserResult {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mediamtx) {
+            parseLineWithRust(state, line)?.let { return it }
+        }
         val pendingRunOnReadyPaths = LinkedHashSet(state.pendingRunOnReadyPaths)
         val pendingRunOnReadyVerbPaths = LinkedHashSet(state.pendingRunOnReadyVerbPaths)
         val rtmpConnPathMap = state.rtmpConnPathMap.toMutableMap()
@@ -358,6 +361,70 @@ object MediaMtxLogParser {
             null,
             updatedState(),
         )
+    }
+
+    private fun parseLineWithRust(state: MediaMtxParserState, line: String): MediaMtxParserResult? {
+        val json = org.json.JSONObject()
+            .put("pendingRunOnReadyPaths", org.json.JSONArray(state.pendingRunOnReadyPaths.toList()))
+            .put("pendingRunOnReadyVerbPaths", org.json.JSONArray(state.pendingRunOnReadyVerbPaths.toList()))
+            .put("rtmpConnPathMap", org.json.JSONObject(state.rtmpConnPathMap))
+            .put("pathPublisherConnMap", org.json.JSONObject(state.pathPublisherConnMap))
+            .put("suppressStopForPath", org.json.JSONArray(state.suppressStopForPath.toList()))
+            .put("publisherHandoffClosingConns", org.json.JSONArray(state.publisherHandoffClosingConns.toList()))
+            .put("publisherIntentionalCloseConns", org.json.JSONArray(state.publisherIntentionalCloseConns.toList()))
+        val raw = org.ncssar.rid2caltopo.core.R2cNative.mediamtxParseLine(json.toString(), line) ?: return null
+        val root = org.json.JSONObject(raw)
+        val next = root.getJSONObject("state")
+        return MediaMtxParserResult(eventFromRust(root.optJSONObject("event")), stateFromRust(next))
+    }
+
+    private fun stateFromRust(state: org.json.JSONObject) = MediaMtxParserState(
+        pendingRunOnReadyPaths = jsonStrings(state.optJSONArray("pendingRunOnReadyPaths")),
+        pendingRunOnReadyVerbPaths = jsonStrings(state.optJSONArray("pendingRunOnReadyVerbPaths")),
+        rtmpConnPathMap = jsonMap(state.optJSONObject("rtmpConnPathMap")),
+        pathPublisherConnMap = jsonMap(state.optJSONObject("pathPublisherConnMap")),
+        suppressStopForPath = jsonStrings(state.optJSONArray("suppressStopForPath")),
+        publisherHandoffClosingConns = jsonStrings(state.optJSONArray("publisherHandoffClosingConns")),
+        publisherIntentionalCloseConns = jsonStrings(state.optJSONArray("publisherIntentionalCloseConns")),
+    )
+
+    private fun jsonStrings(array: org.json.JSONArray?): LinkedHashSet<String> {
+        val out = linkedSetOf<String>()
+        if (array == null) return out
+        for (i in 0 until array.length()) out += array.getString(i)
+        return out
+    }
+
+    private fun jsonMap(obj: org.json.JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        obj.keys().forEach { key -> out[key] = obj.getString(key) }
+        return out
+    }
+
+    private fun eventFromRust(event: org.json.JSONObject?): MediaMTXEvent? {
+        if (event == null) return null
+        val path = event.optString("path")
+        val conn = event.optString("publisherConnId").ifBlank { null }
+        return when (event.optString("type")) {
+            "stream_started" -> MediaMTXEvent.StreamStarted(path)
+            "stream_publisher_handoff" -> MediaMTXEvent.StreamPublisherHandoff(path)
+            "stream_stopped" -> MediaMTXEvent.StreamStopped(path, conn)
+            "stream_error" -> MediaMTXEvent.StreamError(path, conn, event.optString("reason").ifBlank { null })
+            "rtmp_publish_diagnostic" -> MediaMTXEvent.RtmpPublishDiagnostic(
+                path = path,
+                publisherConnId = conn,
+                phase = event.optString("phase"),
+                elapsedMs = if (event.has("elapsedMs") && !event.isNull("elapsedMs")) event.getLong("elapsedMs") else null,
+                detail = event.optString("detail").ifBlank { null },
+            )
+            "server_started" -> MediaMTXEvent.ServerStarted(event.optString("version"))
+            "hls_started" -> MediaMTXEvent.HlsStreamStarted(path)
+            "record_file_completed" -> MediaMTXEvent.RecordFileCompleted(path, event.optString("filePath"), event.optLong("durationMs"))
+            "recorder_started" -> MediaMTXEvent.RecorderStarted(path)
+            "recorder_stopped" -> MediaMTXEvent.RecorderStopped(path)
+            else -> null
+        }
     }
 }
 

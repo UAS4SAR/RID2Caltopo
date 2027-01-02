@@ -526,6 +526,7 @@ object BtrxRc35 {
             focused = focused,
             rgb = source.rgb,
             lines = lines,
+            srcId = source.srcId,
         )?.copy(faint = faint, thin = !focused)
     }
 
@@ -540,7 +541,32 @@ object BtrxRc35 {
         focused: Boolean,
         rgb: Int,
         lines: List<String>,
+        srcId: Int = 1,
     ): SearchEllipse? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxFits && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val fitted = org.ncssar.rid2caltopo.core.R2cNative.fitProvisional(
+                srcId = srcId,
+                rays = rays,
+                apexLat = rays.maxByOrNull { it.tMs }?.lat,
+                apexLon = rays.maxByOrNull { it.tMs }?.lon,
+                nowMs = nowMs,
+                focused = focused,
+            )
+            return fitted?.let {
+                SearchEllipse(
+                    lat = it.lat,
+                    lon = it.lon,
+                    majorM = it.majorM,
+                    minorM = it.minorM,
+                    axisDeg = it.axisDeg,
+                    rgb = rgb,
+                    lines = lines,
+                    provisional = true,
+                    faint = !focused && (nowMs - (rays.maxOfOrNull { r -> r.tMs } ?: nowMs)).coerceAtLeast(0L) > ELLIPSE_DIM_MS,
+                    thin = !focused,
+                )
+            }
+        }
         if (rayCount(rays) + 1e-9 < ELLIPSE_MIN_RAYS) return null
         val apex = rays.reduce { a, b -> if (b.tMs >= a.tMs) b else a }
         val age = (nowMs - apex.tMs).coerceAtLeast(0L)

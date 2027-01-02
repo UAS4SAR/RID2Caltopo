@@ -97,6 +97,10 @@ internal object MapTileSourceRegistry {
 
     /** Clamp a requested zoom range into a source's native range; empty when inverted after clamp. */
     fun clampZoomRange(sourceId: String, minZoom: Int, maxZoom: Int): IntRange {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val range = org.ncssar.rid2caltopo.core.R2cNative.tileClampZoom(sourceId, minZoom, maxZoom)
+            return if (range == null) IntRange.EMPTY else range.first..range.second
+        }
         val source = byId[sourceId] ?: return IntRange.EMPTY
         val lo = minZoom.coerceIn(source.minZoom, source.maxZoom)
         val hi = maxZoom.coerceIn(source.minZoom, source.maxZoom)

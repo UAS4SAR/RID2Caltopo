@@ -1,0 +1,22 @@
+# Stage 6 tracker and peer-coordination decision vectors.
+# kind	fields
+retry	2000	0	0	2000
+retry	2000	1	1	0
+hello_timeout	1	0	30000
+hello_timeout	1	1	10000
+tablet	ncssar	Kjt A5 Pro	Bz2DZg
+stream	ncssar	Kjt A5 Pro	NCS1m3	QHkyEQ
+ws	https://r2c-tracker.com/ncssar/	wss://r2c-tracker.com/ncssar/ws/r2c
+standby	1	5000
+standby	30	30000
+owner	unused	alpha
+type	{"type":"hello_ack"}	hello_ack
+hello	MAP1	zone-alpha	{"type":"hello","mapId":"MAP1"
+decode	{"type":"sighting","mapId":"MAP1","zoneId":"zone-alpha","remoteId":"DRONE1","lat":39.2,"lng":-104.3}	sighting
+enroll	https://r2c-tracker.com/ncssar/enroll?token=abc	1
+enroll	https://example.test/ncssar/enroll?token=abc	0
+reauth	https://ops.r2c-tracker.com/reauth	1
+reauth	http://r2c-tracker.com/reauth	0
+lease	2	3	1
+hb	4	4	3	ok
+throttle	0	1000	2000	3000	1

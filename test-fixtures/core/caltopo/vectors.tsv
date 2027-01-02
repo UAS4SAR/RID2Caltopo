@@ -1,0 +1,31 @@
+# Stage 8 CalTopo credential selection. Same cases as test-fixtures/caltopo/credential-selection.tsv.
+# last	personal	default	known	teamPresent	refused	expected
+-	0	-	-	0	0	personal
+personal	0	-	-	0	0	personal
+personal	1	-	-	0	0	personal
+home	0	home	home	1	1	personal
+personal	1	home	home	1	1	personal
+-	0	home	home	1	0	home
+personal	0	home	home	1	0	home
+personal	1	home	home	1	0	personal
+ma	0	home	home,ma	1	0	ma
+gone	0	-	home	1	0	personal
+unavailable	502	0	1
+unavailable	404	0	0
+unavailable	0	1	1
+message	0	1	1	CalTopo server unavailable (timed out), retrying...
+message	401	1	0	Personal map request failed; check your login and map permissions. Team credentials were not used.
+google	https://accounts.google.com/o/oauth2/v2/auth?client_id=test	1
+google	https://caltopo.com/account/login	0
+embedded	https://caltopo.com/account/login	1
+embedded	https://bad host/	0
+fullread	GET	/api/v1/map/ABC123/since/0	1
+fullread	POST	/api/v1/map/ABC123/since/0	0
+mapkey	https://CALTOPO.COM:443	/api/v1/map/ABC123/since/0	https://caltopo.com/ABC123
+afterdelete	404	0	1,1,0,0
+delay	1	30000
+clear	404	0	1
+scope	responder-a	-	personal:responder-a
+scope		team-a	
+refresh	0	0	1
+refresh	1000	0	0

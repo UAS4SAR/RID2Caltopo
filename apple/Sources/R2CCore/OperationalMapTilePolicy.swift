@@ -12,21 +12,25 @@ public enum OperationalMapTilePolicy {
     public static let offlineFetchThreadPool = usgsHostedFetchConcurrency * 2 + 1
 
     public static func cacheAgeDays(_ configured: Int) -> Int {
-        max(minimumCacheAgeDays, min(3_650, configured))
+        if CoreFlags.tileCache, let rust = R2cNative.tileCacheAgeDays(Int64(configured)) { return Int(rust) }
+        return max(minimumCacheAgeDays, min(3_650, configured))
     }
 
     public static func allowsOfflineDownload(_ layer: OperationalMapBaseLayer) -> Bool {
-        OperationalMapTileSourceRegistry.descriptor(id: layer.packageId)?.offlineAllowed ?? false
+        if CoreFlags.tileCache, let rust = R2cNative.tileAllowsPackageExport(layer.packageId) { return rust }
+        return OperationalMapTileSourceRegistry.descriptor(id: layer.packageId)?.offlineAllowed ?? false
     }
 
     public static func allowsPackageExport(source: String) -> Bool {
-        OperationalMapTileSourceRegistry.offlineAllowedSources.contains { $0.id == source }
+        if CoreFlags.tileCache, let rust = R2cNative.tileAllowsPackageExport(source) { return rust }
+        return OperationalMapTileSourceRegistry.offlineAllowedSources.contains { $0.id == source }
     }
 
     /// Live viewport fetch concurrency. MapKit already parallelizes; this documents the
     /// intended per-source policy and gates offline download workers.
     public static func liveFetchConcurrency(_ layer: OperationalMapBaseLayer) -> Int {
-        OperationalMapTileSourceRegistry.descriptor(id: layer.packageId)?.fetchConcurrency
+        if CoreFlags.tileCache, let rust = R2cNative.tileFetchConcurrency(layer.packageId) { return rust }
+        return OperationalMapTileSourceRegistry.descriptor(id: layer.packageId)?.fetchConcurrency
             ?? defaultFetchConcurrency
     }
 
@@ -35,7 +39,8 @@ public enum OperationalMapTilePolicy {
     }
 
     public static func offlineFetchConcurrency(sourceId: String) -> Int {
-        OperationalMapTileSourceRegistry.descriptor(id: sourceId)?.fetchConcurrency
+        if CoreFlags.tileCache, let rust = R2cNative.tileFetchConcurrency(sourceId) { return rust }
+        return OperationalMapTileSourceRegistry.descriptor(id: sourceId)?.fetchConcurrency
             ?? defaultFetchConcurrency
     }
 }

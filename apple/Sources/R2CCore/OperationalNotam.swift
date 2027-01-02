@@ -99,7 +99,16 @@ public enum OperationalNotamPolicy {
     public static let nauticalMilesPerStatuteMile = 0.868976
 
     public static func sorted(_ notices: [OperationalNotam]) -> [OperationalNotam] {
-        notices.sorted {
+        if CoreFlags.notam {
+            return notices.sorted {
+                let leftRank = R2cNative.notamSeverityRank($0.severity.rawValue) ?? Int32(severityRank($0.severity))
+                let rightRank = R2cNative.notamSeverityRank($1.severity.rawValue) ?? Int32(severityRank($1.severity))
+                let left = ($0.intersectsPilotArea ? 0 : 1, Int(leftRank), $0.distanceNM ?? .greatestFiniteMagnitude, $0.title)
+                let right = ($1.intersectsPilotArea ? 0 : 1, Int(rightRank), $1.distanceNM ?? .greatestFiniteMagnitude, $1.title)
+                return left < right
+            }
+        }
+        return notices.sorted {
             let left = ($0.intersectsPilotArea ? 0 : 1, severityRank($0.severity), $0.distanceNM ?? .greatestFiniteMagnitude, $0.title)
             let right = ($1.intersectsPilotArea ? 0 : 1, severityRank($1.severity), $1.distanceNM ?? .greatestFiniteMagnitude, $1.title)
             return left < right
@@ -112,7 +121,10 @@ public enum OperationalNotamPolicy {
     ) -> (visible: [OperationalNotam], suppressed: Int) {
         let radiusNM = Double(radiusStatuteMiles) * nauticalMilesPerStatuteMile
         let visible = notices.filter {
-            $0.intersectsPilotArea || $0.distanceNM == nil || $0.distanceNM! <= radiusNM
+            if CoreFlags.notam, let rust = R2cNative.notamKeepInRadius(intersects: $0.intersectsPilotArea, distanceNm: $0.distanceNM, radiusStatuteMiles: Int32(radiusStatuteMiles)) {
+                return rust
+            }
+            return $0.intersectsPilotArea || $0.distanceNM == nil || $0.distanceNM! <= radiusNM
         }
         return (visible, notices.count - visible.count)
     }
@@ -126,6 +138,15 @@ public enum OperationalNotamPolicy {
         configured: Bool,
         hasError: Bool
     ) -> OperationalNotamSeverity {
+        if CoreFlags.notam, let rust = R2cNative.notamChipSeverity(
+            hasDanger: notices.contains(where: { $0.severity == .danger }),
+            hasCautionOrIntersect: notices.contains(where: { $0.intersectsPilotArea || $0.severity == .caution }),
+            configured: configured,
+            hasError: hasError,
+            empty: notices.isEmpty
+        ) {
+            return OperationalNotamSeverity(rawValue: rust.lowercased()) ?? .neutral
+        }
         if hasError, notices.isEmpty { return .neutral }
         if notices.contains(where: { $0.severity == .danger }) { return .danger }
         if notices.contains(where: { $0.intersectsPilotArea || $0.severity == .caution }) { return .caution }
@@ -138,6 +159,20 @@ public enum OperationalNotamPolicy {
         loading: Bool,
         hasError: Bool
     ) -> String {
+        if CoreFlags.notam {
+            let restricted = notices.first(where: { $0.intersectsPilotArea && $0.severity == .danger }).map(distanceLabel)
+            let notice = notices.first(where: { $0.intersectsPilotArea }).map(distanceLabel)
+            if let rust = R2cNative.notamChipLabel(
+                loading: loading,
+                configured: configured,
+                hasError: hasError,
+                noticeCount: Int32(notices.count),
+                restrictedDistance: restricted,
+                noticeDistance: notice
+            ) {
+                return rust
+            }
+        }
         if loading { return "NOTAMs updating…" }
         if !configured { return "NOTAMs not configured" }
         if hasError, notices.isEmpty { return "NOTAMs unavailable" }

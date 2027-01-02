@@ -12,6 +12,16 @@ Project-only engineering record; do not package in the app, copy into store meta
 
 ## Cumulative release history
 
+### Unreleased — shared Rust core flags-on (private test builds stay 2.7.0 / 502)
+
+Flag-on behavior follows Android where Ken has not chosen otherwise. Flags-off shipping stays on the existing platform path.
+
+- Tracker hello/heartbeat: Android omits missing or non-finite coordinates. iPad flags-off still writes JSON `null` so a tracker clears the last fix. Flag-on iPad omits the keys.
+- Tracker first_sighting: Android sends no telemetry object. Flag-on iPad matches that. Later sightings still carry heading, ground speed, and vertical rate when those values are finite.
+- Remote ID decode: Android always converts raw direction and speed. Flag-on iPad keeps 361° and the 0xFF / 63 m/s sentinels as numbers. Flags-off iPad still reports those as missing.
+- Photo-clue payloads: flag-on uses the Android `PublishStoredPhoto` field set. iPad flags-off still sends `updated`, `marker-size`, `marker-visibility`, `heading`, and link style fields.
+- MediaMTX logs: flag-on parse uses the Android handoff and suppress-stop rules, unwraps JSONL `message` envelopes, and keeps the publisher connection id on start/stop events so the iPad event type still matches.
+
 ### 2.7.0 — build 504 (December 31, 2026): Android `versionCode` 504; Apple `CURRENT_PROJECT_VERSION` 504 (Debug and Release). An engine estimate and its search ellipse draw only after the 2-sigma semi-major is 100 m or less, including the focused source, and hide again only above 110 m. Provisional fits use the same 100 m display cap. The engine cap stays 160 m. While Submit Clue or other text entry is open, video thumbnail refresh pauses and map overlay redraws slow to once a second.
 
 ### 2.7.0 — build 503 (December 31, 2026): Android `versionCode` 503; Apple `CURRENT_PROJECT_VERSION` 503 (Debug and Release). Provisional BTRX ellipses draw only after the ray-fit gates and only while the 2-sigma semi-major is at most 160 m. A source with no engine estimate and no gated fit shows a direction cue and no circle.

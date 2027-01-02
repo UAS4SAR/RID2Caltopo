@@ -1,0 +1,534 @@
+namespace r2c_ffi {
+    string r2c_ping(string nonce);
+    string r2c_core_version();
+    boolean estimate_display_allows(f64 plus_minus_2s_m, boolean previously_shown);
+    f64 estimate_display_cap_m(boolean previously_shown);
+    u32 bearing_abi_version();
+    ModuleFlags shipping_flags();
+    ProvisionalEllipse? fit_provisional(u32 src_id, sequence<FitRay> rays, f64? apex_lat, f64? apex_lon, i64 now_ms, boolean focused);
+    boolean is_drone_feature(boolean has_r2c_prop, string folder_id, string folder_title, string? own_folder_id);
+    i32 carry_rotation_tier(i32 new_src, i32 fresh_tier, sequence<RotationLink> links, sequence<CarryTier> previous);
+    ProvisionalEllipse? fuse_winner(u32 src_id, sequence<FitRay> rays, i64 now_ms);
+    u16 btrx_crc16(bytes data);
+    bytes? btrx_encode_frame(u8 msg_type, u8 seq, u32 pod_id, u8 flags, bytes payload);
+    DecodedFrame btrx_decode_frame(bytes buf);
+    ParsedHealth? btrx_parse_health(bytes payload);
+    f32 display_presence(f32 age_s);
+    EllipseStyle search_ellipse_style(boolean thin, boolean faint, boolean dim, f32 age_s);
+    u32 mute_limit_for_build(u16? build_hash);
+    MuteDesired mute_desired(sequence<MuteSource> sources, u32 limit);
+    string desk_accept_pod_traffic(boolean backlog, u32? paired_node, u32 paired_pod_id, u32 from_node, u32 frame_pod_id);
+    boolean desk_from_desk(u32? local_node, u32 from_node);
+    boolean desk_paired_quiet(i64 now_ms, i64 last_paired_heard_ms, i64 quiet_watch_since_ms);
+    boolean desk_pair_request_stale(i64 now_ms, i64 last_request_ms);
+    string pinpoint_arrow(f64? delta);
+    i32 pinpoint_bars(f64? best);
+    string pinpoint_turn(i32? oldest_yaw_x10, i32? newest_yaw_x10, boolean newest_ok, f64 dt_s, u32 samples);
+    sequence<i32> pinpoint_temp_slots(sequence<MuteSource> candidates, u32 free);
+    f64 steering_delta_db(i32 rssi_port, i32 rssi_stbd, boolean roll_correction, boolean imu_ok, i32 roll_x2);
+    string steering_side_candidate(f64 delta, string? current);
+    f64 steering_length_for(f64 sum_dbm);
+    ReadinessOut readiness_evaluate(boolean desk_ready, boolean paired, i64 paired_age_ms, u16? drone_build, u16? desk_build, f32? steer_age_s, boolean? health_imu_ok, boolean health_imu_missing, f32? drone_health_age_s);
+    boolean imu_can_start(boolean busy, boolean compass_blocks);
+    boolean imu_can_start_starboard(boolean busy, boolean compass_blocks, boolean stbd_ready, boolean failed_with_level);
+    sequence<u8> ota_ordered_nodes(sequence<u8> nodes);
+    boolean ota_starboard_blocked(sequence<u8> nodes, u16? port_build, u16 bundled);
+    string coverage_gate(boolean enabled, boolean has_sei, f64 lat, f64 lon, f64 heading, f64 pitch, f64 hfov, f64? agl, f64 pitch_gate);
+    CellIndex coverage_cell_index(f64 lat, f64 lon, f64 origin_lat, f64 origin_lon, f64 cell_m);
+    f64 coverage_pixels_per_foot(f64 slant_m, f64 hfov_deg, f64 image_width_px);
+    i32 coverage_choose_cell_px(i32 grid_w, i32 grid_h, i32 max_dim);
+    f64 coverage_clamp_view_depth(f64 depth);
+    i32 coverage_sector_for_heading(f64 heading);
+    f64 coverage_lon_to_merc_x(f64 lon_deg);
+    f64 coverage_lat_to_merc_y(f64 lat_deg);
+    CellShade coverage_cell_shade(f64 visible_ppf, f64 ir_ppf, f64 required_ppf, f64 required_ir_ppf, f64 min_dwell_seconds, boolean bidirectional, boolean bidirectional_covered, sequence<CoveragePass> passes);
+    string coverage_tiff_description(sequence<string> drones, sequence<string> pilots, string start_stamp, string finish_stamp, string cell_size, i32 cell_count, f64 pitch_gate, string sensor_target, boolean bidirectional, f64 min_dwell_seconds);
+    string coverage_cell_size_text(f64 meters, boolean imperial);
+    string coverage_sensor_target_text(string mode, string target_name, f64 px_per_foot, boolean imperial);
+    string coverage_software_name(string version);
+    string publisher_sheet_title(string? device_name, string mode);
+    string publisher_dated_sheet_title(string? device_name, string mode, string day_prefix);
+    string publisher_deterministic_sheet_id(string device_id, string map_id, string mode);
+    string publisher_dated_sheet_id(string device_id, string map_id, string mode, string day_prefix);
+    string? publisher_match_sheet(sequence<PublisherSheet> sheets, string deterministic_id, string? stored_id, string title);
+    boolean publisher_is_publish_path(string? path);
+    ProgressOut publisher_parse_progress(boolean present, string state, string? error, string? image_id, i32? max_zoom, i64? downloadable_size);
+    string publisher_map_geo_image_json(string backend_image_id, string title, string? folder_id, string? id, i32? max_zoom, i64? downloadable_size);
+    i64 tile_default_limit(i64 free);
+    boolean tile_budget_fits(i64 used, i64 reserved, i64 incoming, i64 limit);
+    i64 tile_trim_bytes(i64 max_bytes);
+    i64 tile_cache_age_days(i64 configured);
+    i32 tile_fetch_concurrency(string source_id);
+    boolean tile_allows_package_export(string source_id);
+    boolean tile_allows_offline_download(string source_id, string url);
+    ZoomRange? tile_clamp_zoom(string source_id, i32 min_zoom, i32 max_zoom);
+    OverzoomTile? tile_overzoom(i32 requested_zoom, i32 requested_x, i32 requested_y, i32 source_max_zoom);
+    boolean tile_hash_blocked(string hash, sequence<string> blocked);
+    sequence<string> tile_evict_victims(sequence<CacheEntry> entries, i64 created_before_ms, i64 trim_to_bytes, i64 used_bytes);
+    i32 tile_offline_count(f64 north, f64 south, f64 west, f64 east, i32 min_zoom, i32 max_zoom);
+    i64 tracker_equal_jitter_ms(i64 delay_ms, f64 random_unit);
+    RetryDelay tracker_retry_delay(i64 next_delay_ms, boolean ack_timeout, boolean legacy_immediate_ack_retry, boolean commit);
+    i64 tracker_delay_after_open(i64 next_delay_ms, boolean legacy_immediate_ack_retry);
+    i64 tracker_hello_ack_timeout_ms(boolean socket_open, boolean legacy_immediate_ack_retry);
+    boolean tracker_hello_ack_timed_out(i64 sent_at_ms, i64 now_ms, boolean socket_open, boolean legacy_immediate_ack_retry);
+    f64 tracker_ownership_score(f64 dist_m, i64 caltopo_rtt_ms);
+    OwnerPick? tracker_select_owner(sequence<OwnershipObservation> observations);
+    string tracker_tablet_code(string organization, string tablet_name);
+    string tracker_stream_code(string organization, string tablet_name, string video_stream);
+    string tracker_recording_code(string organization, string tablet_name, string session_id);
+    string? tracker_organization_designator(string tracker_url_prefix);
+    string tracker_websocket_url(string tracker_url_prefix);
+    i64 tracker_standby_delay_ms(i64 advertised_seconds);
+    string? tracker_startup_block_reason(string state);
+    string? tracker_message_type(string json);
+    string tracker_encode_hello(string map_id, string zone_id, string name, string device_model, string platform, f64? lat, f64? lon, string app_version, i64 app_version_code, i64 functionality_release, i64 caltopo_rtt_ms, boolean? btrx_active);
+    string tracker_encode_heartbeat(i64 seq, string map_id, string zone_id, string name, f64? lat, f64? lon, i64 caltopo_rtt_ms, boolean? btrx_active);
+    string tracker_encode_sighting(SightingEncode fields);
+    ClientMessage? tracker_decode_client_message(string json);
+    HelloAck? tracker_decode_hello_ack(string json);
+    HeartbeatAck? tracker_decode_heartbeat_ack(string json);
+    OwnerAssigned? tracker_decode_owner_assigned(string json);
+    boolean tracker_lease_is_stale(i64 incoming, i64? previous);
+    string tracker_heartbeat_ack_decision(i64 client_seq, i64 last_sent, i64 last_acked);
+    boolean tracker_sighting_throttled(boolean local_owner, i64? last_sent_ms, i64 now_ms, i64 interval_ms);
+    boolean tracker_trusted_reauth_url(string url);
+    boolean tracker_is_enrollment_url(string url);
+    string? tracker_normalized_enrollment_url(string value);
+    string? tracker_enrollment_reauth_url(string body);
+    string? tracker_http_error_reauth_url(i64 status, string body);
+    i32 clue_photo_timeout_seconds(i32 jpeg_bytes);
+    i32 clue_attempt_budget_seconds(i32 jpeg_bytes);
+    boolean clue_stops_auto_retry(string? last_upload_error);
+    boolean clue_is_photo_missing(string? last_upload_error);
+    string clue_description_with_lost_photo(string? description);
+    boolean clue_existing_backend_media(i32 status, string? message);
+    boolean clue_ambiguous_media_state(i32 status, string? message);
+    boolean clue_permanent_client_failure(i32 status);
+    string clue_plain_upload_error(string? raw);
+    string clue_failure_fingerprint(i32 status, string? message);
+    i64 clue_backoff_delay_ms(i32 attempt_index);
+    boolean clue_is_confirmed(string upload_state, boolean parts_reconciled, boolean has_legacy_ids);
+    boolean clue_may_auto_upload(string upload_state, boolean confirmed, boolean remotely_deleted);
+    string clue_decide_probe(boolean confirmed, boolean marker, boolean media, boolean link);
+    boolean clue_needs_auto_reverify(string upload_state, boolean parts_reconciled);
+    boolean clue_wake_start_owner(boolean owner_active);
+    string? clue_folder_id_for_send(boolean initial_read_completed, string? cached, string? ensured);
+    string clue_normalized_folder_name(string? name);
+    boolean clue_folder_titles_match(string? title, string? expected);
+    string clue_archive_folder_name(string? track_folder_name, string day_stamp);
+    string clue_media_id(string marker_id);
+    string clue_link_id(string marker_id);
+    string clue_marker_json(string marker_id, string title, string description, i64 created_ms, f64 lat, f64 lon, string? folder_id);
+    string clue_media_json(string creator);
+    string clue_media_data_json(string creator, string base64_jpeg);
+    string clue_link_json(string link_id, string marker_id, string media_id, string title, string description, i64 created_ms, f64 lat, f64 lon);
+    string clue_live_track_json(string live_track_id, string label, string? folder_id, string? description, string device_id, string? zone_id);
+    string clue_folder_json(string title, boolean visible, boolean label_visible);
+    string clue_shape_archive_json(string shape_id, string title, string folder_id, string updated, string coordinates_json, i32 point_count, string? description);
+    string clue_awaiting_initial_decision(boolean map_nonempty, boolean automatic_blocked);
+    string clue_awaiting_cold_load_decision(string decision, boolean publication_started);
+    boolean clue_awaiting_can_bind_open_review(boolean finished, string decision, boolean map_empty, boolean ownership_review, boolean automatic_blocked, boolean connected_map_nonempty);
+    boolean caltopo_team_usable(boolean team_credentials_present, boolean team_access_refused);
+    boolean caltopo_initial_uses_personal(boolean stored, boolean team_credentials_present);
+    string caltopo_resolve_restored_profile_id(string last_selected, boolean personal_available, string default_team, sequence<string> known_teams);
+    string caltopo_resolve_open_profile_id(string last_selected, boolean personal_available, string default_team, sequence<string> known_teams, boolean team_usable);
+    boolean clue_archive_confirmed(string decision, boolean archive_confirmed, boolean has_archive_id);
+    boolean clue_may_auto_archive(boolean confirmed, boolean remotely_deleted);
+    boolean clue_shows_in_awaiting_inbox(string decision, boolean confirmed);
+    boolean clue_may_attach_live_track(string id, boolean created_by_this_tablet, boolean already_archived);
+    string clue_shape_id_for_archive(string current_id, boolean created_by_this_tablet, boolean already_archived, string minted);
+    boolean clue_flight_already_started(boolean publication_started, boolean interrupted_present);
+    boolean clue_restart_should_recover(boolean started_on_map, i32 journal_point_count, string live_track_id);
+    boolean clue_restart_upload_once(boolean may_auto_publish, boolean requires_hold);
+    string clue_awaiting_finish_decision(string decision, boolean map_nonempty, boolean publication_started, boolean ownership_review, boolean automatic_blocked);
+    string clue_awaiting_operator_decision(boolean map_present);
+    string? clue_awaiting_publication_id(string decision, boolean map_matches, string flight_id);
+    boolean caltopo_is_unavailable(i32 code, boolean timed_out);
+    string caltopo_error_message(i32 code, boolean personal, boolean timed_out);
+    boolean caltopo_is_google_sign_in(string raw);
+    boolean caltopo_allows_embedded(string raw);
+    boolean caltopo_is_full_map_read(string method, string path);
+    string? caltopo_map_key(string origin, string path);
+    MarkerAfterDelete caltopo_marker_after_delete(i32 delete_code, boolean delete_accepted_as_http_success);
+    boolean caltopo_marker_after_verify(boolean absent);
+    i64 caltopo_cleanup_delay_ms(i32 attempts);
+    boolean caltopo_cleanup_clear_journal(i32 http_status, boolean verified_success);
+    string caltopo_cleanup_id_prefix(string id);
+    boolean caltopo_photo_media_ready(boolean id_matches, boolean owner_matches, boolean media_is_ready, i64 filesize);
+    boolean caltopo_full_artifact_refresh_required(i64 last_sync, boolean manual_reload);
+    string caltopo_destination_scope(string? personal_account_id, string team_id);
+    boolean notam_is_stale(i64 last_successful_at_ms, i64 now_ms, i32 refresh_interval_seconds);
+    i32 notam_severity_rank(string severity);
+    boolean notam_keep_in_radius(boolean intersects, f64? distance_nm, i32 radius_statute_miles);
+    string notam_chip_severity(boolean has_danger, boolean has_caution_or_intersect, boolean configured, boolean has_error, boolean empty);
+    string notam_chip_label(boolean loading, boolean configured, boolean has_error, i32 notice_count, string? restricted_distance, string? notice_distance);
+    string notam_infer_severity(string title, string raw_text, boolean intersects_pilot_bubble, boolean horizontal_intersects, boolean? vertically_intersects);
+    string land_severity(boolean waiting_for_location, boolean contains_restricted, boolean intersects, boolean has_error);
+    string land_chip_label(boolean loading, boolean waiting_for_location, boolean contains_restricted, i32 nearby_count, boolean has_error);
+    string airspace_status_label(boolean loading, boolean has_error, i32 record_count, boolean containing, boolean nearby);
+    i64 airspace_retry_delay_ms(i32 failures_after);
+    i64 airspace_next_routine_refresh_after(i64 success_at_ms);
+    boolean config_needs_apply(i64 remote_version_ms, i64 local_version_ms, i32 readiness_schema_version, boolean has_team_credentials, string? applied_by_app_version, string current_app_version);
+    string config_app_version_label(string short_version, string build);
+    string alerts_altitude_color(f64? agl_ft, f64 limit_ft);
+    string alerts_distance_color(f64? range_ft, f64 limit_ft);
+    string alerts_proximity_color(f64? separation_ft, f64 threshold_ft, boolean actively_alerting);
+    boolean alerts_proximity_alarm_announced(i64? active_id, i64? announced_id, boolean suspended);
+    string alerts_wifi_color(i32? signal_percent, i32 weak_threshold_percent);
+    string alerts_bridge_color(f64? seconds_since_last_ping, boolean monitoring_active, f64 loss_threshold_seconds);
+    string alerts_drone_signal_loss_color(boolean is_alerting);
+    string alerts_video_color(boolean pending_request);
+    string? rid_parse_message(bytes data);
+    boolean mediamtx_desired_record(boolean capture_enabled, boolean storage_blocked, boolean root_present);
+    boolean mediamtx_recording_matches(boolean current_record, boolean target_record, boolean roots_equal);
+    i64 mediamtx_retry_delay_ms(i32 index);
+    string mediamtx_patch_body(boolean record, string? record_path);
+    boolean mediamtx_should_apply_lifecycle(string event_type, string? publisher_conn_id);
+    boolean mediamtx_should_stop_for_rtmp_diagnostic(string phase, string? publisher_conn_id);
+    string mediamtx_parse_line(string state_json, string line);
+};
+
+dictionary MarkerAfterDelete {
+    boolean terminal;
+    boolean success;
+    boolean needs_verify;
+    boolean terminal_auth;
+};
+
+dictionary SightingEncode {
+    boolean first;
+    string map_id;
+    string zone_id;
+    string name;
+    string remote_id;
+    string mapped_id;
+    string track_label;
+    i64 drone_ts;
+    f64? lat;
+    f64? lon;
+    f64? alt_m;
+    f64? distance_m;
+    f64? heading_deg;
+    f64? ground_speed_knots;
+    f64? vertical_rate_fpm;
+    string org;
+    string model;
+    string owner_name;
+};
+
+dictionary ClientMessage {
+    string message_type;
+    string map_id;
+    string zone_id;
+    string remote_id;
+    string mapped_id;
+    i64 seq;
+    i64 drone_ts;
+    f64? lat;
+    f64? lon;
+};
+
+dictionary HelloAck {
+    string canonical_device_name;
+    i64? recommended_app_version_code;
+    string? update_url;
+    i64? standby_park_sec;
+    i64? idle_park_sec;
+    i64 organization_config_version_ms;
+};
+
+dictionary HeartbeatAck {
+    i64 client_seq;
+    i64 owner_lease_expire_ts;
+};
+
+dictionary OwnerAssigned {
+    string remote_id;
+    string owner_guid;
+    i64 lease_seq;
+    i64 lease_expire_ts;
+};
+
+dictionary RetryDelay {
+    i64 delay_ms;
+    i64 next_delay_ms;
+};
+
+dictionary OwnershipObservation {
+    string observer_guid;
+    f64 dist_m;
+    i64 first_seen_ts;
+    boolean expired;
+    i64 caltopo_rtt_ms;
+};
+
+dictionary OwnerPick {
+    string owner_guid;
+    f64 score;
+    i64 first_seen_ts;
+};
+
+dictionary ReadinessOut {
+    boolean ready;
+    sequence<string> fails;
+};
+
+dictionary CellIndex {
+    i32 ix;
+    i32 iy;
+};
+
+dictionary CoveragePass {
+    f64 px_per_foot;
+    f64? dwell_ms;
+};
+
+dictionary CellShade {
+    boolean shaded;
+    f64 ratio;
+    u8 r;
+    u8 g;
+    u8 b;
+    u8 a;
+};
+
+dictionary PublisherSheet {
+    string id;
+    string title;
+};
+
+dictionary ProgressOut {
+    string kind;
+    string message;
+    string backend_image_id;
+    i32? max_zoom;
+    i64? downloadable_size;
+};
+
+dictionary ZoomRange {
+    i32 min_zoom;
+    i32 max_zoom;
+};
+
+dictionary OverzoomTile {
+    i32 source_zoom;
+    i32 source_x;
+    i32 source_y;
+    i32 zoom_delta;
+    i32 child_x;
+    i32 child_y;
+};
+
+dictionary CacheEntry {
+    string key;
+    i64 size_bytes;
+    i64 accessed_at_ms;
+    i64 created_at_ms;
+    boolean reserved;
+};
+
+dictionary DecodedFrame {
+    boolean ok;
+    string rejection;
+    string message;
+    u8 version;
+    u8 msg_type;
+    u8 seq;
+    u32 pod_id;
+    u8 flags;
+    bytes payload;
+    string type_name;
+};
+
+dictionary ParsedHealth {
+    u32 uptime_s;
+    u16 build_hash;
+    u8 role;
+    u8 source;
+    u8 confirmed;
+    u16 flags;
+    u32? phone_lost;
+    u16? port_build;
+    u16? sess_gen;
+    u16? sess_count;
+    u16? sess_crc;
+};
+
+dictionary EllipseStyle {
+    f32 presence;
+    f32 dim_mul;
+    f32 fill_alpha;
+    f32 stroke_alpha;
+    f32 stroke_width;
+    boolean dashed;
+};
+
+dictionary MuteSource {
+    i32 src_id;
+    i64 first_heard_us;
+    string? prio;
+    i32? rssi_dbm;
+};
+
+dictionary MuteDesired {
+    sequence<i32> kept;
+    u32 overflow;
+};
+
+dictionary SessionIgnoreOut {
+    u8 op;
+    u8 batch_seq;
+    u8 ttl_min;
+    sequence<u16> ids;
+    boolean vo_remove;
+};
+
+interface R2cSessionIgnore {
+    constructor();
+    void reset();
+    void note_build(u16? build_hash, u32 health_len, u16? port_build);
+    string pod_sync();
+    string? mismatch_text();
+    void queue_add(u16 src_id, u8 addr_type, bytes mac, i64 now_ms, i64 remaining_ms);
+    void queue_remove(u16 src_id, boolean vo);
+    void queue_clear();
+    void note_heard(u16 src_id, i64 now_ms);
+    void on_pod_restart();
+    void on_health(u16 gen, u16 count, u16 crc, i64 now_ms);
+    void on_ack(u8 op, u8 batch_seq, u8 ok, u16 total, u16 crc, u16 sess_gen, i64 now_ms);
+    SessionIgnoreOut? tick(i64 now_ms, u32 mute_frames_in_window, u32 max_ids);
+    sequence<string> take_logs();
+    sequence<u16> held_ids();
+};
+
+dictionary RotationLink {
+    i32 new_src;
+    i32 old_src;
+};
+
+dictionary CarryTier {
+    i32 src_id;
+    i32 tier;
+    boolean override_subject;
+};
+
+dictionary FitRay {
+    f64 lat;
+    f64 lon;
+    f64 bearing_deg;
+    i64 t_ms;
+    f64 sigma_deg;
+    boolean detect2;
+};
+
+dictionary ProvisionalEllipse {
+    f64 lat;
+    f64 lon;
+    f64 major_m;
+    f64 minor_m;
+    f64 axis_deg;
+    f64 spread_deg;
+    u32 rays;
+};
+
+dictionary ModuleFlags {
+    boolean ping;
+    boolean btrx_display_gate;
+    boolean btrx_fits;
+    boolean btrx_searcher;
+    boolean btrx_protocol;
+    boolean map_coverage;
+    boolean tile_cache;
+    boolean tracker;
+    boolean clues;
+};
+
+dictionary HttpHeader {
+    string name;
+    string value;
+};
+
+dictionary HttpRequest {
+    string method;
+    string url;
+    sequence<HttpHeader> headers;
+    bytes body;
+};
+
+dictionary HttpResponse {
+    i32 status;
+    sequence<HttpHeader> headers;
+    bytes body;
+};
+
+callback interface R2cClock {
+    i64 monotonic_us();
+    i64 wall_ms();
+};
+
+callback interface R2cLog {
+    void log(i32 level, string message);
+};
+
+callback interface R2cFilePaths {
+    string path_for(string key);
+};
+
+callback interface R2cTransport {
+    [Throws=R2cError]
+    void send(string channel, bytes payload);
+};
+
+callback interface R2cHttp {
+    [Throws=R2cError]
+    HttpResponse request(HttpRequest request);
+};
+
+callback interface R2cStorage {
+    [Throws=R2cError]
+    bytes? read(string key);
+    [Throws=R2cError]
+    void write(string key, bytes payload);
+    [Throws=R2cError]
+    sequence<string> list(string prefix);
+};
+
+callback interface R2cScheduler {
+    void schedule_tick(u64 delay_ms);
+};
+
+[Enum]
+interface CoreEvent {
+    Ping(string nonce);
+    PacketArrived(string channel, bytes payload);
+    Position(i64 t_us, f64 lat, f64 lon, f32 agl_m, f32 yaw_deg);
+    TimerTick(i64 now_us);
+    DisplayGate(f64 plus_minus_2s_m, boolean previously_shown);
+};
+
+dictionary CoreResult {
+    string kind;
+    string text;
+    boolean flag;
+    f64 number;
+};
+
+interface R2cCore {
+    constructor(
+        R2cClock clock,
+        R2cLog log,
+        R2cFilePaths paths,
+        R2cTransport transport,
+        R2cHttp http,
+        R2cStorage storage,
+        R2cScheduler scheduler
+    );
+    void set_flags(ModuleFlags flags);
+    ModuleFlags flags();
+    CoreResult handle(CoreEvent event);
+};
+
+[Error]
+enum R2cError {
+    "Failed",
+};

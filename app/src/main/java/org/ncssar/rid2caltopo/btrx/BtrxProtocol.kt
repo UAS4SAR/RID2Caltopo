@@ -406,6 +406,10 @@ object BtrxProtocol {
 
     /** CRC-16/CCITT-FALSE: init 0xFFFF, poly 0x1021, no reflection, no final xor. */
     fun crc16(data: ByteArray, from: Int = 0, to: Int = data.size): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val slice = if (from == 0 && to == data.size) data else data.copyOfRange(from, to)
+            org.ncssar.rid2caltopo.core.R2cNative.btrxCrc16(slice)?.let { return it }
+        }
         var crc = 0xFFFF
         for (i in from until to) {
             crc = crc xor ((data[i].toInt() and 0xFF) shl 8)
@@ -433,6 +437,9 @@ object BtrxProtocol {
 
     fun encodeFrame(type: Int, seq: Int = 1, podId: Long = 0, flags: Int = 0, payload: ByteArray = ByteArray(0)): ByteArray {
         require(payload.size <= PAYLOAD_MAX) { "payload too long: ${payload.size}" }
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            org.ncssar.rid2caltopo.core.R2cNative.btrxEncodeFrame(type, seq, podId, flags, payload)?.let { return it }
+        }
         val out = ByteArray(FRAME_MIN + payload.size)
         out[0] = PREAMBLE_0.toByte()
         out[1] = PREAMBLE_1.toByte()
@@ -451,6 +458,24 @@ object BtrxProtocol {
 
     /** Decodes one frame or throws [FrameException]. Mirrors protocol.py decode_frame. */
     fun decodeFrame(buf: ByteArray): Frame {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            val decoded = org.ncssar.rid2caltopo.core.R2cNative.btrxDecodeFrame(buf)
+            if (decoded != null) {
+                if (!decoded.ok) {
+                    val reason = Rejection.entries.firstOrNull { it.name == decoded.rejection } ?: Rejection.CRC_MISMATCH
+                    val message = decoded.message.ifBlank { decoded.rejection }
+                    throw FrameException(reason, message, decoded.version.toInt().takeIf { reason == Rejection.UNSUPPORTED_VERSION })
+                }
+                return Frame(
+                    decoded.version.toInt(),
+                    decoded.msgType.toInt(),
+                    decoded.seq.toInt(),
+                    decoded.podId.toLong(),
+                    decoded.flags.toInt(),
+                    decoded.payload,
+                )
+            }
+        }
         if (buf.size < FRAME_MIN) throw FrameException(Rejection.TOO_SHORT, "frame too short (${buf.size} bytes)")
         if (u8(buf, 0) != PREAMBLE_0 || u8(buf, 1) != PREAMBLE_1) throw FrameException(Rejection.BAD_PREAMBLE, "bad preamble")
         val version = u8(buf, 2)

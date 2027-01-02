@@ -49,6 +49,7 @@ public struct MapCoverageSettings: Sendable, Equatable, Codable {
 
     /// Keeps View Depth finite and within [25%, 100%]; non-finite values fall back to the 75% default.
     public static func clampViewDepth(_ v: Double) -> Double {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageClampViewDepth(v) { return rust }
         guard v.isFinite else { return defaultViewDepth }
         return min(maxViewDepth, max(minViewDepth, v))
     }
@@ -140,6 +141,16 @@ public enum MapCoverageGateResult: String, Sendable {
 public enum MapCoverageGate {
     /// Coverage is supported only for drones that stream SEI telemetry (gimbal attitude, zoom, position).
     public static func evaluate(_ s: MapCoverageSample, settings: MapCoverageSettings) -> MapCoverageGateResult {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageGate(enabled: settings.enabled, hasSei: s.hasSEI, lat: s.latitude, lon: s.longitude, heading: s.headingDegrees, pitch: s.pitchDegrees, hfov: s.horizontalFovDegrees, agl: s.aglMeters, pitchGate: settings.pitchGateDegrees) {
+            switch rust {
+            case "PAINT": return .paint
+            case "DISABLED": return .disabled
+            case "NO_SEI": return .noSEI
+            case "PITCH_ABOVE_GATE": return .pitchAboveGate
+            case "INVALID_HEIGHT": return .invalidHeight
+            default: return .invalidSample
+            }
+        }
         if !settings.enabled { return .disabled }
         if !s.hasSEI { return .noSEI }
         guard s.latitude.isFinite, s.longitude.isFinite, s.headingDegrees.isFinite, s.pitchDegrees.isFinite,
@@ -278,6 +289,7 @@ public struct MapCoverageCell: Sendable, Equatable, Codable {
     }
 
     public static func sector(forHeading h: Double) -> Int {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageSectorForHeading(h) { return rust }
         let n = (h.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
         return Int(n / 22.5) % 16
     }
@@ -352,6 +364,9 @@ public final class MapCoverageGrid: @unchecked Sendable {
 
     public func cellIndex(latitude: Double, longitude: Double) -> (Int, Int) {
         lock.lock(); defer { lock.unlock() }
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageCellIndex(lat: latitude, lon: longitude, originLat: originLatitude, originLon: originLongitude, cellM: cellSizeMeters) {
+            return rust
+        }
         let (x, y) = localXY(latitude: latitude, longitude: longitude)
         return (Int(floor(x / cellSizeMeters)), Int(floor(y / cellSizeMeters)))
     }
@@ -846,6 +861,9 @@ public final class MapCoverageBrush: @unchecked Sendable {
 
     /// Pixels per foot: image width / ground width at the slant range, converted to feet.
     public static func pixelsPerFoot(slantMeters: Double, horizontalFovDegrees: Double, imageWidthPixels: Double) -> Double {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coveragePixelsPerFoot(slantM: slantMeters, hfovDeg: horizontalFovDegrees, imageWidthPx: imageWidthPixels) {
+            return rust
+        }
         let widthMeters = 2 * slantMeters * tan(horizontalFovDegrees * .pi / 360)
         guard widthMeters > 0, imageWidthPixels > 0 else { return 0 }
         return imageWidthPixels / widthMeters * 0.3048

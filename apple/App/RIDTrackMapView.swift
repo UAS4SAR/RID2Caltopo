@@ -8452,13 +8452,15 @@ final class BtrxBearingMapRenderer: MKOverlayRenderer, @unchecked Sendable {
                     drawColor = color
                 }
                 ctx.addPath(path)
+                let style = CoreFlags.btrxProtocol ? R2cNative.searchEllipseStyle(thin: thin, faint: search.faint, dim: dim, ageS: 0) : nil
                 let fill = paint.map { CGFloat($0.fillAlpha) / 255 } ?? (search.fillAlpha * (thin ? 0.55 : 1))
-                ctx.setFillColor(drawColor.withAlphaComponent(fill * (dim ? 0.45 : 1)).cgColor)
+                let dimMul = CGFloat(style.map { Double($0.dimMul) } ?? (dim ? 0.45 : 1))
+                ctx.setFillColor(drawColor.withAlphaComponent(fill * dimMul).cgColor)
                 ctx.fillPath()
                 ctx.addPath(path)
                 let stroke = paint.map { CGFloat($0.strokeAlpha) / 255 } ?? ((search.faint ? 0.35 : (thin ? 0.55 : 0.9)))
-                ctx.setStrokeColor(drawColor.withAlphaComponent(stroke * (dim ? 0.45 : 1)).cgColor)
-                ctx.setLineWidth(CGFloat(paint?.strokeWidthPt ?? (thin ? 1.5 : 2.5)) * px)
+                ctx.setStrokeColor(drawColor.withAlphaComponent(stroke * dimMul).cgColor)
+                ctx.setLineWidth(CGFloat(paint.map { Double($0.strokeWidthPt) } ?? style.map { Double($0.strokeWidth) } ?? (thin ? 1.5 : 2.5)) * px)
                 if paint?.dashed == true { ctx.setLineDash(phase: 0, lengths: [4 * px, 4 * px]) }
                 ctx.strokePath()
                 ctx.setLineDash(phase: 0, lengths: [])

@@ -215,7 +215,9 @@ public final class BtrxImuCal {
     /// "Calibrate" / "Start again": the level step. Nil while another request, the countdown, or a compass session runs.
     public func start(nowMs: Int64) -> Request? {
         lastNowMs = nowMs
-        if busy() || compassBlocksMount() { return nil }
+        if CoreFlags.btrxProtocol, let allowed = R2cNative.imuCanStart(busy: busy(), compassBlocks: compassBlocksMount()) {
+            if !allowed { return nil }
+        } else if busy() || compassBlocksMount() { return nil }
         step = .LEVEL; message = Self.holdLevel; failedStatus = nil; levelHeld = false
         return send(P.IMUCAL_OP_LEVEL, nowMs)
     }
@@ -224,7 +226,9 @@ public final class BtrxImuCal {
     @discardableResult
     public func startStarboard(nowMs: Int64) -> Bool {
         lastNowMs = nowMs
-        if busy() || compassBlocksMount() || !(step == .STBD_READY || (step == .FAILED && levelHeld)) { return false }
+        if CoreFlags.btrxProtocol, let allowed = R2cNative.imuCanStartStarboard(busy: busy(), compassBlocks: compassBlocksMount(), stbdReady: step == .STBD_READY, failedWithLevel: step == .FAILED && levelHeld) {
+            if !allowed { return false }
+        } else if busy() || compassBlocksMount() || !(step == .STBD_READY || (step == .FAILED && levelHeld)) { return false }
         step = .STBD_COUNTDOWN; message = Self.tipStbd; failedStatus = nil
         countdownEndMs = nowMs + Self.stbdCountdownMs
         return true

@@ -94,6 +94,11 @@ land_catalog_args=()
 $force_land_catalog_refresh && land_catalog_args+=(--force)
 python3 "$repo_root/tools/protected_land_catalog/refresh_catalog.py" "${land_catalog_args[@]}"
 
+echo "[2b/10] Shared Rust core"
+"$repo_root/core/scripts/generate-bindings.sh"
+"$repo_root/core/scripts/build-apple.sh"
+"$repo_root/core/scripts/host-check.sh"
+
 echo "[3/10] Native Apple dependencies"
 python3 -m unittest discover -s "$repo_root/tools/apple_native" -p 'test_*.py'
 case "$native_mode" in
@@ -183,6 +188,9 @@ echo "[5/10] Color and person-relevance qualifications"
 )
 
 echo "[6/10] Shared Swift and mapping parity tests"
+# A fresh checkout has no apple/Build/Mapping/Fixture. R2CMappingPipelineTests writes
+# that directory when given the path; mapping tests and test_jni_host.py then read it.
+echo "Generating mapping fixture at $script_dir/Build/Mapping/Fixture (required on a fresh checkout)"
 cmake_binary="${CMAKE:-$(command -v cmake || echo "$HOME/Library/Android/sdk/cmake/3.22.1/bin/cmake")}"
 "$cmake_binary" --build "$script_dir/Build/Mapping/macos" --target R2CMappingNativeTests R2CMappingPipelineTests R2CSurfaceRefinementTests -j4
 "$script_dir/Build/Mapping/macos/bin/R2CMappingNativeTests"

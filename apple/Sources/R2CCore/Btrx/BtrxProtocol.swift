@@ -331,6 +331,9 @@ public enum BtrxProtocol {
 
     /// CRC-16/CCITT-FALSE: init 0xFFFF, poly 0x1021, no reflection, no final xor.
     public static func crc16(_ data: [UInt8], from: Int = 0, to: Int? = nil) -> Int {
+        if CoreFlags.btrxProtocol, let rust = R2cNative.btrxCrc16(Array(data[from..<(to ?? data.count)])) {
+            return rust
+        }
         var crc = 0xFFFF
         for i in from..<(to ?? data.count) {
             crc ^= Int(data[i]) << 8
@@ -363,6 +366,9 @@ public enum BtrxProtocol {
 
     public static func encodeFrame(_ type: Int, seq: Int = 1, podId: UInt32 = 0, flags: Int = 0, payload: [UInt8] = []) -> [UInt8] {
         precondition(payload.count <= payloadMax, "payload too long: \(payload.count)")
+        if CoreFlags.btrxProtocol, let rust = R2cNative.btrxEncodeFrame(type: type, seq: seq, podId: podId, flags: flags, payload: payload) {
+            return rust
+        }
         var out = [UInt8](repeating: 0, count: frameMin + payload.count)
         out[0] = preamble0; out[1] = preamble1; out[2] = UInt8(protoVersion); out[3] = UInt8(truncatingIfNeeded: type)
         out[4] = UInt8(truncatingIfNeeded: seq)
@@ -377,6 +383,14 @@ public enum BtrxProtocol {
 
     /// Decodes one frame or throws ``FrameError``. Mirrors protocol.py decode_frame.
     public static func decodeFrame(_ buf: [UInt8]) throws -> Frame {
+        if CoreFlags.btrxProtocol, let decoded = R2cNative.btrxDecodeFrame(buf) {
+            if !decoded.ok {
+                let reason = Rejection(rawValue: decoded.rejection) ?? .CRC_MISMATCH
+                let message = decoded.message.isEmpty ? decoded.rejection : decoded.message
+                throw FrameError(reason: reason, message: message, version: reason == .UNSUPPORTED_VERSION ? Int(decoded.version) : nil)
+            }
+            return Frame(version: Int(decoded.version), type: Int(decoded.msgType), seq: Int(decoded.seq), podId: decoded.podId, flags: Int(decoded.flags), payload: Array(decoded.payload))
+        }
         guard buf.count >= frameMin else { throw FrameError(reason: .TOO_SHORT, message: "frame too short (\(buf.count) bytes)", version: nil) }
         guard buf[0] == preamble0, buf[1] == preamble1 else { throw FrameError(reason: .BAD_PREAMBLE, message: "bad preamble", version: nil) }
         let version = Int(buf[2])

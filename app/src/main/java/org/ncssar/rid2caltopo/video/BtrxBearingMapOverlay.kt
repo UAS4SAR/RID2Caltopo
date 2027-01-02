@@ -296,7 +296,9 @@ class BtrxBearingMapOverlay(
         }
         for ((s, ell) in ellipses) {
             val focused = BtrxBearingView.keyFocused(s, snap.focusKey)
-            drawSearchEllipse(c, proj, ell, thin = !focused, key = s.key)
+            val dim = BtrxBearingView.drawMode(s, snap) == BtrxBearingDrawMode.DIM
+            val ageS = BtrxStaleness.ageS(snap.tUs, s.lastHeardUs)
+            drawSearchEllipse(c, proj, ell, thin = !focused, key = s.key, dim = dim, ageS = ageS)
         }
         haloPaint.alpha = 0xCC
         val obstacles = ArrayList<BtrxLabelLayout.Box>(DroneLabelScreenRects.recent())
@@ -417,6 +419,8 @@ class BtrxBearingMapOverlay(
         ell: BtrxRc35.SearchEllipse,
         thin: Boolean,
         key: Long = 0L,
+        dim: Boolean = false,
+        ageS: Float = 0f,
     ) {
         ellipsePath(proj, ell.lat, ell.lon, ell.majorM.toFloat(), ell.minorM.toFloat(), ell.axisDeg.toFloat())
         val view = searcher.byKey[key]
@@ -424,20 +428,29 @@ class BtrxBearingMapOverlay(
             org.ncssar.rid2caltopo.btrx.BtrxTierStyle.paint(view.tier, ell.rgb, view.override)
         } else null
         val rgb = paint?.rgb ?: ell.rgb
-        val fillA = paint?.fillAlpha ?: when {
+        val winner = if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.searchEllipseStyle(thin, ell.faint, dim, ageS)
+        } else null
+        val fillA = if (winner != null) {
+            val base = paint?.fillAlpha?.div(255f) ?: winner.fillAlpha / (winner.dimMul * winner.presence).coerceAtLeast(1e-6f)
+            (base * winner.dimMul * winner.presence * 255f).toInt().coerceIn(0, 255)
+        } else paint?.fillAlpha ?: when {
             thin && ell.faint -> 16
             thin -> 40
             ell.faint -> 28
             else -> 64
         }
-        val strokeA = paint?.strokeAlpha ?: when {
+        val strokeA = if (winner != null) {
+            val base = paint?.strokeAlpha?.div(255f) ?: winner.strokeAlpha / (winner.dimMul * winner.presence).coerceAtLeast(1e-6f)
+            (base * winner.dimMul * winner.presence * 255f).toInt().coerceIn(0, 255)
+        } else paint?.strokeAlpha ?: when {
             thin && ell.faint -> 48
             thin -> 120
             ell.faint -> 80
             else -> 210
         }
         val previous = searchStroke.strokeWidth
-        searchStroke.strokeWidth = (paint?.strokeWidthDp ?: if (thin) 1.5f else 2.5f) * density
+        searchStroke.strokeWidth = (paint?.strokeWidthDp ?: winner?.strokeWidth ?: if (thin) 1.5f else 2.5f) * density
         if (paint?.dashed == true) searchStroke.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
         else searchStroke.pathEffect = null
         searchFill.color = android.graphics.Color.argb(fillA, (rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)

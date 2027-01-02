@@ -718,7 +718,11 @@ enum AppleBadTilePolicy {
     }
 
     static func isBlocked(_ data: Data, defaults: UserDefaults = .standard) -> Bool {
-        hashes(defaults: defaults).contains(AppleMapOfflineManager.hash(data))
+        let hash = AppleMapOfflineManager.hash(data)
+        if CoreFlags.tileCache, let rust = R2cNative.tileHashBlocked(hash: hash, blocked: Array(hashes(defaults: defaults))) {
+            return rust
+        }
+        return hashes(defaults: defaults).contains(hash)
     }
 
     static func record(_ data: Data, defaults: UserDefaults = .standard) {

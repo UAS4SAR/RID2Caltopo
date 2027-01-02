@@ -64,13 +64,20 @@ object MapCoveragePublisher {
         deterministicSheetId(deviceId, mapId, CoverageSensorMode.VISUAL)
 
     /** Repeatable sheet id per device + map + sensor mode; Visual and IR ids differ, and neither is the device marker id. */
-    fun deterministicSheetId(deviceId: String, mapId: String, mode: CoverageSensorMode): String =
-        java.util.UUID.nameUUIDFromBytes("rid2caltopo:coverage-sheet:$deviceId:$mapId:${mode.key}".toByteArray(Charsets.UTF_8)).toString()
+    fun deterministicSheetId(deviceId: String, mapId: String, mode: CoverageSensorMode): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherDeterministicSheetId(deviceId, mapId, mode.key)?.let { return it }
+        }
+        return java.util.UUID.nameUUIDFromBytes("rid2caltopo:coverage-sheet:$deviceId:$mapId:${mode.key}".toByteArray(Charsets.UTF_8)).toString()
+    }
 
     fun sheetTitle(deviceName: String?): String = sheetTitle(deviceName, CoverageSensorMode.VISUAL)
 
     /** "<deviceName> Visual Coverage" / "<deviceName> IR Coverage" (fallback "RID2Caltopo Visual Coverage" / "RID2Caltopo IR Coverage"). */
     fun sheetTitle(deviceName: String?, mode: CoverageSensorMode): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherSheetTitle(deviceName, mode.key)?.let { return it }
+        }
         val n = deviceName?.trim().orEmpty()
         val base = if (n.isEmpty() || n == "<unknown>") "RID2Caltopo" else n
         return "$base ${mode.displayName} Coverage"
@@ -85,6 +92,9 @@ object MapCoveragePublisher {
     /** "<ddMMM> <deviceName> Visual Coverage" / "<ddMMM> <deviceName> IR Coverage". Idempotent: an existing day prefix is replaced. */
     fun datedSheetTitle(deviceName: String?, mode: CoverageSensorMode, nowMs: Long = System.currentTimeMillis(),
                         zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherDatedSheetTitle(deviceName, mode.key, dayPrefix(nowMs, zone))?.let { return it }
+        }
         val n = deviceName?.trim().orEmpty()
         // Already a dated sheet title: replace its day prefix rather than appending "<mode> Coverage" again.
         if (DATE_PREFIX.containsMatchIn(n) && n.endsWith(" Coverage")) return dayPrefix(nowMs, zone) + " " + n.replace(DATE_PREFIX, "")
@@ -93,8 +103,12 @@ object MapCoveragePublisher {
 
     /** Repeatable sheet id per device + map + sensor mode + local day (ddMMM), so each day's sheet is separate
      * and same-day republishes update that day's sheet. */
-    fun datedDeterministicSheetId(deviceId: String, mapId: String, mode: CoverageSensorMode, dayPrefix: String): String =
-        java.util.UUID.nameUUIDFromBytes("rid2caltopo:coverage-sheet:$deviceId:$mapId:${mode.key}:$dayPrefix".toByteArray(Charsets.UTF_8)).toString()
+    fun datedDeterministicSheetId(deviceId: String, mapId: String, mode: CoverageSensorMode, dayPrefix: String): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherDatedSheetId(deviceId, mapId, mode.key, dayPrefix)?.let { return it }
+        }
+        return java.util.UUID.nameUUIDFromBytes("rid2caltopo:coverage-sheet:$deviceId:$mapId:${mode.key}:$dayPrefix".toByteArray(Charsets.UTF_8)).toString()
+    }
 
     /** Stored published id only if that sheet is still on the map with [title] (i.e. it is this day's sheet). */
     fun storedSheetIdForTitle(sheets: List<MapSheet>, storedId: String?, title: String): String? {
@@ -118,6 +132,11 @@ object MapCoveragePublisher {
      * still on the map, else one titled like ours.
      */
     fun matchExistingSheet(sheets: List<MapSheet>, deterministicId: String, storedId: String?, title: String): String? {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            return org.ncssar.rid2caltopo.core.R2cNative.publisherMatchSheet(
+                sheets.map { it.id to it.title }, deterministicId, storedId, title,
+            )
+        }
         sheets.firstOrNull { it.id.equals(deterministicId, true) }?.let { return it.id }
         if (!storedId.isNullOrBlank()) sheets.firstOrNull { it.id.equals(storedId, true) }?.let { return it.id }
         return sheets.firstOrNull { it.title.trim() == title }?.id
@@ -128,6 +147,9 @@ object MapCoveragePublisher {
     /** True for the CalTopo paths a personal signed account may use for coverage publishing. */
     @JvmStatic
     fun isCoveragePublishPath(path: String?): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherIsPublishPath(path)?.let { return it }
+        }
         if (path == null) return false
         if (path == RENDERGEO_PATH) return true
         if (SHEET_ID_PATH.matches(path)) return true
@@ -156,6 +178,26 @@ object MapCoveragePublisher {
 
     /** Parses a geoprogress `result`: {state: "..."} while working, {state: "done", image: {...}} at the end. */
     fun parseProgress(result: JSONObject?): Progress {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            val image = result?.optJSONObject("image")
+            val props = image?.optJSONObject("properties")
+            val maxZoom = if (props != null && props.has("maxZoom") && !props.isNull("maxZoom")) props.optInt("maxZoom") else null
+            val size = if (props != null && props.has("downloadableSize") && !props.isNull("downloadableSize")) props.optLong("downloadableSize") else null
+            org.ncssar.rid2caltopo.core.R2cNative.publisherParseProgress(
+                result != null,
+                result?.optString("state", "") ?: "",
+                if (result != null && result.has("error")) result.optString("error", "") else null,
+                if (image == null) null else image.optString("id", ""),
+                maxZoom,
+                size,
+            )?.let { parsed ->
+                return when (parsed.kind) {
+                    "done" -> Progress.Done(RenderedImage(parsed.backendImageId, parsed.maxZoom, parsed.downloadableSize))
+                    "pending" -> Progress.Pending
+                    else -> Progress.Error(parsed.message)
+                }
+            }
+        }
         if (result == null) return Progress.Error("CalTopo returned no progress information.")
         val state = result.optString("state", "").trim()
         val lower = state.lowercase()
@@ -175,6 +217,11 @@ object MapCoveragePublisher {
     }
 
     fun mapGeoImageJson(image: RenderedImage, title: String, folderId: String?, id: String? = null): JSONObject {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.publisherMapGeoImageJson(
+                image.backendImageId, title, folderId, id, image.maxZoom, image.downloadableSize,
+            )?.let { return JSONObject(it) }
+        }
         val props = JSONObject()
             .put("class", "MapGeoImage")
             .put("backendImageId", image.backendImageId)

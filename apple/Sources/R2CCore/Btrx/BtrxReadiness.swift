@@ -427,7 +427,10 @@ public enum BtrxReadiness {
             note("imu_compass_live", "unknown", "-")
         }
 
-        let ready = fails.isEmpty
+        var ready = fails.isEmpty
+        if CoreFlags.btrxProtocol, let rust = R2cNative.readinessEvaluate(deskReady: input.deskReady, paired: input.paired, pairedAgeMs: input.pairedAgeMs, droneBuild: input.droneBuild.map { UInt16(truncatingIfNeeded: $0) }, deskBuild: input.deskBuild.map { UInt16(truncatingIfNeeded: $0) }, steerAgeS: input.steerAgeS.map { Float($0) }, healthImuOk: input.healthImuOk, healthImuMissing: input.healthImuMissing, droneHealthAgeS: input.droneHealthAgeS.map { Float($0) }) {
+            if !rust.ready { ready = false }
+        }
         var badge = ready ? readyBadge : "BTRX: \(fails[0].short)"
         if ready, let roll = advisories.first(where: { $0.id == "imu_roll" }) {
             badge = "BTRX: \(roll.short)"

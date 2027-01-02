@@ -1,0 +1,12 @@
+# Stage 8 MediaMTX supervision decisions.
+desired	1	0	1	1
+desired	1	1	1	0
+match	0	0	0	1
+match	1	1	0	0
+retry	0	50
+apply	stream_connecting	-	0
+apply	stream_stopped	-	0
+apply	stream_stopped	conn	1
+stopdiag	publisher_inactive	conn	1
+parse	[RTMP] [conn 127.0.0.1:5555] is publishing to path 'alpha'	stream_started
+parse	[path alpha] runOnReady command	-

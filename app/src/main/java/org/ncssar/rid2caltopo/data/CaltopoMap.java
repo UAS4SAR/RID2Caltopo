@@ -119,6 +119,10 @@ public class CaltopoMap {
     private static final long FOREGROUND_MAP_UPDATE_TIME_IN_SECONDS = 20;
     // Initial connection loads the map; subsequent full reads require an operator reload.
     static boolean fullArtifactRefreshRequired(long lastSync, boolean manualReload) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.caltopoFullArtifactRefreshRequired(lastSync, manualReload);
+            if (rust != null) return rust;
+        }
         return lastSync == 0L || manualReload;
     }
     public static final CtLineProperty ArchiveLineProp =
@@ -1482,11 +1486,19 @@ public class CaltopoMap {
     }
 
     static String normalizedTrackFolderName(@Nullable String name) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueNormalizedFolderName(name);
+            if (rust != null) return rust;
+        }
         return name == null || name.trim().isEmpty() ? "Drone Tracks" : name.trim();
     }
 
     /** Trimmed, case-insensitive folder title match for connect adoption. */
     static boolean folderTitlesMatch(@Nullable String title, @Nullable String expected) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueFolderTitlesMatch(title, expected);
+            if (rust != null) return rust;
+        }
         if (title == null || expected == null) return false;
         String left = title.trim();
         String right = expected.trim();
@@ -1495,6 +1507,10 @@ public class CaltopoMap {
 
     static String archiveFolderName(String trackFolderName, Date date) {
         SimpleDateFormat formatter = new SimpleDateFormat("ddMMM", Locale.US);
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueArchiveFolderName(trackFolderName, formatter.format(date));
+            if (rust != null) return rust;
+        }
         return normalizedTrackFolderName(trackFolderName) + " " + formatter.format(date);
     }
 
@@ -2328,6 +2344,25 @@ public class CaltopoMap {
                 featureClassForArchive = featureClass;
             }
             final String archivedTrackId = trackId;
+            JSONObject sourceProps = feature.optJSONObject("properties");
+            if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+                JSONObject geometry = feature.optJSONObject("geometry");
+                org.json.JSONArray coordinates = geometry == null ? null : geometry.optJSONArray("coordinates");
+                String rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.clueShapeArchiveJson(
+                        archivedTrackId,
+                        sourceProps == null ? "" : sourceProps.optString("title", ""),
+                        destinationFolderId,
+                        timeString,
+                        coordinates == null ? "[]" : coordinates.toString(),
+                        coordinates == null ? 0 : coordinates.length(),
+                        sourceProps == null ? "" : sourceProps.optString("description", ""));
+                if (rust != null) {
+                    feature = new JSONObject(rust);
+                }
+            }
+            if (!org.ncssar.rid2caltopo.core.CoreFlags.clues
+                    || feature.optJSONObject("properties") == null
+                    || !"Shape".equals(feature.optJSONObject("properties").optString("class"))) {
             JSONObject prop = feature.optJSONObject("properties");
             if (null == prop) {
                 prop = new JSONObject();
@@ -2341,6 +2376,7 @@ public class CaltopoMap {
             prop.put("updated", timeString);
             prop.put("-updated-on", timeString);
             prop.put("class", "Shape");  // convert from LiveTrack to shape.
+            }
             AtomicReference<CaltopoOp> deleteOp = new AtomicReference<>();
             CaltopoOp op = runtime.getCalTopoSessionGateway()
                     .editObjectOnMap(destinationMapId, "Shape", archivedTrackId, feature, archiveOp -> {

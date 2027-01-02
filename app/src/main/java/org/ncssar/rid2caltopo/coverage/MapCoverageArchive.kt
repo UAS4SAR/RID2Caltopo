@@ -48,15 +48,40 @@ object MapCoverageGeoTiff {
         val cellCount: Int,
     )
 
-    internal fun lonToMercX(lonDeg: Double): Double = EARTH_RADIUS * Math.toRadians(lonDeg)
+    internal fun lonToMercX(lonDeg: Double): Double {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageLonToMercX(lonDeg)?.let { return it }
+        }
+        return EARTH_RADIUS * Math.toRadians(lonDeg)
+    }
 
     internal fun latToMercY(latDeg: Double): Double {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageLatToMercY(latDeg)?.let { return it }
+        }
         val clamped = latDeg.coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
         return EARTH_RADIUS * ln(tan(PI / 4.0 + Math.toRadians(clamped) / 2.0))
     }
 
+    private fun rustShade(cell: MapCoverageCell, settings: MapCoverageSettings): uniffi.r2c_ffi.CellShade? {
+        if (!org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) return null
+        return org.ncssar.rid2caltopo.core.R2cNative.coverageCellShade(
+            maxOf(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1]),
+            cell.bestPixelsPerFoot[2],
+            settings.requiredPixelsPerFoot,
+            settings.requiredIRPixelsPerFoot,
+            settings.minDwellSeconds,
+            settings.bidirectional,
+            cell.bidirectionalCovered,
+            cell.scoringPassDwells(),
+        )
+    }
+
     /** Computes straight RGBA bytes (0..255) for one cell, or null when unsearched. */
     fun cellRgbaBytes(cell: MapCoverageCell, settings: MapCoverageSettings): IntArray? {
+        rustShade(cell, settings)?.let { shade ->
+            return if (!shade.shaded) null else intArrayOf(shade.r.toInt(), shade.g.toInt(), shade.b.toInt(), shade.a.toInt())
+        }
         val visible = maxOf(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
         val ir = cell.bestPixelsPerFoot[2]
         val vRatio = if (settings.requiredPixelsPerFoot > 0) visible / settings.requiredPixelsPerFoot else 0.0
@@ -87,6 +112,7 @@ object MapCoverageGeoTiff {
 
     /** Colour ratio of a shaded cell (same scale as the live overlay: green starts at 1.0), or null when unshaded. */
     fun cellColorRatio(cell: MapCoverageCell, settings: MapCoverageSettings): Double? {
+        rustShade(cell, settings)?.let { shade -> return if (shade.shaded) shade.ratio else null }
         val visible = maxOf(cell.bestPixelsPerFoot[0], cell.bestPixelsPerFoot[1])
         val ir = cell.bestPixelsPerFoot[2]
         val vRatio = if (settings.requiredPixelsPerFoot > 0) visible / settings.requiredPixelsPerFoot else 0.0
@@ -374,8 +400,12 @@ data class MapCoverageTiffMetadata(
 )
 
 object MapCoverageTiffTags {
-    fun softwareName(versionName: String = runCatching { org.ncssar.rid2caltopo.BuildConfig.VERSION_NAME }.getOrDefault("")): String =
-        if (versionName.isBlank()) "RID2Caltopo" else "RID2Caltopo ${versionName.trim()}"
+    fun softwareName(versionName: String = runCatching { org.ncssar.rid2caltopo.BuildConfig.VERSION_NAME }.getOrDefault("")): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageSoftwareName(versionName)?.let { return it }
+        }
+        return if (versionName.isBlank()) "RID2Caltopo" else "RID2Caltopo ${versionName.trim()}"
+    }
 
     private fun num(v: Double): String = if (v == Math.rint(v)) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
 
@@ -415,6 +445,20 @@ object MapCoverageTiffTags {
     ): MapCoverageTiffMetadata {
         val droneList = (listOf(droneDesignator) + drones).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val pilotList = pilots.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageTiffDescription(
+                droneList, pilotList, localStamp(startTimeMs, zone), localStamp(endTimeMs, zone),
+                MapCoverageUnits.cellSize(cellSizeMeters, imperial), cellCount, settings.pitchGateDegrees,
+                mapCoverageSensorTargetText(settings, sensorMode, imperial), settings.bidirectional, settings.minDwellSeconds,
+            )?.let { desc ->
+                return MapCoverageTiffMetadata(
+                    imageDescription = desc,
+                    software = software,
+                    dateTimeLocal = local(endTimeMs, "yyyy:MM:dd HH:mm:ss", zone),
+                    artist = pilotList.joinToString(", ").ifEmpty { "RID2Caltopo" },
+                )
+            }
+        }
         val desc = buildString {
             append("R2C map coverage. Drone: ").append(droneList.joinToString(", ").ifEmpty { "unknown" })
             if (pilotList.isNotEmpty()) append(". Pilot: ").append(pilotList.joinToString(", "))

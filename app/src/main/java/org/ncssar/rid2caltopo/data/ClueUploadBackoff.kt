@@ -12,6 +12,21 @@ class ClueUploadBackoff(
     private var nextMs = initialMs
 
     fun nextDelayMs(): Long {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.clues) {
+            val attempt = when (nextMs) {
+                2_000L -> 0
+                4_000L -> 1
+                8_000L -> 2
+                16_000L -> 3
+                32_000L -> 4
+                else -> 5
+            }
+            val rust = org.ncssar.rid2caltopo.core.R2cNative.clueBackoffDelayMs(attempt)
+            if (rust != null) {
+                nextMs = (rust * 2).coerceAtMost(maxMs)
+                return rust
+            }
+        }
         val delay = nextMs
         nextMs = (nextMs * 2).coerceAtMost(maxMs)
         return delay

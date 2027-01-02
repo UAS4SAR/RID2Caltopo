@@ -1023,7 +1023,12 @@ public final class BtrxDeskPodModel {
 
     public func onFrame(_ frame: BtrxProtocol.Frame, meta: BtrxRadioMeta) {
         if meta.backlog { backlogCounts[frame.typeName, default: 0] += 1 } else { liveCounts[frame.typeName, default: 0] += 1 }
-        let fromDesk = localNode != nil && meta.fromNode == localNode
+        let fromDesk: Bool
+        if CoreFlags.btrxProtocol, let rust = R2cNative.deskFromDesk(localNode: localNode, fromNode: meta.fromNode) {
+            fromDesk = rust
+        } else {
+            fromDesk = localNode != nil && meta.fromNode == localNode
+        }
         if !meta.backlog && !fromDesk {
             notePodHeard(frame, meta)
             // Confirmed HEALTH is counted even after a pod is paired: a second confirmed node
@@ -1143,6 +1148,28 @@ public final class BtrxDeskPodModel {
 
     /// Live frames only; once paired, the LoRa sender must be the paired node, and pod_id 0 or pod A's id.
     private func acceptsPodTraffic(_ frame: BtrxProtocol.Frame, _ meta: BtrxRadioMeta) -> Bool {
+        if CoreFlags.btrxProtocol, let kind = R2cNative.deskAcceptPodTraffic(backlog: meta.backlog, pairedNode: pairedPod?.node, pairedPodId: pairedPod?.podId ?? 0, fromNode: meta.fromNode, framePodId: frame.podId) {
+            switch kind {
+            case "ACCEPT":
+                lastPairedHeardMs = meta.arrivalMs
+                return true
+            case "BACKLOG", "UNPAIRED":
+                if kind == "UNPAIRED" && Self.activeSteps.contains(pairing.step) { noteWaitNodFromFrame(frame, meta) }
+                return false
+            case "OTHER_NODE":
+                noteOtherPod(frame, meta)
+                if Self.activeSteps.contains(pairing.step) { noteWaitNodFromFrame(frame, meta) }
+                return false
+            default:
+                podIdMismatches += 1
+                if frame.podId != lastMismatchPodId || podIdMismatches % Self.mismatchLogEvery == 0 {
+                    log.warn(String(format: "paired node %@ sending pod_id %08x (paired as %08x, %d frame(s) refused); re-pair",
+                                    BtrxClient.nodeName(pairedPod?.node ?? 0), frame.podId, pairedPod?.podId ?? 0, podIdMismatches))
+                }
+                lastMismatchPodId = frame.podId
+                return false
+            }
+        }
         if meta.backlog { return false }
         // Nothing paired: an unpaired Channel-0 pod's status, health, calibration and signals are
         // not processed or shown. During an active pairing its HEALTH only feeds the nod feedback.
@@ -2956,6 +2983,9 @@ public final class BtrxDeskPodModel {
     private func pairedQuiet(_ now: Int64) -> Bool {
         guard let pod = pairedPod, link.phase == .ready, sender != nil else { return false }
         // Any accepted live frame from this node (HEALTH, STEER, DETECT, …) counts, not only HEALTH.
+        if CoreFlags.btrxProtocol, let rust = R2cNative.deskPairedQuiet(nowMs: now, lastPairedHeardMs: lastPairedHeardMs, quietWatchSinceMs: quietWatchSinceMs) {
+            return rust
+        }
         return now - max(lastPairedHeardMs, quietWatchSinceMs) > Self.pairedQuietMs
     }
 

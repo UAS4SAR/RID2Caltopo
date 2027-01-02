@@ -309,10 +309,14 @@ class CaltopoSearcherContext {
     }
 
     private fun isDroneFeature(id: String, props: JSONObject): Boolean {
-        if (props.has("r2c_prop") && !props.isNull("r2c_prop")) return true
+        val hasProp = props.has("r2c_prop") && !props.isNull("r2c_prop")
         val folderId = props.optString("folderId", "")
-        if (droneFolderId != null && folderId == droneFolderId) return true
         val folderTitle = folders[folderId] ?: ""
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxSearcher && org.ncssar.rid2caltopo.core.R2cNative.available) {
+            org.ncssar.rid2caltopo.core.R2cNative.isDroneFeature(hasProp, folderId, folderTitle, droneFolderId)?.let { return it }
+        }
+        if (hasProp) return true
+        if (droneFolderId != null && folderId == droneFolderId) return true
         return folderTitle.equals("Drone Tracks", ignoreCase = true)
     }
 

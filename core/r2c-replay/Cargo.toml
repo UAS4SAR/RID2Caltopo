@@ -1,0 +1,12 @@
+[package]
+name = "r2c-replay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Host replay and parity diff for the RID2Caltopo shared core"
+
+[dependencies]
+r2c-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -66,5 +66,8 @@ object MapCoverageTargetUnits {
 /** Legend / TIFF text for the active Target Size, e.g. "Sensor: Visual - Target: Person (10 px/ft)". */
 fun mapCoverageSensorTargetText(settings: MapCoverageSettings, mode: CoverageSensorMode, imperial: Boolean): String {
     val ppf = if (mode == CoverageSensorMode.IR) settings.requiredIRPixelsPerFoot else settings.requiredPixelsPerFoot
+    if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+        org.ncssar.rid2caltopo.core.R2cNative.coverageSensorTargetText(mode.displayName, settings.targetPresetEnum.displayName, ppf, imperial)?.let { return it }
+    }
     return "Sensor: ${mode.displayName} - Target: ${settings.targetPresetEnum.displayName} (${MapCoverageTargetUnits.displayText(ppf, imperial)})"
 }

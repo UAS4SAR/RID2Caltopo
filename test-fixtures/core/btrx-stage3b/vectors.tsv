@@ -1,0 +1,18 @@
+# Remaining Stage 3 and Stage 4 decision vectors.
+# kind	fields
+arrow	10	LEFT
+arrow	1.5	LEFT
+arrow	1.0	AHEAD
+arrow	-10	RIGHT
+bars	-70	5
+bars	-40	10
+ota	3,2,1	1,2,3
+ota_block	2	0110	0120	1
+ota_block	1,2	0110	0120	0
+gate	1	1	-30	40	PAINT
+gate	1	0	-30	40	NO_SEI
+gate	1	1	-10	40	PITCH_ABOVE_GATE
+cell	39	-121	39	-121	5	0	0
+sector	0	0
+sector	22.5	1
+view	0.1	0.25

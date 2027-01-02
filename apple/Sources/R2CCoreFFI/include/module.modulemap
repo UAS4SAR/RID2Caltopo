@@ -1,0 +1,4 @@
+module r2c_ffiFFI {
+    header "r2c_ffiFFI.h"
+    export *
+}

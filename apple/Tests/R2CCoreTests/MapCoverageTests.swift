@@ -752,7 +752,9 @@ final class MapCoverageTiffMetadataTests: XCTestCase {
         XCTAssertTrue(desc.contains("Drone: M4TD"), desc)
         XCTAssertTrue(desc.contains("Pilot:"), desc)
         XCTAssertTrue(desc.contains(". Start: ") && desc.contains(". Finish: "), desc)
-        XCTAssertFalse(desc.contains("UTC"), desc)
+        let stampDate = Date(timeIntervalSince1970: Double(t0 + 60_000) / 1000.0)
+        let abbrev = TimeZone.current.abbreviation(for: stampDate) ?? TimeZone.current.identifier
+        XCTAssertTrue(desc.contains(abbrev), desc)
         XCTAssertTrue(desc.contains("Cell size: 16 ft") || desc.contains("Cell size: 5 m"), desc)
         XCTAssertTrue(desc.contains("Cells: \(entry.cellCount)"), desc)
         XCTAssertTrue(desc.contains("Sensor: Visual - Target: Person (10 px/ft)"), desc)

@@ -1,0 +1,10 @@
+# plus_minus_2s_m	previously_shown	allowed
+# Shared 100 m appear / 110 m stay gate. Both platforms already match at 504.
+99.0	0	1
+100.0	0	1
+100.1	0	0
+110.0	0	0
+110.0	1	1
+110.1	1	0
+nan	0	0
+nan	1	0

@@ -279,6 +279,9 @@ private fun estimateTileCountForBounds(
     val hiLat = maxOf(north, south)
     val loLon = minOf(west, east)
     val hiLon = maxOf(west, east)
+    if (clipBoundary == null && org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+        org.ncssar.rid2caltopo.core.R2cNative.tileOfflineCount(hiLat, loLat, loLon, hiLon, minZoom, maxZoom)?.let { return it }
+    }
     var total = 0L
     for (z in minZoom..maxZoom) {
         val maxTile = (1 shl z) - 1

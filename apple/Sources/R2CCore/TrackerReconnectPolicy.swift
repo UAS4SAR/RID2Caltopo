@@ -65,6 +65,9 @@ public struct TrackerReconnectPolicy: Sendable, Equatable {
     /// The result runs from half the step through the full step, and is never
     /// above 10 seconds. A zero delay stays zero.
     public static func equalJitterMilliseconds(_ delayMilliseconds: Int64, randomUnit: Double) -> Int64 {
+        if CoreFlags.tracker, let rust = R2cNative.trackerEqualJitterMs(delayMs: delayMilliseconds, randomUnit: randomUnit) {
+            return rust
+        }
         let capped = min(max(delayMilliseconds, 0), maxDelayMilliseconds)
         let half = capped / 2
         let span = capped - half
@@ -83,6 +86,10 @@ public struct TrackerReconnectPolicy: Sendable, Equatable {
     }
 
     public mutating func onTransportOpened(legacyImmediateAckRetry: Bool) {
+        if CoreFlags.tracker, let rust = R2cNative.trackerDelayAfterOpen(nextDelayMs: nextDelayMilliseconds, legacyImmediateAckRetry: legacyImmediateAckRetry) {
+            nextDelayMilliseconds = rust
+            return
+        }
         if legacyImmediateAckRetry {
             nextDelayMilliseconds = Self.baseDelayMilliseconds
         }
@@ -100,6 +107,9 @@ public struct TrackerReconnectPolicy: Sendable, Equatable {
         socketOpen: Bool,
         legacyImmediateAckRetry: Bool
     ) -> Int64 {
+        if CoreFlags.tracker, let rust = R2cNative.trackerHelloAckTimeoutMs(socketOpen: socketOpen, legacyImmediateAckRetry: legacyImmediateAckRetry) {
+            return rust
+        }
         if legacyImmediateAckRetry || !socketOpen {
             return helloAckLegacyTimeoutMilliseconds
         }
@@ -112,6 +122,9 @@ public struct TrackerReconnectPolicy: Sendable, Equatable {
         socketOpen: Bool,
         legacyImmediateAckRetry: Bool
     ) -> Bool {
+        if CoreFlags.tracker, let rust = R2cNative.trackerHelloAckTimedOut(sentAtMs: sentAtMilliseconds, nowMs: nowMilliseconds, socketOpen: socketOpen, legacyImmediateAckRetry: legacyImmediateAckRetry) {
+            return rust
+        }
         guard sentAtMilliseconds > 0, nowMilliseconds >= sentAtMilliseconds else { return false }
         let limit = helloAckTimeoutMilliseconds(
             socketOpen: socketOpen,
@@ -125,6 +138,9 @@ public struct TrackerReconnectPolicy: Sendable, Equatable {
         legacyImmediateAckRetry: Bool,
         commit: Bool
     ) -> (delay: Int64, next: Int64) {
+        if CoreFlags.tracker, let rust = R2cNative.trackerRetryDelay(nextDelayMs: nextDelayMilliseconds, ackTimeout: kind == .ackTimeout, legacyImmediateAckRetry: legacyImmediateAckRetry, commit: commit) {
+            return (rust.delayMs, rust.nextDelayMs)
+        }
         if kind == .ackTimeout && legacyImmediateAckRetry {
             return (0, nextDelayMilliseconds)
         }

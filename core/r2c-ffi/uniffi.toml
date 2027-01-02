@@ -1,0 +1,9 @@
+[bindings.kotlin]
+package_name = "uniffi.r2c_ffi"
+cdylib_name = "r2c_ffi"
+
+[bindings.swift]
+cdylib_name = "r2c_ffi"
+ffi_module_name = "r2c_ffiFFI"
+generate_module_map = true
+omit_argument_labels = false

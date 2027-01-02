@@ -12,6 +12,9 @@ object BtrxEstimateDisplayGate {
         } else {
             BtrxRc35.ELLIPSE_MAX_ESTIMATE_MAJOR_M
         }
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxDisplayGate || org.ncssar.rid2caltopo.core.CoreFlags.btrxFits) {
+            org.ncssar.rid2caltopo.core.R2cNative.estimateDisplayAllows(plusMinus2sM, previouslyShown)?.let { return it }
+        }
         return plusMinus2sM.isFinite() && plusMinus2sM <= limit
     }
 

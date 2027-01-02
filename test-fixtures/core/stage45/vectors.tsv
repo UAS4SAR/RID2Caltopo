@@ -1,0 +1,17 @@
+# Stage 4 archive/publisher and Stage 5 tile-cache decision vectors.
+# kind	fields
+sheet	Tablet	visual	Tablet Visual Coverage
+sheet	Tablet	ir	Tablet IR Coverage
+sheet_id	dev	map	visual	06f63da4-6118-3f15-b0c6-a3bf4b4f932f
+sheet_id	dev	map	ir	6ffdb46e-39bb-3c91-9fd7-0c283af86232
+shade	10	1500	1
+shade	0	1500	0
+budget	100000000000	10000000000
+budget	5000000000	4000000000
+offline	OSM-Standard	https://tile.openstreetmap.org/1/2/3.png	0
+offline	USGS-ScannedTopo	https://historical1.arcgis.com/tile	1
+offline	USGS-ScannedTopo	http://historical1.arcgis.com/tile	0
+overzoom	20	10	12	19	5,0
+overzoom	16	10	12	19	none
+age	1	7
+age	30	30

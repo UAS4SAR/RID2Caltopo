@@ -69,8 +69,12 @@ data class MapCoverageSettings(
             if (!v.isFinite()) DEFAULT_MIN_DWELL_S else v.coerceIn(MIN_MIN_DWELL_S, MAX_MIN_DWELL_S)
 
         /** Keeps View Depth finite and within [25%, 100%]; non-finite values fall back to the 75% default. */
-        fun clampViewDepth(v: Double): Double =
-            if (!v.isFinite()) DEFAULT_VIEW_DEPTH else v.coerceIn(MIN_VIEW_DEPTH, MAX_VIEW_DEPTH)
+        fun clampViewDepth(v: Double): Double {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+                org.ncssar.rid2caltopo.core.R2cNative.coverageClampViewDepth(v)?.let { return it }
+            }
+            return if (!v.isFinite()) DEFAULT_VIEW_DEPTH else v.coerceIn(MIN_VIEW_DEPTH, MAX_VIEW_DEPTH)
+        }
 
         /**
          * Image y (in [-1, 1], -1 = near/bottom edge, +1 = far/top edge, 0 = centreline) of the far edge of the
@@ -106,6 +110,19 @@ enum class MapCoverageGateResult { PAINT, DISABLED, NO_SEI, PITCH_ABOVE_GATE, IN
 object MapCoverageGate {
     /** Coverage is supported only for drones that stream SEI telemetry (gimbal attitude, zoom, position). */
     fun evaluate(s: MapCoverageSample, settings: MapCoverageSettings): MapCoverageGateResult {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            when (org.ncssar.rid2caltopo.core.R2cNative.coverageGate(
+                settings.enabled, s.hasSEI, s.latitude, s.longitude, s.headingDegrees, s.pitchDegrees,
+                s.horizontalFovDegrees, s.aglMeters, settings.pitchGateDegrees,
+            )) {
+                "PAINT" -> return MapCoverageGateResult.PAINT
+                "DISABLED" -> return MapCoverageGateResult.DISABLED
+                "NO_SEI" -> return MapCoverageGateResult.NO_SEI
+                "PITCH_ABOVE_GATE" -> return MapCoverageGateResult.PITCH_ABOVE_GATE
+                "INVALID_HEIGHT" -> return MapCoverageGateResult.INVALID_HEIGHT
+                "INVALID_SAMPLE" -> return MapCoverageGateResult.INVALID_SAMPLE
+            }
+        }
         if (!settings.enabled) return MapCoverageGateResult.DISABLED
         if (!s.hasSEI) return MapCoverageGateResult.NO_SEI
         if (!s.latitude.isFinite() || !s.longitude.isFinite() || !s.headingDegrees.isFinite() || !s.pitchDegrees.isFinite() ||
@@ -273,6 +290,9 @@ data class MapCoverageCell(
         }
 
         fun sectorForHeading(h: Double): Int {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+                org.ncssar.rid2caltopo.core.R2cNative.coverageSectorForHeading(h)?.let { return it }
+            }
             val n = (h % 360.0 + 360.0) % 360.0
             return (n / 22.5).toInt() % 16
         }
@@ -333,6 +353,11 @@ class MapCoverageGrid(cellSizeMeters: Double = 5.0) {
 
     @Synchronized
     fun cellIndex(latitude: Double, longitude: Double): Pair<Int, Int> {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageCellIndex(
+                latitude, longitude, originLatitude, originLongitude, cellSizeMeters,
+            )?.let { return it }
+        }
         val (x, y) = localXY(latitude, longitude)
         return floor(x / cellSizeMeters).toInt() to floor(y / cellSizeMeters).toInt()
     }
@@ -963,6 +988,9 @@ class MapCoverageBrush {
     companion object {
         /** Pixels per foot: image width / ground width at the slant range, converted to feet. */
         fun pixelsPerFoot(slantMeters: Double, horizontalFovDegrees: Double, imageWidthPixels: Double): Double {
+            if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+                org.ncssar.rid2caltopo.core.R2cNative.coveragePixelsPerFoot(slantMeters, horizontalFovDegrees, imageWidthPixels)?.let { return it }
+            }
             val widthMeters = 2 * slantMeters * tan(horizontalFovDegrees * Math.PI / 360)
             if (widthMeters <= 0 || imageWidthPixels <= 0) return 0.0
             return imageWidthPixels / widthMeters * 0.3048

@@ -72,6 +72,10 @@ public final class TrackerReconnectPolicy {
      * and is capped at {@link #MAX_DELAY_MS}.
      */
     public static long equalJitterMs(long delayMs, double randomUnit) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            Long rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerEqualJitterMs(delayMs, randomUnit);
+            if (rust != null) return rust;
+        }
         long cappedMs = Math.min(Math.max(delayMs, 0L), MAX_DELAY_MS);
         long halfMs = cappedMs / 2L;
         long spanMs = cappedMs - halfMs;
@@ -85,6 +89,13 @@ public final class TrackerReconnectPolicy {
     }
 
     public synchronized void onTransportOpened(boolean legacyImmediateAckRetry) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            Long rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerDelayAfterOpen(nextDelayMs, legacyImmediateAckRetry);
+            if (rust != null) {
+                nextDelayMs = rust;
+                return;
+            }
+        }
         if (legacyImmediateAckRetry) {
             nextDelayMs = BASE_DELAY_MS;
         }
@@ -99,6 +110,10 @@ public final class TrackerReconnectPolicy {
     }
 
     public static long helloAckTimeoutMs(boolean socketOpen, boolean legacyImmediateAckRetry) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            Long rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerHelloAckTimeoutMs(socketOpen, legacyImmediateAckRetry);
+            if (rust != null) return rust;
+        }
         if (legacyImmediateAckRetry || !socketOpen) {
             return HELLO_ACK_LEGACY_TIMEOUT_MS;
         }
@@ -110,11 +125,24 @@ public final class TrackerReconnectPolicy {
             long nowMs,
             boolean socketOpen,
             boolean legacyImmediateAckRetry) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            Boolean rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerHelloAckTimedOut(
+                    sentAtMs, nowMs, socketOpen, legacyImmediateAckRetry);
+            if (rust != null) return rust;
+        }
         if (sentAtMs <= 0L || nowMs < sentAtMs) return false;
         return nowMs - sentAtMs > helloAckTimeoutMs(socketOpen, legacyImmediateAckRetry);
     }
 
     private long selectDelay(RetryKind kind, boolean legacyImmediateAckRetry, boolean commit) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker) {
+            uniffi.r2c_ffi.RetryDelay rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerRetryDelay(
+                    nextDelayMs, kind == RetryKind.ACK_TIMEOUT, legacyImmediateAckRetry, commit);
+            if (rust != null) {
+                nextDelayMs = rust.getNextDelayMs();
+                return rust.getDelayMs();
+            }
+        }
         if (kind == RetryKind.ACK_TIMEOUT && legacyImmediateAckRetry) {
             return 0L;
         }

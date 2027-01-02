@@ -22,6 +22,9 @@ object MarkerCleanupRetry {
 
     @JvmStatic
     fun delayMs(attempts: Int): Long {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoCleanupDelayMs(attempts)?.let { return it }
+        }
         val index = (attempts - 1).coerceIn(0, delaysMs.lastIndex)
         return delaysMs[index]
     }
@@ -29,12 +32,20 @@ object MarkerCleanupRetry {
     /** True only for a confirmed delete. */
     @JvmStatic
     fun clearJournal(httpStatus: Int, verifiedSuccess: Boolean): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoCleanupClearJournal(httpStatus, verifiedSuccess)?.let { return it }
+        }
         if (httpStatus == 404) return true
         return httpStatus in 200..299 && verifiedSuccess
     }
 
     @JvmStatic
-    fun idPrefix(id: String): String = if (id.length <= 8) id else id.substring(0, 8)
+    fun idPrefix(id: String): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.caltopo) {
+            org.ncssar.rid2caltopo.core.R2cNative.caltopoCleanupIdPrefix(id)?.let { return it }
+        }
+        return if (id.length <= 8) id else id.substring(0, 8)
+    }
 
     @JvmStatic
     fun resetClockForTest() {

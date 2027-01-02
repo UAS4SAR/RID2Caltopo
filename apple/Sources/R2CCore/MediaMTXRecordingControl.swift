@@ -98,14 +98,22 @@ public actor MediaMTXRecordingReconciler {
     public func updateCaptureEnabled(_ enabled: Bool) async { captureEnabled = enabled; await reconcile() }
 
     public var desired: MediaMTXRecordingState {
-        MediaMTXRecordingState(record: captureEnabled && !storageBlocked && recordingRoot != nil,
-                               recordingRoot: recordingRoot ?? applied?.recordingRoot)
+        let record: Bool
+        if CoreFlags.mediamtx, let rust = R2cNative.mediamtxDesiredRecord(captureEnabled: captureEnabled, storageBlocked: storageBlocked, rootPresent: recordingRoot != nil) {
+            record = rust
+        } else {
+            record = captureEnabled && !storageBlocked && recordingRoot != nil
+        }
+        return MediaMTXRecordingState(record: record, recordingRoot: recordingRoot ?? applied?.recordingRoot)
     }
 
     public var appliedState: MediaMTXRecordingState? { applied }
 
     private func matches(_ current: MediaMTXRecordingState, _ target: MediaMTXRecordingState) -> Bool {
-        current.record == target.record && (!target.record || current.recordingRoot == target.recordingRoot)
+        if CoreFlags.mediamtx, let rust = R2cNative.mediamtxRecordingMatches(currentRecord: current.record, targetRecord: target.record, rootsEqual: current.recordingRoot == target.recordingRoot) {
+            return rust
+        }
+        return current.record == target.record && (!target.record || current.recordingRoot == target.recordingRoot)
     }
 
     private func reconcile() async {

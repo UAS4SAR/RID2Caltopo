@@ -318,10 +318,15 @@ object BtrxStaleness {
     fun ageS(nowUs: Long, thenUs: Long): Float = ((nowUs - thenUs).coerceAtLeast(0L)) / 1e6f
 
     /** 1 up to [FADE_START_S], then linear to 0 at [HIDE_S] (btrx_bearing_presence). */
-    fun presence(ageS: Float): Float = when {
-        !(ageS > FADE_START_S) -> 1f
-        ageS >= HIDE_S -> 0f
-        else -> (HIDE_S - ageS) / (HIDE_S - FADE_START_S)
+    fun presence(ageS: Float): Float {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.displayPresence(ageS)?.let { return it }
+        }
+        return when {
+            !(ageS > FADE_START_S) -> 1f
+            ageS >= HIDE_S -> 0f
+            else -> (HIDE_S - ageS) / (HIDE_S - FADE_START_S)
+        }
     }
 
     fun presence(s: BtrxBearingSource, nowUs: Long): Float = presence(ageS(nowUs, s.lastHeardUs))

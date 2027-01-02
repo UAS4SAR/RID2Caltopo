@@ -1,0 +1,3 @@
+# nonce	expected
+stage0	r2c-core:stage0
+abc	r2c-core:abc

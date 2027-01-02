@@ -69,6 +69,16 @@ public final class PeerOwnershipEngine {
 
     public double computeScore(@NonNull ObservationView observation,
                                @NonNull PeerMetricsLookup metricsLookup) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker
+                && distScaleM == DEFAULT_DIST_SCALE_M
+                && rttScaleMs == DEFAULT_RTT_SCALE_MS
+                && weightProximity == DEFAULT_WEIGHT_PROXIMITY
+                && weightRtt == DEFAULT_WEIGHT_RTT) {
+            Double rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerOwnershipScore(
+                    observation.getDistMeters(),
+                    metricsLookup.lookupCaltopoRttMs(observation.getObserverGuid()));
+            if (rust != null) return rust;
+        }
         double proxScore = 1.0 / (1.0 + observation.getDistMeters() / distScaleM);
         double ctRtt = metricsLookup.lookupCaltopoRttMs(observation.getObserverGuid());
         double rttScore = 1.0 / (1.0 + ctRtt / rttScaleMs);
@@ -79,6 +89,25 @@ public final class PeerOwnershipEngine {
     public ScoreResult selectOwner(@NonNull Collection<? extends ObservationView> observations,
                                    @NonNull PeerMetricsLookup metricsLookup,
                                    long nowMs) {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tracker
+                && org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.getAvailable()
+                && distScaleM == DEFAULT_DIST_SCALE_M
+                && rttScaleMs == DEFAULT_RTT_SCALE_MS
+                && weightProximity == DEFAULT_WEIGHT_PROXIMITY
+                && weightRtt == DEFAULT_WEIGHT_RTT) {
+            java.util.ArrayList<uniffi.r2c_ffi.OwnershipObservation> rows = new java.util.ArrayList<>();
+            for (ObservationView observation : observations) {
+                rows.add(new uniffi.r2c_ffi.OwnershipObservation(
+                        observation.getObserverGuid(),
+                        observation.getDistMeters(),
+                        observation.getFirstSeenTs(),
+                        observation.isExpired(nowMs),
+                        metricsLookup.lookupCaltopoRttMs(observation.getObserverGuid())));
+            }
+            uniffi.r2c_ffi.OwnerPick rust = org.ncssar.rid2caltopo.core.R2cNative.INSTANCE.trackerSelectOwner(rows);
+            if (rust == null) return new ScoreResult(null, -1, Long.MAX_VALUE);
+            return new ScoreResult(rust.getOwnerGuid(), rust.getScore(), rust.getFirstSeenTs());
+        }
         String bestGuid = null;
         double bestScore = -1;
         long bestFirstSeenTs = Long.MAX_VALUE;

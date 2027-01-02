@@ -74,6 +74,9 @@ object MapCoverageLegend {
 
     /** Picks an integer upscale so small grids become legible, keeping the image within [maxDim]. */
     fun chooseCellPx(gridW: Int, gridH: Int, maxDim: Int): Int {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageChooseCellPx(gridW, gridH, maxDim)?.let { return it }
+        }
         var k = 1
         val largest = max(gridW, gridH)
         while (k < MAX_CELL_PX && largest * (k + 1) <= TARGET_GRID_PX) k++
@@ -370,6 +373,9 @@ object MapCoverageUnits {
 
     /** Cell size in preferred units, matching the app's length formatting (whole units), e.g. "16 ft" or "5 m". */
     fun cellSize(meters: Double, imperial: Boolean): String {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.mapCoverage) {
+            org.ncssar.rid2caltopo.core.R2cNative.coverageCellSizeText(meters, imperial)?.let { return it }
+        }
         val v = if (imperial) meters / 0.3048 else meters
         return "${Math.round(v)} ${if (imperial) "ft" else "m"}"
     }

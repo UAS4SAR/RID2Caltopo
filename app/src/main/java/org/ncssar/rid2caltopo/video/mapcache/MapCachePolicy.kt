@@ -18,7 +18,11 @@ internal object MapCachePolicy {
         MapCacheSettings.maxCacheBytes(context.applicationContext)
 
     fun tileCacheTrimBytes(context: Context): Long {
-        return (tileCacheMaxBytes(context) * 9L) / 10L
+        val maxBytes = tileCacheMaxBytes(context)
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileTrimBytes(maxBytes)?.let { return it }
+        }
+        return (maxBytes * 9L) / 10L
     }
 
     fun tileCacheMaxAgeMs(context: Context): Long =

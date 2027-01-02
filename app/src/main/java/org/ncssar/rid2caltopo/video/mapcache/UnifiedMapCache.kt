@@ -193,10 +193,19 @@ internal object UnifiedMapCache {
 }
 
 internal object MapCacheBudgetPolicy {
-    fun defaultLimit(free: Long): Long = minOf(10_000_000_000L, free.coerceAtLeast(0) / 5 * 4)
-    fun fits(used: Long, reserved: Long, incoming: Long, limit: Long): Boolean =
-        used >= 0 && reserved >= 0 && incoming >= 0 && used <= limit &&
+    fun defaultLimit(free: Long): Long {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileDefaultLimit(free)?.let { return it }
+        }
+        return minOf(10_000_000_000L, free.coerceAtLeast(0) / 5 * 4)
+    }
+    fun fits(used: Long, reserved: Long, incoming: Long, limit: Long): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileBudgetFits(used, reserved, incoming, limit)?.let { return it }
+        }
+        return used >= 0 && reserved >= 0 && incoming >= 0 && used <= limit &&
             reserved <= limit - used && incoming <= limit - used - reserved
+    }
 }
 
 internal class BudgetedMapStore(private val context: Context, private val delegate: BlobCacheStore) : BlobCacheStore by delegate {

@@ -235,7 +235,10 @@ final class BtrxBleCentral: NSObject, @unchecked Sendable {
                 let scan = BtrxListenSession.shared.mode == .scan
                 let result = self.searcher.onPublished(
                     snap: snap, nowMs: now, nowUs: snap.tUs, airborne: self.bearing.airborne, listenScan: scan,
-                    pinpointSrcId: self.bearing.pinpoint.srcId, continuity: [], rotation: [],
+                    pinpointSrcId: self.bearing.pinpoint.srcId, continuity: [],
+                    rotation: CoreFlags.btrxSearcher
+                        ? BtrxRc34.rotationLinks(snap.sources, nowUs: snap.tUs).filter(\.confirmed).map { ($0.newSrc, $0.oldSrc) }
+                        : [],
                     droneLat: nil, droneLon: nil, podSync: self.model.sessionIgnore.podSync,
                     rays: { self.bearing.ellipseRays(srcId: $0) }, log: { self.log.debug($0) })
                 self.model.applySearcherIntents(adds: result.pendingAdds, removes: result.pendingRemoves, nowMs: now) {

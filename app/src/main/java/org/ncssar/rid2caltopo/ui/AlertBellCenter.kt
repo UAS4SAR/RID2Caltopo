@@ -52,6 +52,7 @@ object AlertBellThresholdPolicy {
     const val BRIDGE_LOSS_SECONDS = 32.0
 
     fun altitudeColor(aglFt: Double?, limitFt: Double = ALTITUDE_LIMIT_FT): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsAltitudeColor(aglFt, limitFt) }?.let { return it }
         if (aglFt == null || !aglFt.isFinite() || limitFt <= 0.0) return AlertBellColor.White
         if (aglFt >= limitFt) return AlertBellColor.Red
         if (aglFt >= limitFt * APPROACH_RATIO) return AlertBellColor.Orange
@@ -59,6 +60,7 @@ object AlertBellThresholdPolicy {
     }
 
     fun distanceColor(rangeFt: Double?, limitFt: Double = DISTANCE_LIMIT_FT): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsDistanceColor(rangeFt, limitFt) }?.let { return it }
         if (rangeFt == null || !rangeFt.isFinite() || limitFt <= 0.0) return AlertBellColor.White
         if (rangeFt >= limitFt) return AlertBellColor.Red
         if (rangeFt >= limitFt * APPROACH_RATIO) return AlertBellColor.Orange
@@ -72,6 +74,7 @@ object AlertBellThresholdPolicy {
     ): AlertBellColor {
         // Red is reserved for an engine alert that has actually been spoken.
         // Geometry alone (even inside the minimum) is at most "approaching".
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsProximityColor(separationFt, thresholdFt, isActivelyAlerting) }?.let { return it }
         if (isActivelyAlerting) return AlertBellColor.Red
         if (separationFt == null || !separationFt.isFinite() || thresholdFt <= 0.0) {
             return AlertBellColor.White
@@ -85,13 +88,21 @@ object AlertBellThresholdPolicy {
         activeAlertInstanceId: Long?,
         announcedAlertInstanceId: Long?,
         suspended: Boolean,
-    ): Boolean = !suspended && activeAlertInstanceId != null &&
-        announcedAlertInstanceId == activeAlertInstanceId
+    ): Boolean {
+        if (org.ncssar.rid2caltopo.core.CoreFlags.alerts) {
+            org.ncssar.rid2caltopo.core.R2cNative.alertsProximityAlarmAnnounced(
+                activeAlertInstanceId, announcedAlertInstanceId, suspended,
+            )?.let { return it }
+        }
+        return !suspended && activeAlertInstanceId != null &&
+            announcedAlertInstanceId == activeAlertInstanceId
+    }
 
     fun wifiColor(
         signalPercent: Int?,
         weakThresholdPercent: Int = WIFI_WEAK_PERCENT,
     ): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsWifiColor(signalPercent, weakThresholdPercent) }?.let { return it }
         if (signalPercent == null) return AlertBellColor.White
         val clamped = signalPercent.coerceIn(0, 100)
         if (clamped < weakThresholdPercent) return AlertBellColor.Red
@@ -105,6 +116,7 @@ object AlertBellThresholdPolicy {
         monitoringActive: Boolean,
         lossThresholdSeconds: Double = BRIDGE_LOSS_SECONDS,
     ): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsBridgeColor(secondsSinceLastPing, monitoringActive, lossThresholdSeconds) }?.let { return it }
         if (!monitoringActive || lossThresholdSeconds <= 0.0) return AlertBellColor.White
         val age = secondsSinceLastPing ?: Double.POSITIVE_INFINITY
         if (age >= lossThresholdSeconds) return AlertBellColor.Red
@@ -112,11 +124,25 @@ object AlertBellThresholdPolicy {
         return AlertBellColor.White
     }
 
-    fun droneSignalLossColor(isAlerting: Boolean): AlertBellColor =
-        if (isAlerting) AlertBellColor.Red else AlertBellColor.White
+    fun droneSignalLossColor(isAlerting: Boolean): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsDroneSignalLossColor(isAlerting) }?.let { return it }
+        return if (isAlerting) AlertBellColor.Red else AlertBellColor.White
+    }
 
-    fun videoColor(pendingRequest: Boolean): AlertBellColor =
-        if (pendingRequest) AlertBellColor.Red else AlertBellColor.White
+    fun videoColor(pendingRequest: Boolean): AlertBellColor {
+        rustColor { org.ncssar.rid2caltopo.core.R2cNative.alertsVideoColor(pendingRequest) }?.let { return it }
+        return if (pendingRequest) AlertBellColor.Red else AlertBellColor.White
+    }
+
+    private fun rustColor(block: () -> String?): AlertBellColor? {
+        if (!org.ncssar.rid2caltopo.core.CoreFlags.alerts) return null
+        return when (block()) {
+            "red" -> AlertBellColor.Red
+            "orange" -> AlertBellColor.Orange
+            "white" -> AlertBellColor.White
+            else -> null
+        }
+    }
 
     fun worst(vararg colors: AlertBellColor): AlertBellColor =
         colors.maxByOrNull { it.ordinal } ?: AlertBellColor.White

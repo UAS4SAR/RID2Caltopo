@@ -92,12 +92,26 @@ object MediaMTXBootstrap {
     }
 }
 
-internal fun shouldApplyStructuredStreamLifecycleEvent(event: MediaMTXEvent): Boolean =
-    when (event) {
+internal fun shouldApplyStructuredStreamLifecycleEvent(event: MediaMTXEvent): Boolean {
+    if (org.ncssar.rid2caltopo.core.CoreFlags.mediamtx) {
+        val type = when (event) {
+            is MediaMTXEvent.StreamConnecting -> "stream_connecting"
+            is MediaMTXEvent.StreamStopped -> "stream_stopped"
+            else -> "other"
+        }
+        val conn = (event as? MediaMTXEvent.StreamStopped)?.publisherConnId
+        org.ncssar.rid2caltopo.core.R2cNative.mediamtxShouldApplyLifecycle(type, conn)?.let { return it }
+    }
+    return when (event) {
         is MediaMTXEvent.StreamConnecting -> false
         is MediaMTXEvent.StreamStopped -> !event.publisherConnId.isNullOrBlank()
         else -> true
     }
+}
 
-internal fun shouldStopStreamForRtmpDiagnostic(event: MediaMTXEvent.RtmpPublishDiagnostic): Boolean =
-    event.phase == "publisher_inactive" && !event.publisherConnId.isNullOrBlank()
+internal fun shouldStopStreamForRtmpDiagnostic(event: MediaMTXEvent.RtmpPublishDiagnostic): Boolean {
+    if (org.ncssar.rid2caltopo.core.CoreFlags.mediamtx) {
+        org.ncssar.rid2caltopo.core.R2cNative.mediamtxShouldStopForRtmpDiagnostic(event.phase, event.publisherConnId)?.let { return it }
+    }
+    return event.phase == "publisher_inactive" && !event.publisherConnId.isNullOrBlank()
+}

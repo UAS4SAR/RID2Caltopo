@@ -19,6 +19,9 @@ internal object BadTilePolicy {
 
     fun isHashBlocked(context: Context, hash: String): Boolean {
         if (hash.isBlank()) return false
+        if (org.ncssar.rid2caltopo.core.CoreFlags.tileCache) {
+            org.ncssar.rid2caltopo.core.R2cNative.tileHashBlocked(hash, blockedHashes(context).toList())?.let { return it }
+        }
         return blockedHashes(context).contains(hash)
     }
 

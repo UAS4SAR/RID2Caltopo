@@ -87,6 +87,7 @@ public struct MapCoverageLegendInfo: Equatable, Sendable {
 public enum MapCoverageUnits {
     /// Cell size in preferred units, matching the app's length formatting (whole units), e.g. "16 ft" or "5 m".
     public static func cellSize(_ meters: Double, imperial: Bool) -> String {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageCellSizeText(meters: meters, imperial: imperial) { return rust }
         let v = imperial ? meters / 0.3048 : meters
         return "\(Int(v.rounded())) \(imperial ? "ft" : "m")"
     }
@@ -105,6 +106,7 @@ public enum MapCoverageLegend {
 
     /// Picks an integer upscale so small grids become legible, keeping the image within `maxDim`.
     public static func chooseCellPx(gridW: Int, gridH: Int, maxDim: Int) -> Int {
+        if CoreFlags.mapCoverage, let rust = R2cNative.coverageChooseCellPx(gridW: gridW, gridH: gridH, maxDim: maxDim) { return rust }
         var k = 1
         let largest = max(gridW, gridH)
         while k < maxCellPx && largest * (k + 1) <= targetGridPx { k += 1 }

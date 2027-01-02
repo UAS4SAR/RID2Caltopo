@@ -261,7 +261,16 @@ final class AppleNotamCenter: ObservableObject {
             radiusStatuteMiles: radiusStatuteMiles
         )
         let updated = successfulAt ?? state.lastUpdated
-        let stale = updated.map { Date().timeIntervalSince($0) > Double(max(refreshIntervalSeconds * 2, 600)) } ?? false
+        let stale: Bool
+        if CoreFlags.notam, let updated, let rust = R2cNative.notamIsStale(
+            lastSuccessfulAtMs: Int64(updated.timeIntervalSince1970 * 1000),
+            nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+            refreshIntervalSeconds: Int32(refreshIntervalSeconds)
+        ) {
+            stale = rust
+        } else {
+            stale = updated.map { Date().timeIntervalSince($0) > Double(max(refreshIntervalSeconds * 2, 600)) } ?? false
+        }
         state = AppleNotamState(
             visible: enabled,
             enabled: enabled,

@@ -394,7 +394,13 @@ object BtrxReadiness {
             if (o.result == RESULT_FAIL) fails += item
             else if (o.result == RESULT_ADVISORY) advisories += item
         }
-        val ready = fails.isEmpty()
+        var ready = fails.isEmpty()
+        if (org.ncssar.rid2caltopo.core.CoreFlags.btrxProtocol) {
+            org.ncssar.rid2caltopo.core.R2cNative.readinessEvaluate(
+                input.deskReady, input.paired, input.pairedAgeMs, input.droneBuild, input.deskBuild,
+                input.steerAgeS, input.healthImuOk, input.healthImuMissing, input.droneHealthAgeS,
+            )?.let { rust -> if (!rust.ready) ready = false }
+        }
         val inFlight = if (input.airborne) {
             advisories.firstOrNull { it.id == ID_IMU_ROLL } ?: advisories.firstOrNull { it.id == ID_IMU_COMPASS_LIVE }
         } else null

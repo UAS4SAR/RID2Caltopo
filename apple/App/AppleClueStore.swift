@@ -1061,7 +1061,12 @@ final class AppleClueStore: ObservableObject {
                     }
                     try? await self.persistIndex()
                     self.updateStatus()
-                    let delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                    let delay: Double
+                    if CoreFlags.clues, let rust = R2cNative.clueBackoffDelayMs(Int32(max(attempts - 1, 0))) {
+                        delay = Double(rust) / 1_000.0
+                    } else {
+                        delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                    }
                     AppleLog.warning(
                         "Clue",
                         "Clue upload failed id=\(id) attempt=\(attempts) retry=\(Int(delay))s error=\(token)"
@@ -1109,7 +1114,12 @@ final class AppleClueStore: ObservableObject {
                         }
                         try? await self.persistIndex()
                         self.updateStatus()
-                        let delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                        let delay: Double
+                        if CoreFlags.clues, let rust = R2cNative.clueBackoffDelayMs(Int32(max(attempts - 1, 0))) {
+                            delay = Double(rust) / 1_000.0
+                        } else {
+                            delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                        }
                         AppleLog.warning(
                             "Clue",
                             "Clue upload failed id=\(id) attempt=\(attempts) retry=\(Int(delay))s error=\(message)"
@@ -1124,7 +1134,12 @@ final class AppleClueStore: ObservableObject {
                     }
                     try? await self.persistIndex()
                     self.updateStatus()
-                    let delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                    let delay: Double
+                    if CoreFlags.clues, let rust = R2cNative.clueBackoffDelayMs(Int32(max(attempts - 1, 0))) {
+                        delay = Double(rust) / 1_000.0
+                    } else {
+                        delay = min(60.0, 2.0 * pow(2.0, Double(max(attempts - 1, 0))))
+                    }
                     AppleLog.warning(
                         "Clue",
                         "Clue upload failed id=\(id) attempt=\(attempts) retry=\(Int(delay))s error=\(error.localizedDescription)"
