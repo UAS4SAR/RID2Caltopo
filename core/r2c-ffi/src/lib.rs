@@ -1334,46 +1334,50 @@ pub fn tracker_encode_heartbeat(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn tracker_encode_sighting(
-    first: bool,
-    map_id: String,
-    zone_id: String,
-    name: String,
-    remote_id: String,
-    mapped_id: String,
-    track_label: String,
-    drone_ts: i64,
-    lat: Option<f64>,
-    lon: Option<f64>,
-    alt_m: Option<f64>,
-    distance_m: Option<f64>,
-    heading_deg: Option<f64>,
-    ground_speed_knots: Option<f64>,
-    vertical_rate_fpm: Option<f64>,
-    org: String,
-    model: String,
-    owner_name: String,
-) -> String {
+/// Packed sighting fields. One UniFFI record keeps the JNA call to a single
+/// `RustBuffer` so macOS arm64 hosts do not pass 18 by-value buffers.
+#[derive(Clone, Debug)]
+pub struct SightingEncode {
+    pub first: bool,
+    pub map_id: String,
+    pub zone_id: String,
+    pub name: String,
+    pub remote_id: String,
+    pub mapped_id: String,
+    pub track_label: String,
+    pub drone_ts: i64,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub alt_m: Option<f64>,
+    pub distance_m: Option<f64>,
+    pub heading_deg: Option<f64>,
+    pub ground_speed_knots: Option<f64>,
+    pub vertical_rate_fpm: Option<f64>,
+    pub org: String,
+    pub model: String,
+    pub owner_name: String,
+}
+
+pub fn tracker_encode_sighting(fields: SightingEncode) -> String {
     r2c_core::tracker_wire::encode_sighting(&r2c_core::tracker_wire::SightingFields {
-        first,
-        map_id: &map_id,
-        zone_id: &zone_id,
-        name: &name,
-        remote_id: &remote_id,
-        mapped_id: &mapped_id,
-        track_label: &track_label,
-        drone_ts,
-        lat,
-        lon,
-        alt_m,
-        distance_m,
-        heading_deg,
-        ground_speed_knots,
-        vertical_rate_fpm,
-        org: &org,
-        model: &model,
-        owner_name: &owner_name,
+        first: fields.first,
+        map_id: &fields.map_id,
+        zone_id: &fields.zone_id,
+        name: &fields.name,
+        remote_id: &fields.remote_id,
+        mapped_id: &fields.mapped_id,
+        track_label: &fields.track_label,
+        drone_ts: fields.drone_ts,
+        lat: fields.lat,
+        lon: fields.lon,
+        alt_m: fields.alt_m,
+        distance_m: fields.distance_m,
+        heading_deg: fields.heading_deg,
+        ground_speed_knots: fields.ground_speed_knots,
+        vertical_rate_fpm: fields.vertical_rate_fpm,
+        org: &fields.org,
+        model: &fields.model,
+        owner_name: &fields.owner_name,
     })
 }
 

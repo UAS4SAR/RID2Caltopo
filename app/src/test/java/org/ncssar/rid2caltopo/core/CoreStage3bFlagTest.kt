@@ -12,8 +12,8 @@ import org.ncssar.rid2caltopo.coverage.MapCoverageSettings
 class CoreStage3bFlagTest {
     @Test fun shippingDefaultsKeepLegacyDecisions() {
         CoreFlags.resetToShippingDefaults()
-        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.btrxProtocol)
-        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.mapCoverage)
+        assertEquals(CoreFlags.runModeEnables("btrxProtocol"), CoreFlags.btrxProtocol)
+        assertEquals(CoreFlags.runModeEnables("mapCoverage"), CoreFlags.mapCoverage)
         assertEquals(BtrxPinpoint.Arrow.LEFT, BtrxPinpoint.arrowOf(10.0))
         assertEquals(5, BtrxPinpoint.barsOf(-70.0))
     }

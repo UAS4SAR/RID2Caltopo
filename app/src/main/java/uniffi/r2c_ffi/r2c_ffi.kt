@@ -1710,7 +1710,7 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_encode_hello(`mapId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`deviceModel`: RustBuffer.ByValue,`platform`: RustBuffer.ByValue,`lat`: RustBuffer.ByValue,`lon`: RustBuffer.ByValue,`appVersion`: RustBuffer.ByValue,`appVersionCode`: Long,`functionalityRelease`: Long,`caltopoRttMs`: Long,`btrxActive`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    fun uniffi_r2c_ffi_fn_func_tracker_encode_sighting(`first`: Byte,`mapId`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`remoteId`: RustBuffer.ByValue,`mappedId`: RustBuffer.ByValue,`trackLabel`: RustBuffer.ByValue,`droneTs`: Long,`lat`: RustBuffer.ByValue,`lon`: RustBuffer.ByValue,`altM`: RustBuffer.ByValue,`distanceM`: RustBuffer.ByValue,`headingDeg`: RustBuffer.ByValue,`groundSpeedKnots`: RustBuffer.ByValue,`verticalRateFpm`: RustBuffer.ByValue,`org`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,`ownerName`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_r2c_ffi_fn_func_tracker_encode_sighting(`fields`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_r2c_ffi_fn_func_tracker_enrollment_reauth_url(`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -2809,7 +2809,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_hello() != 51576.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 14681.toShort()) {
+    if (lib.uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 16369.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url() != 46836.toShort()) {
@@ -5355,6 +5355,102 @@ public object FfiConverterTypeSessionIgnoreOut: FfiConverterRustBuffer<SessionIg
             FfiConverterUByte.write(value.`ttlMin`, buf)
             FfiConverterSequenceUShort.write(value.`ids`, buf)
             FfiConverterBoolean.write(value.`voRemove`, buf)
+    }
+}
+
+
+
+data class SightingEncode (
+    var `first`: kotlin.Boolean, 
+    var `mapId`: kotlin.String, 
+    var `zoneId`: kotlin.String, 
+    var `name`: kotlin.String, 
+    var `remoteId`: kotlin.String, 
+    var `mappedId`: kotlin.String, 
+    var `trackLabel`: kotlin.String, 
+    var `droneTs`: kotlin.Long, 
+    var `lat`: kotlin.Double?, 
+    var `lon`: kotlin.Double?, 
+    var `altM`: kotlin.Double?, 
+    var `distanceM`: kotlin.Double?, 
+    var `headingDeg`: kotlin.Double?, 
+    var `groundSpeedKnots`: kotlin.Double?, 
+    var `verticalRateFpm`: kotlin.Double?, 
+    var `org`: kotlin.String, 
+    var `model`: kotlin.String, 
+    var `ownerName`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSightingEncode: FfiConverterRustBuffer<SightingEncode> {
+    override fun read(buf: ByteBuffer): SightingEncode {
+        return SightingEncode(
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SightingEncode) = (
+            FfiConverterBoolean.allocationSize(value.`first`) +
+            FfiConverterString.allocationSize(value.`mapId`) +
+            FfiConverterString.allocationSize(value.`zoneId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`remoteId`) +
+            FfiConverterString.allocationSize(value.`mappedId`) +
+            FfiConverterString.allocationSize(value.`trackLabel`) +
+            FfiConverterLong.allocationSize(value.`droneTs`) +
+            FfiConverterOptionalDouble.allocationSize(value.`lat`) +
+            FfiConverterOptionalDouble.allocationSize(value.`lon`) +
+            FfiConverterOptionalDouble.allocationSize(value.`altM`) +
+            FfiConverterOptionalDouble.allocationSize(value.`distanceM`) +
+            FfiConverterOptionalDouble.allocationSize(value.`headingDeg`) +
+            FfiConverterOptionalDouble.allocationSize(value.`groundSpeedKnots`) +
+            FfiConverterOptionalDouble.allocationSize(value.`verticalRateFpm`) +
+            FfiConverterString.allocationSize(value.`org`) +
+            FfiConverterString.allocationSize(value.`model`) +
+            FfiConverterString.allocationSize(value.`ownerName`)
+    )
+
+    override fun write(value: SightingEncode, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`first`, buf)
+            FfiConverterString.write(value.`mapId`, buf)
+            FfiConverterString.write(value.`zoneId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`remoteId`, buf)
+            FfiConverterString.write(value.`mappedId`, buf)
+            FfiConverterString.write(value.`trackLabel`, buf)
+            FfiConverterLong.write(value.`droneTs`, buf)
+            FfiConverterOptionalDouble.write(value.`lat`, buf)
+            FfiConverterOptionalDouble.write(value.`lon`, buf)
+            FfiConverterOptionalDouble.write(value.`altM`, buf)
+            FfiConverterOptionalDouble.write(value.`distanceM`, buf)
+            FfiConverterOptionalDouble.write(value.`headingDeg`, buf)
+            FfiConverterOptionalDouble.write(value.`groundSpeedKnots`, buf)
+            FfiConverterOptionalDouble.write(value.`verticalRateFpm`, buf)
+            FfiConverterString.write(value.`org`, buf)
+            FfiConverterString.write(value.`model`, buf)
+            FfiConverterString.write(value.`ownerName`, buf)
     }
 }
 
@@ -8505,11 +8601,11 @@ public object FfiConverterSequenceTypeRotationLink: FfiConverterRustBuffer<List<
     )
     }
     
- fun `trackerEncodeSighting`(`first`: kotlin.Boolean, `mapId`: kotlin.String, `zoneId`: kotlin.String, `name`: kotlin.String, `remoteId`: kotlin.String, `mappedId`: kotlin.String, `trackLabel`: kotlin.String, `droneTs`: kotlin.Long, `lat`: kotlin.Double?, `lon`: kotlin.Double?, `altM`: kotlin.Double?, `distanceM`: kotlin.Double?, `headingDeg`: kotlin.Double?, `groundSpeedKnots`: kotlin.Double?, `verticalRateFpm`: kotlin.Double?, `org`: kotlin.String, `model`: kotlin.String, `ownerName`: kotlin.String): kotlin.String {
+ fun `trackerEncodeSighting`(`fields`: SightingEncode): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_r2c_ffi_fn_func_tracker_encode_sighting(
-        FfiConverterBoolean.lower(`first`),FfiConverterString.lower(`mapId`),FfiConverterString.lower(`zoneId`),FfiConverterString.lower(`name`),FfiConverterString.lower(`remoteId`),FfiConverterString.lower(`mappedId`),FfiConverterString.lower(`trackLabel`),FfiConverterLong.lower(`droneTs`),FfiConverterOptionalDouble.lower(`lat`),FfiConverterOptionalDouble.lower(`lon`),FfiConverterOptionalDouble.lower(`altM`),FfiConverterOptionalDouble.lower(`distanceM`),FfiConverterOptionalDouble.lower(`headingDeg`),FfiConverterOptionalDouble.lower(`groundSpeedKnots`),FfiConverterOptionalDouble.lower(`verticalRateFpm`),FfiConverterString.lower(`org`),FfiConverterString.lower(`model`),FfiConverterString.lower(`ownerName`),_status)
+        FfiConverterTypeSightingEncode.lower(`fields`),_status)
 }
     )
     }

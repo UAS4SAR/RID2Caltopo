@@ -493,4 +493,57 @@ mod tests {
         assert!(sighting_throttled(false, Some(1000), 2000, 3000));
         assert!(!sighting_throttled(true, Some(1000), 2000, 3000));
     }
+
+    #[test]
+    fn sighting_omits_missing_and_non_finite_numbers() {
+        let first = encode_sighting(&SightingFields {
+            first: true,
+            map_id: "MAP1",
+            zone_id: "zone-alpha",
+            name: "Alpha",
+            remote_id: "DRONE1",
+            mapped_id: "1sar7DjMn4Pr",
+            track_label: "1sar7DjMn4Pr",
+            drone_ts: 1_710_000_001_000,
+            lat: Some(f64::NAN),
+            lon: None,
+            alt_m: Some(f64::INFINITY),
+            distance_m: Some(50.0),
+            heading_deg: Some(92.0),
+            ground_speed_knots: None,
+            vertical_rate_fpm: None,
+            org: "NCSSAR",
+            model: "DJI Mini 4 Pro",
+            owner_name: "1sar7",
+        });
+        assert!(first.contains("\"type\":\"first_sighting\""));
+        assert!(!first.contains("\"lat\""));
+        assert!(!first.contains("\"lng\""));
+        assert!(!first.contains("\"altM\""));
+        assert!(first.contains("\"distanceFromZoneM\":50"));
+        assert!(!first.contains("telemetry"));
+        let update = encode_sighting(&SightingFields {
+            first: false,
+            map_id: "MAP1",
+            zone_id: "zone-alpha",
+            name: "Alpha",
+            remote_id: "DRONE1",
+            mapped_id: "1sar7DjMn4Pr",
+            track_label: "1sar7DjMn4Pr",
+            drone_ts: 1_710_000_001_000,
+            lat: Some(39.2),
+            lon: Some(-104.3),
+            alt_m: None,
+            distance_m: None,
+            heading_deg: Some(f64::NAN),
+            ground_speed_knots: Some(20.0),
+            vertical_rate_fpm: None,
+            org: "",
+            model: "",
+            owner_name: "",
+        });
+        assert!(update.contains("\"lat\":39.2"));
+        assert!(!update.contains("headingDeg"));
+        assert!(update.contains("\"groundSpeedKnots\":20"));
+    }
 }

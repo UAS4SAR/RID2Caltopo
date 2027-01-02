@@ -4,8 +4,10 @@ package org.ncssar.rid2caltopo.core
  * Per-module shared-core flags. Every flag defaults to the existing Kotlin path
  * so shipping behavior does not change. Developer Tools can override later.
  *
- * Test-only: set environment variable `R2C_CORE_ALL_FLAGS=1` to run a suite with
- * every module flag on. [resetToShippingDefaults] restores that same run mode.
+ * Test-only:
+ * - `R2C_CORE_ALL_FLAGS=1` turns every module flag on.
+ * - `R2C_CORE_FLAGS=btrxDisplayGate,btrxFits,btrxSearcher,btrxProtocol` turns on
+ *   only the named modules. [resetToShippingDefaults] restores that same run mode.
  */
 object CoreFlags {
     @JvmField @Volatile var ping: Boolean = false
@@ -31,6 +33,25 @@ object CoreFlags {
     @JvmStatic
     fun allFlagsRequested(): Boolean =
         System.getenv("R2C_CORE_ALL_FLAGS") == "1" || System.getProperty("r2c.core.allFlags") == "true"
+
+    @JvmStatic
+    fun requestedFlagNames(): Set<String> {
+        if (allFlagsRequested()) {
+            return setOf(
+                "ping", "btrxDisplayGate", "btrxFits", "btrxSearcher", "btrxProtocol",
+                "mapCoverage", "tileCache", "tracker", "clues", "caltopo", "remoteId",
+                "notam", "config", "alerts", "mediamtx",
+            )
+        }
+        val raw = System.getenv("R2C_CORE_FLAGS") ?: System.getProperty("r2c.core.flags") ?: ""
+        return raw.split(',', ' ', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
+    @JvmStatic
+    fun runModeEnables(name: String): Boolean = requestedFlagNames().contains(name)
 
     @JvmStatic
     fun enableAll() {
@@ -71,6 +92,22 @@ object CoreFlags {
     }
 
     private fun applyRunMode() {
-        if (allFlagsRequested()) enableAll()
+        val names = requestedFlagNames()
+        if (names.isEmpty()) return
+        ping = names.contains("ping")
+        btrxDisplayGate = names.contains("btrxDisplayGate")
+        btrxFits = names.contains("btrxFits")
+        btrxSearcher = names.contains("btrxSearcher")
+        btrxProtocol = names.contains("btrxProtocol")
+        mapCoverage = names.contains("mapCoverage")
+        tileCache = names.contains("tileCache")
+        tracker = names.contains("tracker")
+        clues = names.contains("clues")
+        caltopo = names.contains("caltopo")
+        remoteId = names.contains("remoteId")
+        notam = names.contains("notam")
+        config = names.contains("config")
+        alerts = names.contains("alerts")
+        mediamtx = names.contains("mediamtx")
     }
 }

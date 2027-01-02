@@ -196,6 +196,8 @@ These decisions override the open questions above for the migration work that fo
 - Goal is identical behavior and UI on both platforms.
 - Keep every stage shippable behind its per-module flag (legacy path remains the default until a flag is turned on).
 - **Flags-on tests:** set `R2C_CORE_ALL_FLAGS=1` to run the Android and Swift suites with every core flag on. Unset, the suites stay on the shipping legacy path. Report both results.
+- **BTRX flight-test subset:** `R2C_CORE_FLAGS=btrxDisplayGate,btrxFits,btrxSearcher,btrxProtocol` turns on only those four modules.
+- **Mac Android host build:** if Gradle leaves `ANDROID_NDK_HOME` empty, `core/scripts/build-android.sh` uses the newest `$SDK/ndk/<version>` from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `local.properties` `sdk.dir`. A full Kotlin recompile needs `-Xmx8g` (`org.gradle.jvmargs` / `kotlin.daemon.jvmargs`).
 - **Versioning (Ken, Jan 1 2027):** 2.7.0 (501) was the last public release. All private test builds stay at **2.7.0 (502)**. Android `versionName` / `versionCode` and Apple `MARKETING_VERSION` / `CFBundleVersion` (`CURRENT_PROJECT_VERSION`) stay 2.7.0 and 502. Do not bump the build number for test builds.
 - Ken is available about another week from Jan 1 2027. Stages that pass replay testing may be installed on tablets for flight tests. Until a stage is ready for that, keep going through replay.
 - **Standing parity rule:** whenever the Android and iPad implementations differ and Ken has not decided otherwise, port **Android's** behavior into the Rust core (Android has had the most field testing). Record each such choice in §7.
@@ -247,3 +249,6 @@ Stage 8 starts with CalTopo Map Browser credential selection behind `core.caltop
 | 2027-01-01 | Land chip order | Apple checks waiting-for-location before loading; Android checks loading first | Android | Flag-on land chip checks loading first |
 | 2027-01-01 | Remote ID sentinels | Apple treats unavailable direction and speed as missing; Android always converts the raw fields | Android | Flag-on decode uses the Android conversions |
 | 2027-01-01 | MediaMTX log parser | Apple parser is a thinner subset without Android handoff suppression | Android | Flag-on parse uses the Android MediaMtxLogParser rules |
+| 2027-01-02 | Tracker missing coordinates | iPad hello/heartbeat write JSON `null` so a tracker clears the last fix; Android `putFinite` omits the keys | Android | Flag-on wire JSON omits missing or non-finite coordinates. Flags-off iPad still writes `null`. |
+| 2027-01-02 | Tracker first_sighting telemetry | iPad first_sighting includes a telemetry object; Android first_sighting does not | Android | Flag-on first_sighting has no telemetry. Heading stays on later sightings. |
+| 2027-01-02 | Config apply without app version | iPad `shouldApply` skips the app-version check when the caller omits the current version; Android always compares | iPad adapter | The Swift wrapper keeps that skip when `currentAppVersion` is nil. A provided version still uses the Android comparison. |

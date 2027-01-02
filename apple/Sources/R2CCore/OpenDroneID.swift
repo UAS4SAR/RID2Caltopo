@@ -445,5 +445,4 @@ public enum OpenDroneIDParser {
             return nil
         }
     }
-    }
 }

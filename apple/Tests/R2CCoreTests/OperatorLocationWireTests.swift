@@ -9,8 +9,14 @@ private let consentWireClient = TrackerCoordinationClient(mapID: "MAP", zoneID: 
     for data in [try TrackerCoordinationWire.hello(client: consentWireClient, position: position),
                  try TrackerCoordinationWire.heartbeat(client: consentWireClient, position: position, sequence: 9)] {
         let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(payload["lat"] is NSNull)
-        #expect(payload["lng"] is NSNull)
+        if CoreFlags.tracker {
+            // Android putFinite omits missing coordinates. Flag-on wire JSON follows that.
+            #expect(payload["lat"] == nil)
+            #expect(payload["lng"] == nil)
+        } else {
+            #expect(payload["lat"] is NSNull)
+            #expect(payload["lng"] is NSNull)
+        }
         #expect(payload["caltopoRttMs"] as? Int == 750)
         #expect(payload["zoneId"] as? String == "zone")
     }
@@ -30,7 +36,13 @@ private let consentWireClient = TrackerCoordinationClient(mapID: "MAP", zoneID: 
                      .init(latitude: 39, longitude: 181)] {
         let data = try TrackerCoordinationWire.hello(client: consentWireClient, position: position)
         let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(payload["lat"] is NSNull)
-        #expect(payload["lng"] is NSNull)
+        if CoreFlags.tracker {
+            // Position already drops a partial or invalid pair. Android then omits the keys.
+            #expect(payload["lat"] == nil)
+            #expect(payload["lng"] == nil)
+        } else {
+            #expect(payload["lat"] is NSNull)
+            #expect(payload["lng"] is NSNull)
+        }
     }
 }

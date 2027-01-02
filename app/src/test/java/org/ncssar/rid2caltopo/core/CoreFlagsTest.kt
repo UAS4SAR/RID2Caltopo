@@ -9,10 +9,9 @@ import org.ncssar.rid2caltopo.btrx.BtrxEstimateDisplayGate
 class CoreFlagsTest {
     @Test fun shippingDefaultsKeepLegacyPath() {
         CoreFlags.resetToShippingDefaults()
-        val expected = CoreFlags.allFlagsRequested()
-        assertEquals(expected, CoreFlags.ping)
-        assertEquals(expected, CoreFlags.btrxDisplayGate)
-        assertEquals(expected, CoreFlags.mapCoverage)
+        assertEquals(CoreFlags.runModeEnables("ping"), CoreFlags.ping)
+        assertEquals(CoreFlags.runModeEnables("btrxDisplayGate"), CoreFlags.btrxDisplayGate)
+        assertEquals(CoreFlags.runModeEnables("mapCoverage"), CoreFlags.mapCoverage)
     }
 
     @Test fun displayGateLegacyUnchangedWhenFlagOff() {

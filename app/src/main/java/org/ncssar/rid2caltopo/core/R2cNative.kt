@@ -284,14 +284,32 @@ object R2cNative {
         uniffi.r2c_ffi.trackerEncodeHeartbeat(seq, mapId, zoneId, name, lat, lon, caltopoRttMs, btrxActive)
     }
     fun trackerEncodeSighting(
-        first: Boolean, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String,
-        trackLabel: String, droneTs: Long, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?,
+        first: Boolean, mapId: String?, zoneId: String?, name: String?, remoteId: String?, mappedId: String?,
+        trackLabel: String?, droneTs: Long, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?,
         headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?,
-        org: String, model: String, ownerName: String,
+        org: String?, model: String?, ownerName: String?,
     ): String? = call {
         uniffi.r2c_ffi.trackerEncodeSighting(
-            first, mapId, zoneId, name, remoteId, mappedId, trackLabel, droneTs, lat, lon, altM, distanceM,
-            headingDeg, groundSpeedKnots, verticalRateFpm, org, model, ownerName,
+            uniffi.r2c_ffi.SightingEncode(
+                first,
+                mapId.orEmpty(),
+                zoneId.orEmpty(),
+                name.orEmpty(),
+                remoteId.orEmpty(),
+                mappedId.orEmpty(),
+                trackLabel.orEmpty(),
+                droneTs,
+                lat,
+                lon,
+                altM,
+                distanceM,
+                headingDeg,
+                groundSpeedKnots,
+                verticalRateFpm,
+                org.orEmpty(),
+                model.orEmpty(),
+                ownerName.orEmpty(),
+            ),
         )
     }
     fun trackerDecodeHelloAck(json: String): uniffi.r2c_ffi.HelloAck? =

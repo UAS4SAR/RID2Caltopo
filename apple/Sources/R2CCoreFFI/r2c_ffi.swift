@@ -3716,6 +3716,200 @@ public func FfiConverterTypeSessionIgnoreOut_lower(_ value: SessionIgnoreOut) ->
 }
 
 
+public struct SightingEncode {
+    public var first: Bool
+    public var mapId: String
+    public var zoneId: String
+    public var name: String
+    public var remoteId: String
+    public var mappedId: String
+    public var trackLabel: String
+    public var droneTs: Int64
+    public var lat: Double?
+    public var lon: Double?
+    public var altM: Double?
+    public var distanceM: Double?
+    public var headingDeg: Double?
+    public var groundSpeedKnots: Double?
+    public var verticalRateFpm: Double?
+    public var org: String
+    public var model: String
+    public var ownerName: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(first: Bool, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String, trackLabel: String, droneTs: Int64, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?, headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?, org: String, model: String, ownerName: String) {
+        self.first = first
+        self.mapId = mapId
+        self.zoneId = zoneId
+        self.name = name
+        self.remoteId = remoteId
+        self.mappedId = mappedId
+        self.trackLabel = trackLabel
+        self.droneTs = droneTs
+        self.lat = lat
+        self.lon = lon
+        self.altM = altM
+        self.distanceM = distanceM
+        self.headingDeg = headingDeg
+        self.groundSpeedKnots = groundSpeedKnots
+        self.verticalRateFpm = verticalRateFpm
+        self.org = org
+        self.model = model
+        self.ownerName = ownerName
+    }
+}
+
+
+
+extension SightingEncode: Equatable, Hashable {
+    public static func ==(lhs: SightingEncode, rhs: SightingEncode) -> Bool {
+        if lhs.first != rhs.first {
+            return false
+        }
+        if lhs.mapId != rhs.mapId {
+            return false
+        }
+        if lhs.zoneId != rhs.zoneId {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.remoteId != rhs.remoteId {
+            return false
+        }
+        if lhs.mappedId != rhs.mappedId {
+            return false
+        }
+        if lhs.trackLabel != rhs.trackLabel {
+            return false
+        }
+        if lhs.droneTs != rhs.droneTs {
+            return false
+        }
+        if lhs.lat != rhs.lat {
+            return false
+        }
+        if lhs.lon != rhs.lon {
+            return false
+        }
+        if lhs.altM != rhs.altM {
+            return false
+        }
+        if lhs.distanceM != rhs.distanceM {
+            return false
+        }
+        if lhs.headingDeg != rhs.headingDeg {
+            return false
+        }
+        if lhs.groundSpeedKnots != rhs.groundSpeedKnots {
+            return false
+        }
+        if lhs.verticalRateFpm != rhs.verticalRateFpm {
+            return false
+        }
+        if lhs.org != rhs.org {
+            return false
+        }
+        if lhs.model != rhs.model {
+            return false
+        }
+        if lhs.ownerName != rhs.ownerName {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(first)
+        hasher.combine(mapId)
+        hasher.combine(zoneId)
+        hasher.combine(name)
+        hasher.combine(remoteId)
+        hasher.combine(mappedId)
+        hasher.combine(trackLabel)
+        hasher.combine(droneTs)
+        hasher.combine(lat)
+        hasher.combine(lon)
+        hasher.combine(altM)
+        hasher.combine(distanceM)
+        hasher.combine(headingDeg)
+        hasher.combine(groundSpeedKnots)
+        hasher.combine(verticalRateFpm)
+        hasher.combine(org)
+        hasher.combine(model)
+        hasher.combine(ownerName)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSightingEncode: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SightingEncode {
+        return
+            try SightingEncode(
+                first: FfiConverterBool.read(from: &buf), 
+                mapId: FfiConverterString.read(from: &buf), 
+                zoneId: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                remoteId: FfiConverterString.read(from: &buf), 
+                mappedId: FfiConverterString.read(from: &buf), 
+                trackLabel: FfiConverterString.read(from: &buf), 
+                droneTs: FfiConverterInt64.read(from: &buf), 
+                lat: FfiConverterOptionDouble.read(from: &buf), 
+                lon: FfiConverterOptionDouble.read(from: &buf), 
+                altM: FfiConverterOptionDouble.read(from: &buf), 
+                distanceM: FfiConverterOptionDouble.read(from: &buf), 
+                headingDeg: FfiConverterOptionDouble.read(from: &buf), 
+                groundSpeedKnots: FfiConverterOptionDouble.read(from: &buf), 
+                verticalRateFpm: FfiConverterOptionDouble.read(from: &buf), 
+                org: FfiConverterString.read(from: &buf), 
+                model: FfiConverterString.read(from: &buf), 
+                ownerName: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SightingEncode, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.first, into: &buf)
+        FfiConverterString.write(value.mapId, into: &buf)
+        FfiConverterString.write(value.zoneId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.remoteId, into: &buf)
+        FfiConverterString.write(value.mappedId, into: &buf)
+        FfiConverterString.write(value.trackLabel, into: &buf)
+        FfiConverterInt64.write(value.droneTs, into: &buf)
+        FfiConverterOptionDouble.write(value.lat, into: &buf)
+        FfiConverterOptionDouble.write(value.lon, into: &buf)
+        FfiConverterOptionDouble.write(value.altM, into: &buf)
+        FfiConverterOptionDouble.write(value.distanceM, into: &buf)
+        FfiConverterOptionDouble.write(value.headingDeg, into: &buf)
+        FfiConverterOptionDouble.write(value.groundSpeedKnots, into: &buf)
+        FfiConverterOptionDouble.write(value.verticalRateFpm, into: &buf)
+        FfiConverterString.write(value.org, into: &buf)
+        FfiConverterString.write(value.model, into: &buf)
+        FfiConverterString.write(value.ownerName, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSightingEncode_lift(_ buf: RustBuffer) throws -> SightingEncode {
+    return try FfiConverterTypeSightingEncode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSightingEncode_lower(_ value: SightingEncode) -> RustBuffer {
+    return FfiConverterTypeSightingEncode.lower(value)
+}
+
+
 public struct ZoomRange {
     public var minZoom: Int32
     public var maxZoom: Int32
@@ -6939,27 +7133,10 @@ public func trackerEncodeHello(mapId: String, zoneId: String, name: String, devi
     )
 })
 }
-public func trackerEncodeSighting(first: Bool, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String, trackLabel: String, droneTs: Int64, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?, headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?, org: String, model: String, ownerName: String) -> String {
+public func trackerEncodeSighting(fields: SightingEncode) -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_r2c_ffi_fn_func_tracker_encode_sighting(
-        FfiConverterBool.lower(first),
-        FfiConverterString.lower(mapId),
-        FfiConverterString.lower(zoneId),
-        FfiConverterString.lower(name),
-        FfiConverterString.lower(remoteId),
-        FfiConverterString.lower(mappedId),
-        FfiConverterString.lower(trackLabel),
-        FfiConverterInt64.lower(droneTs),
-        FfiConverterOptionDouble.lower(lat),
-        FfiConverterOptionDouble.lower(lon),
-        FfiConverterOptionDouble.lower(altM),
-        FfiConverterOptionDouble.lower(distanceM),
-        FfiConverterOptionDouble.lower(headingDeg),
-        FfiConverterOptionDouble.lower(groundSpeedKnots),
-        FfiConverterOptionDouble.lower(verticalRateFpm),
-        FfiConverterString.lower(org),
-        FfiConverterString.lower(model),
-        FfiConverterString.lower(ownerName),$0
+        FfiConverterTypeSightingEncode.lower(fields),$0
     )
 })
 }
@@ -7646,7 +7823,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_r2c_ffi_checksum_func_tracker_encode_hello() != 51576) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 14681) {
+    if (uniffi_r2c_ffi_checksum_func_tracker_encode_sighting() != 16369) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_r2c_ffi_checksum_func_tracker_enrollment_reauth_url() != 46836) {

@@ -3,7 +3,8 @@ import Foundation
 /// Per-module shared-core flags. Every flag defaults to the existing Swift path.
 ///
 /// Test-only: set environment variable `R2C_CORE_ALL_FLAGS=1` to run a suite with
-/// every module flag on. `resetToShippingDefaults` restores that same run mode.
+/// every module flag on. `R2C_CORE_FLAGS` is a comma-separated list of module
+/// names for a subset run. `resetToShippingDefaults` restores that same run mode.
 public enum CoreFlags {
     nonisolated(unsafe) private static var pingStorage = false
     nonisolated(unsafe) private static var btrxDisplayGateStorage = false
@@ -87,6 +88,22 @@ public enum CoreFlags {
         ProcessInfo.processInfo.environment["R2C_CORE_ALL_FLAGS"] == "1"
     }
 
+    public static func requestedFlagNames() -> Set<String> {
+        if allFlagsRequested() {
+            return [
+                "ping", "btrxDisplayGate", "btrxFits", "btrxSearcher", "btrxProtocol",
+                "mapCoverage", "tileCache", "tracker", "clues", "caltopo", "remoteId",
+                "notam", "config", "alerts", "mediamtx",
+            ]
+        }
+        let raw = ProcessInfo.processInfo.environment["R2C_CORE_FLAGS"] ?? ""
+        return Set(raw.split { $0 == "," || $0 == " " || $0 == ";" }.map(String.init).filter { !$0.isEmpty })
+    }
+
+    public static func runModeEnables(_ name: String) -> Bool {
+        requestedFlagNames().contains(name)
+    }
+
     public static func enableAll() {
         pingStorage = true
         btrxDisplayGateStorage = true
@@ -122,16 +139,32 @@ public enum CoreFlags {
         alertsStorage = false
         mediamtxStorage = false
         appliedLaunchOverrides = true
-        if allFlagsRequested() {
-            enableAll()
-        }
+        applyRequestedFlags()
     }
 
     private static func applyLaunchOverridesIfNeeded() {
         guard !appliedLaunchOverrides else { return }
         appliedLaunchOverrides = true
-        if allFlagsRequested() {
-            enableAll()
-        }
+        applyRequestedFlags()
+    }
+
+    private static func applyRequestedFlags() {
+        let names = requestedFlagNames()
+        guard !names.isEmpty else { return }
+        pingStorage = names.contains("ping")
+        btrxDisplayGateStorage = names.contains("btrxDisplayGate")
+        btrxFitsStorage = names.contains("btrxFits")
+        btrxSearcherStorage = names.contains("btrxSearcher")
+        btrxProtocolStorage = names.contains("btrxProtocol")
+        mapCoverageStorage = names.contains("mapCoverage")
+        tileCacheStorage = names.contains("tileCache")
+        trackerStorage = names.contains("tracker")
+        cluesStorage = names.contains("clues")
+        caltopoStorage = names.contains("caltopo")
+        remoteIdStorage = names.contains("remoteId")
+        notamStorage = names.contains("notam")
+        configStorage = names.contains("config")
+        alertsStorage = names.contains("alerts")
+        mediamtxStorage = names.contains("mediamtx")
     }
 }

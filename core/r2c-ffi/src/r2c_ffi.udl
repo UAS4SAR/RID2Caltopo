@@ -83,7 +83,7 @@ namespace r2c_ffi {
     string? tracker_message_type(string json);
     string tracker_encode_hello(string map_id, string zone_id, string name, string device_model, string platform, f64? lat, f64? lon, string app_version, i64 app_version_code, i64 functionality_release, i64 caltopo_rtt_ms, boolean? btrx_active);
     string tracker_encode_heartbeat(i64 seq, string map_id, string zone_id, string name, f64? lat, f64? lon, i64 caltopo_rtt_ms, boolean? btrx_active);
-    string tracker_encode_sighting(boolean first, string map_id, string zone_id, string name, string remote_id, string mapped_id, string track_label, i64 drone_ts, f64? lat, f64? lon, f64? alt_m, f64? distance_m, f64? heading_deg, f64? ground_speed_knots, f64? vertical_rate_fpm, string org, string model, string owner_name);
+    string tracker_encode_sighting(SightingEncode fields);
     ClientMessage? tracker_decode_client_message(string json);
     HelloAck? tracker_decode_hello_ack(string json);
     HeartbeatAck? tracker_decode_heartbeat_ack(string json);
@@ -193,6 +193,27 @@ dictionary MarkerAfterDelete {
     boolean success;
     boolean needs_verify;
     boolean terminal_auth;
+};
+
+dictionary SightingEncode {
+    boolean first;
+    string map_id;
+    string zone_id;
+    string name;
+    string remote_id;
+    string mapped_id;
+    string track_label;
+    i64 drone_ts;
+    f64? lat;
+    f64? lon;
+    f64? alt_m;
+    f64? distance_m;
+    f64? heading_deg;
+    f64? ground_speed_knots;
+    f64? vertical_rate_fpm;
+    string org;
+    string model;
+    string owner_name;
 };
 
 dictionary ClientMessage {

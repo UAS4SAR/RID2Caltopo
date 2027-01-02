@@ -4643,7 +4643,12 @@ private func proximityDrone(
         Issue.record("Expected a wrapped Location payload")
         return
     }
-    #expect(wrapped.directionDegrees == nil)
+    if CoreFlags.remoteId {
+        // Android calcDirection/calcSpeed always convert the raw fields.
+        #expect(wrapped.directionDegrees == 361)
+    } else {
+        #expect(wrapped.directionDegrees == nil)
+    }
 
     let invalidSpeedAdvertisement = try OpenDroneIDParser.parseBluetoothServiceData(
         bluetoothServiceData(
@@ -4655,8 +4660,13 @@ private func proximityDrone(
         Issue.record("Expected an invalid-speed Location payload")
         return
     }
-    #expect(invalidSpeed.horizontalSpeedMetersPerSecond == nil)
-    #expect(invalidSpeed.verticalSpeedMetersPerSecond == nil)
+    if CoreFlags.remoteId {
+        #expect(invalidSpeed.horizontalSpeedMetersPerSecond == 63.75)
+        #expect(invalidSpeed.verticalSpeedMetersPerSecond == 63)
+    } else {
+        #expect(invalidSpeed.horizontalSpeedMetersPerSecond == nil)
+        #expect(invalidSpeed.verticalSpeedMetersPerSecond == nil)
+    }
 }
 
 @Test func packedBasicIDAndLocationProduceObservation() async throws {
@@ -6113,15 +6123,22 @@ private func proximityDrone(
     #expect(markerGeometry["type"] as? String == "Point")
     #expect(markerGeometry["coordinates"] as? [Double] == [-105.2, 39.1])
     #expect(markerProperties["class"] as? String == "Marker")
-    #expect(markerProperties["updated"] as? Int64 == 1_700_000_001_000)
     #expect(markerProperties["title"] as? String == "Clue One")
     #expect(markerProperties["marker-symbol"] as? String == "Drone")
     #expect(markerProperties["marker-color"] as? String == "#FF0000")
-    #expect(markerProperties["marker-size"] as? String == "1")
-    #expect(markerProperties["marker-visibility"] as? String == "visible")
     #expect(markerProperties["folderId"] as? String == "drone-folder")
     #expect(markerProperties["created"] as? Int64 == 1_700_000_000_000)
     #expect(markerProperties["description"] as? String == "Visible subject")
+    if CoreFlags.clues {
+        #expect(markerProperties["r2c-clue-id"] as? String == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        #expect(markerProperties["updated"] == nil)
+        #expect(markerProperties["marker-size"] == nil)
+        #expect(markerProperties["marker-visibility"] == nil)
+    } else {
+        #expect(markerProperties["updated"] as? Int64 == 1_700_000_001_000)
+        #expect(markerProperties["marker-size"] as? String == "1")
+        #expect(markerProperties["marker-visibility"] as? String == "visible")
+    }
 
     let mediaFields = decodeFormBody(try #require(requests[1].httpBody))
     let mediaJSON = try #require(mediaFields["json"]?.data(using: .utf8))
@@ -6149,10 +6166,16 @@ private func proximityDrone(
     #expect(linkProperties["description"] as? String == "Visible subject")
     #expect(linkProperties["parentId"] as? String == "Marker:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     #expect(linkProperties["backendMediaId"] as? String == "11111111-2222-3333-4444-555555555555")
-    #expect(linkProperties["heading"] is NSNull)
     #expect(linkProperties["marker-symbol"] as? String == "aperture")
-    #expect(linkProperties["marker-color"] as? String == "#FF00FF")
-    #expect(linkProperties["marker-size"] as? Int == 1)
+    if CoreFlags.clues {
+        #expect(linkProperties["heading"] == nil)
+        #expect(linkProperties["marker-color"] == nil)
+        #expect(linkProperties["marker-size"] == nil)
+    } else {
+        #expect(linkProperties["heading"] is NSNull)
+        #expect(linkProperties["marker-color"] as? String == "#FF00FF")
+        #expect(linkProperties["marker-size"] as? Int == 1)
+    }
 }
 
 @Test func mediaServerEventDecoderPreservesPublisherIdentity() throws {
@@ -6509,8 +6532,13 @@ private func bluetoothServiceData(message: [UInt8], counter: UInt8) -> Data {
     ))
     #expect(replacement["replaceConfirmedBy"] as? String == "zone-bravo")
     #expect((replacement["replaceConfirmedAtMs"] as? NSNumber)?.int64Value == 1_700_000_000_000)
-    let telemetry = first["telemetry"] as? [String: Any]
-    #expect((telemetry?["headingDeg"] as? NSNumber)?.doubleValue == 92)
+    if CoreFlags.tracker {
+        // Android first_sighting has no telemetry object.
+        #expect(first["telemetry"] == nil)
+    } else {
+        let telemetry = first["telemetry"] as? [String: Any]
+        #expect((telemetry?["headingDeg"] as? NSNumber)?.doubleValue == 92)
+    }
 }
 
 @Test func currentFlightConfirmationPromptsAgainAfterDefinitiveFlightEnd() {

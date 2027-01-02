@@ -606,7 +606,26 @@ public enum R2cNative {
 
     public static func trackerEncodeSighting(first: Bool, mapId: String, zoneId: String, name: String, remoteId: String, mappedId: String, trackLabel: String, droneTs: Int64, lat: Double?, lon: Double?, altM: Double?, distanceM: Double?, headingDeg: Double?, groundSpeedKnots: Double?, verticalRateFpm: Double?, org: String, model: String, ownerName: String) -> String? {
         #if canImport(R2CCoreFFI)
-        return R2CCoreFFI.trackerEncodeSighting(first: first, mapId: mapId, zoneId: zoneId, name: name, remoteId: remoteId, mappedId: mappedId, trackLabel: trackLabel, droneTs: droneTs, lat: lat, lon: lon, altM: altM, distanceM: distanceM, headingDeg: headingDeg, groundSpeedKnots: groundSpeedKnots, verticalRateFpm: verticalRateFpm, org: org, model: model, ownerName: ownerName)
+        return R2CCoreFFI.trackerEncodeSighting(fields: SightingEncode(
+            first: first,
+            mapId: mapId,
+            zoneId: zoneId,
+            name: name,
+            remoteId: remoteId,
+            mappedId: mappedId,
+            trackLabel: trackLabel,
+            droneTs: droneTs,
+            lat: lat,
+            lon: lon,
+            altM: altM,
+            distanceM: distanceM,
+            headingDeg: headingDeg,
+            groundSpeedKnots: groundSpeedKnots,
+            verticalRateFpm: verticalRateFpm,
+            org: org,
+            model: model,
+            ownerName: ownerName
+        ))
         #else
         return nil
         #endif

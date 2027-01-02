@@ -34,7 +34,9 @@ core/scripts/generate-bindings.sh
 ./gradlew :app:compileDebugKotlin
 ```
 
-Gradle runs the cargo-ndk and bindgen tasks when `ANDROID_HOME`/`ANDROID_SDK_ROOT` and the NDK are present.
+Gradle runs the cargo-ndk and bindgen tasks when `ANDROID_HOME`/`ANDROID_SDK_ROOT` and the NDK are present. If `ANDROID_NDK_HOME` is empty, `build-android.sh` uses the newest NDK under the SDK `ndk` directory from the environment or `local.properties`. A full Kotlin recompile needs `-Xmx8g`.
+
+Flags-on suites: `R2C_CORE_ALL_FLAGS=1`. BTRX flight-test subset: `R2C_CORE_FLAGS=btrxDisplayGate,btrxFits,btrxSearcher,btrxProtocol`.
 
 ## Apple (Mac)
 

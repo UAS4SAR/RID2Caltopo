@@ -400,7 +400,9 @@ android {
         unitTests.returnDefaultValues = true
         unitTests.all {
             environment "R2C_CORE_ALL_FLAGS", System.getenv("R2C_CORE_ALL_FLAGS") ?: ""
+            environment "R2C_CORE_FLAGS", System.getenv("R2C_CORE_FLAGS") ?: ""
             systemProperty "r2c.core.allFlags", System.getProperty("r2c.core.allFlags") ?: "false"
+            systemProperty "r2c.core.flags", System.getProperty("r2c.core.flags") ?: ""
             jacoco {
                 includeNoLocationClasses = true
                 // JDK 25 (class file 69) platform classes break older Jacoco agents and hang
@@ -909,7 +911,7 @@ def buildR2cCoreAndroid = tasks.register("buildR2cCoreAndroid", Exec) {
     environment "ANDROID_HOME", (System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT") ?: rootProject.file("local.properties").with { f ->
         f.exists() ? new Properties().with { p -> f.withInputStream { p.load(it) }; p.getProperty("sdk.dir") } : ""
     })
-    environment "ANDROID_NDK_HOME", (System.getenv("ANDROID_NDK_HOME") ?: "")
+    environment "ANDROID_NDK_HOME", (System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT") ?: "")
     inputs.dir r2cCoreDir
     outputs.file rootProject.file("app/src/main/jniLibs/arm64-v8a/libr2c_ffi.so")
 }

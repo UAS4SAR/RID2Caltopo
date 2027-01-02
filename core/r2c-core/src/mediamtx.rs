@@ -103,7 +103,19 @@ pub fn parse_line(state_json: &str, line: &str) -> String {
     serde_json::to_string(&parse_line_state(state, line)).unwrap_or_else(|_| "{\"event\":null,\"state\":{}}".to_string())
 }
 
+fn unwrap_structured_log(line: &str) -> String {
+    let trimmed = line.trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(message) = value.get("message").and_then(|item| item.as_str()) {
+            return message.trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
+    let line = unwrap_structured_log(line);
+    let line = line.as_str();
     let mut pending_ready = to_set(&state.pending_run_on_ready_paths);
     let mut pending_verb = to_set(&state.pending_run_on_ready_verb_paths);
     let mut conn_path = state.rtmp_conn_path_map;
@@ -164,7 +176,13 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
             if let Some(conn) = path_conn.get(&path) {
                 handoff.insert(conn.clone());
             }
-            Some(event("stream_publisher_handoff").path(path))
+            Some({
+                let mut handoff_event = event("stream_publisher_handoff").path(path.clone());
+                if let Some(conn) = path_conn.get(&path) {
+                    handoff_event = handoff_event.conn(conn.clone());
+                }
+                handoff_event
+            })
         } else if rem.contains("created") {
             None
         } else if rem.contains("destroyed") {
@@ -173,7 +191,7 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
                 handoff.remove(conn);
             }
             if publisher.is_some() || suppress.contains(&path) {
-                emit_stop(&path, &suppress)
+                emit_stop(&path, publisher.as_deref(), &suppress)
             } else {
                 None
             }
@@ -199,7 +217,7 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
         pending_verb.remove(&path);
         suppress.remove(&path);
         intentional.remove(&conn);
-        let event = if duplicate { None } else { Some(event("stream_started").path(path)) };
+        let event = if duplicate { None } else { Some(event("stream_started").path(path).conn(conn)) };
         return finish(event, &pending_ready, &pending_verb, &conn_path, &path_conn, &suppress, &handoff, &intentional);
     }
     if let Some(caps) = rtmp_accept().captures(line) {
@@ -281,7 +299,7 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
         let event = if rem.contains("created") {
             Some(event("hls_started").path(path))
         } else if rem.contains("destroyed") {
-            emit_stop(&path, &suppress)
+            emit_stop(&path, None, &suppress)
         } else {
             None
         };
@@ -294,7 +312,7 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
             handoff.remove(conn);
         }
         let event = if publisher.is_some() || suppress.contains(&path) {
-            emit_stop(&path, &suppress)
+            emit_stop(&path, publisher.as_deref(), &suppress)
         } else {
             None
         };
@@ -309,11 +327,15 @@ pub fn parse_line_state(state: ParserState, line: &str) -> ParserResult {
     finish(None, &pending_ready, &pending_verb, &conn_path, &path_conn, &suppress, &handoff, &intentional)
 }
 
-fn emit_stop(path: &str, suppress: &BTreeSet<String>) -> Option<ParserEvent> {
+fn emit_stop(path: &str, conn: Option<&str>, suppress: &BTreeSet<String>) -> Option<ParserEvent> {
     if suppress.contains(path) {
         None
     } else {
-        Some(event("stream_stopped").path(path.to_string()))
+        let mut stopped = event("stream_stopped").path(path.to_string());
+        if let Some(conn) = conn {
+            stopped = stopped.conn(conn.to_string());
+        }
+        Some(stopped)
     }
 }
 
@@ -422,6 +444,13 @@ mod tests {
         assert_eq!(retry_delay_ms(0), 50);
         let started = parse_line_state(ParserState::default(), "[RTMP] [conn 127.0.0.1:5555] is publishing to path 'alpha'");
         assert_eq!(started.event.as_ref().unwrap().event_type, "stream_started");
+        assert_eq!(started.event.as_ref().unwrap().publisher_conn_id.as_deref(), Some("127.0.0.1:5555"));
+        let json_started = parse_line_state(
+            ParserState::default(),
+            r#"{"timestamp":"2026-07-18T00:00:00Z","level":"INF","message":"MediaMTX v1.16.2"}"#,
+        );
+        assert_eq!(json_started.event.as_ref().unwrap().event_type, "server_started");
+        assert_eq!(json_started.event.unwrap().version.as_deref(), Some("v1.16.2"));
         let duplicate = parse_line_state(started.state, "[RTMP] [conn 127.0.0.1:5555] is publishing to path 'alpha'");
         assert!(duplicate.event.is_none());
         let ignored = parse_line_state(ParserState::default(), "[path alpha] runOnReady command");

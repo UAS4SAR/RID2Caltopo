@@ -1356,7 +1356,7 @@ RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_hello(RustBuffer map_id, RustBu
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_SIGHTING
 #define UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENCODE_SIGHTING
-RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_sighting(int8_t first, RustBuffer map_id, RustBuffer zone_id, RustBuffer name, RustBuffer remote_id, RustBuffer mapped_id, RustBuffer track_label, int64_t drone_ts, RustBuffer lat, RustBuffer lon, RustBuffer alt_m, RustBuffer distance_m, RustBuffer heading_deg, RustBuffer ground_speed_knots, RustBuffer vertical_rate_fpm, RustBuffer org, RustBuffer model, RustBuffer owner_name, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_r2c_ffi_fn_func_tracker_encode_sighting(RustBuffer fields, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_R2C_FFI_FN_FUNC_TRACKER_ENROLLMENT_REAUTH_URL

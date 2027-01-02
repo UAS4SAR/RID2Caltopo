@@ -9,7 +9,7 @@ import org.ncssar.rid2caltopo.data.TrackerTabletLink
 class CoreStage6FlagTest {
     @Test fun shippingDefaultsKeepLegacyDecisions() {
         CoreFlags.resetToShippingDefaults()
-        assertEquals(CoreFlags.allFlagsRequested(), CoreFlags.tracker)
+        assertEquals(CoreFlags.runModeEnables("tracker"), CoreFlags.tracker)
         assertEquals(
             "https://r2c-tracker.com/t/Bz2DZg",
             TrackerTabletLink.shortUrl("https://r2c-tracker.com/ncssar/", "Kjt A5 Pro"),
